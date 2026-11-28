@@ -5,7 +5,7 @@ on:
       suite:
         type: choice
         description: Quality suite to run
-        options: [checks, unit, browser, browser-tunnel, windows, coverage, workers, all]
+        options: [checks, unit, browser, browser-tunnel, desktop-quit, windows, coverage, workers, all]
         default: checks
       upstream_full:
         type: boolean
@@ -302,6 +302,92 @@ jobs:
           path: ${{ runner.temp }}/browser-tunnel.tar
           if-no-files-found: error
           retention-days: 2
+
+  desktop-quit:
+    name: packaged desktop quit (${{ matrix.name }})
+    if: ${{ !inputs.preview_platforms && inputs.suite == 'desktop-quit' && needs.platforms.outputs.enabled_tests == 'true' }}
+    needs: [plan, platforms]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.platforms.outputs.matrix_tests) }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    env:
+      REDCODE_VERSION: ${{ needs.plan.outputs.version }}
+      REDCODE_DESKTOP_CHANNEL: prod
+      REDCODE_DESKTOP_ARCH: x64
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - name: Compile the native Redcode CLI
+        working-directory: packages/cli
+        env:
+          REDCODE_BUILD: '1'
+          REDCODE_CHANNEL: latest
+        run: bun run script/build.ts --single --skip-install --skip-web-ui
+      - name: Package the desktop beside its CLI
+        working-directory: packages/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            target=win
+            cli=../cli/dist/redcode-windows-x64/bin/redcode.exe
+            desktop=Redcode.exe
+          else
+            target=linux
+            cli=../cli/dist/redcode-linux-x64/bin/redcode
+            desktop=io.reddb.redcode
+          fi
+          for attempt in 1 2 3; do
+            if node -e "require('child_process').execFileSync(process.execPath, [require.resolve('electron/install.js')], {stdio: 'inherit'})"; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep "$((attempt * 10))"
+          done
+          bun run build
+          for attempt in 1 2 3; do
+            if bunx electron-builder --"$target" --x64 --dir --publish never --config electron-builder.config.ts; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep "$((attempt * 10))"
+          done
+          test -f "dist/$target-unpacked/$desktop"
+          mkdir -p "$RUNNER_TEMP/redcode-quit-install/desktop"
+          test -f "$cli"
+          cp -R -p "${cli%/*}/." "$RUNNER_TEMP/redcode-quit-install/"
+          cp -R -p "dist/$target-unpacked/." "$RUNNER_TEMP/redcode-quit-install/desktop/"
+          install_dir="$RUNNER_TEMP/redcode-quit-install"
+          if [ "$RUNNER_OS" = Windows ]; then install_dir=$(cygpath -m "$install_dir"); fi
+          echo "REDCODE_QUIT_DESKTOP=$install_dir/desktop/$desktop" >> "$GITHUB_ENV"
+          echo "REDCODE_QUIT_CLI=$install_dir/${cli##*/}" >> "$GITHUB_ENV"
+      - name: Prepare a Linux graphical session
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb dbus-x11 at-spi2-core python3-pyatspi libgtk-3-0t64
+      - name: Exercise the native quit dialog and managed service
+        working-directory: packages/app
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Linux ]; then
+            export NO_AT_BRIDGE=0 GTK_USE_PORTAL=0
+            xvfb-run -a dbus-run-session -- bun x playwright test --config e2e/packaged.config.ts
+          else
+            bun x playwright test --config e2e/packaged.config.ts
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: desktop-quit-report-${{ matrix.name }}
+          path: packages/app/e2e/test-results-packaged-quit
+          if-no-files-found: warn
+          retention-days: 3
 
   windows-harness:
     name: windows harness
