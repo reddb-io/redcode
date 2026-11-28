@@ -273,7 +273,8 @@ jobs:
           for attempt in 1 2 3; do
             if bunx electron-builder --win --x64 --dir --publish never --config electron-builder.config.ts; then
               test -f dist/win-unpacked/Redcode.exe
-              tar -cf "$RUNNER_TEMP/browser-tunnel.tar" -C dist win-unpacked
+              tar -cf dist/browser-tunnel.tar -C dist win-unpacked
+              cp dist/browser-tunnel.tar "$RUNNER_TEMP/browser-tunnel.tar"
               exit 0
             fi
             sleep "$((attempt * 10))"
