@@ -15,25 +15,29 @@ const cancel = "Cancel"
 
 type Registration = { id: string; pid: number; url: string; password: string }
 
+function windowsDialog(pid: string, args: string[]) {
+  return execute(
+    "powershell.exe",
+    [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      fileURLToPath(new URL("../utils/desktop-quit-dialog.ps1", import.meta.url)),
+      "-Owner",
+      pid,
+      ...args,
+    ],
+    { timeout: 12_000 },
+  )
+}
+
 async function dialog(app: ElectronApplication, button?: string): Promise<string[]> {
   const pid = String(app.process().pid)
   const result = windows
-    ? await execute(
-        "powershell.exe",
-        [
-          "-NoLogo",
-          "-NoProfile",
-          "-NonInteractive",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-File",
-          fileURLToPath(new URL("../utils/desktop-quit-dialog.ps1", import.meta.url)),
-          "-Owner",
-          pid,
-          ...(button ? ["-Button", button] : []),
-        ],
-        { timeout: 12_000 },
-      )
+    ? await windowsDialog(pid, button ? ["-Button", button] : [])
     : await execute(
         "/usr/bin/python3",
         [fileURLToPath(new URL("../utils/desktop-quit-dialog.py", import.meta.url)), pid, ...(button ? [button] : [])],
@@ -115,7 +119,10 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
     try {
       await expect.poll(async () => (observed = (await dialog(current)).sort())).toEqual([...expected].sort())
     } catch (error) {
-      if (!windows) {
+      if (windows) {
+        const native = await windowsDialog(String(current.process().pid), ["-Diagnostic"]).catch(() => undefined)
+        if (native) await info.attach(`${label}-windows`, { body: native.stdout, contentType: "application/json" })
+      } else {
         const tree = await execute("xwininfo", ["-root", "-tree"], { timeout: 5_000 }).catch(() => undefined)
         if (tree) await info.attach(`${label}-x11-windows`, { body: tree.stdout, contentType: "text/plain" })
       }
