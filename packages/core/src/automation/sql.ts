@@ -26,6 +26,7 @@ export const AutomationTable = sqliteTable(
   (table) => [
     index("session_automation_due_idx").on(table.enabled, table.next_at),
     index("session_automation_session_idx").on(table.session_id),
+    index("session_automation_overview_idx").on(table.created_at, table.id),
   ],
 )
 

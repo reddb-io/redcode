@@ -1,5 +1,5 @@
 export const AGENT_GROUPS = [
-  { label: "agents.group.execution", views: ["sessions", "tasks", "inbox", "harness", "usage"] },
+  { label: "agents.group.execution", views: ["sessions", "tasks", "automations", "inbox", "harness", "usage"] },
   { label: "agents.group.workspaces", views: ["project-environments", "environments", "worktrees"] },
   { label: "agents.group.infrastructure", views: ["servers", "hosts", "memory"] },
 ] as const
@@ -8,6 +8,7 @@ export type AgentView = (typeof AGENT_VIEWS)[number]
 export const AGENT_LABELS = {
   sessions: "agents.sessions",
   tasks: "agentTasks.title",
+  automations: "agents.automations.title",
   inbox: "agents.inbox.title",
   harness: "executors.title",
   usage: "usage.title",

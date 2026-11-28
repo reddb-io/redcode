@@ -22,6 +22,7 @@ import { agentSessionTrees, SESSION_STATUSES, rollupSessionStatus, sessionAwaits
 
 const AgentInbox = lazy(() => import("./agents-inbox"))
 const AgentTasks = lazy(() => import("./agents-tasks"))
+const AgentAutomations = lazy(() => import("./agents-automations"))
 import { ReactView } from "@/runtime/react/view"
 import { useCommand } from "@/shell/commands/command"
 import { AgentShortcuts } from "./agents-shortcuts.react"
@@ -85,7 +86,13 @@ export default function Agents() {
               />
             </div>
             <p class="hidden text-13-regular leading-[var(--line-height-base)] text-v2-text-text-muted md:block">
-              {language.t(scope.view() === "servers" ? "infrastructure.description" : "agents.description")}
+              {language.t(
+                scope.view() === "automations"
+                  ? "agents.automations.description"
+                  : scope.view() === "servers"
+                    ? "infrastructure.description"
+                    : "agents.description",
+              )}
             </p>
           </div>
           <Button
@@ -192,6 +199,11 @@ export default function Agents() {
                     </Match>
                     <Match when={scope.view() === "tasks"}>
                       <AgentTasks server={server} open={(session) => navigation.session.open(session, { server })} />
+                    </Match>
+                    <Match when={scope.view() === "automations"}>
+                      <Suspense fallback={<p role="status">{language.t("agents.loading")}</p>}>
+                        <AgentAutomations server={server} />
+                      </Suspense>
                     </Match>
                     <Match when={scope.view() === "usage"}>
                       <AgentUsage server={server} />

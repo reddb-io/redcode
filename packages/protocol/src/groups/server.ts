@@ -4,6 +4,7 @@ import { InvalidRequestError, UnauthorizedError } from "../errors.js"
 import { ConsoleForbiddenError } from "../console.js"
 import { RemoteAccess } from "@opencode/schema/remote-access"
 import { Attention } from "@opencode/schema/attention"
+import { Automation } from "@opencode/schema/automation"
 import { HostResources } from "@opencode/schema/host-resources"
 import { Memory } from "@opencode/schema/memory"
 import { ClientPresence } from "@opencode/schema/client-presence"
@@ -232,6 +233,26 @@ export const ServerGroup = HttpApiGroup.make("server.server")
         summary: "Read pending Session requests",
         description:
           "Inspect only cached Locations for pending permissions and forms. No transcript or new Location is loaded.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("server.automations", "/api/automations", {
+      query: Schema.Struct({
+        limit: Schema.optionalKey(
+          Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 100 })),
+        ),
+        cursor: Schema.optionalKey(Automation.OverviewCursor),
+      }),
+      success: Schema.Struct({
+        data: Schema.Array(Automation.Overview),
+        next: Schema.optionalKey(Automation.OverviewCursor),
+      }),
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "server.automations",
+        summary: "List automation schedules across conversations on this server",
+        description: "Returns scheduling metadata without loading project runtimes or reading conversation transcripts.",
       }),
     ),
   )

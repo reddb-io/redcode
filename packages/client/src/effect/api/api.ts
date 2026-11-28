@@ -5,10 +5,10 @@ import type { RemoteAccess } from "@opencode/schema/remote-access"
 import type { Brand } from "effect"
 import type { HostResources } from "@opencode/schema/host-resources"
 import type { Attention } from "@opencode/schema/attention"
+import type { Automation } from "@opencode/schema/automation"
 import type { ServerCapabilities } from "@opencode/schema/server-capabilities"
 import type { Model } from "@opencode/schema/model"
 import type { Session } from "@opencode/schema/session"
-import type { Automation } from "@opencode/schema/automation"
 import type { Location } from "@opencode/schema/location"
 import type { Provider } from "@opencode/schema/provider"
 import type { Integration } from "@opencode/schema/integration"
@@ -171,6 +171,15 @@ export type ServerResourcesOperation<E = never> = () => Effect.Effect<ServerReso
 export type ServerAttentionOutput = Attention.Snapshot
 export type ServerAttentionOperation<E = never> = () => Effect.Effect<ServerAttentionOutput, E>
 
+export type ServerAutomationsInput = { readonly limit?: number; readonly cursor?: Automation.OverviewCursor }
+export type ServerAutomationsOutput = {
+  readonly data: ReadonlyArray<Automation.Overview>
+  readonly next?: Automation.OverviewCursor
+}
+export type ServerAutomationsOperation<E = never> = (
+  input?: ServerAutomationsInput,
+) => Effect.Effect<ServerAutomationsOutput, E>
+
 export type ServerInfoOutput = {
   readonly capabilities?: ServerCapabilities.Info | undefined
   readonly version: string
@@ -300,6 +309,7 @@ export interface ServerApi<E = never> {
   readonly downloadMemoryCapture: ServerDownloadMemoryCaptureOperation<E>
   readonly resources: ServerResourcesOperation<E>
   readonly attention: ServerAttentionOperation<E>
+  readonly automations: ServerAutomationsOperation<E>
   readonly info: ServerInfoOperation<E>
   readonly system: ServerSystemOperation<E>
   readonly performance: ServerPerformanceOperation<E>

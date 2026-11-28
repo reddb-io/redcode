@@ -77,6 +77,22 @@ export type FormOption = { value: string; label: string; description?: string }
 
 export type FormExternalField = { key: string; type: "external"; url: string; title?: string; description?: string }
 
+export type AutomationOverview = {
+  id: string
+  title: string
+  sessionID: string
+  sessionTitle: string | null
+  directory: string
+  archived: boolean
+  trigger: "once" | "interval" | "fixed_time" | "mcp_event"
+  event?: { server: string; name: string }
+  conditional: boolean
+  enabled: boolean
+  nextAt: number | null
+}
+
+export type AutomationOverviewCursor = string
+
 export type CapabilityFeatures = { [x: string]: number }
 
 export type ClientPresenceSnapshot = {
@@ -5324,6 +5340,13 @@ export type ServerDownloadMemoryCaptureOutput = globalThis.Uint8Array
 export type ServerResourcesOutput = HostResourcesSnapshot
 
 export type ServerAttentionOutput = AttentionSnapshot
+
+export type ServerAutomationsInput = {
+  readonly limit?: { readonly limit?: number; readonly cursor?: string }["limit"]
+  readonly cursor?: { readonly limit?: number; readonly cursor?: string }["cursor"]
+}
+
+export type ServerAutomationsOutput = { data: Array<AutomationOverview>; next?: AutomationOverviewCursor }
 
 export type ServerInfoOutput = ServerInfo
 

@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "0b79e0b4-9fe1-49ab-9d50-c8717491f03e",
-  "prevIds": ["ea59a8de-6d06-49b5-a10e-46fa006ed0ea"],
+  "id": "5413d8d9-012e-49b5-a399-e0a9673fa367",
+  "prevIds": ["0b79e0b4-9fe1-49ab-9d50-c8717491f03e"],
   "ddl": [
     {
       "name": "console_auth_provider",
@@ -5512,6 +5512,24 @@
       "where": null,
       "origin": "manual",
       "name": "session_automation_session_idx",
+      "entityType": "indexes",
+      "table": "session_automation"
+    },
+    {
+      "columns": [
+        {
+          "value": "created_at",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "session_automation_overview_idx",
       "entityType": "indexes",
       "table": "session_automation"
     },
