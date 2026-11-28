@@ -1,5 +1,5 @@
-import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test"
-import { execFile } from "node:child_process"
+import { _electron, expect, test, type Page } from "@playwright/test"
+import { execFile, type ChildProcess } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -34,8 +34,7 @@ function windowsDialog(pid: string, args: string[]) {
   )
 }
 
-async function dialog(app: ElectronApplication, button?: string): Promise<string[]> {
-  const pid = String(app.process().pid)
+async function dialog(pid: string, button?: string): Promise<string[]> {
   const result = windows
     ? await windowsDialog(pid, button ? ["-Button", button] : [])
     : await execute(
@@ -105,22 +104,24 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
   await mkdir(profile, { recursive: true })
   await writeFile(path.join(config, "service.json"), JSON.stringify({ hostname: "127.0.0.1", port }))
   await writeFile(path.join(profile, "opencode.settings"), "{}")
-  let app: ElectronApplication | undefined
+  let child: ChildProcess | undefined
   const launch = async () => {
-    app = await _electron.launch({ executablePath: executable, env, args: ["--lang=en-US"], timeout: 60_000 })
-    const current = app
+    const current = await _electron.launch({ executablePath: executable, env, args: ["--lang=en-US"], timeout: 60_000 })
+    const process = current.process()
+    child = process
+    if (!process.pid) throw new Error("The packaged desktop process did not start")
     const page = await current.firstWindow({ timeout: 30_000 })
     await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible({ timeout: 45_000 })
     await expect.poll(async () => ready(await registration()), { timeout: 30_000 }).toBe(true)
-    return { current, page, service: (await registration())! }
+    return { current, page, process, pid: String(process.pid), service: (await registration())! }
   }
-  const choose = async (current: ElectronApplication, button: string, label: string, expected: string[]) => {
+  const choose = async (pid: string, button: string, label: string, expected: string[]) => {
     let observed: string[] = []
     try {
-      await expect.poll(async () => (observed = (await dialog(current)).sort())).toEqual([...expected].sort())
+      await expect.poll(async () => (observed = (await dialog(pid)).sort())).toEqual([...expected].sort())
     } catch (error) {
       if (windows) {
-        const native = await windowsDialog(String(current.process().pid), ["-Diagnostic"]).catch(() => undefined)
+        const native = await windowsDialog(pid, ["-Diagnostic"]).catch(() => undefined)
         if (native) await info.attach(`${label}-windows`, { body: native.stdout, contentType: "application/json" })
       } else {
         const tree = await execute("xwininfo", ["-root", "-tree"], { timeout: 5_000 }).catch(() => undefined)
@@ -129,17 +130,16 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
       throw error
     }
     await info.attach(`${label}-native-buttons`, { body: JSON.stringify(observed), contentType: "application/json" })
-    await dialog(current, button)
+    await dialog(pid, button)
   }
 
-  const exited = (current: ElectronApplication) =>
-    expect.poll(() => current.process().exitCode, { timeout: 25_000 }).toBe(0)
+  const exited = (process: ChildProcess) => expect.poll(() => process.exitCode, { timeout: 25_000 }).toBe(0)
 
   try {
     const owned = await launch()
     const restoredPage = await test.step("cancel the first last-window quit and restore the window", async () => {
       await (await owned.current.browserWindow(owned.page)).evaluate((window) => window.close())
-      await choose(owned.current, cancel, "owned-first-quit", [quit, stop, cancel])
+      await choose(owned.pid, cancel, "owned-first-quit", [quit, stop, cancel])
       const restored = () => owned.current.windows().find((page) => page !== owned.page && !page.isClosed())
       await expect.poll(() => !!restored()).toBe(true)
       const page = restored()!
@@ -150,9 +150,9 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
 
     await test.step("quit normally and leave the original server running", async () => {
       await options(restoredPage)
-      await choose(owned.current, quit, "owned-keep-server", [quit, stop, cancel])
-      await exited(owned.current)
-      app = undefined
+      await choose(owned.pid, quit, "owned-keep-server", [quit, stop, cancel])
+      await exited(owned.process)
+      child = undefined
       expect(await ready(owned.service)).toBe(true)
     })
 
@@ -161,9 +161,9 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
       expect(adopted.service.id).toBe(owned.service.id)
       expect(adopted.service.pid).toBe(owned.service.pid)
       await options(adopted.page)
-      await choose(adopted.current, quit, "adopted-server", [quit, cancel])
-      await exited(adopted.current)
-      app = undefined
+      await choose(adopted.pid, quit, "adopted-server", [quit, cancel])
+      await exited(adopted.process)
+      child = undefined
       expect(await ready(owned.service)).toBe(true)
       await execute(cli, ["service", "stop"], { env, timeout: 30_000 })
       await expect.poll(registration).toBeUndefined()
@@ -173,15 +173,15 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
       const fresh = await launch()
       expect(fresh.service.id).not.toBe(owned.service.id)
       await options(fresh.page)
-      await choose(fresh.current, stop, "owned-stop-server", [quit, stop, cancel])
-      await exited(fresh.current)
-      app = undefined
+      await choose(fresh.pid, stop, "owned-stop-server", [quit, stop, cancel])
+      await exited(fresh.process)
+      child = undefined
       await expect.poll(registration).toBeUndefined()
       expect(await ready(fresh.service)).toBe(false)
     })
   } finally {
     // Only a failed case gets here with an app still open. A native dialog can block graceful cleanup.
-    if (app?.process().exitCode === null) app.process().kill("SIGKILL")
+    if (child?.exitCode === null) child.kill("SIGKILL")
     if (await registration()) await execute(cli, ["service", "stop"], { env, timeout: 30_000 }).catch(() => undefined)
     await rm(root, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined)
   }
