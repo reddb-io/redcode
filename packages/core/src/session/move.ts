@@ -115,46 +115,67 @@ const layer = Layer.effect(
       )
     })
 
+    const moveOne = Effect.fn("SessionMove.moveOne")(function* (
+      session: Session.Info,
+      destination: SessionInbox.MovePayload,
+      delivery: SessionInbox.Delivery,
+      followParent = false,
+    ) {
+      const sessionID = session.id
+      // Probe outside the inbox lock so cancellation remains available during initialization.
+      const unavailable = yield* sourceUnavailable(session)
+      const item = SessionInbox.Item.make({
+        type: "move",
+        payload: destination,
+        delivery,
+      })
+      yield* SessionInbox.serialized(
+        sessionID,
+        Effect.gen(function* () {
+          const latest = yield* get(sessionID)
+          const samePlacement =
+            latest.location.directory === session.location.directory &&
+            latest.location.workspaceID === session.location.workspaceID
+          if (followParent && !samePlacement) return
+          if (unavailable && samePlacement && !(yield* execution.isActive(sessionID))) {
+            const cancellations = (yield* SessionInbox.moveIDs(database.db, sessionID)).map(
+              (item) => [SessionEvent.InboxCancelled, { sessionID, inboxID: item.id }] as const,
+            )
+            const moved = [SessionEvent.Moved, { sessionID, ...destination }] as const
+            const first = cancellations[0]
+            if (!first) return yield* bus.publish(...moved).pipe(Effect.asVoid)
+            return yield* bus.publishAll([first, ...cancellations.slice(1), moved])
+          }
+          yield* admission
+            .admit({
+              id: SessionMessage.ID.create(),
+              sessionID,
+              item,
+            })
+            .pipe(Effect.orDie)
+        }),
+      )
+      yield* execution.wake(sessionID)
+    })
+
     return Service.of({
       move: Effect.fn("SessionMove.move")(function* (input) {
         const session = yield* get(input.sessionID)
         const destination = yield* resolveDestination(session, input)
-        // Probe outside the inbox lock so cancellation remains available during initialization.
-        const unavailable = yield* sourceUnavailable(session)
-        const item = SessionInbox.Item.make({
-          type: "move",
-          payload: destination,
-          delivery: input.delivery ?? "steer",
-        })
-        yield* SessionInbox.serialized(
-          input.sessionID,
-          Effect.gen(function* () {
-            const latest = yield* get(input.sessionID)
-            // Only recover the placement we probed; active runners retain their step-boundary handoff.
-            if (
-              unavailable &&
-              latest.location.directory === session.location.directory &&
-              latest.location.workspaceID === session.location.workspaceID &&
-              !(yield* execution.isActive(input.sessionID))
-            ) {
-              const cancellations = (yield* SessionInbox.moveIDs(database.db, input.sessionID)).map(
-                (item) => [SessionEvent.InboxCancelled, { sessionID: input.sessionID, inboxID: item.id }] as const,
-              )
-              const moved = [SessionEvent.Moved, { sessionID: input.sessionID, ...destination }] as const
-              const first = cancellations[0]
-              if (!first) return yield* bus.publish(...moved).pipe(Effect.asVoid)
-              return yield* bus.publishAll([first, ...cancellations.slice(1), moved])
-            }
-            yield* admission
-              .admit({
-                id: SessionMessage.ID.create(),
-                sessionID: input.sessionID,
-                item,
-              })
-              .pipe(Effect.orDie)
-          }),
-        )
-        yield* execution.wake(input.sessionID)
+        yield* moveOne(session, destination, input.delivery ?? "steer")
+        const queue = [session.id]
+        const visited = new Set(queue)
+        for (const parentID of queue) {
+          const children = yield* store.list({ parentID, directory: session.location.directory, archived: "exclude" })
+          for (const child of children) {
+            if (child.location.workspaceID !== session.location.workspaceID || visited.has(child.id)) continue
+            visited.add(child.id)
+            yield* moveOne(child, destination, "queue", true).pipe(
+              Effect.catch((error) => Effect.logWarning("Child session move skipped", { child: child.id, error })),
+            )
+            queue.push(child.id)
+          }
+        }
       }),
     })
   }),

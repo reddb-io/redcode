@@ -1360,15 +1360,20 @@ export const layer = Layer.effect(
 
     const withRepositoryStatus = Effect.fnUntraced(function* (context: SessionContext.Loaded, result: Result) {
       const snapshot = yield* SessionRepositoryStatus.capture(git, context.session.location.directory)
-      if (!snapshot) return result
+      const children = yield* store.list({ parentID: context.session.id, archived: "exclude", limit: 20 })
+      const lineage = children.length
+        ? `<subagent-sessions>\nExisting child session IDs for follow-up. Check their current status before starting replacement work.\n${children.map((child) => child.id).join("\n")}\n</subagent-sessions>`
+        : ""
+      if (!snapshot && !lineage) return result
+      const supplements = [snapshot ? `<repository-status>\n${snapshot}\n</repository-status>` : "", lineage]
       return {
         ...result,
-        text: [result.text, snapshot].filter(Boolean).join("\n\n"),
+        text: [result.text, snapshot, lineage].filter(Boolean).join("\n\n"),
         ...(result.providerContext
           ? {
               providerContext: SessionProviderContext.encode(result.providerContext.provenance, [
                 ...SessionProviderContext.decode(result.providerContext),
-                Message.make({ role: "user", content: `<repository-status>\n${snapshot}\n</repository-status>` }),
+                Message.make({ role: "user", content: supplements.filter(Boolean).join("\n\n") }),
               ]),
             }
           : {}),

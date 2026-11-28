@@ -42,17 +42,28 @@ function services(path = ":memory:", content?: string, replacements: LayerNode.R
 test("MCP event automations replay safely after a disconnect and restart", async () => {
   await using tmp = await tmpdir()
   const opened: (string | null)[] = []
+  let loginRequired = false
+  let loginDenials = 0
   const layer = () => services(`${tmp.path}/events.sqlite`, undefined, [
     Mcp.node.replace(Layer.succeed(Mcp.Service, Mcp.Service.of({
       ...emptyMcp,
-      eventServer: () => Effect.succeed({ identity: "project-mcp-fixture", events: {
+      eventServer: () => Effect.suspend(() => {
+        if (loginRequired) {
+          loginRequired = false
+          loginDenials++
+          return Effect.fail(new Error("MCP server needs authentication"))
+        }
+        return Effect.succeed({ identity: "project-mcp-fixture", events: {
         list: () => Effect.succeed([{ name: "build.finished" }]),
         check: () => Effect.void,
         stream: ({ cursor }) => Stream.suspend((): Stream.Stream<McpEvents.Position, Error> => {
           opened.push(cursor)
-          if (opened.length === 1) return Stream.concat(
-            Stream.make({ eventID: "build-1", cursor: "one" }), Stream.fail(new Error("fixture disconnect")),
-          )
+          if (opened.length === 1) {
+            loginRequired = true
+            return Stream.concat(
+              Stream.make({ eventID: "build-1", cursor: "one" }), Stream.fail(new Error("fixture disconnect")),
+            )
+          }
           if (opened.length === 2) return Stream.concat(Stream.make(
             { eventID: "build-1", cursor: "one" }, { eventID: "build-2", cursor: "two" },
           ), Stream.never)
@@ -60,7 +71,8 @@ test("MCP event automations replay safely after a disconnect and restart", async
             { eventID: "build-2", cursor: "two" }, { eventID: "build-3", cursor: "three" },
           ), Stream.never)
         }),
-      } }),
+        } })
+      }),
     }))),
   ])
   const waitCount = (check: Effect.Effect<number, unknown>, expected: number) => check.pipe(
@@ -84,6 +96,7 @@ test("MCP event automations replay safely after a disconnect and restart", async
     return task
   }).pipe(Effect.provide(layer()), Effect.scoped))
   expect(opened).toEqual([null, "one"])
+  expect(loginDenials).toBe(1)
 
   await Effect.runPromise(Effect.gen(function* () {
     const scheduler = yield* AutomationRuntime.Service

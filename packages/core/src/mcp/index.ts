@@ -108,6 +108,7 @@ type ServerEntry = {
   readonly startup: Latch.Latch
   scope?: Scope.Closeable
   client?: McpClient.Connection
+  detached?: Latch.Latch
   credentialID?: Credential.ID
   tools?: ReadonlyArray<Tool>
   prompts?: ReadonlyArray<Prompt>
@@ -543,6 +544,9 @@ export const layer = (options?: Options) =>
             entry.config.type === "remote" ? endpointLoads.withLock(entry.config.url)(limited) : limited
           ).pipe(Effect.exit)
           if (Exit.isSuccess(result)) {
+            const detached = Latch.makeUnsafe()
+            yield* Scope.addFinalizer(scope, detached.open)
+            entry.detached = detached
             entry.client = result.value.connection
             entry.credentialID = binding?.id
             entry.tools = result.value.tools.map((tool) => toTool(name, entry, tool))
@@ -579,10 +583,13 @@ export const layer = (options?: Options) =>
       const stopServer = Effect.fnUntraced(function* (name: ServerName, entry: ServerEntry) {
         const scope = entry.scope
         if (!scope) return
+        const detached = entry.detached
         entry.scope = undefined
         entry.client = undefined
+        entry.detached = undefined
         entry.tools = undefined
         entry.prompts = undefined
+        if (detached) yield* detached.open
         yield* Scope.close(scope, Exit.void)
         yield* bus.publish(McpEvent.ToolsChanged, { server: name })
         yield* bus.publish(McpEvent.ResourcesChanged, { server: name })
@@ -742,21 +749,37 @@ export const layer = (options?: Options) =>
         eventServer: Effect.fn("MCP.eventServer")(function* (name) {
           const target = yield* requireServer(name)
           yield* target.entry.startup.await
+          if (target.entry.status.status === "needs_auth")
+            return yield* Effect.fail(new Error(`MCP server "${name}" needs a new sign-in to deliver Events`))
           const client = target.entry.client
           const events = client?.events
-          if (!events) return yield* Effect.fail(new Error(`MCP server "${name}" does not offer Events push delivery`))
+          const detached = target.entry.detached
+          if (!events || !detached)
+            return yield* Effect.fail(new Error(`MCP server "${name}" does not offer Events push delivery`))
           const identity = createHash("sha256")
-            .update(JSON.stringify([location.directory, location.workspaceID, name, target.entry.config, target.entry.credentialID]))
+            .update(
+              JSON.stringify([
+                location.directory,
+                location.workspaceID,
+                name,
+                target.entry.config,
+                target.entry.credentialID,
+              ]),
+            )
             .digest("hex")
           return {
             identity,
             events: {
               ...events,
-              stream: (input: Parameters<typeof events.stream>[0]) => events.stream(input).pipe(
-                Stream.mapEffect((event) => entries.get(target.name)?.client === client
-                  ? Effect.succeed(event)
-                  : Effect.fail(new Error("The subscribed MCP connection was replaced"))),
-              ),
+              stream: (input: Parameters<typeof events.stream>[0]) =>
+                events.stream(input).pipe(
+                  Stream.interruptWhen(detached.await),
+                  Stream.mapEffect((event) =>
+                    entries.get(target.name)?.client === client
+                      ? Effect.succeed(event)
+                      : Effect.fail(new Error("The subscribed MCP connection was replaced")),
+                  ),
+                ),
             },
           }
         }),

@@ -211,6 +211,9 @@ export async function createHarnesses(
   const tasks = createHarnessTasks(db)
   const live = new Map<string, Live>()
   const supervisor = createAgentRuntimeSupervisor()
+  db.exec("CREATE TABLE IF NOT EXISTS harness_parked (run TEXT PRIMARY KEY)")
+  const transitioning = new Map<string, Promise<void>>()
+  const parked = (id: string) => !!db.query("SELECT run FROM harness_parked WHERE run=?").get(id)
   const lifetime = { closed: false }
   const recovering = new Set<Promise<void>>()
   let recoveryTimer: ReturnType<typeof setInterval> | undefined
@@ -384,7 +387,11 @@ export async function createHarnesses(
   runs()
     .filter((run) => {
       const owner = processOwner(run.id)
-      return !["closed", "failed", "interrupted"].includes(run.state) && (!owner || !ownerAlive(owner, localHost))
+      return (
+        !["closed", "failed", "interrupted"].includes(run.state) &&
+        !parked(run.id) &&
+        (!owner || !ownerAlive(owner, localHost))
+      )
     })
     .forEach((run) =>
       write({
@@ -663,7 +670,9 @@ export async function createHarnesses(
                 : "ready",
           detail: runtimeEvent.detail,
         })
-        void drain(id)
+        void drain(id).then(() => {
+          if (runtimeEvent.outcome === "completed") parkClaudeChild(id)
+        }).catch(() => {})
         if (runtimeEvent.outcome === "completed") void delegation.flush(id).catch(() => {})
       })
   }
@@ -672,6 +681,7 @@ export async function createHarnesses(
     const canonical = await realpath(run.directory)
     if (lifetime.closed) throw new Error("Host is shutting down")
     if (canonical !== run.directory) throw new Error("Checkout moved; select its current canonical path")
+    db.query("DELETE FROM harness_parked WHERE run=?").run(run.id)
     // The NULL child PID is a write-ahead marker: a crash during spawn is ambiguous.
     db.query(
       "INSERT OR REPLACE INTO harness_process(run,host,owner_pid,owner_token,child_pid,eligible) VALUES (?,?,?,?,NULL,?)",
@@ -816,6 +826,56 @@ export async function createHarnesses(
       connection.sending = false
       void delegation.flush(id).catch(() => {})
     }
+  }
+  const parkClaudeChild = (id: string) => {
+    const connection = live.get(id)
+    if (!connection || lifetime.closed || transitioning.has(id) || connection.sending || connection.pending.size) return
+    const run = read(id)
+    if (run.driver !== "claude" || !run.nativeID || run.state !== "ready" || queued(id)) return
+    if (!db.query("SELECT 1 FROM harness_delegation WHERE child=? AND phase='completed'").get(id)) return
+    if (tasks.list(id).some((task) => task.status === "running" || task.wait?.state === "waiting")) return
+    if (
+      db
+        .query(
+          "SELECT 1 FROM harness_delegation WHERE parent=? AND (phase IN ('starting','admitted','unknown') OR notified=0)",
+        )
+        .get(id)
+    )
+      return
+    live.delete(id)
+    const stopping = connection
+      .release()
+      .then(() => {
+        if (lifetime.closed || read(id).state !== "ready") return
+        db.transaction(() => {
+          db.query("DELETE FROM harness_process WHERE run=? AND owner_token=?").run(id, ownerToken)
+          db.query("INSERT OR IGNORE INTO harness_parked (run) VALUES (?)").run(id)
+        })()
+      })
+      .catch((error) => {
+        if (!lifetime.closed && read(id).state === "ready") update(id, { state: "unknown", detail: String(error) })
+      })
+      .finally(() => transitioning.delete(id))
+    transitioning.set(id, stopping)
+  }
+  const awaitTransition = async (id: string) => {
+    for (;;) {
+      const current = transitioning.get(id)
+      if (!current) return
+      await current
+    }
+  }
+  const wakeParked = async (id: string) => {
+    await awaitTransition(id)
+    // A caller that joined a retirement can arrive here just after another caller started reopening.
+    const current = transitioning.get(id)
+    if (current) return current
+    if (!parked(id)) return
+    const run = read(id)
+    if (run.state !== "ready") return
+    const opening = launch(run).then(() => {}).finally(() => transitioning.delete(id))
+    transitioning.set(id, opening)
+    return opening
   }
   const service = {
     memoryOwners() {
@@ -1100,19 +1160,21 @@ export async function createHarnesses(
         if (existing.run !== id) throw new Error("Input identity belongs to another run")
         return
       }
+      if (transitioning.has(id) || parked(id)) await wakeParked(id)
       const run = read(id)
       if (!live.has(id) || ["closed", "failed", "unknown", "starting"].includes(run.state))
         throw new Error("Harness is not ready; resume it explicitly")
       const busy = run.state === "running" || run.state === "waiting"
       if (busy && input.delivery === "steer" && !run.capabilities.steer)
         throw new Error("This harness does not support active steering; queue the instruction")
-      db.query("INSERT INTO prompt(id,run,text,status,images) VALUES (?,?,?,?,?)").run(
-        input.id,
-        id,
-        input.text,
-        "queued",
-        input.images?.length ? JSON.stringify(input.images) : null,
-      )
+      const inserted = db
+        .query("INSERT OR IGNORE INTO prompt(id,run,text,status,images) VALUES (?,?,?,?,?)")
+        .run(input.id, id, input.text, "queued", input.images?.length ? JSON.stringify(input.images) : null)
+      if (!inserted.changes) {
+        const owner = db.query<{ run: string }, [string]>("SELECT run FROM prompt WHERE id=?").get(input.id)
+        if (owner?.run !== id) throw new Error("Input identity belongs to another run")
+        return
+      }
       if (!busy || input.delivery === "steer") await deliver(id, input, busy)
     },
     async interrupt(id: string) {
@@ -1163,6 +1225,10 @@ export async function createHarnesses(
         })
     },
     async resume(id: string) {
+      if (transitioning.has(id) || parked(id)) {
+        await wakeParked(id)
+        if (live.has(id)) return read(id)
+      }
       const run = read(id)
       if (run.state === "unknown") throw new Error("Confirm that the original process stopped before resuming")
       if (!run.nativeID) throw new Error("No native resume identity was recorded; start a new harness")
@@ -1211,11 +1277,13 @@ export async function createHarnesses(
       return launch(run)
     },
     async close(id: string) {
+      await awaitTransition(id)
       if (read(id).state === "unknown" && !live.has(id))
         throw new Error(
           "No owned process can be stopped. Reconcile the original process before releasing this checkout",
         )
       update(id, { state: "closed" })
+      db.query("DELETE FROM harness_parked WHERE run=?").run(id)
       // The user ends the calls still running; the process exit that follows finds none left.
       abandonTools(id, "stopped")
       db.query("UPDATE harness_process SET eligible=0 WHERE run=?").run(id)
@@ -1286,6 +1354,7 @@ export async function createHarnesses(
       live.clear()
       await supervisor.dispose()
       await Promise.allSettled([...recovering])
+      await Promise.allSettled([...transitioning.values()])
       await stopping
       harnessOwners.delete(ownerToken)
       db.close()

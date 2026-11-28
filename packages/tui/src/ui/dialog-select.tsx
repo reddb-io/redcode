@@ -23,6 +23,8 @@ export interface DialogSelectProps<T> {
   noMatchView?: JSX.Element
   options: DialogSelectOption<T>[]
   flat?: boolean
+  /** Window catalogs whose options occupy exactly one row each. */
+  virtualRows?: boolean
   filterThreshold?: number
   ref?: (ref: DialogSelectRef<T>) => void
   onMove?: (option: DialogSelectOption<T>) => void
@@ -120,6 +122,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     filter: "",
   })
   const [focusedAction, setFocusedAction] = createSignal<number>()
+  const [scrollTop, setScrollTop] = createSignal(0)
   const actionFocused = createMemo(() => focusedAction() !== undefined)
   let selection: { value: T; category?: string } | undefined
   let resetSelection = false
@@ -225,6 +228,19 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       entries(),
     )
     return result
+  })
+
+  const virtualGroups = createMemo(() => {
+    if (!props.virtualRows) return []
+    let top = 0
+    let start = 0
+    return grouped().map(([category, options], index) => {
+      const header = category ? (index > 0 ? 2 : 1) : 0
+      const group = { top, start, header }
+      top += header + options.length
+      start += options.length
+      return group
+    })
   })
 
   const flat = createMemo(() => {
@@ -394,6 +410,16 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 
   function scrollToSelection(center: boolean) {
     if (!scroll) return
+    if (props.virtualRows) {
+      const group = virtualGroups().findLast((item) => item.start <= store.selected)
+      if (!group) return
+      const top = group.top + group.header + store.selected - group.start
+      const visible = scroll.viewport.height
+      if (center) scroll.scrollTo(Math.max(0, top - Math.floor(visible / 2)))
+      else if (top < scroll.scrollTop) scroll.scrollTo(store.selected === 0 ? 0 : top)
+      else if (top >= scroll.scrollTop + visible) scroll.scrollTo(top - visible + 1)
+      return
+    }
     let remaining = store.selected
     let index = 0
     // Locate the row by position because a unique renderable ID cannot currently be ensured.
@@ -740,108 +766,145 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
             paddingRight={1}
             scrollbarOptions={{ visible: false }}
             scrollAcceleration={scrollAcceleration()}
-            ref={(r: ScrollBoxRenderable) => (scroll = r)}
+            ref={(r: ScrollBoxRenderable) => {
+              scroll = r
+              if (!props.virtualRows) return
+              const update = () => setScrollTop(r.scrollTop)
+              r.verticalScrollBar.on("change", update)
+              update()
+              onCleanup(() => r.verticalScrollBar.off("change", update))
+            }}
             maxHeight={height()}
           >
             <For each={grouped()}>
-              {([category, options], index) => (
-                <>
-                  <Show when={category}>
-                    <box paddingTop={index() > 0 ? 1 : 0} paddingLeft={3}>
+              {([category, options], index) => {
+                const group = () => virtualGroups()[index()]
+                const rowStart = () => (group()?.top ?? 0) + (group()?.header ?? 0)
+                const first = () =>
+                  props.virtualRows ? Math.min(options.length, Math.max(0, scrollTop() - rowStart() - 4)) : 0
+                const last = () =>
+                  props.virtualRows
+                    ? Math.max(first(), Math.min(options.length, scrollTop() + height() - rowStart() + 4))
+                    : options.length
+                return (
+                  <>
+                    <Show when={category}>
                       <Show
-                        when={options[0]?.categoryView}
-                        fallback={
-                          <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-                            {category}
-                          </text>
+                        when={
+                          !props.virtualRows ||
+                          (rowStart() >= scrollTop() - 4 &&
+                            rowStart() - (group()?.header ?? 0) < scrollTop() + height() + 4)
                         }
+                        fallback={<box height={group()?.header ?? 0} flexShrink={0} />}
                       >
-                        {options[0]?.categoryView}
-                      </Show>
-                    </box>
-                  </Show>
-                  <For each={options}>
-                    {(option) => {
-                      const active = createMemo(() => !props.locked && isDeepEqual(option.value, selected()?.value))
-                      const current = createMemo(() => isDeepEqual(option.value, props.current))
-                      return (
-                        <box
-                          flexDirection="column"
-                          position="relative"
-                          onMouseMove={() => {
-                            if (props.locked) return
-                            setFocusedAction(undefined)
-                            const index = flat().findIndex((x) => isDeepEqual(x.value, option.value))
-                            if (index === -1 || index === store.selected) return
-                            moveTo(index)
-                          }}
-                          onMouseUp={() => {
-                            if (props.locked) return
-                            option.onSelect?.(dialog)
-                            props.onSelect?.(option)
-                          }}
-                          onMouseDown={() => {
-                            if (props.locked) return
-                            const index = flat().findIndex((x) => isDeepEqual(x.value, option.value))
-                            if (index === -1) return
-                            moveTo(index)
-                          }}
-                        >
-                          <box
-                            flexDirection="row"
-                            paddingLeft={current() || option.gutter ? 1 : 3}
-                            paddingRight={3}
-                            gap={1}
-                            backgroundColor={
-                              active()
-                                ? actionFocused()
-                                  ? theme.background.raised.high
-                                  : (option.bg ?? theme.background.formfield.focused)
-                                : RGBA.fromInts(0, 0, 0, 0)
+                        <box paddingTop={index() > 0 ? 1 : 0} paddingLeft={3}>
+                          <Show
+                            when={options[0]?.categoryView}
+                            fallback={
+                              <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
+                                {category}
+                              </text>
                             }
                           >
-                            <Show when={!current() && option.margin}>
-                              <box position="absolute" left={1} flexShrink={0}>
-                                {option.margin}
-                              </box>
-                            </Show>
-                            <Option
-                              title={option.title}
-                              titleView={option.titleView}
-                              footer={
-                                flatten() ? (option.searchFooter ?? option.category ?? option.footer) : option.footer
-                              }
-                              footerColor={option.footerColor}
-                              titleWidth={option.titleWidth}
-                              truncateTitle={option.truncateTitle}
-                              description={option.description !== category ? option.description : undefined}
-                              active={active()}
-                              current={current()}
-                              muted={actionFocused()}
-                              activeColor={option.fg}
-                              gutter={option.gutter}
-                            />
-                          </box>
-                          <For each={option.details}>
-                            {(detail) => (
-                              <box paddingLeft={3} paddingRight={3}>
-                                <text
-                                  fg={option.detailsColor ?? theme.text.muted}
-                                  wrapMode={option.detailsWrap ? "word" : "none"}
-                                >
-                                  {option.detailsWrap
-                                    ? detail
-                                    : Locale.truncateMiddle(detail, Math.max(1, Math.min(76, dimensions().width - 12)))}
-                                </text>
-                              </box>
-                            )}
-                          </For>
+                            {options[0]?.categoryView}
+                          </Show>
                         </box>
-                      )
-                    }}
-                  </For>
-                </>
-              )}
+                      </Show>
+                    </Show>
+                    <Show when={first() > 0}>
+                      <box height={first()} flexShrink={0} />
+                    </Show>
+                    <For each={props.virtualRows ? options.slice(first(), last()) : options}>
+                      {(option) => {
+                        const active = createMemo(() => !props.locked && isDeepEqual(option.value, selected()?.value))
+                        const current = createMemo(() => isDeepEqual(option.value, props.current))
+                        return (
+                          <box
+                            flexDirection="column"
+                            height={props.virtualRows ? 1 : undefined}
+                            flexShrink={props.virtualRows ? 0 : undefined}
+                            position="relative"
+                            onMouseMove={() => {
+                              if (props.locked) return
+                              setFocusedAction(undefined)
+                              const index = flat().findIndex((x) => isDeepEqual(x.value, option.value))
+                              if (index === -1 || index === store.selected) return
+                              moveTo(index)
+                            }}
+                            onMouseUp={() => {
+                              if (props.locked) return
+                              option.onSelect?.(dialog)
+                              props.onSelect?.(option)
+                            }}
+                            onMouseDown={() => {
+                              if (props.locked) return
+                              const index = flat().findIndex((x) => isDeepEqual(x.value, option.value))
+                              if (index === -1) return
+                              moveTo(index)
+                            }}
+                          >
+                            <box
+                              flexDirection="row"
+                              paddingLeft={current() || option.gutter ? 1 : 3}
+                              paddingRight={3}
+                              gap={1}
+                              backgroundColor={
+                                active()
+                                  ? actionFocused()
+                                    ? theme.background.raised.high
+                                    : (option.bg ?? theme.background.formfield.focused)
+                                  : RGBA.fromInts(0, 0, 0, 0)
+                              }
+                            >
+                              <Show when={!current() && option.margin}>
+                                <box position="absolute" left={1} flexShrink={0}>
+                                  {option.margin}
+                                </box>
+                              </Show>
+                              <Option
+                                title={option.title}
+                                titleView={option.titleView}
+                                footer={
+                                  flatten() ? (option.searchFooter ?? option.category ?? option.footer) : option.footer
+                                }
+                                footerColor={option.footerColor}
+                                titleWidth={option.titleWidth}
+                                truncateTitle={option.truncateTitle}
+                                description={option.description !== category ? option.description : undefined}
+                                active={active()}
+                                current={current()}
+                                muted={actionFocused()}
+                                activeColor={option.fg}
+                                gutter={option.gutter}
+                              />
+                            </box>
+                            <For each={option.details}>
+                              {(detail) => (
+                                <box paddingLeft={3} paddingRight={3}>
+                                  <text
+                                    fg={option.detailsColor ?? theme.text.muted}
+                                    wrapMode={option.detailsWrap ? "word" : "none"}
+                                  >
+                                    {option.detailsWrap
+                                      ? detail
+                                      : Locale.truncateMiddle(
+                                          detail,
+                                          Math.max(1, Math.min(76, dimensions().width - 12)),
+                                        )}
+                                  </text>
+                                </box>
+                              )}
+                            </For>
+                          </box>
+                        )
+                      }}
+                    </For>
+                    <Show when={last() < options.length}>
+                      <box height={options.length - last()} flexShrink={0} />
+                    </Show>
+                  </>
+                )
+              }}
             </For>
           </scrollbox>
         </Show>

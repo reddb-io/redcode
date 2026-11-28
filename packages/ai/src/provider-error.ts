@@ -74,7 +74,9 @@ export const isContextOverflowFailure = (failure: unknown) =>
  * not deliver an accepted write, and unrecognized failures. Callers decide which calls are safe to repeat.
  */
 export const isRetryable = (error: AIError) => {
-  const override = error.reason.http?.headers["x-should-retry"]
+  const http = error.reason.http
+  // A successful response's headers precede any failure while reading its stream.
+  const override = http && http.status >= 400 ? http.headers["x-should-retry"] : undefined
   if (override === "true") return true
   if (override === "false") return false
   switch (error.reason._tag) {

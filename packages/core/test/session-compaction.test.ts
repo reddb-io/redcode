@@ -518,6 +518,28 @@ const compactManually = (
     return yield* compaction.compact({ reason: "manual", context: loaded(session, messages), inputID })
   })
 
+it.effect("preserves current child session IDs in a compacted conversation", () =>
+  Effect.gen(function* () {
+    const store = yield* SessionStore.Service
+    const { db } = yield* Database.Service
+    const parent = yield* insertSession(Session.ID.create())
+    const child = yield* insertSession(Session.ID.create())
+    const archived = yield* insertSession(Session.ID.create())
+    yield* db.update(SessionTable).set({ parent_id: parent.id }).where(eq(SessionTable.id, child.id)).run()
+    yield* db
+      .update(SessionTable)
+      .set({ parent_id: parent.id, time_archived: 1 })
+      .where(eq(SessionTable.id, archived.id))
+      .run()
+    expect(yield* compactManually(parent, [userRequest("Continue after delegation")])).toEqual({ status: "completed" })
+    const checkpoint = (yield* store.context(parent.id))[0]
+    if (checkpoint?.type !== "compaction" || checkpoint.status !== "completed") throw new Error("Expected checkpoint")
+    expect(checkpoint.summary).toContain("<subagent-sessions>")
+    expect(checkpoint.summary).toContain(child.id)
+    expect(checkpoint.summary).not.toContain(archived.id)
+  }),
+)
+
 for (const checkout of ["main", "linked"] as const) {
   it.live(
     `manual compaction preserves the ${checkout} Session checkout instead of the Location or canonical root`,

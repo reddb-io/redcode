@@ -12,6 +12,7 @@ import { ModelResolver } from "./model-resolver.js"
 import { Location } from "./location.js"
 import type { FileSystem } from "./filesystem.js"
 import { SessionMessage } from "./session/message.js"
+import { searchProjectHistory, type ProjectHistoryScope } from "./session/project-history.js"
 import { PromptInput } from "@opencode/schema/prompt-input"
 import { Bus } from "./bus.js"
 import { Instance } from "./instance/service.js"
@@ -132,6 +133,12 @@ export interface Interface {
   readonly list: (input?: ListInput) => Effect.Effect<{
     readonly data: SessionSchema.Info[]
   }>
+  readonly searchProjectHistory: (input: {
+    scope: ProjectHistoryScope
+    query: string
+    limit: number
+    before?: SessionMessage.ID
+  }) => ReturnType<typeof searchProjectHistory>
   readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError | BusyError>
   readonly fork: (
     input: ForkInput,
@@ -464,6 +471,7 @@ const layer = Layer.effect(
       list: Effect.fn("Session.list")(function* (input) {
         return { data: yield* store.list({ ...input, archived: input?.archived ?? "exclude" }) }
       }),
+      searchProjectHistory: (input) => searchProjectHistory(db, input.scope, input.query, input.limit, input.before),
       messages: Effect.fn("Session.messages")(function* (input) {
         yield* result.get(input.sessionID)
         return yield* store.messages(input)
