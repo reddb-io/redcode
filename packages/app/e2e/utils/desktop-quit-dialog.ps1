@@ -15,7 +15,11 @@ if ($null -ne $window) {
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::Button)
   $buttons = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $type) |
-    Where-Object { $_.Current.IsEnabled -and -not $_.Current.IsOffscreen })
+    Where-Object {
+      $parent = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($_)
+      $_.Current.IsEnabled -and -not $_.Current.IsOffscreen -and
+        $parent.Current.ControlType -ne [System.Windows.Automation.ControlType]::TitleBar
+    })
 }
 
 if ($Button) {

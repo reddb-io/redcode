@@ -370,14 +370,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y xvfb dbus-x11 at-spi2-core python3-pyatspi libgtk-3-0t64
+          sudo apt-get install -y xvfb dbus-x11 at-spi2-core python3-pyatspi libgtk-3-0t64 x11-utils
       - name: Exercise the native quit dialog and managed service
         working-directory: packages/app
         run: |
           set -euo pipefail
           if [ "$RUNNER_OS" = Linux ]; then
-            export NO_AT_BRIDGE=0 GTK_USE_PORTAL=0
-            xvfb-run -a dbus-run-session -- bun x playwright test --config e2e/packaged.config.ts
+            unset NO_AT_BRIDGE
+            export GTK_MODULES=atk-bridge GTK_USE_PORTAL=0
+            xvfb-run -a dbus-run-session -- sh -c '
+              gsettings set org.gnome.desktop.interface toolkit-accessibility true
+              exec bun x playwright test --config e2e/packaged.config.ts
+            '
           else
             bun x playwright test --config e2e/packaged.config.ts
           fi

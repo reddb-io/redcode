@@ -10,5 +10,5 @@ export default defineConfig({
   retries: 0,
   timeout: 240_000,
   expect: { timeout: 20_000 },
-  reporter: [["line"], ["json", { outputFile: "e2e/test-results-packaged-quit/results.json" }]],
+  reporter: [["line"], ["json", { outputFile: "test-results-packaged-quit/results.json" }]],
 })

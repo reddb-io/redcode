@@ -111,28 +111,40 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
     return { current, page, service: (await registration())! }
   }
   const choose = async (current: ElectronApplication, button: string, label: string, expected: string[]) => {
-    await expect.poll(() => dialog(current).then((buttons) => buttons.sort())).toEqual([...expected].sort())
-    await info.attach(`${label}-native-buttons`, { body: JSON.stringify(expected), contentType: "application/json" })
+    let observed: string[] = []
+    try {
+      await expect.poll(async () => (observed = (await dialog(current)).sort())).toEqual([...expected].sort())
+    } catch (error) {
+      if (!windows) {
+        const tree = await execute("xwininfo", ["-root", "-tree"], { timeout: 5_000 }).catch(() => undefined)
+        if (tree) await info.attach(`${label}-x11-windows`, { body: tree.stdout, contentType: "text/plain" })
+      }
+      throw error
+    }
+    await info.attach(`${label}-native-buttons`, { body: JSON.stringify(observed), contentType: "application/json" })
     await dialog(current, button)
   }
+
+  const exited = (current: ElectronApplication) =>
+    expect.poll(() => current.process().exitCode, { timeout: 25_000 }).toBe(0)
 
   try {
     const owned = await launch()
     const restoredPage = await test.step("cancel the first last-window quit and restore the window", async () => {
-      const restored = owned.current.waitForEvent("window")
       await (await owned.current.browserWindow(owned.page)).evaluate((window) => window.close())
       await choose(owned.current, cancel, "owned-first-quit", [quit, stop, cancel])
-      const page = await restored
+      const restored = () => owned.current.windows().find((page) => page !== owned.page && !page.isClosed())
+      await expect.poll(() => !!restored()).toBe(true)
+      const page = restored()!
       await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible()
       expect(await ready(owned.service)).toBe(true)
       return page
     })
 
     await test.step("quit normally and leave the original server running", async () => {
-      const exit = owned.current.waitForEvent("close")
       await options(restoredPage)
       await choose(owned.current, quit, "owned-keep-server", [quit, stop, cancel])
-      await exit
+      await exited(owned.current)
       app = undefined
       expect(await ready(owned.service)).toBe(true)
     })
@@ -141,10 +153,9 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
       const adopted = await launch()
       expect(adopted.service.id).toBe(owned.service.id)
       expect(adopted.service.pid).toBe(owned.service.pid)
-      const exit = adopted.current.waitForEvent("close")
       await options(adopted.page)
       await choose(adopted.current, quit, "adopted-server", [quit, cancel])
-      await exit
+      await exited(adopted.current)
       app = undefined
       expect(await ready(owned.service)).toBe(true)
       await execute(cli, ["service", "stop"], { env, timeout: 30_000 })
@@ -154,16 +165,16 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
     await test.step("explicitly stop a newly owned server and exit", async () => {
       const fresh = await launch()
       expect(fresh.service.id).not.toBe(owned.service.id)
-      const exit = fresh.current.waitForEvent("close")
       await options(fresh.page)
       await choose(fresh.current, stop, "owned-stop-server", [quit, stop, cancel])
-      await exit
+      await exited(fresh.current)
       app = undefined
       await expect.poll(registration).toBeUndefined()
       expect(await ready(fresh.service)).toBe(false)
     })
   } finally {
-    if (app) await app.close().catch(() => app?.process().kill())
+    // Only a failed case gets here with an app still open. A native dialog can block graceful cleanup.
+    if (app?.process().exitCode === null) app.process().kill("SIGKILL")
     if (await registration()) await execute(cli, ["service", "stop"], { env, timeout: 30_000 }).catch(() => undefined)
     await rm(root, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined)
   }
