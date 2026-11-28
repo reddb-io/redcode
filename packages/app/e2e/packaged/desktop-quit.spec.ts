@@ -1,6 +1,6 @@
 import { _electron, expect, test, type Page } from "@playwright/test"
 import { execFile, type ChildProcess } from "node:child_process"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -112,8 +112,10 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
     if (!process.pid) throw new Error("The packaged desktop process did not start")
     const page = await current.firstWindow({ timeout: 30_000 })
     await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible({ timeout: 45_000 })
+    const window = await current.browserWindow(page)
+    await expect.poll(() => window.evaluate((win) => win.isVisible())).toBe(true)
     await expect.poll(async () => ready(await registration()), { timeout: 30_000 }).toBe(true)
-    return { current, page, process, pid: String(process.pid), service: (await registration())! }
+    return { page, window, process, pid: String(process.pid), service: (await registration())! }
   }
   const choose = async (pid: string, button: string, label: string, expected: string[]) => {
     let observed: string[] = []
@@ -137,19 +139,16 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
 
   try {
     const owned = await launch()
-    const restoredPage = await test.step("cancel the first last-window quit and restore the window", async () => {
-      await (await owned.current.browserWindow(owned.page)).evaluate((window) => window.close())
+    await test.step("cancel the first last-window quit and keep the existing window", async () => {
+      await owned.window.evaluate((window) => window.close())
       await choose(owned.pid, cancel, "owned-first-quit", [quit, stop, cancel])
-      const restored = () => owned.current.windows().find((page) => page !== owned.page && !page.isClosed())
-      await expect.poll(() => !!restored()).toBe(true)
-      const page = restored()!
-      await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible()
+      await expect.poll(() => dialog(owned.pid)).toEqual([])
+      await expect(owned.page.getByRole("button", { name: "Settings", exact: true })).toBeVisible()
       expect(await ready(owned.service)).toBe(true)
-      return page
     })
 
     await test.step("quit normally and leave the original server running", async () => {
-      await options(restoredPage)
+      await options(owned.page)
       await choose(owned.pid, quit, "owned-keep-server", [quit, stop, cancel])
       await exited(owned.process)
       child = undefined
@@ -179,6 +178,17 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
       await expect.poll(registration).toBeUndefined()
       expect(await ready(fresh.service)).toBe(false)
     })
+  } catch (error) {
+    const logDir = path.join(profile, "logs")
+    const runs = await readdir(logDir).catch(() => [])
+    const latest = runs.sort().at(-1)
+    if (latest) {
+      const logs = await readFile(path.join(logDir, latest, "main.log"), "utf8").catch(() => "")
+      const messages = logs.split("\n").filter((line) => /quit dialog|app starting|background service ready/.test(line))
+      if (messages.length)
+        await info.attach("desktop-main-events", { body: messages.join("\n"), contentType: "text/plain" })
+    }
+    throw error
   } finally {
     // Only a failed case gets here with an app still open. A native dialog can block graceful cleanup.
     if (child?.exitCode === null) child.kill("SIGKILL")
