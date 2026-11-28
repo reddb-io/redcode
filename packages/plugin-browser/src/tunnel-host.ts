@@ -31,6 +31,7 @@ export interface TicketBinding {
   readonly location: Location.Ref
   readonly sessionID: Session.ID
   readonly connectionID: string
+  /** Bind frame receivers synchronously and return the lifetime of the upgraded connection. */
   readonly onUpgrade: (socket: BinarySocket) => Effect.Effect<void>
 }
 

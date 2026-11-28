@@ -291,6 +291,11 @@ jobs:
           bun run script/build.ts --single --skip-install --skip-web-ui
           test -x dist/redcode-linux-x64/bin/redcode
           tar -cf "$RUNNER_TEMP/browser-tunnel.tar" -C dist/redcode-linux-x64 bin
+      - name: Smoke-test the compiled Linux tunnel
+        if: runner.os == 'Linux'
+        working-directory: packages/server
+        run: |
+          REDCODE_TUNNEL_TEST_BINARY="$GITHUB_WORKSPACE/packages/cli/dist/redcode-linux-x64/bin/redcode" bun test test/browser-tunnel.test.ts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: browser-tunnel-${{ matrix.name }}

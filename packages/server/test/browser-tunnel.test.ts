@@ -18,16 +18,7 @@ it.live(
         Effect.promise(() => mkdtemp(path.join(os.tmpdir(), "redcode-tunnel-test-"))),
         (root) => Effect.promise(() => rm(root, { recursive: true, force: true })),
       )
-      const server = yield* ServerProcess.start({
-        hostname: "127.0.0.1",
-        port: 0,
-        password: "fixture",
-        database: { path: ":memory:" },
-        config: { directory: root, global: false, project: false },
-        models: { fetch: false },
-        fs: { filewatcher: false, fff: false },
-      })
-      const base = HttpServer.formatAddress(server.address)
+      const base = yield* startBackend(root)
       const location = new URLSearchParams({ "location[directory]": root })
       const life = new AbortController()
       yield* Effect.addFinalizer(() => Effect.sync(() => life.abort()))
@@ -105,9 +96,9 @@ it.live(
         try {
           await expect(open(ticket)).rejects.toMatchObject({ fallback: false })
           // Both transports still require an explicit grant for a private target.
-          await expect(mux.openStream({ host: "127.0.0.1", port: 80 }, life.signal)).rejects.toThrow(
-            "[browser.network.private]",
-          )
+          await expect(
+            mux.openStream({ host: "127.0.0.1", port: 80 }, AbortSignal.any([life.signal, AbortSignal.timeout(3_000)])),
+          ).rejects.toThrow("[browser.network.private]")
           const legacy = await rpc("tunnel.open", {
             sessionID,
             connectionID: "first",
@@ -131,3 +122,61 @@ it.live(
     }),
   20_000,
 )
+
+const startBackend = Effect.fn("BrowserTunnelTest.startBackend")(function* (root: string) {
+  const binary = process.env.REDCODE_TUNNEL_TEST_BINARY
+  if (!binary) {
+    const server = yield* ServerProcess.start({
+      hostname: "127.0.0.1",
+      port: 0,
+      password: "fixture",
+      database: { path: ":memory:" },
+      config: { directory: root, global: false, project: false },
+      models: { fetch: false },
+      fs: { filewatcher: false, fff: false },
+    })
+    return HttpServer.formatAddress(server.address)
+  }
+
+  const reservation = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
+  const port = reservation.port
+  reservation.stop()
+  const base = `http://127.0.0.1:${port}`
+  const childProcess = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.spawn([binary, "serve", "--hostname", "127.0.0.1", "--port", String(port)], {
+        cwd: root,
+        env: {
+          PATH: Bun.env.PATH,
+          HOME: root,
+          REDCODE_TEST_HOME: root,
+          OPENCODE_TEST_HOME: root,
+          OPENCODE_SERVER_PASSWORD: "fixture",
+          OPENCODE_DISABLE_MODELS_FETCH: "1",
+          OPENCODE_DISABLE_AUTOUPDATE: "1",
+          OPENCODE_DB: ":memory:",
+        },
+        stdout: "ignore",
+        stderr: "inherit",
+      }),
+    ),
+    (child) =>
+      Effect.promise(async () => {
+        child.kill()
+        await child.exited
+      }),
+  )
+  yield* Effect.promise(async () => {
+    for (let attempt = 0; attempt < 60 && childProcess.exitCode === null; attempt++) {
+      const response = await fetch(new URL("/api/info", base), {
+        headers: { authorization: `Basic ${btoa("opencode:fixture")}` },
+        signal: AbortSignal.timeout(200),
+      }).catch(() => undefined)
+      await response?.body?.cancel()
+      if (response?.ok) return
+      await Bun.sleep(100)
+    }
+    throw new Error("Compiled Redcode test server failed readiness")
+  })
+  return base
+})

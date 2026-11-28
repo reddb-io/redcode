@@ -248,40 +248,35 @@ export const make = Effect.fn("BrowserConnection.make")(function* (
             const attachment = activeAttachment(input)
             if (!attachment || !streamHost)
               return yield* Effect.fail(call.error("unavailable", "Browser stream tunnel is unavailable.", {}))
+            const { StreamMux } = yield* Effect.promise(() => import("./stream-mux.js"))
             return yield* streamHost
               .issue({
                 ...input,
                 owner: attachment,
                 location: attachment.location,
-                onUpgrade: (socket) =>
-                  Effect.gen(function* () {
-                    const { StreamMux } = yield* Effect.promise(() => import("./stream-mux.js"))
-                    const mux = yield* lock.withPermit(
+                onUpgrade: (socket) => {
+                  // Install the listeners in the upgrade callback, including on Bun sockets without pause/resume.
+                  if (socket.readyState !== 1) return Effect.void
+                  if (activeAttachment(input) !== attachment) {
+                    socket.close(BrowserTunnelHost.CLOSE_ATTACHMENT_CLOSED, "attachment closed")
+                    return Effect.void
+                  }
+                  attachment.stream?.close(BrowserTunnelHost.CLOSE_ATTACHMENT_REPLACED, "replaced")
+                  const mux = StreamMux.createServerMux(socket, {
+                    connect: (target, signal) =>
+                      Effect.runPromise(BrowserTunnel.connect(target, attachment.policy), { signal }),
+                  })
+                  attachment.stream = mux
+                  return Effect.promise(() => mux.closed).pipe(
+                    Effect.asVoid,
+                    Effect.ensuring(
                       Effect.sync(() => {
-                        if (socket.readyState !== 1) return
-                        if (activeAttachment(input) !== attachment) {
-                          socket.close(BrowserTunnelHost.CLOSE_ATTACHMENT_CLOSED, "attachment closed")
-                          return
-                        }
-                        attachment.stream?.close(BrowserTunnelHost.CLOSE_ATTACHMENT_REPLACED, "replaced")
-                        const stream = StreamMux.createServerMux(socket, {
-                          connect: (target, signal) =>
-                            Effect.runPromise(BrowserTunnel.connect(target, attachment.policy), { signal }),
-                        })
-                        attachment.stream = stream
-                        return stream
+                        mux.close()
+                        if (attachment.stream === mux) attachment.stream = undefined
                       }),
-                    )
-                    if (!mux) return
-                    yield* Effect.promise(() => mux.closed).pipe(
-                      Effect.ensuring(
-                        Effect.sync(() => {
-                          mux.close()
-                          if (attachment.stream === mux) attachment.stream = undefined
-                        }),
-                      ),
-                    )
-                  }),
+                    ),
+                  )
+                },
               })
               .pipe(Effect.mapError((error) => call.error("unavailable", error.message, {})))
           }),

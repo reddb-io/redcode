@@ -28,9 +28,11 @@ export function adapt(ws: WebSocket): BrowserTunnelHost.BinarySocket {
     send(data, callback) {
       ws.send(data, { binary: true, compress: false }, (error) => callback?.(error ?? undefined))
     },
-    ping() {
-      if (ws.readyState === WebSocket.OPEN) ws.ping()
-    },
+    ...(typeof ws.ping === "function" && {
+      ping() {
+        if (ws.readyState === WebSocket.OPEN) ws.ping()
+      },
+    }),
     close(code, reason) {
       if (ws.readyState === WebSocket.OPEN) ws.close(code, reason)
     },
@@ -38,7 +40,7 @@ export function adapt(ws: WebSocket): BrowserTunnelHost.BinarySocket {
     onMessage(listener) {
       const receive = (raw: Buffer, binary: boolean) => listener(binary ? raw : raw.toString())
       ws.on("message", receive)
-      ws.resume()
+      ws.resume?.()
       return () => {
         ws.off("message", receive)
       }
@@ -100,7 +102,7 @@ export async function open(url: URL, headers: Record<string, string>, signal: Ab
     const cancel = () => fail(signal.reason)
     const opened = () => {
       cleanup()
-      ws.pause()
+      ws.pause?.()
       resolve(adapt(ws))
     }
     const rejected = (_request: unknown, response: { statusCode?: number }) => {

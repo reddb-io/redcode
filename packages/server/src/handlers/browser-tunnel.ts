@@ -44,23 +44,21 @@ export function browserTunnelRoutes(gateway: ReturnType<typeof BrowserTunnelGate
           if (!binding) return HttpServerResponse.empty({ status: 403 })
 
           const socket = yield* Effect.acquireRelease(
-            Effect.callback<{ socket: BrowserTunnelSocket.Socket; binary: BrowserTunnelHost.BinarySocket }, Error>(
-              (resume) => {
-                const onClose = () => resume(Effect.fail(new Error("Browser tunnel closed during upgrade.")))
-                if (incoming.socket.destroyed) return onClose()
-                incoming.socket.once("close", onClose)
-                // The WS client sends frames only after receiving the upgrade response.
-                wss.handleUpgrade(incoming, incoming.socket, Buffer.alloc(0), (socket) => {
-                  incoming.socket.off("close", onClose)
-                  incoming.socket.setNoDelay(true)
-                  socket.pause()
-                  resume(Effect.succeed({ socket, binary: BrowserTunnelSocket.adapt(socket) }))
-                })
-                return Effect.sync(() => {
-                  incoming.socket.off("close", onClose)
-                })
-              },
-            ),
+            Effect.callback<{ socket: BrowserTunnelSocket.Socket; lifetime: Effect.Effect<void> }, Error>((resume) => {
+              const onClose = () => resume(Effect.fail(new Error("Browser tunnel closed during upgrade.")))
+              if (incoming.socket.destroyed) return onClose()
+              incoming.socket.once("close", onClose)
+              // The WS client sends frames only after receiving the upgrade response.
+              wss.handleUpgrade(incoming, incoming.socket, Buffer.alloc(0), (socket) => {
+                incoming.socket.off("close", onClose)
+                incoming.socket.setNoDelay(true)
+                const lifetime = binding.onUpgrade(BrowserTunnelSocket.adapt(socket))
+                resume(Effect.succeed({ socket, lifetime }))
+              })
+              return Effect.sync(() => {
+                incoming.socket.off("close", onClose)
+              })
+            }),
             ({ socket }) =>
               Effect.gen(function* () {
                 if (socket.readyState === socket.CLOSED) return
@@ -77,7 +75,7 @@ export function browserTunnelRoutes(gateway: ReturnType<typeof BrowserTunnelGate
               }),
           )
           yield* HttpMiddleware.withLoggerDisabled(Effect.void)
-          yield* binding.onUpgrade(socket.binary)
+          yield* socket.lifetime
           return HttpServerResponse.empty()
         }).pipe(
           Effect.scoped,
