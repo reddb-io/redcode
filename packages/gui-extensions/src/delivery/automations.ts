@@ -85,6 +85,9 @@ export function createDeliveryAutomations(props: {
     change.variables?.server.id === props.session.server.id && change.variables.sessionID === props.session.id
   return {
     snapshot: () => ({
+      serverName: props.session.server.name,
+      sessionLabel: props.session.server.data.session.get(props.session.id)?.title || props.session.id,
+      directory: props.session.location?.directory,
       items: (query.data ?? []).map((item) => ({
         ...item,
         scheduleLabel:

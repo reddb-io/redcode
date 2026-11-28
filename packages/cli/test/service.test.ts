@@ -21,6 +21,31 @@ test("managed service ports are stable per installation channel", () => {
   expect(ServiceConfig.defaultPort("preview-a")).not.toBe(ServiceConfig.defaultPort("preview-b"))
 })
 
+test("preserves malformed service settings and reports only the invalid field names", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "redcode-service-invalid-"))
+  const config = path.join(root, "config")
+  const file = path.join(config, ServiceConfig.filename())
+  const layer = Global.layerWith({ config, state: path.join(root, "state") })
+  const run = <A, E>(effect: Effect.Effect<A, E, Global.Service | FileSystem.FileSystem>) =>
+    Effect.runPromise(effect.pipe(Effect.provide(layer), Effect.provide(NodeFileSystem.layer)))
+  try {
+    const invalid = '{ "port": "bad", "password": { "secret": "fixture-secret" } }'
+    await Bun.write(file, invalid)
+    await expect(run(ServiceConfig.set("hostname", "127.0.0.2"))).rejects.toMatchObject({
+      _tag: "ServiceConfig.InvalidError",
+      file,
+      message: expect.stringMatching(/fields:.*port.*password/),
+    })
+    await expect(run(ServiceConfig.password())).rejects.not.toThrow("fixture-secret")
+    expect(await Bun.file(file).text()).toBe(invalid)
+    await Bun.write(file, '{"port":')
+    await expect(run(ServiceConfig.password())).rejects.toMatchObject({ _tag: "ServiceConfig.InvalidError" })
+    expect(await Bun.file(file).text()).toBe('{"port":')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
 test("remote routes persist, migrate legacy booleans, and stay hidden in service summaries", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "redcode-service-remote-"))
   const config = path.join(root, "config")

@@ -4,6 +4,7 @@ import { deserializeMessage, serializeMessage, type JSONRPCMessage, type Transpo
 import { Cause, Duration, Effect, Fiber, Option, Queue, Scope, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import type { ChildProcessHandle } from "effect/unstable/process/ChildProcessSpawner"
+import { Redact } from "@opencode/util/redact"
 import { Environment } from "../environment/index.js"
 
 /** Mirrors StdioClientTransport: wait this long for a graceful exit after stdin closes. */
@@ -45,6 +46,7 @@ export interface Options {
 export const make = Effect.fnUntraced(function* (options: Options) {
   const environment = yield* Environment.Service
   const scope = yield* Effect.scope
+  const run = Effect.runPromiseWith(yield* Effect.context())
   // Outgoing frames are queued rather than written to `handle.stdin` directly: the sink closes the
   // stream it is run with, and stdin must stay open across the whole session.
   const outgoing = yield* Queue.bounded<string, Cause.Done>(OUTGOING_CAPACITY)
@@ -65,7 +67,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
   }, Effect.ignore())
 
   const close = () =>
-    (closing ??= Effect.runPromise(
+    (closing ??= run(
       Effect.gen(function* () {
         state.phase = "closed"
         pending = []
@@ -83,7 +85,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     start: () => {
       if (state.phase !== "ready") return Promise.reject(new Error("Stdio transport already started"))
       state.phase = "starting"
-      startup = Effect.runPromise(
+      startup = run(
         Effect.gen(function* () {
           const handle = yield* environment.spawner.spawn(
             ChildProcess.make(options.command, [...options.args], {
@@ -110,7 +112,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     send: (message: JSONRPCMessage) =>
       state.phase !== "open"
         ? Promise.reject(new Error("Not connected"))
-        : Effect.runPromise(
+        : run(
             Queue.offer(outgoing, serializeMessage(message)).pipe(
               Effect.flatMap((offered) => (offered ? Effect.void : Effect.fail(new Error("Not connected")))),
             ),
@@ -167,7 +169,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           Stream.runForEach((output) =>
             output.trim() === ""
               ? Effect.void
-              : Effect.logDebug("mcp server stderr", { server: options.server, output }),
+              : Effect.logDebug("mcp server stderr", { server: options.server, output: Redact.redact(output) }),
           ),
           Effect.ignore,
         ),
@@ -197,7 +199,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
                   onNone: () => "MCP server process exited",
                   onSome: (code) => `MCP server process exited with code ${code}`,
                 })
-                const output = stderr.trim()
+                const output = Redact.redact(stderr).trim()
                 transport.onerror?.(new Error(output ? `${exited}: ${output}` : exited))
                 yield* Effect.promise(close)
               }

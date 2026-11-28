@@ -97,6 +97,22 @@ const unavailable = (server: ServerName, status: Status) => {
   }
 }
 
+function mcpConfigError(config: Mcp.ServerConfig) {
+  if (config.type === "local")
+    return config.command[0]?.trim() ? undefined : "MCP command must name an executable"
+  const oauth = config.oauth || undefined
+  for (const [field, value] of [
+    ["url", config.url],
+    ["oauth.redirect_uri", oauth?.redirect_uri],
+    ["oauth.auth_server_metadata_url", oauth?.auth_server_metadata_url],
+  ] as const) {
+    if (value === undefined) continue
+    const url = URL.parse(value)
+    if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password)
+      return `${field} must be an absolute HTTP or HTTPS URL without username or password`
+  }
+}
+
 type ServerEntry = {
   /** Start of the current discovery attempt, including time spent waiting for a startup slot. */
   startedAt: number
@@ -104,6 +120,7 @@ type ServerEntry = {
   connectedAt?: number
   retryable?: boolean
   readonly config: Mcp.ServerConfig
+  readonly configError?: string
   status: Status
   readonly startup: Latch.Latch
   scope?: Scope.Closeable
@@ -500,6 +517,11 @@ export const layer = (options?: Options) =>
 
       const startServer = (name: ServerName, entry: ServerEntry): Effect.Effect<void> =>
         Effect.gen(function* () {
+          if (entry.configError) {
+            entry.status = { status: "failed", error: entry.configError }
+            yield* bus.publish(McpEvent.StatusChanged, { server: name })
+            return
+          }
           // Announce the handshake so connect() and credential reconnects don't show a stale
           // disabled/failed status for the duration of the connection attempt.
           entry.status = { status: "pending" }
@@ -608,13 +630,14 @@ export const layer = (options?: Options) =>
         if (previous) yield* disposeServer(name, previous)
         const entry: ServerEntry = {
           config: serverConfig,
+          configError: mcpConfigError(serverConfig),
           status: { status: "pending" },
           startup: Latch.makeUnsafe(),
           startedAt: Date.now(),
         }
         entries.set(name, entry)
         yield* Effect.gen(function* () {
-          yield* register(name, entry)
+          if (!entry.configError) yield* register(name, entry)
           if (serverConfig.disabled) {
             entry.status = { status: "disabled" }
             yield* bus.publish(McpEvent.StatusChanged, { server: name })

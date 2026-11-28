@@ -466,6 +466,27 @@ testEffect(Layer.empty).live("routes modern MCP push notifications and validates
 )
 
 // Reads no longer wait for startup, so tests that assert on a connected server settle it first.
+testEffect(Layer.empty).live("invalid MCP targets fail individually and remain diagnosable on reconnect", () =>
+  Effect.gen(function* () {
+    const server = yield* resourceServer()
+    yield* Effect.gen(function* () {
+      const mcp = yield* Mcp.Service
+      yield* mcp.add("bad-command", { type: "local", command: [] })
+      yield* mcp.add("bad-oauth", {
+        type: "remote",
+        url: server.url,
+        oauth: { redirect_uri: "https://fixture-secret@localhost/callback" },
+      })
+      yield* mcp.connect("bad-oauth")
+      const status = yield* settled(mcp, "bad-oauth")
+      expect(status).toMatchObject({ status: "failed", error: expect.stringContaining("oauth.redirect_uri") })
+      expect(JSON.stringify(status)).not.toContain("fixture-secret")
+      expect(yield* settled(mcp, "bad-command")).toMatchObject({ status: "failed" })
+      expect(yield* settled(mcp)).toMatchObject({ status: "connected" })
+    }).pipe(Effect.provide(resourceMcpLayer(server.url)))
+  }),
+)
+
 const settled = (service: Mcp.Interface, name = "resources") =>
   Effect.gen(function* () {
     const status = (yield* service.servers()).find((server) => server.name === name)?.status

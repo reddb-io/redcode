@@ -611,12 +611,12 @@ describe("MCP OAuth", () => {
     expect(url.searchParams.has("prompt")).toBe(false)
   })
 
-  test("forwards iss from the redirect so issuer-advertising servers can complete", async () => {
+  test("forwards iss from the redirect and persists the requested scope when tokens omit it", async () => {
     const { server } = authorizationServer({ authorization_response_iss_parameter_supported: true })
     const result = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { authorization, url } = yield* start(server)
+          const { authorization, url } = yield* start(server, { client_id: "client", scope: "read" })
           const redirect = new URL(url.searchParams.get("redirect_uri")!)
           redirect.searchParams.set("code", "accepted")
           redirect.searchParams.set("state", url.searchParams.get("state")!)
@@ -627,6 +627,7 @@ describe("MCP OAuth", () => {
       ),
     ).finally(() => server.stop(true))
     expect(result.access).toBe("access")
+    expect(result.metadata?.scope).toBe("read")
   })
 
   describe("client registration", () => {
@@ -654,6 +655,9 @@ describe("MCP OAuth", () => {
         client_id: McpOAuth.CLIENT_METADATA_URL,
         issuer: server.url.origin,
       })
+      expect(
+        McpOAuth.clientFromCredential({ ...credential, metadata: { ...credential.metadata, client: { client_id: 42 } } }),
+      ).toBeUndefined()
     })
 
     test("registers dynamically when the server does not accept public clients", async () => {

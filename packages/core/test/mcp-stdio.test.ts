@@ -4,7 +4,7 @@ import { expect, test } from "bun:test"
 import type { JSONRPCMessage } from "@modelcontextprotocol/client"
 import { Environment } from "@opencode/core/environment/index"
 import { McpStdio } from "@opencode/core/mcp/stdio"
-import { Deferred, Effect, Layer, Sink, Stream } from "effect"
+import { Deferred, Effect, Layer, Logger, References, Sink, Stream } from "effect"
 import { ChildProcessSpawner } from "effect/unstable/process"
 import { ExitCode, makeHandle, ProcessId } from "effect/unstable/process/ChildProcessSpawner"
 import { hostEnvironmentLayer } from "./fixture/environment"
@@ -12,6 +12,35 @@ import { hostEnvironmentLayer } from "./fixture/environment"
 const encoder = new TextEncoder()
 const MiB = 1024 * 1024
 const after = encoder.encode('{"jsonrpc":"2.0","method":"after"}\n')
+
+test("logs local MCP stderr through the caller runtime at debug level", async () => {
+  const logs: string[] = []
+  const logger = Logger.map(Logger.formatStructured, (entry) => logs.push(JSON.stringify(entry)))
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const transport = yield* McpStdio.make({
+        server: "debug-fixture",
+        command: process.execPath,
+        args: ["-e", "console.error('fixture MCP diagnostic')"],
+        cwd: import.meta.dir,
+        environment: {},
+      })
+      const closed = new Promise<void>((resolve) => {
+        transport.onclose = resolve
+      })
+      yield* Effect.promise(() => transport.start())
+      yield* Effect.promise(() => closed).pipe(Effect.timeout("5 seconds"))
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(hostEnvironmentLayer),
+      Effect.provide(Logger.layer([logger])),
+      Effect.provideService(References.MinimumLogLevel, "Debug"),
+    ),
+  )
+  const diagnostic = logs.find((entry) => entry.includes("mcp server stderr"))
+  expect(diagnostic).toContain("fixture MCP diagnostic")
+  expect(diagnostic).toContain("debug-fixture")
+}, 10_000)
 
 test("receives a large frame from a real local process", async () => {
   await Effect.runPromise(

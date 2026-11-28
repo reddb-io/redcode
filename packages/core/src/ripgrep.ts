@@ -101,6 +101,24 @@ const normalizePath = (value: string) =>
 const isInvalidPattern = (stderr: string) =>
   stderr.includes("regex parse error") || stderr.includes("error parsing regex")
 
+function matchPreview({ lines, submatches }: RawMatchData) {
+  const text = lines.text
+  if (text.length <= MAX_LINE_CHARS) return text
+  // Ripgrep reports UTF-8 byte offsets. Walk the prefix without copying the full line.
+  const offset = submatches[0]?.start ?? 0
+  let index = 0
+  for (let bytes = 0; bytes < offset && index < text.length;) {
+    const point = text.codePointAt(index)!
+    bytes += point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4
+    index += point > 0xffff ? 2 : 1
+  }
+  let start = Math.max(0, Math.min(text.length - MAX_LINE_CHARS, index - MAX_LINE_CHARS / 2))
+  if ((text.charCodeAt(start) & 0xfc00) === 0xdc00) start++
+  let end = Math.min(text.length, start + MAX_LINE_CHARS)
+  if ((text.charCodeAt(end) & 0xfc00) === 0xdc00) end--
+  return (start ? "..." : "") + text.slice(start, end) + (end < text.length ? "..." : "")
+}
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -246,12 +264,7 @@ const layer = Layer.effect(
                 return Schema.decodeUnknownEffect(RawMatch)(json).pipe(
                   Effect.map((match) => ({
                     ...match.data,
-                    lines: {
-                      text:
-                        match.data.lines.text.length > MAX_LINE_CHARS
-                          ? Buffer.from(match.data.lines.text.slice(0, MAX_LINE_CHARS), "utf8").toString() + "..."
-                          : match.data.lines.text,
-                    },
+                    lines: { text: matchPreview(match.data) },
                     path: { text: normalizePath(match.data.path.text) },
                     submatches: match.data.submatches.slice(0, MAX_SUBMATCHES),
                   })),

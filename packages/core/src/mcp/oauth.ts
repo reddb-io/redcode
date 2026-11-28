@@ -15,8 +15,12 @@ import {
   type StoredOAuthClientInformation,
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client"
-import { OAuthMetadataSchema, OpenIdProviderDiscoveryMetadataSchema } from "@modelcontextprotocol/core"
-import { Cause, Deferred, Effect } from "effect"
+import {
+  OAuthClientInformationSchema,
+  OAuthMetadataSchema,
+  OpenIdProviderDiscoveryMetadataSchema,
+} from "@modelcontextprotocol/core"
+import { Cause, Clock, Deferred, Effect } from "effect"
 import type { ServerResponse } from "node:http"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Credential } from "../credential.js"
@@ -277,39 +281,43 @@ export const memoryStore = (): Store => {
   }
 }
 
-export const clientFromCredential = (credential: Credential.OAuth) =>
-  credential.metadata?.client as StoredOAuthClientInformation | undefined
+const storedClient = OAuthClientInformationSchema.passthrough()
+export const clientFromCredential = (credential: Credential.OAuth): StoredOAuthClientInformation | undefined =>
+  storedClient.safeParse(credential.metadata?.client).data
 
-export const toCredential = (input: {
-  readonly methodID: Integration.MethodID
-  readonly serverUrl: string
-  readonly tokens: StoredOAuthTokens
-  readonly scope?: string
-  readonly client: StoredOAuthClientInformation | undefined
-}) =>
+export const toCredential = (
+  input: {
+    readonly methodID: Integration.MethodID
+    readonly serverUrl: string
+    readonly tokens: StoredOAuthTokens
+    readonly scope?: string
+    readonly client: StoredOAuthClientInformation | undefined
+  },
+  now = Date.now(),
+) =>
   Credential.OAuth.make({
     type: "oauth",
     methodID: input.methodID,
     access: input.tokens.access_token,
     refresh: input.tokens.refresh_token ?? "",
     // 0 is non-expiring; toTokens then omits expires_in so the SDK does not force a refresh.
-    expires: input.tokens.expires_in ? Date.now() + input.tokens.expires_in * 1000 : 0,
+    expires: input.tokens.expires_in ? now + input.tokens.expires_in * 1000 : 0,
     metadata: {
       serverUrl: input.serverUrl,
       tokenType: input.tokens.token_type,
-      ...(input.tokens.scope || input.scope ? { scope: input.tokens.scope ?? input.scope } : {}),
+      ...(input.tokens.scope || input.scope ? { scope: input.tokens.scope || input.scope } : {}),
       ...(input.tokens.issuer ? { issuer: input.tokens.issuer } : {}),
       ...(input.client ? { client: input.client } : {}),
     },
   })
 
-export const toTokens = (credential: Credential.OAuth): StoredOAuthTokens => {
+export const toTokens = (credential: Credential.OAuth, now = Date.now()): StoredOAuthTokens => {
   const metadata = credential.metadata ?? {}
   return {
     access_token: credential.access,
     token_type: typeof metadata.tokenType === "string" ? metadata.tokenType : "Bearer",
     ...(credential.refresh ? { refresh_token: credential.refresh } : {}),
-    ...(credential.expires ? { expires_in: Math.max(0, Math.floor((credential.expires - Date.now()) / 1000)) } : {}),
+    ...(credential.expires ? { expires_in: Math.max(0, Math.floor((credential.expires - now) / 1000)) } : {}),
     ...(typeof metadata.scope === "string" ? { scope: metadata.scope } : {}),
     ...(typeof metadata.issuer === "string" ? { issuer: metadata.issuer } : {}),
   }
@@ -357,7 +365,7 @@ export const connectProvider = Effect.fnUntraced(function* (input: {
     leaseTimer = setTimeout(() => void release(), 45_000)
     leaseTimer.unref?.()
   }
-  const expiring = (value: Credential.OAuth) => value.expires !== 0 && value.expires <= Date.now() + 5 * 60_000
+  const expiring = (value: Credential.OAuth, now: number) => value.expires !== 0 && value.expires <= now + 5 * 60_000
   // Only drop or replace the row while it still holds the token this provider presented.
   let presented = found.value.refresh
   const bound = provider({
@@ -378,29 +386,35 @@ export const connectProvider = Effect.fnUntraced(function* (input: {
       tokens: async () => {
         let oauth = await read()
         if (!oauth) return undefined
-        if (expiring(oauth)) {
+        let now = await run(Clock.currentTimeMillis)
+        if (expiring(oauth, now)) {
           await acquire()
           oauth = await read()
           if (!oauth) {
             await release()
             return undefined
           }
+          now = await run(Clock.currentTimeMillis)
         }
         presented = oauth.refresh
-        return toTokens(oauth)
+        return toTokens(oauth, now)
       },
       saveTokens: async (tokens) => {
         try {
           await acquire()
           const previous = await read()
           if (!previous || previous.refresh !== presented) return
-          const value = toCredential({
-            methodID,
-            serverUrl: networkURL(input.config.url).toString(),
-            tokens: tokens.refresh_token || !previous.refresh ? tokens : { ...tokens, refresh_token: previous.refresh },
-            scope: typeof previous.metadata?.scope === "string" ? previous.metadata.scope : undefined,
-            client: clientFromCredential(previous),
-          })
+          const value = toCredential(
+            {
+              methodID,
+              serverUrl: networkURL(input.config.url).toString(),
+              tokens:
+                tokens.refresh_token || !previous.refresh ? tokens : { ...tokens, refresh_token: previous.refresh },
+              scope: typeof previous.metadata?.scope === "string" ? previous.metadata.scope : undefined,
+              client: clientFromCredential(previous),
+            },
+            await run(Clock.currentTimeMillis),
+          )
           presented = value.refresh
           await run(credentials.update(id, { value }))
         } finally {
@@ -575,7 +589,16 @@ export const authorize = (input: {
         hasRefreshToken: Boolean(tokens.refresh_token),
         expiresIn: tokens.expires_in,
       })
-      return toCredential({ methodID: input.methodID, serverUrl: input.config.url, tokens, client })
+      return toCredential(
+        {
+          methodID: input.methodID,
+          serverUrl: input.config.url,
+          tokens,
+          scope: authorizationUrl?.searchParams.get("scope") ?? oauth?.scope ?? challenge.scope,
+          client,
+        },
+        yield* Clock.currentTimeMillis,
+      )
     })
 
     yield* Effect.tryPromise({
