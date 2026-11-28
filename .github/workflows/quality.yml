@@ -5,7 +5,7 @@ on:
       suite:
         type: choice
         description: Quality suite to run
-        options: [checks, unit, browser, windows, coverage, workers, all]
+        options: [checks, unit, browser, browser-tunnel, windows, coverage, workers, all]
         default: checks
       upstream_full:
         type: boolean
@@ -239,6 +239,63 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+
+  browser-tunnel-artifacts:
+    name: browser tunnel artifact (${{ matrix.name }})
+    if: ${{ !inputs.preview_platforms && inputs.suite == 'browser-tunnel' && needs.platforms.outputs.enabled_tests == 'true' }}
+    needs: [plan, platforms]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.platforms.outputs.matrix_tests) }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - name: Package Windows desktop
+        if: runner.os == 'Windows'
+        working-directory: packages/desktop
+        env:
+          REDCODE_VERSION: ${{ needs.plan.outputs.version }}
+          REDCODE_DESKTOP_CHANNEL: prod
+          REDCODE_DESKTOP_ARCH: x64
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          set -euo pipefail
+          node -e "require('child_process').execFileSync(process.execPath, [require.resolve('electron/install.js')], {stdio: 'inherit'})"
+          bun run build
+          for attempt in 1 2 3; do
+            if bunx electron-builder --win --x64 --dir --publish never --config electron-builder.config.ts; then
+              test -f dist/win-unpacked/Redcode.exe
+              tar -cf "$RUNNER_TEMP/browser-tunnel.tar" -C dist win-unpacked
+              exit 0
+            fi
+            sleep "$((attempt * 10))"
+          done
+          exit 1
+      - name: Compile Linux test server
+        if: runner.os == 'Linux'
+        working-directory: packages/cli
+        env:
+          REDCODE_BUILD: "1"
+          REDCODE_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          bun run script/build.ts --single --skip-install --skip-web-ui
+          test -x dist/redcode-linux-x64/bin/redcode
+          tar -cf "$RUNNER_TEMP/browser-tunnel.tar" -C dist/redcode-linux-x64 bin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-tunnel-${{ matrix.name }}
+          path: ${{ runner.temp }}/browser-tunnel.tar
+          if-no-files-found: error
+          retention-days: 2
 
   windows-harness:
     name: windows harness
