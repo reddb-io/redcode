@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { promisify } from "node:util"
 import { app } from "electron"
-import { Context, Effect, FileSystem, Layer, Path } from "effect"
+import { Context, Effect, FileSystem, Layer, Path, Semaphore } from "effect"
+import { ApplicationLifecycle } from "../lifecycle"
 import { BackgroundServiceState } from "./background-service-state"
 import { DesktopCli } from "./desktop-cli"
 import { SidecarCredentials } from "./sidecar-credentials"
@@ -22,18 +24,56 @@ export class Service extends Context.Service<Service, Interface>()("opencode/des
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
+    const lifecycle = yield* ApplicationLifecycle.Service
     const context = yield* Effect.context<FileSystem.FileSystem | Path.Path | DesktopCli.Service>()
+    const lock = yield* Semaphore.make(1)
+    const startID = randomUUID()
+    const state = { exiting: false }
+    const file = serviceRegistrationFile()
+    const owns = Effect.gen(function* () {
+      if (process.env.REDCODE_DESKTOP_SERVER_URL) return false
+      const { Service } = yield* Effect.promise(() => import("@opencode/client/effect/service"))
+      return yield* Service.owns(file, startID)
+    })
+    lifecycle.watchBackground({
+      owns: owns.pipe(Effect.provide(context)),
+      stop: Effect.suspend(() => {
+        state.exiting = true
+        return Effect.gen(function* () {
+          if (!(yield* owns)) return false
+          const { Service } = yield* Effect.promise(() => import("@opencode/client/effect/service"))
+          yield* Service.stop({ file, instanceID: startID })
+          return !(yield* owns)
+        }).pipe(
+          lock.withPermit,
+          Effect.provide(context),
+          Effect.timeout("12 seconds"),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not stop the desktop-owned background service", { error }).pipe(Effect.as(false)),
+          ),
+          Effect.tap((stopped) =>
+            Effect.sync(() => {
+              state.exiting = stopped
+            }),
+          ),
+        )
+      }),
+    })
+    const connectUnlessExiting = (mode: "initial" | "reconnect") =>
+      Effect.suspend(() =>
+        state.exiting ? Effect.die(new Error("Desktop is quitting")) : connect(mode, startID),
+      ).pipe(lock.withPermit, Effect.provide(context))
 
     return Service.of(
       yield* BackgroundServiceState.make({
-        initial: connect("initial").pipe(Effect.provide(context)),
-        reconnect: connect("reconnect").pipe(Effect.provide(context), Effect.orDie),
+        initial: connectUnlessExiting("initial"),
+        reconnect: connectUnlessExiting("reconnect").pipe(Effect.orDie),
       }),
     )
   }),
 )
 
-const connect = Effect.fn("BackgroundService.connect")(function* (mode: "initial" | "reconnect") {
+const connect = Effect.fn("BackgroundService.connect")(function* (mode: "initial" | "reconnect", startID: string) {
   const override = process.env.REDCODE_DESKTOP_SERVER_URL
 
   if (override) {
@@ -64,7 +104,7 @@ const connect = Effect.fn("BackgroundService.connect")(function* (mode: "initial
   const service =
     early ??
     (yield* Effect.gen(function* () {
-      yield* startService(cli.command)
+      yield* startService(cli.command, startID)
 
       return yield* Effect.promise(() => client.Service.discover({ file }))
     }))
@@ -91,15 +131,21 @@ const connect = Effect.fn("BackgroundService.connect")(function* (mode: "initial
   return ready
 })
 
-const startService = Effect.fn("BackgroundService.start")(function* (command: readonly string[]) {
+const startService = Effect.fn("BackgroundService.start")(function* (command: readonly string[], startID: string) {
   const [binary, ...args] = command
 
   if (!binary) return yield* Effect.die(new Error("Missing CLI command"))
   yield* Effect.logInfo("CLI command started", { binary, args: [...args, "service", "start"] })
   const result = yield* Effect.tryPromise(() =>
-    execFileAsync(binary, [...args, "service", "start"], { windowsHide: true, timeout: 60_000 }),
+    execFileAsync(binary, [...args, "service", "start"], {
+      windowsHide: true,
+      timeout: 60_000,
+      env: { ...process.env, REDCODE_MANAGED_SERVICE_START_ID: startID },
+    }),
   ).pipe(
-    Effect.tapError((error) => Effect.logError("CLI command failed", { args: ["service", "start"], error: error.cause })),
+    Effect.tapError((error) =>
+      Effect.logError("CLI command failed", { args: ["service", "start"], error: error.cause }),
+    ),
     Effect.orDie,
   )
   yield* Effect.logInfo("CLI command completed", { stdout: result.stdout.trim() })

@@ -199,6 +199,26 @@ test("signals an unresponsive registered service process", async () => {
   expect(await Bun.file(registration).exists()).toBe(false)
 })
 
+test("an instance-scoped stop preserves a replacement and only stops the verified owner", async () => {
+  await using fixture = await serviceFixture()
+  const file = fixture.registration
+  const child = fixture.spawn("compatible")
+  await fixture.waitForFile()
+  const info = await Bun.file(file).json()
+  const previous = crypto.randomUUID()
+
+  expect(await run(Service.owns(file, previous))).toBe(false)
+  await run(Service.stop({ file, instanceID: previous }))
+  expect(child.exitCode).toBe(null)
+  expect(await Bun.file(file).json()).toEqual(info)
+  expect(await status(info.url)).toMatchObject({ pid: info.pid })
+
+  expect(await run(Service.owns(file, info.id))).toBe(true)
+  await run(Service.stop({ file, instanceID: info.id }))
+  expect(await child.exited).toBe(windows ? 1 : 0)
+  expect(await run(Service.owns(file, info.id))).toBe(false)
+})
+
 test("signals an incompatible service before starting its replacement", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration

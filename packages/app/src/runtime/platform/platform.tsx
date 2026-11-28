@@ -57,6 +57,7 @@ type PlatformBase = {
 
   /** Restart the app  */
   restart(): Promise<void>
+  quitOptions?(): Promise<void> | void
 
   /** Send a system notification */
   notify(title: string, description?: string, onClick?: () => void): Promise<void>

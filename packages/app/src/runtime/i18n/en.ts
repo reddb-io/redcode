@@ -2467,6 +2467,9 @@ export const dict = {
   "settings.general.row.followUpBehavior.steer": "Steer",
   "settings.general.row.pinchZoom.title": "Pinch to zoom",
   "settings.general.row.pinchZoom.description": "Allow trackpad pinch and Ctrl-scroll gestures to zoom",
+  "settings.general.row.quitOptions.title": "Quit options",
+  "settings.general.row.quitOptions.description": "See what stays running when you quit Redcode Desktop and stop the local server if this app started it.",
+  "settings.general.row.quitOptions.button": "Review quit options",
   "settings.general.row.showNavigation.title": "Navigation controls",
   "settings.general.row.showNavigation.description": "Show the back and forward buttons in the desktop title bar",
 

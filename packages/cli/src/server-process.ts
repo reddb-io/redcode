@@ -90,7 +90,13 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             ? Redacted.value(environmentPassword)
             : randomBytes(32).toString("base64url")
       if (!password) return yield* Effect.fail(new Error("Missing server password"))
-      const instanceID = randomUUID()
+      const startID = process.env.REDCODE_MANAGED_SERVICE_START_ID
+      delete process.env.REDCODE_MANAGED_SERVICE_START_ID
+      // Desktop can identify a daemon it launched without mistaking a concurrent winner for its own.
+      const instanceID =
+        options.mode === "service" && startID && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(startID)
+          ? startID
+          : randomUUID()
       const transform = yield* WebUi.handler()
       const remote = yield* RemoteAccessController.make(options.mode === "service")
       const pathSearchMode = process.env.REDCODE_PATH_SEARCH_MODE
