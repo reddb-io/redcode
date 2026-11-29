@@ -20,6 +20,7 @@ import { useClipboard } from "../../context/clipboard"
 import { Spinner } from "../spinner"
 import { PromptActivity } from "./activity"
 import { useClient } from "../../context/client"
+import { IntegrationConnections } from "@opencode/util/integration-connections"
 import { useRoute } from "../../context/route"
 import { usePromptRef } from "../../context/prompt"
 import { useSessionTabs } from "../../context/session-tabs"
@@ -1331,8 +1332,8 @@ export function Prompt(props: PromptProps) {
       toast.show({ message: "Editor context cannot be queued", variant: "warning" })
       return false
     }
-    const agent = local.agent.current()
-    if (!agent) return false
+    const agentID = local.agent.id()
+    if (!agentID) return false
     const selection = local.model.selection()
     if (!selection) {
       void promptModelWarning()
@@ -1406,7 +1407,7 @@ export function Prompt(props: PromptProps) {
       // flight. Sends against the new session gate on the request.
       const created = data.session.create({
         location: directory ? { directory } : location,
-        agent: agent.id,
+        agent: agentID,
         model: {
           providerID: selection.providerID,
           id: selection.modelID,
@@ -1451,8 +1452,8 @@ export function Prompt(props: PromptProps) {
         await data.session.sync(target)
         session = data.session.get(target)
       }
-      if (session?.agent !== agent.id) {
-        await client.api.session.switchAgent({ sessionID: target, agent: agent.id })
+      if (session?.agent !== agentID) {
+        await client.api.session.switchAgent({ sessionID: target, agent: agentID })
       }
     }
     const commitModel = () => {
@@ -1462,7 +1463,7 @@ export function Prompt(props: PromptProps) {
         variant,
         connection: selection.connection,
       }
-      const cancelCommit = local.model.trackSessionCommit(target, model, agent.id)
+      const cancelCommit = local.model.trackSessionCommit(target, model, agentID)
       return client.api.session.switchModel({ sessionID: target, model }).catch((error) => {
         cancelCommit()
         throw new Error(`Failed to switch model: ${errorMessage(error)}`, { cause: error })
@@ -1714,6 +1715,7 @@ export function Prompt(props: PromptProps) {
     agentColor: RGBA | undefined
     modelLabel: string
     providerLabel: string
+    execution?: string
     variant: string | undefined
   }>(
     (previous) => {
@@ -1736,6 +1738,10 @@ export function Prompt(props: PromptProps) {
           ?.find((item) => item.providerID === selected.providerID && item.id === selected.modelID)
       const provider =
         selected && data.location.provider.list(location)?.find((item) => item.id === selected.providerID)
+      const integration = selected && data.location.integration.list(location)?.find((item) => item.id === selected.providerID)
+      const account = IntegrationConnections.modelAccountLabel(integration?.connections, selected?.connection)
+      const endpoint = client.endpoint?.url
+      const host = endpoint && URL.canParse(endpoint) ? new URL(endpoint).host : undefined
       return {
         agentLabel: agent ? Locale.titlecase(agent.id) : undefined,
         agentColor: agent ? local.agent.color(agent.id) : undefined,
@@ -1743,6 +1749,7 @@ export function Prompt(props: PromptProps) {
         providerLabel: info
           ? ModelPresentation.modelRoute(info, provider, Router.HOP_SEPARATOR_COMPACT)
           : model.provider,
+        execution: selected && host ? ["Redcode", account ?? provider?.name, host].filter(Boolean).join(" · ") : undefined,
         variant: local.model.variant.current(),
       }
     },
@@ -2051,6 +2058,7 @@ export function Prompt(props: PromptProps) {
                 yolo={local.permission.yolo}
                 model={promptDisplay().modelLabel}
                 provider={promptDisplay().providerLabel}
+                execution={promptDisplay().execution}
                 s1={s1Display()}
                 onS1Click={() =>
                   keymap.dispatch(

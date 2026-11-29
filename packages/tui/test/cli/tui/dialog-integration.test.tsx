@@ -45,6 +45,7 @@ test("opens another key connection from the add connection action", async () => 
     fixture.app.mockInput.pressEnter()
     await fixture.app.waitForFrame((frame) => frame.includes("API key") && !frame.includes("Saved connections"))
 
+    expect(fixture.app.captureCharFrame()).toContain("Direct model API")
     expect(fixture.requests).toEqual([])
   } finally {
     fixture.app.renderer.destroy()

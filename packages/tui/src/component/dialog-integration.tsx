@@ -410,11 +410,15 @@ function selectMethod(
   dialog.replace(() => (
     <DialogSelect
       title={`Connect ${integration.name}`}
-      options={methods.map((method) => ({
-        title: method.type === "key" ? (method.label ?? "API key") : method.label,
-        value: method.type === "key" ? "key" : method.id,
-        onSelect: () => openMethod(integration, method, location, dialog, onConnected),
-      }))}
+      options={methods.map((method) => {
+        const route = IntegrationConnections.modelAuthRoute(integration.id, method)
+        return {
+          title: method.type === "key" ? (method.label ?? "API key") : method.label,
+          description: route ? IntegrationConnections.modelAuthRouteDescription[route] : undefined,
+          value: method.type === "key" ? "key" : method.id,
+          onSelect: () => openMethod(integration, method, location, dialog, onConnected),
+        }
+      })}
     />
   ))
 }
@@ -671,6 +675,7 @@ function KeyMethod(props: {
   const toast = useToast()
   const theme = useTheme().surface("dialog")
   const [error, setError] = createSignal<string>()
+  const route = IntegrationConnections.modelAuthRoute(props.integration.id, props.method)
 
   return (
     <DialogPrompt
@@ -707,7 +712,9 @@ function KeyMethod(props: {
           .catch((cause) => setError(errorMessage(cause)))
       }}
       description={() => (
-        <Show when={error()}>{(value) => <text fg={theme.text.feedback.error.base}>{value()}</text>}</Show>
+        <Show when={error()} fallback={route && <text>{IntegrationConnections.modelAuthRouteDescription[route]}</text>}>
+          {(value) => <text fg={theme.text.feedback.error.base}>{value()}</text>}
+        </Show>
       )}
     />
   )

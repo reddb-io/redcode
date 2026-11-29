@@ -482,19 +482,22 @@ export function createProviderConnectionServices(props: {
     return value.label ?? ""
   }
 
-  const methodDetails = (value?: { type?: string; label?: string }) => {
+  const methodDetails = (value?: { type: string; id?: string; label?: string }) => {
     const label = methodLabel(value)
     const suffix = value?.label?.match(/\s+\((browser|headless)\)$/i)
     const hint = suffix?.[1]
+    const route = IntegrationConnections.modelAuthRoute(provider().id, value)
 
     return {
       label: suffix ? label.slice(0, -suffix[0].length) : label,
       hint:
-        hint?.toLowerCase() === "headless"
-          ? language.t("provider.connect.method.headless")
-          : hint?.toLowerCase() === "browser" || (!hint && value?.type === "key")
-            ? language.t("provider.connect.method.browser")
-            : undefined,
+        route
+          ? language.t(`provider.connect.route.${route}`)
+          : hint?.toLowerCase() === "headless"
+            ? language.t("provider.connect.method.headless")
+            : hint?.toLowerCase() === "browser" || (!hint && value?.type === "key")
+              ? language.t("provider.connect.method.browser")
+              : undefined,
     }
   }
 

@@ -82,20 +82,24 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           (first, second) => first.equals(second),
         )
       })
+      const selected = () => {
+        if (route.data.type !== "session") return
+        const sessionID = route.data.sessionID
+        const draft = agentStore.draftBySession[sessionID]
+        return draft?.agent ?? (draft ? undefined : args.agent) ?? data.session.get(sessionID)?.agent
+      }
       return {
         list() {
           return agents()
         },
+        id() {
+          return selected() ?? this.current()?.id
+        },
         current() {
-          const draft = route.data.type === "session" ? agentStore.draftBySession[route.data.sessionID] : undefined
-          const selected =
-            route.data.type === "session"
-              ? (draft?.agent ??
-                (draft ? undefined : args.agent) ??
-                data.session.get(route.data.sessionID)?.agent ??
-                agentStore.current)
-              : agentStore.current
-          return agents().find((agent) => agent.id === selected) ?? agents().at(0)
+          const id = selected()
+          // Session identity survives incomplete agent catalog updates.
+          if (id) return agents().find((agent) => agent.id === id)
+          return agents().find((agent) => agent.id === agentStore.current) ?? agents().at(0)
         },
         set(id: string) {
           if (!agents().some((agent) => agent.id === id))
@@ -105,7 +109,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
               duration: 3000,
             })
           batch(() => {
-            const changed = this.current()?.id !== id
+            const changed = this.id() !== id
             if (changed) model.remember()
             setAgentStore("current", id)
             if (route.data.type === "session") setAgentStore("draftBySession", route.data.sessionID, { agent: id })
@@ -116,13 +120,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         },
         move(direction: 1 | -1) {
           batch(() => {
-            const current = this.current()
-            if (!current) return
-            let next = agents().findIndex((agent) => agent.id === current.id) + direction
-            if (next < 0) next = agents().length - 1
-            if (next >= agents().length) next = 0
-            const value = agents()[next]
-            this.set(value.id)
+            const items = agents()
+            if (!items.length) return
+            let next = items.findIndex((agent) => agent.id === this.id()) + direction
+            if (next < 0) next = items.length - 1
+            if (next >= items.length) next = 0
+            this.set(items[next].id)
           })
         },
         color(id: string) {
@@ -248,9 +251,10 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         const current = agent.current()
         if (route.data.type === "session") {
           const session = data.session.get(route.data.sessionID)
-          const draft = current && selectionState.selectionBySessionAgent[route.data.sessionID]?.[current.id]
+          const id = agent.id()
+          const draft = id && selectionState.selectionBySessionAgent[route.data.sessionID]?.[id]
           if (draft) return "TUI selection"
-          if (session?.model && (!session.agent || session.agent === current?.id)) return "session model"
+          if (session?.model && (!session.agent || session.agent === id)) return "session model"
         }
         const selected = current && selectionState.newSessionModelByLocationAgent[locationAgentKey(current.id)]
         if (selected && isModelValid(selected)) return "TUI selection"
@@ -299,12 +303,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       }
 
       function sessionSelection(sessionID: string) {
-        const current = agent.current()
-        if (!current) return
+        const id = agent.id()
+        if (!id) return
         const session = data.session.get(sessionID)
         const selected =
-          selectionState.selectionBySessionAgent[sessionID]?.[current.id] ??
-          (!session?.agent || session.agent === current.id ? durableSelection(sessionID) : undefined)
+          selectionState.selectionBySessionAgent[sessionID]?.[id] ??
+          (!session?.agent || session.agent === id ? durableSelection(sessionID) : undefined)
         if (selected) {
           const info = models()?.find((item) => item.providerID === selected.providerID && item.id === selected.modelID)
           return {
@@ -328,14 +332,14 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       }
 
       function setSessionDraft(sessionID: string, selection: ModelSelection) {
-        const current = agent.current()
-        if (!current) return
+        const id = agent.id()
+        if (!id) return
         const durable = durableSelection(sessionID)
         const session = data.session.get(sessionID)
         setSessionSelection(
           sessionID,
-          current.id,
-          (!session?.agent || session.agent === current.id) &&
+          id,
+          (!session?.agent || session.agent === id) &&
             durable &&
             selectionKey(durable) === selectionKey(selection)
             ? undefined
@@ -374,7 +378,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         if (
           route.data.type !== "session" ||
           route.data.sessionID !== sessionID ||
-          agent.current()?.id !== expected.agentID
+          agent.id() !== expected.agentID
         )
           return
         const draft = selectionState.selectionBySessionAgent[sessionID]?.[expected.agentID]
@@ -399,10 +403,10 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         intelligenceStatus: reasoningStatus,
         refreshDefault: reasoning.refetch,
         remember() {
-          const current = agent.current()
+          const id = agent.id()
           const selection = currentSelection()
-          if (route.data.type !== "session" || !current || !selection) return
-          setSessionSelection(route.data.sessionID, current.id, { ...selection })
+          if (route.data.type !== "session" || !id || !selection) return
+          setSessionSelection(route.data.sessionID, id, { ...selection })
         },
         available(model = currentModel()) {
           return model ? isModelValid(model) : false

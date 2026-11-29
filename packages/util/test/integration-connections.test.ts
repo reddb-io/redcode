@@ -28,6 +28,17 @@ describe("credentialConnections", () => {
   })
 })
 
+describe("modelAuthRoute", () => {
+  test("identifies direct APIs and ChatGPT sign-ins without guessing for other methods", () => {
+    expect(IntegrationConnections.modelAuthRoute("openai", { type: "key" })).toBe("api")
+    expect(IntegrationConnections.modelAuthRoute("anthropic", { type: "key" })).toBe("api")
+    expect(IntegrationConnections.modelAuthRoute("openai", { type: "oauth", id: "chatgpt-token-sharing" })).toBe("chatgpt")
+    expect(IntegrationConnections.modelAuthRoute("openai", { type: "oauth", id: "chatgpt-headless" })).toBe("chatgpt")
+    expect(IntegrationConnections.modelAuthRoute("openai", { type: "oauth", id: "other-login" })).toBeUndefined()
+    expect(IntegrationConnections.modelAuthRoute("anthropic", { type: "env" })).toBeUndefined()
+  })
+})
+
 describe("connectionSummary", () => {
   test("shows credential labels and environment variables", () => {
     expect(

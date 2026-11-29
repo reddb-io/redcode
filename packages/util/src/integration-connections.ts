@@ -11,6 +11,47 @@ export function connectMethods<M extends { type: string }>(integration: { method
     .toSorted((a, b) => Number(a.type === "key") - Number(b.type === "key"))
 }
 
+export function modelAuthRoute(integrationID: string, method?: { type: string; id?: string }) {
+  if ((integrationID === "openai" || integrationID === "anthropic") && method?.type === "key") return "api"
+  if (
+    integrationID === "openai" &&
+    method?.type === "oauth" &&
+    (method.id === "chatgpt-token-sharing" || method.id === "chatgpt-browser" || method.id === "chatgpt-headless")
+  )
+    return "chatgpt"
+}
+
+export const modelAuthRouteDescription = {
+  api: "Direct model API · billed to your API account",
+  chatgpt: "ChatGPT subscription · Redcode session",
+} as const
+
+export function modelAccountLabel(
+  connections: ReadonlyArray<Connection> | undefined,
+  ref?: { type: "credential"; id: string } | { type: "env"; name: string },
+) {
+  if (ref?.type === "env") return `$${ref.name}`
+  if (!ref) return
+  return connections?.find(
+    (item): item is Extract<Connection, { type: "credential" }> => item.type === "credential" && item.id === ref.id,
+  )?.label
+}
+
+export function executorAccountLabel(account?: { label?: string; method?: string; plan?: string }) {
+  if (!account) return
+  const method =
+    account.method === "chatgpt"
+      ? "ChatGPT"
+      : account.method === "claude.ai"
+        ? "Claude"
+        : account.method === "api_key"
+          ? "API key"
+          : account.method
+  const identity = [method, account.plan].filter(Boolean).join(" ")
+  if (!account.label) return identity || undefined
+  return identity ? `${account.label} (${identity})` : account.label
+}
+
 /** Saved credentials, the active one first. */
 export function credentialConnections<C extends Connection>(integration: { connections: ReadonlyArray<C> }) {
   return integration.connections.filter(

@@ -51,6 +51,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     const text = value.params.input[0].text
     send({ id: value.id, result: { turn: { id: turn } } })
     send({ method: "turn/started", params: { threadId: thread, turn: { id: turn } } })
+    if (text === "reroute") {
+      send({ method: "model/rerouted", params: { threadId: thread, turnId: turn, fromModel: value.params.model, toModel: "fallback-model", reason: "fixture" } })
+      send({ method: "mcpServer/startupStatus/updated", params: { threadId: thread, name: "project tools", status: "starting" } })
+      continue
+    }
     if (text === "hold") continue
     if (text === "permission") {
       const request = `permission-${thread}`

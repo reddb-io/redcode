@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import type { Worker } from "@opencode/schema/worker"
 import { WorkerLease } from "@opencode/schema/worker-lease"
+import { AbsolutePath } from "@opencode/schema/schema"
 import { Schema } from "effect"
 import { fixture, installStressSessionTabs, mockStressTimeline } from "../utils/session-fixture"
 import { expectPath, seed, sessionHref } from "../utils/app"
@@ -538,7 +539,7 @@ test("searches discovered Codex models and permits an explicit custom model ID",
   })
   await page.goto("/agents?view=harness")
   const workspace = page.getByRole("region", { name: "Agents", exact: true })
-  await chooseSearchOption(page, workspace.getByRole("button", { name: /, Coding agent$/ }), "Codex")
+  await chooseSearchOption(page, workspace.getByRole("button", { name: /, Coding agent$/ }), "Codex CLI")
   const model = workspace.getByRole("button", { name: /, Model override \(optional\)$/ })
   await model.click()
   const search = page.getByRole("dialog").getByRole("combobox")
@@ -560,6 +561,28 @@ test("searches discovered Codex models and permits an explicit custom model ID",
   expect((await opened).postDataJSON()).toMatchObject({ driver: "codex", model: "explicit-model-id" })
 })
 
+test("shows the selected Codex model, account, machine and wait even after a turn is rerouted", async ({ page }) => {
+  await mockStressTimeline(page)
+  await installStressSessionTabs(page, { sessionIDs: [] })
+  await mockHarnessOperations(page, {
+    runs: [{
+      id: "codex-display", driver: "codex", directory: AbsolutePath.make(fixture.directory),
+      host: "build-host", account: { label: "Work", method: "chatgpt" }, model: "gpt-6.2-sol",
+      modelReroute: { from: "gpt-6.2-sol", to: "gpt-6.1-sol", turn: "turn-1" },
+      wait: { kind: "mcp", operation: "project tools", since: Date.now() - 4_000 },
+      state: "running", createdAt: "2026-11-28T00:00:00Z", queued: 0,
+      capabilities: { steer: true, interrupt: true, resume: true },
+    }],
+  })
+  await page.goto("/agents?view=harness")
+  const workspace = page.getByRole("region", { name: "Agents", exact: true })
+  await chooseSearchOption(page, workspace.getByRole("button", { name: /, External CLI sessions$/ }), "Codex")
+  const execution = workspace.locator('[data-component="harness-execution"]')
+  await expect(execution).toContainText("Codex CLI · gpt-6.2-sol · Work (ChatGPT) · build-host")
+  await expect(execution).toContainText(/Waiting for MCP startup · project tools · \d+s/)
+  await expect(execution).toContainText("Codex used gpt-6.1-sol for this turn. Selected model: gpt-6.2-sol.")
+})
+
 test("starts a native Claude harness and preserves question input across host refresh", async ({ page }) => {
   await mockStressTimeline(page)
   await installStressSessionTabs(page, { sessionIDs: [] })
@@ -568,7 +591,7 @@ test("starts a native Claude harness and preserves question input across host re
   const workspace = page.getByRole("region", { name: "Agents", exact: true })
   await expect(workspace.getByText("No external CLI sessions on this host yet.", { exact: true })).toBeVisible()
   await expect(workspace.getByRole("button", { name: "Sessions", exact: true })).toHaveCount(0)
-  await chooseSearchOption(page, workspace.getByRole("button", { name: /, Coding agent$/ }), "Claude")
+  await chooseSearchOption(page, workspace.getByRole("button", { name: /, Coding agent$/ }), "Claude Code CLI")
   await workspace.getByLabel("Checkout directory on this host", { exact: true }).fill(fixture.directory)
   const backgroundWait = workspace.getByRole("checkbox", { name: "Enable native background wait tool", exact: true })
   await expect(backgroundWait).not.toBeChecked()
@@ -581,7 +604,7 @@ test("starts a native Claude harness and preserves question input across host re
   await delegation.check()
   await workspace.getByRole("tab", { name: "Agent setup", exact: true }).click()
   const executable = workspace
-    .getByRole("article", { name: "Claude", exact: true })
+    .getByRole("article", { name: "Claude Code CLI", exact: true })
     .getByLabel("Executable name or path", { exact: true })
   await executable.fill("claude-custom")
   await expect(workspace.getByRole("button", { name: "Start harness", exact: true })).toBeHidden()
@@ -598,6 +621,7 @@ test("starts a native Claude harness and preserves question input across host re
   await workspace.getByRole("button", { name: "Start harness", exact: true }).click()
   expect((await opened).request().postDataJSON()).toEqual({
     driver: "claude",
+    providerInstanceID: "claude-default",
     directory: fixture.directory,
     backgroundWait: true,
     delegation: true,

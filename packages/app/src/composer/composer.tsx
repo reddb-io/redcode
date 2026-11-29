@@ -11,6 +11,11 @@ import { formatKeybind, useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
 import type { ComposerModel } from "./model"
 import { ComposerVoiceControl } from "./voice"
+import { IntegrationConnections } from "@opencode/util/integration-connections"
+import { useServerSDK } from "@/runtime/server/client"
+import { serverName } from "@/runtime/server/registry"
+import { useData } from "@/runtime/server/current"
+import { useWorkspaceLocation } from "@/workspaces/location"
 
 export function Composer(props: {
   class?: string
@@ -81,6 +86,18 @@ function ComposerModelControl(props: {
 }) {
   const shouldAnimate = createMemo<boolean>((previous) => previous ?? props.loading)
   const mobile = createMediaQuery("(max-width: 767px)")
+  const language = useLanguage()
+  const server = useServerSDK()
+  const location = useWorkspaceLocation()
+  const data = useData()
+  const execution = createMemo(() => {
+    const selected = props.model.current()
+    if (!selected) return
+    const integration = data.location.integration.list(location().ref)?.find((item) => item.id === selected.provider.id)
+    const account = IntegrationConnections.modelAccountLabel(integration?.connections, selected.connection)
+    return [language.t("composer.execution.redcode"), account ?? selected.provider.name, serverName(server.server)]
+      .filter(Boolean).join(" · ")
+  })
 
   return (
     <Show when={!props.loading}>
@@ -92,6 +109,7 @@ function ComposerModelControl(props: {
           <>
             {props.title}
             <Keybind keys={props.keybind} variant="neutral" />
+            <Show when={execution()}>{(label) => <span>{label()}</span>}</Show>
           </>
         }
       >
@@ -104,6 +122,9 @@ function ComposerModelControl(props: {
           onClose={props.onClose}
         />
       </Tooltip>
+      <Show when={execution()}>
+        {(label) => <span data-component="composer-model-execution" class="hidden truncate text-caption text-ink-muted lg:inline" title={label()}>{label()}</span>}
+      </Show>
     </Show>
   )
 }

@@ -2,10 +2,11 @@ import { Plugin } from "@opencode/plugin/tui"
 import { AgentTools } from "@opencode/schema/agent-tools"
 import { Harness } from "@opencode/schema/harness"
 import { Schema } from "effect"
-import { Show } from "solid-js"
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { DialogSelect } from "../../ui/dialog-select"
 import { errorMessage } from "../../util/error"
+import { IntegrationConnections } from "@opencode/util/integration-connections"
 
 export default Plugin.define({
   id: "redcode.agent-tools",
@@ -260,6 +261,58 @@ export default Plugin.define({
         </Show>
       ))
     }
+    const showExecutors = async () => {
+      const result = await context.client.harness.list({ signal: controller.signal })
+      if (controller.signal.aborted) return
+      context.ui.dialog.show(() => (
+        <DialogSelect
+          title="Native executors"
+          options={result.runs.map((run) => ({
+            title: executionTitle(run),
+            value: run.id,
+            footer: run.state,
+            onSelect: () =>
+              context.ui.dialog.show(() => {
+                const [current, setCurrent] = createSignal(run)
+                const [failure, setFailure] = createSignal<string>()
+                const polling = new AbortController()
+                let timer: ReturnType<typeof setTimeout> | undefined
+                const refresh = async () => {
+                  try {
+                    const detail = await context.client.harness.read({ runID: run.id }, { signal: polling.signal })
+                    if (polling.signal.aborted) return
+                    setCurrent(detail.run)
+                    setFailure(undefined)
+                  } catch (error) {
+                    if (!polling.signal.aborted) setFailure(errorMessage(error))
+                  } finally {
+                    if (!polling.signal.aborted) timer = setTimeout(() => void refresh(), 1000)
+                  }
+                }
+                onMount(() => void refresh())
+                onCleanup(() => {
+                  polling.abort()
+                  clearTimeout(timer)
+                })
+                return (
+                  <DialogSelect
+                    title={executionTitle(current())}
+                    skipFilter
+                    options={[
+                      {
+                        value: "execution",
+                        title: current().state,
+                        details: nativeExecutionDetails(current(), failure()),
+                        detailsWrap: true,
+                      },
+                    ]}
+                  />
+                )
+              }),
+          }))}
+        />
+      ))
+    }
     context.ui.slot({
       append: "app",
       render: () => {
@@ -278,6 +331,18 @@ export default Plugin.define({
                   show()
                 }),
             },
+            {
+              id: "executors.open",
+              title: "Native executors",
+              group: "System",
+              slash: { name: "executors" },
+              palette: true,
+              run: () =>
+                void showExecutors().catch((error) => {
+                  if (!controller.signal.aborted)
+                    context.ui.toast.show({ variant: "error", message: errorMessage(error) })
+                }),
+            },
           ],
         }))
         return null
@@ -287,9 +352,38 @@ export default Plugin.define({
   },
 })
 
-export function operationalCapabilityOptions(
-  capabilities: NonNullable<AgentTools.Snapshot["capabilities"]>,
+const waitLabel = {
+  startup: "Starting the executor",
+  resume: "Resuming the native thread",
+  model: "Waiting for the model",
+  mcp: "Waiting for MCP startup",
+  approval: "Waiting for your response",
+  verification: "Waiting for account verification",
+}
+
+function executionTitle(run: Pick<Harness.Run, "driver" | "model" | "effectiveModel">) {
+  return `${run.driver === "codex" ? "Codex CLI" : "Claude Code CLI"} · ${run.model ?? run.effectiveModel ?? "Default model"}`
+}
+
+export function nativeExecutionDetails(
+  run: Pick<Harness.Run, "account" | "providerInstanceID" | "host" | "wait" | "modelReroute" | "detail">,
+  failure?: string,
+  now = Date.now(),
 ) {
+  return [
+    IntegrationConnections.executorAccountLabel(run.account) ?? run.providerInstanceID,
+    run.host,
+    run.wait &&
+      [waitLabel[run.wait.kind], run.wait.operation, `${Math.max(0, Math.floor((now - run.wait.since) / 1000))}s`]
+        .filter(Boolean)
+        .join(" · "),
+    run.modelReroute && `Codex used ${run.modelReroute.to}. Selected model: ${run.modelReroute.from}.`,
+    run.detail,
+    failure,
+  ].filter((value): value is string => !!value)
+}
+
+export function operationalCapabilityOptions(capabilities: NonNullable<AgentTools.Snapshot["capabilities"]>) {
   return capabilities.map((capability) => ({
     value: capability.id,
     title: capability.name,

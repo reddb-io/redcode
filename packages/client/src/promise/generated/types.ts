@@ -3466,6 +3466,15 @@ export type HarnessRun = {
   providerInstanceID?: string
   directory: string
   model?: string
+  host?: string
+  account?: { label?: string; method?: string; plan?: string }
+  effectiveModel?: string
+  modelReroute?: { from: string; to: string; reason?: string; turn: string }
+  wait?: {
+    kind: "startup" | "resume" | "model" | "mcp" | "approval" | "verification"
+    since: number
+    operation?: string
+  }
   effort?: HarnessEffort
   permissionMode?: HarnessPermissionMode
   nativeID?: string

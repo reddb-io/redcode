@@ -7,12 +7,19 @@ export type ComputerUseTool = {
   name: string
   description?: string
   inputSchema: Frame
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean; idempotentHint?: boolean }
 }
 
 export type ComputerUseBridge = {
   tools: ReadonlyArray<ComputerUseTool>
   call: (name: string, args: unknown, signal: AbortSignal) => Promise<unknown>
   close: () => Promise<void>
+}
+export type HarnessMcpServer = "redcode_wait" | "redcode" | "redcode_computer_use"
+
+export function nativeToolFailed(name: string, result: unknown) {
+  return name === "redcode_background_wait" &&
+    !(typeof result === "object" && result !== null && "state" in result && result.state === "settled")
 }
 
 const WaitInput = z
@@ -152,7 +159,31 @@ export function createHarnessTools(input: {
       pending.delete(id)
     }
   }
+  const list = (server: HarnessMcpServer): readonly ComputerUseTool[] => {
+    if (server === "redcode_wait")
+      return input.waitEnabled
+        ? [{ ...backgroundWaitTool, annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } }]
+        : []
+    if (server === "redcode_computer_use") return input.computerUse?.tools ?? []
+    return input.delegation ? delegationTools : []
+  }
+  const invoke = (server: HarnessMcpServer, id: string, name: string, args: unknown) => {
+    if (!list(server).some((tool) => tool.name === name)) throw new Error("Unsupported Redcode observer method or tool")
+    return call(id, server === "redcode_computer_use" ? encodeComputerUseToolName(name) : name, args)
+  }
   return {
+    list,
+    async invoke(server: HarnessMcpServer, name: string, args: unknown, signal: AbortSignal) {
+      signal.throwIfAborted()
+      const id = crypto.randomUUID()
+      const cancel = () => pending.get(id)?.controller.abort()
+      signal.addEventListener("abort", cancel, { once: true })
+      try {
+        return await invoke(server, id, name, args)
+      } finally {
+        signal.removeEventListener("abort", cancel)
+      }
+    },
     cancel(id?: string) {
       if (id !== undefined) return pending.get(id)?.controller.abort()
       pending.forEach(({ controller }) => controller.abort())
@@ -172,9 +203,7 @@ export function createHarnessTools(input: {
               id: parsed.data.id,
               result: {
                 contentItems: [{ type: "inputText", text: JSON.stringify(result) }],
-                success:
-                  parsed.data.params.tool !== "redcode_background_wait" ||
-                  (typeof result === "object" && result !== null && "state" in result && result.state === "settled"),
+                success: !nativeToolFailed(parsed.data.params.tool, result),
               },
             }),
           (error) =>
@@ -221,21 +250,7 @@ export function createHarnessTools(input: {
           jsonrpc: "2.0",
           id,
           result: {
-            tools:
-              server === "redcode_wait"
-                ? input.waitEnabled
-                  ? [
-                      {
-                        ...backgroundWaitTool,
-                        annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-                      },
-                    ]
-                  : []
-                : server === "redcode_computer_use"
-                  ? [...(input.computerUse?.tools ?? [])]
-                  : input.delegation
-                    ? delegationTools
-                    : [],
+            tools: [...list(server)],
           },
         })
         return true
@@ -245,27 +260,18 @@ export function createHarnessTools(input: {
         return true
       }
       const name = message.params?.name
-      const allowed =
-        server === "redcode_wait"
-          ? name === backgroundWaitTool.name && input.waitEnabled
-          : server === "redcode_computer_use"
-            ? !!input.computerUse && input.computerUse.tools.some((tool) => tool.name === name)
-            : !!input.delegation && delegationTools.some((tool) => tool.name === name)
-      if (message.method !== "tools/call" || typeof name !== "string" || !allowed) {
+      if (message.method !== "tools/call" || typeof name !== "string" || !list(server).some((tool) => tool.name === name)) {
         reply({ jsonrpc: "2.0", id, error: { code: -32601, message: "Unsupported Redcode observer method or tool" } })
         return true
       }
-      const callable = server === "redcode_computer_use" ? encodeComputerUseToolName(name) : name
-      void call(parsed.data.request_id, callable, message.params?.arguments).then(
+      void invoke(server, parsed.data.request_id, name, message.params?.arguments).then(
         (result) =>
           reply({
             jsonrpc: "2.0",
             id,
             result: {
               content: [{ type: "text", text: JSON.stringify(result) }],
-              isError:
-                name === "redcode_background_wait" &&
-                !(typeof result === "object" && result !== null && "state" in result && result.state === "settled"),
+              isError: nativeToolFailed(name, result),
             },
           }),
         (error) =>

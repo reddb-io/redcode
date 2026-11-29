@@ -30,7 +30,7 @@ test("ChatGPT sign-in waits for discovery and can recover a catalog error withou
       {
         id: "openai",
         name: "OpenAI",
-        methods: [{ type: "oauth", id: "chatgpt-token-sharing", label: "Sign in with ChatGPT" }],
+        methods: [{ type: "oauth", id: "chatgpt-token-sharing", label: "Sign in with ChatGPT" }, { type: "key" }],
         connections,
       },
     ],
@@ -84,9 +84,11 @@ test("ChatGPT sign-in waits for discovery and can recover a catalog error withou
   const picker = page.getByRole("dialog", { name: "Connect provider", exact: true })
   await picker.getByRole("searchbox", { name: "Search providers", exact: true }).fill("OpenAI")
   await picker.getByRole("button", { name: /OpenAI/ }).click()
-  await started.promise
   const connect = page.getByRole("dialog", { name: "Connect OpenAI", exact: true })
-  await expect(connect).toBeVisible()
+  await expect(connect.getByText("ChatGPT subscription · Redcode session", { exact: true })).toBeVisible()
+  await expect(connect.getByText("Direct model API · billed to your API account", { exact: true })).toBeVisible()
+  await connect.getByRole("button", { name: /Sign in with ChatGPT/ }).click()
+  await started.promise
   await expect(page.locator('[data-component="first-provider-models"]')).toHaveCount(0)
   release.resolve()
   await expect(connect.getByText("Account connected", { exact: true })).toBeVisible()

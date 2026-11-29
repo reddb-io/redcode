@@ -7,6 +7,7 @@ import { selectIntegration, type IntegrationChoice } from "../../../ui/integrati
 import { handlePromptErrors, openUrl, prompt, requireInteractive } from "../../../ui/prompt"
 import { checkConnection } from "./check"
 import { IntegrationOrder } from "@opencode/util/integration-order"
+import { IntegrationConnections } from "@opencode/util/integration-connections"
 import { answerForm, secret } from "./form"
 import {
   createClient,
@@ -47,6 +48,8 @@ const login = Effect.fn("cli.auth.login.run")(function* (input: {
   const methods = connectMethods(integration)
   if (methods.length === 0) yield* Effect.fail(new Error(`${integration.name} has no interactive login methods`))
   const method = yield* chooseMethod(methods, input.method)
+  const route = IntegrationConnections.modelAuthRoute(integration.id, method)
+  if (route) log.info(IntegrationConnections.modelAuthRouteDescription[route])
   const answer = yield* answerForm(method.type === "command" ? undefined : method.form, input.answer)
   const before = new Set(
     (yield* loadIntegrations(client)).flatMap((item) =>

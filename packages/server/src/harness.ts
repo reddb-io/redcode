@@ -29,6 +29,7 @@ import { Location } from "@opencode/schema/location"
 import { harnessCapabilities } from "./agent-runtime/adapter"
 import { CodexRuntimeProtocol } from "./agent-runtime/adapters/codex"
 import { ClaudeRuntimeProtocol } from "./agent-runtime/adapters/claude"
+import { claudeSdkWire } from "./agent-runtime/adapters/claude-sdk"
 import { agentRuntime } from "./agent-runtime/registry"
 import { createAgentRuntimeSupervisor } from "./agent-runtime/supervisor"
 import { AgentTools } from "@opencode/core/agent-tools"
@@ -99,6 +100,9 @@ type Live = {
   turn: string
   pending: Map<string, Pending>
   sending: boolean
+  wait?: Harness.Run["wait"]
+  mcpStarting?: Map<string, number>
+  openingMcp?: Frame[]
   input?: string
   started?: number
   tools?: ReturnType<typeof createHarnessTools>
@@ -241,6 +245,11 @@ export async function createHarnesses(
     const next = { ...read(id), ...input }
     write(next)
     return next
+  }
+  const presentRun = (run: Harness.Run) => ({ ...run, wait: live.get(run.id)?.wait, queued: queued(run.id) })
+  const wait = (connection: Live, kind: NonNullable<Harness.Run["wait"]>["kind"], operation?: string, since = Date.now()) => {
+    if (connection.wait?.kind === kind && connection.wait.operation === operation) return
+    connection.wait = { kind, since, operation }
   }
   const event = (id: string, kind: Harness.Event["kind"], text: string) => {
     if (text) db.query("INSERT INTO event(run,kind,text) VALUES (?,?,?)").run(id, kind, text.slice(0, 64_000))
@@ -528,12 +537,15 @@ export async function createHarnesses(
         await CodexRuntimeProtocol.initialize(connection, app.version, false)
         const status = await connection.request("account/read", { refreshToken: false }, driver)
         result.authenticated = status.account !== null && status.account !== undefined
+        const account = object(status.account)
+        if (typeof account.type === "string")
+          result.account = { method: account.type === "apiKey" ? "api_key" : account.type, plan: string(account.planType) || undefined }
         result.models = await CodexRuntimeProtocol.models(connection).catch((error: unknown) => {
           result.detail = `Could not load Codex models: ${error instanceof Error ? error.message : String(error)}`
           return undefined
         })
         // Only a ChatGPT sign-in has usage windows; an API key reports none.
-        if (object(status.account).type === "chatgpt")
+        if (account.type === "chatgpt")
           result.limits = await CodexRuntimeProtocol.limits(connection).catch(() => undefined)
       } finally {
         await connection.close()
@@ -554,21 +566,55 @@ export async function createHarnesses(
     if (run.state === "closed") return
     const adapter = agentRuntime(run.driver)
     const input = { frame: value, inputID: connection.input, run, turn: connection.turn }
+    if (connection.openingMcp && value.method === "mcpServer/startupStatus/updated" && !run.nativeID) {
+      if (connection.openingMcp.length < 64) connection.openingMcp.push(value)
+      return
+    }
     if (!adapter.accepts(input)) return
     if (connection.tools?.handle(value)) return
     adapter
       .events(input)
       .forEach((runtimeEvent) => {
+        if (runtimeEvent.type === "wait") {
+          if (connection.input && (run.state === "running" || run.state === "waiting") && !connection.pending.size)
+            wait(connection, runtimeEvent.kind, runtimeEvent.operation)
+          return
+        }
+        if (runtimeEvent.type === "mcp.startup") {
+          if (!connection.input && run.state !== "starting" && connection.wait?.kind !== "mcp") return
+          const pending = connection.mcpStarting ??= new Map()
+          if (runtimeEvent.pending && pending.size < 64 && !pending.has(runtimeEvent.name))
+            pending.set(runtimeEvent.name, Date.now())
+          if (!runtimeEvent.pending) pending.delete(runtimeEvent.name)
+          if (connection.pending.size || (connection.input && !connection.wait)) return
+          const next = pending.entries().next().value
+          if (next) wait(connection, "mcp", next[0], next[1])
+          else if (connection.wait?.kind === "mcp") {
+            connection.wait = undefined
+            if (run.state === "running") wait(connection, "model")
+          }
+          return
+        }
+        if (runtimeEvent.type === "model.rerouted") {
+          if (!connection.input || (run.state !== "running" && run.state !== "waiting")) return
+          if (run.modelReroute?.turn === runtimeEvent.value.turn && run.modelReroute.to === runtimeEvent.value.to) return
+          update(id, { modelReroute: runtimeEvent.value })
+          event(id, "activity", `Codex routed this turn from ${runtimeEvent.value.from} to ${runtimeEvent.value.to}`)
+          return
+        }
         if (
           runtimeEvent.type === "text" ||
           runtimeEvent.type === "reasoning" ||
           runtimeEvent.type === "activity" ||
           runtimeEvent.type === "error"
         ) {
+          if ((runtimeEvent.type === "text" || runtimeEvent.type === "reasoning") && !connection.pending.size)
+            connection.wait = undefined
           event(id, runtimeEvent.type, runtimeEvent.text)
           return
         }
         if (runtimeEvent.type === "tool") {
+          if (!connection.pending.size) connection.wait = undefined
           db.query("INSERT INTO event(run,kind,text,call,tool) VALUES (?,?,?,?,?)").run(
             id,
             "tool",
@@ -632,11 +678,16 @@ export async function createHarnesses(
             },
           })
           update(id, { state: "waiting" })
+          wait(connection, "approval", runtimeEvent.title)
           return
         }
         if (runtimeEvent.type === "request.resolved") {
           connection.tools?.cancel(runtimeEvent.id)
           connection.pending.delete(runtimeEvent.id)
+          if (connection.wait?.kind === "approval" && !connection.pending.size) {
+            if (run.state === "waiting") update(id, { state: "running" })
+            wait(connection, "model")
+          }
           return
         }
         if (runtimeEvent.type === "session") {
@@ -659,6 +710,8 @@ export async function createHarnesses(
           metric(id, value.identity, value.tokens, value.cost, value.scope, value.status, value.model, value.pricing),
         )
         connection.turn = ""
+        connection.input = undefined
+        connection.wait = undefined
         connection.pending.clear()
         update(id, {
           ...(runtimeEvent.nativeID ? { nativeID: runtimeEvent.nativeID } : {}),
@@ -695,6 +748,14 @@ export async function createHarnesses(
       : undefined
     if (run.computerUse && !computerUse) throw new Error("Computer Use is unavailable on this server")
     const instance = providerInstance(run.driver, run.providerInstanceID)
+    const cliVersion = run.driver === "claude"
+      ? (provider(instance).version ?? await call(instance.executable, ["--version"], 15_000, [0], runtimeEnvironment(instance)).catch(() => ""))
+          .match(/\d+\.\d+\.\d+/)?.[0]
+      : undefined
+    const sdk = cliVersion !== undefined && Bun.semver.order(cliVersion, ClaudeRuntimeProtocol.minimumVersion) >= 0
+    const recordPID = (pid: number) =>
+      db.query("UPDATE harness_process SET child_pid=? WHERE run=? AND owner_token=?").run(pid, run.id, ownerToken)
+    update(run.id, { host: localHost, account: { ...run.account, label: instance.label, ...provider(instance).account } })
     const environment = runtimeEnvironment(instance)
     const reusable = adapter.capabilities.multipleThreadsPerRuntime
     const handle = supervisor.acquire({
@@ -707,6 +768,12 @@ export async function createHarnesses(
       args: [...adapter.launchArgs(run), ...instanceSettings(instance).arguments],
       directory: reusable ? process.cwd() : canonical,
       environment,
+      ...(sdk ? {
+        createWire: (input: Parameters<typeof wire>[0]) => claudeSdkWire({
+          ...input, run, arguments: instanceSettings(instance).arguments, owned: recordPID,
+          tools: () => live.get(run.id)?.tools,
+        }),
+      } : {}),
       subscriber: {
         frame: (value) => frame(run.id, value),
         exit: (detail) => {
@@ -720,18 +787,15 @@ export async function createHarnesses(
       },
     })
     const connection = handle.wire
-    if (connection.pid)
-      db.query("UPDATE harness_process SET child_pid=? WHERE run=? AND owner_token=?").run(
-        connection.pid,
-        run.id,
-        ownerToken,
-      )
+    if (connection.pid) recordPID(connection.pid)
     live.set(run.id, {
       release: handle.release,
       wire: connection,
       turn: "",
       pending: new Map(),
       sending: false,
+      wait: { kind: run.nativeID ? "resume" : "startup", since: Date.now() },
+      ...(run.driver === "codex" && !run.nativeID ? { openingMcp: [] } : {}),
       ...(computerUse ? { computerUse } : {}),
       ...(run.backgroundWait || run.delegation || computerUse
         ? {
@@ -767,10 +831,18 @@ export async function createHarnesses(
         adapter.initialize({ appVersion: app.version, directory: canonical, run, wire: connection, computerUse }),
       )
       const opened = await adapter.open({ appVersion: app.version, directory: canonical, run, wire: connection, computerUse })
-      if (opened.nativeID) update(run.id, { nativeID: opened.nativeID })
+      if (opened.nativeID || opened.effectiveModel) update(run.id, opened)
+      const attached = live.get(run.id)
+      if (attached?.openingMcp) {
+        const frames = attached.openingMcp
+        attached.openingMcp = undefined
+        for (const value of frames) frame(run.id, value)
+      }
+      if (attached?.wait?.kind === "startup" || attached?.wait?.kind === "resume") attached.wait = undefined
       return update(run.id, { state: "ready" })
     } catch (error) {
       update(run.id, { state: "failed", detail: error instanceof Error ? error.message : String(error) })
+      live.delete(run.id)
       await handle.release()
       await computerUse?.close()
       throw error
@@ -786,9 +858,12 @@ export async function createHarnesses(
     if (!connection) throw new Error("Resume the harness before sending input")
     // A steer joins the active turn, so a pending approval stays answerable.
     if (!steer) {
-      update(id, { state: "running" })
+      update(id, { state: "running", modelReroute: undefined })
       connection.input = prompt.id
       connection.started = Date.now()
+      const mcp = connection.mcpStarting?.entries().next().value
+      if (mcp) wait(connection, "mcp", mcp[0], mcp[1])
+      else wait(connection, "model")
     }
     // An admitted instruction is never replayed, so its images are not needed past this point.
     db.query("UPDATE prompt SET status='admitted', images=NULL WHERE id=?").run(prompt.id)
@@ -821,6 +896,7 @@ export async function createHarnesses(
         ...(next.images ? { images: Schema.decodeUnknownSync(StoredImages)(next.images) } : {}),
       })
     } catch (error) {
+      connection.wait = undefined
       update(id, { state: "unknown", detail: String(error) })
     } finally {
       connection.sending = false
@@ -926,10 +1002,7 @@ export async function createHarnesses(
     },
     list: () => ({
       providers: providerInstances().map(provider),
-      runs: runs().map((run) => ({
-        ...run,
-        queued: queued(run.id),
-      })),
+      runs: runs().map(presentRun),
     }),
     async configure(input: Harness.Config) {
       const id = input.id ?? defaultInstanceID(input.driver)
@@ -1122,6 +1195,8 @@ export async function createHarnesses(
       const run: Harness.Run = {
         ...input,
         providerInstanceID: instance.id,
+        account: { label: instance.label, ...provider(instance).account },
+        host: localHost,
         directory: AbsolutePath.make(await realpath(input.directory)),
         id: crypto.randomUUID(),
         state: "starting",
@@ -1146,7 +1221,7 @@ export async function createHarnesses(
           ...(row.tool ? { tool: Schema.decodeUnknownSync(StoredTool)(row.tool) } : {}),
         }))
       return {
-        run: { ...read(id), queued: queued(id) },
+        run: presentRun(read(id)),
         events,
         requests: requests(id),
         tasks: tasks.list(id),
@@ -1207,6 +1282,7 @@ export async function createHarnesses(
       const adapter = agentRuntime(run.driver)
       adapter.answer({ answer: input, item, wire: connection.wire })
       connection.pending.delete(input.request)
+      if (!connection.pending.size) wait(connection, "model")
       update(id, { state: connection.pending.size ? "waiting" : "running" })
       if (!message) return
       if (adapter.capabilities.declineMessage) {

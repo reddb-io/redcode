@@ -11,17 +11,58 @@ import { badge } from "@reddb-io/design-system/contracts/badge"
 import { multiColumnLayout } from "@reddb-io/design-system/contracts/multi-column-layout"
 import { SearchSelect } from "@/runtime/react/search-select"
 import { sidebarPanel } from "@reddb-io/design-system/contracts/sidebar-panel"
-import { batch, For, onCleanup, Show } from "solid-js"
+import { batch, createSignal, For, onCleanup, Show } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { Key } from "@solid-primitives/keyed"
 import { useLanguage } from "@/runtime/i18n/language"
 import { uuid } from "@/runtime/persistence/uuid"
 import { useGlobal } from "@/runtime/server/runtime"
-import { ServerConnection } from "@/runtime/server/registry"
+import { ServerConnection, serverName } from "@/runtime/server/registry"
 import { errorMessage } from "@/shell/layout/helpers"
 import { useNavigation } from "./controller"
 import { ServerCapabilities } from "@opencode/schema/server-capabilities"
 import { useSettingsSurface } from "@/settings/surface"
+import { IntegrationConnections } from "@opencode/util/integration-connections"
+
+function HarnessExecution(props: {
+  run: Pick<Harness.Run, "driver" | "model" | "effectiveModel" | "modelReroute" | "account" | "providerInstanceID" | "host" | "wait">
+  host: string
+}) {
+  const language = useLanguage()
+  return (
+    <div class="min-w-0 space-y-1 text-caption" data-component="harness-execution">
+      <p class="m-0 truncate text-ink-muted" title={props.run.host ?? props.host}>
+        {[language.t(`harness.executor.${props.run.driver}`),
+          props.run.model ?? props.run.effectiveModel ?? language.t("harness.execution.defaultModel"),
+          IntegrationConnections.executorAccountLabel(props.run.account) ?? props.run.providerInstanceID,
+          props.run.host ?? props.host].filter(Boolean).join(" · ")}
+      </p>
+      <Show when={props.run.wait}>
+        {(waiting) => <HarnessWait wait={waiting()} />}
+      </Show>
+      <Show when={props.run.modelReroute}>
+        {(reroute) => (
+          <p class="m-0 text-ink-muted" title={reroute().reason}>
+            {language.t("harness.execution.rerouted", { from: reroute().from, to: reroute().to })}
+          </p>
+        )}
+      </Show>
+    </div>
+  )
+}
+
+function HarnessWait(props: { wait: NonNullable<Harness.Run["wait"]> }) {
+  const language = useLanguage()
+  const [now, setNow] = createSignal(Date.now())
+  const timer = setInterval(() => setNow(Date.now()), 1000)
+  onCleanup(() => clearInterval(timer))
+  return (
+    <p class="m-0 text-ink-muted" data-component="harness-wait">
+      {[language.t(`harness.execution.wait.${props.wait.kind}`), props.wait.operation].filter(Boolean).join(" · ")}{" · "}
+      {Math.max(0, Math.floor((now() - props.wait.since) / 1000))}s
+    </p>
+  )
+}
 
 export default function AgentHarnesses(props: { server: ServerConnection.Any }) {
   const language = useLanguage()
@@ -279,6 +320,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                       "flex flex-col gap-[var(--reddb-spatial-gap-md)] overflow-y-auto pt-[var(--reddb-spatial-inset-sm)]",
                   })}
                 >
+                  <HarnessExecution run={result().run} host={serverName(props.server)} />
                   <Show when={result().run.state === "unknown"}>
                     <section class="flex flex-col gap-2">
                       <p>{language.t("harness.reconcileNote")}</p>
@@ -835,7 +877,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                         { value: "redcode", label: language.t("harness.driver.redcode") },
                         ...(query.data?.providers ?? []).map((provider) => ({
                           value: providerID(provider),
-                          label: `${language.t(`harness.driver.${provider.driver}`)} · ${provider.label ?? "Default"}`,
+                          label: `${language.t(`harness.executor.${provider.driver}`)} · ${provider.label ?? "Default"}`,
                           description: provider.home || provider.executable,
                         })),
                       ]}
@@ -1042,8 +1084,8 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                         setState("newInstance", { driver, executable: driver })
                       }}
                     >
-                      <option value="codex">{language.t("harness.driver.codex")}</option>
-                      <option value="claude">{language.t("harness.driver.claude")}</option>
+                      <option value="codex">{language.t("harness.executor.codex")}</option>
+                      <option value="claude">{language.t("harness.executor.claude")}</option>
                     </select>
                   </label>
                   <label>
@@ -1117,10 +1159,10 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
               <div class="grid gap-4 @2xl/harness-workspace:grid-cols-2">
                 <For each={query.data?.providers}>
                   {(provider) => (
-                    <article class={appearance.root()} aria-label={language.t(`harness.driver.${provider.driver}`)}>
+                    <article class={appearance.root()} aria-label={language.t(`harness.executor.${provider.driver}`)}>
                       <div class={appearance.body({ class: "flex flex-col gap-3 space-y-0" })}>
                         <h3 class="text-13-medium">
-                          {language.t(`harness.driver.${provider.driver}`)} · {provider.label ?? "Default"}
+                          {language.t(`harness.executor.${provider.driver}`)} · {provider.label ?? "Default"}
                         </h3>
                         <p class="text-caption text-ink-muted">
                           {providerID(provider)}

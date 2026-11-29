@@ -54,7 +54,7 @@ export type AgentRuntimeAdapter = {
   initialize(input: AgentRuntimeOpen): Promise<void>
   interrupt(input: { run: Harness.Run; turn: string; wire: Wire }): Promise<void>
   launchArgs(run: Harness.Run): string[]
-  open(input: AgentRuntimeOpen): Promise<{ nativeID?: string }>
+  open(input: AgentRuntimeOpen): Promise<{ nativeID?: string; effectiveModel?: string }>
   prompt(input: AgentRuntimePrompt): Promise<{ turn?: string }>
 }
 

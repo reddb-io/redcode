@@ -197,6 +197,63 @@ test("Codex shares one initialized app-server while isolating native threads", a
   }
 }, 30_000)
 
+test("Codex reports its per-thread wait and reroute without rewriting the selected model", async () => {
+  await using tmp = await tmpdir("redcode-codex-execution-")
+  const service = await createHarnesses(path.join(tmp.path, "state"))
+  try {
+    const source = path.resolve(import.meta.dir, "fixture/codex-multithread-process.ts")
+    const directory = AbsolutePath.make(tmp.path)
+    await service.configure({ driver: "codex", label: "Work", executable: await executable(tmp.path, "codex", false, source) })
+    const first = await service.open({ driver: "codex", directory, model: "selected-model" })
+    const second = await service.open({ driver: "codex", directory, model: "second-model" })
+    await service.prompt(first.id, { id: "reroute", text: "reroute", delivery: "queue" })
+    await until(() => service.read(first.id).run.wait?.kind === "mcp")
+    expect(service.read(first.id).run).toMatchObject({
+      host: expect.any(String), account: { label: "Work", method: "chatgpt" }, model: "selected-model",
+      modelReroute: { from: "selected-model", to: "fallback-model", turn: expect.any(String) },
+      wait: { kind: "mcp", operation: "project tools", since: expect.any(Number) },
+    })
+    expect(service.read(second.id).run.wait).toBeUndefined()
+    expect(service.read(second.id).run.modelReroute).toBeUndefined()
+    await service.interrupt(first.id)
+    await until(() => service.read(first.id).run.state === "interrupted" && !service.read(first.id).run.wait)
+    expect(service.read(first.id).run.model).toBe("selected-model")
+  } finally {
+    await service.dispose()
+  }
+}, 15_000)
+
+test("Claude Agent SDK streams instructions and preserves approvals and the native thread", async () => {
+  await using tmp = await tmpdir("redcode-claude-sdk-")
+  const service = await createHarnesses(path.join(tmp.path, "state"))
+  try {
+    await service.configure({
+      driver: "claude", executable: await executable(tmp.path, "claude"),
+      environment: { REDCODE_FIXTURE_VERSION: "2.1.327 (Claude Code)" },
+    })
+    const run = await service.open({ driver: "claude", directory: AbsolutePath.make(tmp.path), model: "opus", effort: "high", backgroundWait: true })
+    await service.prompt(run.id, { id: crypto.randomUUID(), text: "permission", delivery: "queue" })
+    await until(() => service.read(run.id).run.state === "waiting")
+    const permission = service.read(run.id).requests[0]!
+    expect(permission).toMatchObject({ title: "Bash", kind: "permission" })
+    await service.answer(run.id, { request: permission.id, allow: true, answers: {} })
+    await until(() => service.read(run.id).run.state === "ready")
+    expect(service.read(run.id).run.nativeID).toBe("claude-fixture")
+    expect(service.read(run.id).events.some((event) => event.text === "fixture response")).toBeTrue()
+    await service.prompt(run.id, { id: crypto.randomUUID(), text: "wait-invalid", delivery: "queue" })
+    await until(() => service.read(run.id).run.state === "ready")
+    expect(service.read(run.id).events.some((event) => event.text.startsWith("WAIT_RESULT ") && event.text.includes("Expected taskID"))).toBeTrue()
+    await service.close(run.id)
+    expect((await service.resume(run.id)).nativeID).toBe("claude-fixture")
+    const copy = await service.fork(run.id)
+    await service.prompt(copy.id, { id: crypto.randomUUID(), text: "Continue the fork", delivery: "queue" })
+    await until(() => service.read(copy.id).run.state === "ready")
+    expect(service.read(copy.id).run.nativeID).toBe("claude-fork")
+  } finally {
+    await service.dispose()
+  }
+}, 50_000)
+
 test("provider instances isolate account homes, pools and credential revisions", async () => {
   await using tmp = await tmpdir("redcode-harness-provider-instance-")
   const service = await createHarnesses(path.join(tmp.path, "state"))

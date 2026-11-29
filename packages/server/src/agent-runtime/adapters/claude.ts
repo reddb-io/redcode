@@ -102,6 +102,7 @@ const streamed = new Map<string, Set<string>>()
 
 function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
   const value = input.frame
+  if (value.type === "redcode.permission.cancelled") return [{ type: "request.resolved", id: string(value.id) }]
   if (value.type === "stream_event") {
     if (value.parent_tool_use_id) return []
     const event = object(value.event)

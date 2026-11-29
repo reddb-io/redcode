@@ -9,6 +9,7 @@ import { LoadingIndicator } from "@reddb-io/design-system/base/LoadingIndicator"
 import { RadioGroup } from "@reddb-io/design-system/base/RadioGroup"
 import { ListRow } from "@reddb-io/design-system/app/ListRow"
 import type { FormValue } from "@opencode/client/promise"
+import { IntegrationConnections } from "@opencode/util/integration-connections"
 import { Icon } from "@/runtime/react/icon.react"
 import { ProviderModelIcon } from "@/settings/providers/provider-icon.react"
 import type { createProviderConnectionServices } from "./dialog"
@@ -279,7 +280,9 @@ function CredentialForm(props: { view: View; services: Services; mode: "key" | "
               </a>
             </>
           ) : (
-            language.t("provider.connect.apiKey.description", { provider: view.provider.name })
+            IntegrationConnections.modelAuthRoute(view.provider.id, view.method) === "api"
+              ? language.t("provider.connect.route.api")
+              : language.t("provider.connect.apiKey.description", { provider: view.provider.name })
           )
         ) : (
           language.t("provider.connect.oauth.code.description", { provider: view.provider.name })

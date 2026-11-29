@@ -14,6 +14,9 @@ export type AgentRuntimeMetric = {
 
 export type AgentRuntimeEvent =
   | { type: "activity"; text: string }
+  | { type: "wait"; kind: NonNullable<Harness.Run["wait"]>["kind"]; operation?: string }
+  | { type: "mcp.startup"; name: string; pending: boolean }
+  | { type: "model.rerouted"; value: NonNullable<Harness.Run["modelReroute"]> }
   | {
       type: "completed"
       detail?: string

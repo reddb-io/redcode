@@ -23,6 +23,7 @@ export const Config = Schema.Struct({
   identifier: "Harness.Config",
 })
 export interface Config extends Schema.Schema.Type<typeof Config> {}
+const Account = Schema.Struct({ method: Schema.String, plan: optional(Schema.String) })
 export const Provider = Schema.Struct({
   id: optional(Schema.NonEmptyString),
   driver: Driver,
@@ -38,7 +39,7 @@ export const Provider = Schema.Struct({
   version: optional(Schema.String),
   authenticated: optional(Schema.Boolean),
   /** The credential the CLI reports in use: an arbitrary method such as `claude.ai` or `api_key`, and the plan when known. */
-  account: optional(Schema.Struct({ method: Schema.String, plan: optional(Schema.String) })),
+  account: optional(Account),
   /** Subscription usage windows the CLI reports; `used` is a 0-100 percentage and `model` names a model-scoped window. */
   limits: optional(
     Schema.Array(
@@ -140,6 +141,24 @@ export const Run = Schema.Struct({
   providerInstanceID: optional(Schema.NonEmptyString),
   directory: AbsolutePath,
   model: optional(Schema.String),
+  host: optional(Schema.String),
+  account: optional(Schema.Struct({
+    label: optional(Schema.String),
+    method: optional(Schema.String),
+    plan: optional(Schema.String),
+  })),
+  effectiveModel: optional(Schema.String),
+  modelReroute: optional(Schema.Struct({
+    from: Schema.String,
+    to: Schema.String,
+    reason: optional(Schema.String),
+    turn: Schema.String,
+  })),
+  wait: optional(Schema.Struct({
+    kind: Schema.Literals(["startup", "resume", "model", "mcp", "approval", "verification"]),
+    since: Schema.Int,
+    operation: optional(Schema.String),
+  })),
   effort: optional(Effort),
   permissionMode: optional(PermissionMode),
   nativeID: optional(Schema.String),

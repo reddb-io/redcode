@@ -94,6 +94,24 @@ test("retains an unavailable saved session model instead of selecting a fallback
   expect(setup.data.session.get("ses_first")?.model).toEqual(selected)
 })
 
+test("keeps the saved agent and its model when the agent catalog omits it", async () => {
+  const selected = { providerID: "provider", id: "codex", variant: "high" }
+  await using setup = await renderLocal({
+    models: [model("first"), model("codex", ["high"])],
+    agents: [agent("build", { providerID: "provider", id: "first" })],
+    sessions: [session("ses_first", selected, "design")],
+  })
+  await setup.data.session.sync("ses_first")
+  setup.route.navigate({ type: "session", sessionID: "ses_first" })
+  expect(setup.local.agent.id()).toBe("design")
+  expect(setup.local.model.selection()).toEqual({ providerID: "provider", modelID: "codex", variant: "high" })
+  expect(setup.local.model.source()).toBe("session model")
+
+  setup.local.agent.set("build")
+  expect(setup.local.agent.id()).toBe("build")
+  expect(setup.local.model.current()?.modelID).toBe("first")
+})
+
 test("new-session fallback still skips unavailable CLI and recent models", async () => {
   await using setup = await renderLocal({
     models: [model("first"), model("second")],

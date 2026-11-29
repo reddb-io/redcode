@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test"
 import { ExecutionCapability } from "@opencode/schema/execution-capability"
-import { operationalCapabilityOptions } from "../src/feature-plugins/system/agent-tools"
+import { Harness } from "@opencode/schema/harness"
+import { AbsolutePath } from "@opencode/schema/schema"
+import path from "node:path"
+import { nativeExecutionDetails, operationalCapabilityOptions } from "../src/feature-plugins/system/agent-tools"
 
 test("formats plugin provenance and execution target for the capability dialog", () => {
   const options = operationalCapabilityOptions([
@@ -29,4 +32,36 @@ test("formats plugin provenance and execution target for the capability dialog",
 
 test("accepts the empty inventory returned for older servers", () => {
   expect(operationalCapabilityOptions([])).toEqual([])
+})
+
+test("shows account, host and elapsed wait alongside a rerouted turn", () => {
+  const run = Harness.Run.make({
+    id: "run",
+    driver: "codex",
+    directory: AbsolutePath.make(path.resolve(".")),
+    state: "running",
+    createdAt: "2026-11-28T00:00:00Z",
+    queued: 0,
+    capabilities: { steer: true, interrupt: true, resume: true },
+    model: "selected-model",
+  })
+  expect(nativeExecutionDetails(run)).toEqual([])
+  expect(
+    nativeExecutionDetails(
+      {
+        ...run,
+        account: { label: "Work", method: "chatgpt" },
+        host: "host-one",
+        wait: { kind: "mcp", since: 1_000, operation: "project tools" },
+        modelReroute: { from: "selected-model", to: "fallback-model", turn: "turn-a" },
+      },
+      undefined,
+      4_200,
+    ),
+  ).toEqual([
+    "Work (ChatGPT)",
+    "host-one",
+    "Waiting for MCP startup · project tools · 3s",
+    "Codex used fallback-model. Selected model: selected-model.",
+  ])
 })

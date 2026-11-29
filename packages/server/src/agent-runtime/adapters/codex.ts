@@ -99,6 +99,21 @@ function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
   if (params.threadId && params.threadId !== input.run.nativeID) return []
   if (params.turnId && input.turn && params.turnId !== input.turn) return []
   const method = string(input.frame.method)
+  if (method === "model/rerouted") {
+    const from = string(params.fromModel)
+    const to = string(params.toModel)
+    const turn = string(params.turnId)
+    if (!from || !to || !turn || !params.threadId) return []
+    return [{ type: "model.rerouted", value: { from, to, turn, reason: string(params.reason) || undefined } }]
+  }
+  if (method === "mcpServer/startupStatus/updated") {
+    const name = string(params.name)
+    if (!params.threadId || !name) return []
+    return [{ type: "mcp.startup", name, pending: params.status === "starting" }]
+  }
+  if (method === "model/verification" && params.threadId) return [{ type: "wait", kind: "verification" }]
+  if (method === "model/safetyBuffering/updated" && params.threadId && params.showBufferingUi === true)
+    return [{ type: "wait", kind: "model" }]
   if (method === "thread/tokenUsage/updated") {
     const usage = object(object(params.tokenUsage).total)
     const cached = count(usage.cachedInputTokens)
@@ -433,7 +448,7 @@ export const CodexAgentRuntime: AgentRuntimeAdapter = {
     const result = await input.wire.request(
       input.run.nativeID ? "thread/resume" : "thread/start",
       {
-        ...(input.run.nativeID ? { threadId: input.run.nativeID } : {}),
+        ...(input.run.nativeID ? { threadId: input.run.nativeID, excludeTurns: true } : {}),
         cwd: input.directory,
         ...(input.run.model ? { model: input.run.model } : {}),
         ...permissions(input.run.permissionMode),
@@ -457,8 +472,7 @@ export const CodexAgentRuntime: AgentRuntimeAdapter = {
     )
     const nativeID = string(object(result.thread).id)
     if (!nativeID) throw new Error("Codex did not return a thread identity")
-    if (string(result.model)) threadModels.set(nativeID, string(result.model))
-    return { nativeID }
+    return { nativeID, effectiveModel: string(result.model) || undefined }
   },
   async prompt(input) {
     const result = await input.wire.request(
@@ -466,6 +480,7 @@ export const CodexAgentRuntime: AgentRuntimeAdapter = {
       {
         threadId: input.run.nativeID ?? "",
         ...(input.steer ? { expectedTurnId: input.turn } : {}),
+        ...(!input.steer && input.run.model ? { model: input.run.model } : {}),
         // The effort holds for this turn and the ones after it.
         ...(!input.steer && input.run.effort ? { effort: input.run.effort } : {}),
         ...(input.steer ? {} : turnMode(input.run)),
@@ -491,15 +506,12 @@ export const CodexAgentRuntime: AgentRuntimeAdapter = {
   },
 }
 
-/** The model each thread runs, as Codex reported it; a collaboration mode must name one. */
-const threadModels = new Map<string, string>()
-
 /**
  * Every turn names its collaboration mode, so leaving plan mode clears it, and asks for reasoning summaries, which
  * some catalogues turn off by default.
  */
 function turnMode(run: Harness.Run) {
-  const model = run.model ?? (run.nativeID ? threadModels.get(run.nativeID) : undefined)
+  const model = run.model ?? run.effectiveModel
   return {
     summary: "auto",
     ...(model

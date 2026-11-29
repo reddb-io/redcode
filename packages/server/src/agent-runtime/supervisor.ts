@@ -41,6 +41,7 @@ export function createAgentRuntimeSupervisor() {
       owner: string
       reusable: boolean
       subscriber: Subscriber
+      createWire?: (input: Parameters<typeof wire>[0]) => Wire
     }): AgentRuntimeHandle {
       const signature = JSON.stringify([
         input.executable,
@@ -59,7 +60,7 @@ export function createAgentRuntimeSupervisor() {
 
       const subscribers = new Map([[input.owner, input.subscriber]])
       const generation = crypto.randomUUID()
-      const connection = wire({
+      const connection = (input.createWire ?? wire)({
         executable: input.executable,
         args: input.args,
         directory: input.directory,

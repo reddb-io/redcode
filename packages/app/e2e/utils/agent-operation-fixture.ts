@@ -7,6 +7,7 @@ import { Worktree } from "@opencode/schema/worktree"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { WorkerEnvironment } from "@opencode/schema/worker-environment"
 import { ProjectEnvironment } from "@opencode/schema/project-environment"
+import { mockAgentTools } from "./mock-server"
 import { fixture } from "./session-fixture"
 
 export async function mockProjectEnvironments(page: Page) {
@@ -169,6 +170,7 @@ export async function mockHarnessOperations(
     models?: Harness.Provider["models"]
   } = {},
 ) {
+  await mockAgentTools(page)
   const state = {
     runs: input.runs?.map((run) => ({ ...run })) ?? ([] as Harness.Run[]),
     requests: [] as Harness.Request[],
@@ -181,6 +183,7 @@ export async function mockHarnessOperations(
       return route.fulfill({
         json: {
           providers: ["codex", "claude"].map((driver) => ({
+            id: `${driver}-default`,
             driver,
             executable: driver,
             installed: true,

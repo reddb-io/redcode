@@ -207,11 +207,18 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       return session ? data.session.get(session) : undefined
     }
 
+    const selectedAgent = () => scope()?.agent ?? durable()?.agent
     const agent = {
       list,
       visible: agentsVisible,
+      name() {
+        return selectedAgent() ?? this.current()?.name
+      },
       current() {
-        return pickAgent(scope()?.agent ?? durable()?.agent ?? (agentsVisible() ? store.current : "build"))
+        const name = selectedAgent()
+        // Session identity survives incomplete agent catalog updates.
+        if (id() && name) return list().find((item) => item.name === name)
+        return pickAgent(name ?? (agentsVisible() ? store.current : "build"))
       },
       set(name: string | undefined) {
         const item = pickAgent(name)
@@ -274,7 +281,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       if (!configuredModel.ready()) return
 
       const session = durable()
-      const committed = session?.agent && session.agent !== agent.current()?.name ? undefined : session?.model
+      const committed = session?.agent && session.agent !== agent.name() ? undefined : session?.model
       // Explicit selections remain pinned even if their provider is temporarily unavailable.
       const item: ModelKey | undefined =
         scope()?.model ??
@@ -317,7 +324,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       if (draft?.model && validModel(draft.model)) return draft.variant
       const session = durable()
 
-      if (session?.agent && session.agent !== agent.current()?.name) return
+      if (session?.agent && session.agent !== agent.name()) return
       const value = session?.model
 
       if (value && validModel({ providerID: value.providerID, modelID: value.id })) return value.variant ?? null
@@ -327,7 +334,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       const selected = current()
 
       return {
-        agent: agent.current()?.name,
+        agent: agent.name(),
         model: selected
           ? { providerID: selected.provider.id, modelID: selected.id, connection: selected.connection }
           : undefined,
@@ -338,7 +345,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const write = (next: Partial<State>) => {
       const state = {
         ...scope(),
-        agent: agent.current()?.name,
+        agent: agent.name(),
         ...next,
       } satisfies State
 

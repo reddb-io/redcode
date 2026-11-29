@@ -30,7 +30,7 @@ export function createComposerControls(input: { model?: ModelSelection } = {}) {
             available.filter((agent) => !agent.hidden),
             name,
           ),
-        current: local.agent.current()?.name ?? "",
+        current: local.agent.name() ?? "",
         visible: local.agent.visible(),
         select: local.agent.set,
       },

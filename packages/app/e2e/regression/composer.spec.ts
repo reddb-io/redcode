@@ -105,6 +105,43 @@ test("Shift+Tab cycles primary agents while preserving the prompt", async ({ pag
   await expect(page.getByRole("button", { name: "Choose agent", exact: true })).toHaveText("build")
 })
 
+test("sending keeps the saved Codex model when the session agent is absent from the catalog", async ({ page }) => {
+  const fallback = provider()
+  const codex = provider({ id: "gpt-6.2-sol", name: "GPT-6.2-Sol", variants: { high: {} } })
+  const prompts: unknown[] = []
+  const { editor } = await openSession(page, {
+    name: "SavedCodex",
+    agents: [
+      {
+        id: "build",
+        name: "Build",
+        mode: "primary",
+        hidden: false,
+        request: { settings: {}, headers: {}, body: {} },
+        permissions: [],
+      },
+    ],
+    provider: {
+      ...fallback,
+      all: [...fallback.all, { ...codex.all[0]!, id: "openai", name: "OpenAI" }],
+      connected: [...fallback.connected, "openai"],
+    },
+    sessions: [
+      { id: "ses_savedcodex", agent: "design", model: { providerID: "openai", id: "gpt-6.2-sol", variant: "high" } },
+    ],
+    onPrompt: ({ body }) => prompts.push(body),
+  })
+
+  await editor.fill("Continue the existing work")
+  await editor.press("Enter")
+  await expect.poll(() => prompts).toMatchObject([
+    {
+      text: "Continue the existing work",
+      metadata: { agent: "design", model: { providerID: "openai", modelID: "gpt-6.2-sol", variant: "high" } },
+    },
+  ])
+})
+
 test("a draft applies dual reasoning before admitting its first prompt", async ({ page }) => {
   const mode = Promise.withResolvers<void>()
   const changed: { sessionID: string; body: unknown }[] = []

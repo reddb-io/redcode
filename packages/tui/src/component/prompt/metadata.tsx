@@ -3,6 +3,7 @@ import { useTerminalDimensions } from "@opentui/solid"
 import { createMemo, Show } from "solid-js"
 import { useTheme } from "../../context/theme"
 import { promptMetadataLayout, type PromptMetadataLayout } from "./metadata-layout"
+import { Locale } from "../../util/locale"
 
 export function PromptMetadataRow(props: {
   mode: "normal" | "shell"
@@ -12,6 +13,7 @@ export function PromptMetadataRow(props: {
   yolo?: boolean
   model: string
   provider: string
+  execution?: string
   s1?: { model: string; provider: string }
   onS1Click?: () => void
   variant?: string
@@ -38,58 +40,67 @@ export function PromptMetadataRow(props: {
   })
 
   return (
-    <box flexDirection="row" gap={1} flexGrow={1} flexShrink={1} minWidth={0}>
-      <Show
-        when={(props.mode === "shell" || props.agent) && (layout().agent || layout().model)}
-        fallback={<box height={1} />}
-      >
-        <Show when={layout().agent}>
-          {(agent) => <text fg={fade(props.highlight, props.agentAlpha)}>{agent()}</text>}
-        </Show>
-        <Show when={props.mode === "normal" && layout().auto}>
-          <text fg={fade(props.yolo ? theme.text.feedback.warning.base : theme.text.muted, props.agentAlpha)}>
-            {props.yolo ? "yolo" : "auto"}
-          </text>
-        </Show>
-        <Show when={props.mode === "normal" && layout().model}>
+    <box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+      <box flexDirection="row" gap={1} flexShrink={1} minWidth={0}>
+        <Show
+          when={(props.mode === "shell" || props.agent) && (layout().agent || layout().model)}
+          fallback={<box height={1} />}
+        >
           <Show when={layout().agent}>
-            <text fg={fade(theme.text.muted, props.modelAlpha)}>·</text>
+            {(agent) => <text fg={fade(props.highlight, props.agentAlpha)}>{agent()}</text>}
           </Show>
-          <text
-            flexShrink={0}
-            wrapMode="none"
-            fg={fade(props.muted ? theme.text.muted : theme.text.base, props.modelAlpha)}
-          >
-            {layout().model}
-            <Show when={layout().variant}>
-              {(variant) => (
-                <span style={{ fg: fade(theme.text.formfield.selected, props.variantAlpha) }}>·{variant()}</span>
+          <Show when={props.mode === "normal" && layout().auto}>
+            <text fg={fade(props.yolo ? theme.text.feedback.warning.base : theme.text.muted, props.agentAlpha)}>
+              {props.yolo ? "yolo" : "auto"}
+            </text>
+          </Show>
+          <Show when={props.mode === "normal" && layout().model}>
+            <Show when={layout().agent}>
+              <text fg={fade(theme.text.muted, props.modelAlpha)}>·</text>
+            </Show>
+            <text
+              flexShrink={0}
+              wrapMode="none"
+              fg={fade(props.muted ? theme.text.muted : theme.text.base, props.modelAlpha)}
+            >
+              {layout().model}
+              <Show when={layout().variant}>
+                {(variant) => (
+                  <span style={{ fg: fade(theme.text.formfield.selected, props.variantAlpha) }}>·{variant()}</span>
+                )}
+              </Show>
+            </text>
+            <Show when={layout().s1}>
+              {(s1) => (
+                <text
+                  flexShrink={0}
+                  wrapMode="none"
+                  fg={fade(theme.text.muted, props.modelAlpha)}
+                  onMouseUp={props.onS1Click}
+                >
+                  ⁄ {s1()}
+                </text>
               )}
             </Show>
-          </text>
-          <Show when={layout().s1}>
-            {(s1) => (
-              <text
-                flexShrink={0}
-                wrapMode="none"
-                fg={fade(theme.text.muted, props.modelAlpha)}
-                onMouseUp={props.onS1Click}
-              >
-                ⁄ {s1()}
-              </text>
+          </Show>
+          <Show when={props.mode === "normal" && layout().route}>
+            {(route) => (
+              <>
+                <box flexGrow={1} />
+                <text flexShrink={0} wrapMode="none" fg={fade(theme.text.muted, props.modelAlpha)}>
+                  {route()}
+                </text>
+              </>
             )}
           </Show>
         </Show>
-        <Show when={props.mode === "normal" && layout().route}>
-          {(route) => (
-            <>
-              <box flexGrow={1} />
-              <text flexShrink={0} wrapMode="none" fg={fade(theme.text.muted, props.modelAlpha)}>
-                {route()}
-              </text>
-            </>
-          )}
-        </Show>
+      </box>
+      <Show when={props.mode === "normal" && layout().model && props.execution}>
+        {(execution) => (
+          <text wrapMode="none" fg={fade(theme.text.muted, props.modelAlpha)}>
+            {Locale.truncateWidth(execution(), Math.max(1, dimensions().width - 13))}
+          </text>
+        )}
       </Show>
     </box>
   )
