@@ -31,14 +31,16 @@ export const approve = Effect.fn("DesignHandoff.approve")(function* (
       const before = yield* designs.get(sessionID, id)
       const session = yield* sessions.get(sessionID)
       const approved = yield* designs.approve(sessionID, id, input.revision, input.variant, input.screenshot)
-      const record = yield* designs.approval(sessionID, id, input.revision)
+      if (before.approvedRevision === input.revision && session.agent === "build")
+        return { ...approved, agent: "plan" as const, resume: false }
       const goal = yield* goals.get(sessionID)
-      if (goal?.status === "active" && goal.stopAfter === "design")
-        return { ...approved, agent: "design" as const, resume: false }
+      if (goal && (goal.status === "active" || goal.status === "waiting") && goal.stopAfter === "design")
+        yield* goals.save(goal, { ...goal, stopAfter: "plan", executePlan: false })
       if (before.approvedRevision === input.revision && session.agent === "plan") {
         yield* execution.wake(sessionID)
         return { ...approved, agent: "plan" as const, resume: false }
       }
+      const record = yield* designs.approval(sessionID, id, input.revision)
       const messageID = SessionMessage.ID.make(
         `msg_design_approval_${createHash("sha256").update(`${sessionID}:${id}:${input.revision}`).digest("hex").slice(0, 32)}`,
       )

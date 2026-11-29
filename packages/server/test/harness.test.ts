@@ -245,6 +245,29 @@ test("Claude Agent SDK streams instructions and preserves approvals and the nati
     expect(service.read(run.id).events.some((event) => event.text.startsWith("WAIT_RESULT ") && event.text.includes("Expected taskID"))).toBeTrue()
     await service.close(run.id)
     expect((await service.resume(run.id)).nativeID).toBe("claude-fixture")
+    await service.prompt(run.id, {
+      id: "resumed-image-input",
+      text: "Review the latest screenshot",
+      images: [{ mediaType: "image/png", data: "iVBORw0KGgo=" }],
+      delivery: "queue",
+    })
+    await until(() => service.read(run.id).run.state === "ready")
+    expect(service.read(run.id).run.nativeID).toBe("claude-fixture")
+    const wire = (await Bun.file(path.join(tmp.path, "wire.jsonl")).text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    expect(wire.filter((frame) => frame.uuid === "resumed-image-input")).toEqual([
+      expect.objectContaining({
+        message: {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } },
+            { type: "text", text: "Review the latest screenshot" },
+          ],
+        },
+      }),
+    ])
     const copy = await service.fork(run.id)
     await service.prompt(copy.id, { id: crypto.randomUUID(), text: "Continue the fork", delivery: "queue" })
     await until(() => service.read(copy.id).run.state === "ready")

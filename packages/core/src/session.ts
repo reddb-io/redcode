@@ -208,7 +208,9 @@ export interface Interface {
   readonly switchAgent: (input: {
     sessionID: SessionSchema.ID
     agent: Agent.ID
+    prepared?: true
   }) => Effect.Effect<void, NotFoundError | Tool.Error>
+  readonly prepareBuild: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | Tool.Error>
   readonly switchModel: (input: { sessionID: SessionSchema.ID; model: Model.Ref }) => Effect.Effect<void, NotFoundError>
   readonly rename: (input: { sessionID: SessionSchema.ID; title: string }) => Effect.Effect<void, NotFoundError>
   readonly setMetadata: (input: {
@@ -535,6 +537,7 @@ const layer = Layer.effect(
       shell: (input) => sessions.forSession(input.sessionID).shell(input),
       skill: (input) => sessions.forSession(input.sessionID).skill(input),
       switchAgent: (input) => sessions.forSession(input.sessionID).switchAgent(input),
+      prepareBuild: (sessionID) => sessions.forSession(sessionID).prepareBuild(),
       switchModel: Effect.fn("Session.switchModel")(function* (input) {
         const session = yield* result.get(input.sessionID)
         const model = yield* ModelResolver.bind(input.model).pipe(

@@ -818,6 +818,13 @@ describe("Tool", () => {
       ).toEqual(["question"])
       expect(
         yield* names([
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "question", resource: "public", effect: "deny" },
+          { action: "execute", resource: "public", effect: "deny" },
+        ]),
+      ).toEqual([])
+      expect(
+        yield* names([
           { action: "question", resource: "private", effect: "allow" },
           { action: "*", resource: "*", effect: "deny" },
         ]),

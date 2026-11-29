@@ -13,6 +13,7 @@ import { Intelligence } from "../../intelligence.js"
 import { IntelligenceEvaluation } from "../../intelligence/evaluation.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
+import { SessionExecution } from "../../session/execution.js"
 import { SessionGoal } from "../../session/goal.js"
 import { SessionInbox } from "../../session/inbox.js"
 import { SessionMessage } from "../../session/message.js"
@@ -41,6 +42,7 @@ export const Plugin = {
   effect: Effect.fn("PlanExitTool.Plugin")(function* (ctx: Context) {
     const access = yield* FileAccess.Service
     const designs = yield* DesignStore.Service
+    const execution = yield* SessionExecution.Service
     const db = (yield* Database.Service).db
     const facts = yield* SessionTaskFacts.Service
     const forms = yield* Form.Service
@@ -57,7 +59,7 @@ export const Plugin = {
           name: "plan_exit",
           options: { codemode: false },
           description:
-            'Record the finished plan and request approval to execute it in Build. Supply the complete plan as content, or its path when it was written to a file, never both. For implementation, supply tasks covering every deliverable and verification, each with key, a short title for the task list, content holding the full task, criterion and a quote copied verbatim from that plan content; optional dependencies name prerequisite task keys in the same plan. A Plan-only goal records a ready revision and stays in Plan. System One review is advisory and visible with the approval question. The approved revision and tasks survive compaction. A refused task names the task and the field to fix.',
+            "Record the finished plan and request approval to execute it in Build. Supply the complete plan as content, or its path when it was written to a file, never both. For implementation, supply tasks covering every deliverable and verification, each with key, a short title for the task list, content holding the full task, criterion and a quote copied verbatim from that plan content; optional dependencies name prerequisite task keys in the same plan. Plan stays read-only until the user approves execution. System One review is advisory and visible with the approval question. The approved revision and tasks survive compaction. A refused task names the task and the field to fix.",
           input: Schema.Struct({
             content: Schema.optionalKey(Schema.String),
             path: Schema.optionalKey(Schema.String),
@@ -126,16 +128,12 @@ export const Plugin = {
                 status: "ready",
                 created: Date.now(),
               })
-              if (goal?.status === "active" && goal.stopAfter === "plan") {
-                const output = `Plan revision ${ready.revision} is ready for review. ${review}`
-                return { output, content: output, metadata: { agent: "plan", revision: ready.revision, review } }
-              }
               if (!ready.tasks?.length)
                 return yield* new ToolFailure({
                   message:
                     "Before Build, supply tasks for every plan deliverable and verification with key, content, criterion and exact quote.",
                 })
-              if (!goal?.executePlan && previous?.status !== "approved") {
+              if ((!goal?.executePlan || goal.stopAfter !== "build") && previous?.status !== "approved") {
                 const answer = yield* forms.ask({
                   sessionID: context.sessionID,
                   title: "Plan approval",
@@ -174,6 +172,13 @@ export const Plugin = {
                 })
               if (input.path && (yield* SessionEvidence.read(input.path, context, access)).hash !== source.hash)
                 return yield* new ToolFailure({ message: "Plan changed during approval; review the current revision" })
+              const hasNewInput = SessionInbox.pendingQuery(db, context.sessionID, { type: "user", delivery: "steer" })
+                .limit(1)
+                .get()
+                .pipe(Effect.orDie, Effect.map(Boolean))
+              const session = yield* sessions.get(context.sessionID)
+              if (session.agent !== undefined && session.agent !== context.agent)
+                return yield* new ToolFailure({ message: "The session mode changed during plan approval" })
               const documents = yield* designs.list(context.sessionID)
               const admitted = yield* todos.write(
                 {
@@ -201,13 +206,17 @@ export const Plugin = {
                       { ...ready, status: "approved", created: Date.now() },
                       Effect.gen(function* () {
                         const currentGoal = yield* goals.get(context.sessionID)
-                        const steer = yield* SessionInbox.has(db, context.sessionID, "steer")
+                        if (currentGoal?.id !== goal?.id || currentGoal?.revision !== goal?.revision)
+                          return yield* new SessionPlan.Error({
+                            message: "Goal changed before the plan could be approved",
+                          })
+                        if (yield* hasNewInput)
+                          return yield* new SessionPlan.Error({
+                            message: "New user feedback arrived before plan approval",
+                          })
                         return (
-                          currentGoal?.id === goal?.id &&
-                          currentGoal?.revision === goal?.revision &&
                           IntelligenceEvaluation.fingerprint(originalRequests) ===
-                            IntelligenceEvaluation.fingerprint((yield* facts.load(context.sessionID)).requests) &&
-                          !steer
+                          IntelligenceEvaluation.fingerprint((yield* facts.load(context.sessionID)).requests)
                         )
                       }).pipe(Effect.mapError((error) => new SessionPlan.Error({ message: error.message }))),
                     )
@@ -217,13 +226,33 @@ export const Plugin = {
                     ),
                 },
               )
-              return yield* SessionInbox.serialized(
+              const stayInPlan = () => {
+                const output = `Plan revision ${ready.revision} approved with ${admitted.todos.length} tasks. New user input is pending; address it before Build. ${review}`
+                return { output, content: output, metadata: { agent: "plan", revision: ready.revision, review } }
+              }
+              if (yield* hasNewInput) return stayInPlan()
+              // Worktree preparation can enqueue a move, which takes this same Session inbox lock.
+              yield* sessions.prepareBuild(context.sessionID)
+              const transition = yield* SessionInbox.serialized(
                 context.sessionID,
                 Effect.gen(function* () {
-                  if (yield* SessionInbox.has(db, context.sessionID, "steer")) {
-                    const output = `Plan revision ${ready.revision} approved with ${admitted.todos.length} tasks. New user input is pending; address it before Build. ${review}`
-                    return { output, content: output, metadata: { agent: "plan", revision: ready.revision, review } }
-                  }
+                  if (yield* hasNewInput) return stayInPlan()
+                  const current = yield* sessions.get(context.sessionID)
+                  const activeGoal = yield* goals.get(context.sessionID)
+                  if (
+                    (current.agent !== undefined && current.agent !== context.agent) ||
+                    activeGoal?.id !== goal?.id ||
+                    activeGoal?.revision !== goal?.revision
+                  )
+                    return yield* new ToolFailure({ message: "The session mode or goal changed before Build" })
+                  if (input.path && (yield* SessionEvidence.read(input.path, context, access)).hash !== source.hash)
+                    return yield* new ToolFailure({ message: "Plan changed before Build; review the current revision" })
+                  if (
+                    activeGoal &&
+                    (activeGoal.status === "active" || activeGoal.status === "waiting") &&
+                    activeGoal.stopAfter === "plan"
+                  )
+                    yield* goals.save(activeGoal, { ...activeGoal, stopAfter: "build", executePlan: false })
                   yield* sessions.synthetic({
                     sessionID: context.sessionID,
                     id: SessionMessage.ID.make(
@@ -233,11 +262,17 @@ export const Plugin = {
                     metadata: { source: "plan.approval", revision: source.hash },
                     resume: false,
                   })
-                  yield* sessions.switchAgent({ sessionID: context.sessionID, agent: Agent.ID.make("build") })
+                  yield* sessions.switchAgent({
+                    sessionID: context.sessionID,
+                    agent: Agent.ID.make("build"),
+                    prepared: true,
+                  })
                   const output = `Plan revision ${ready.revision} approved. Continue in Build. ${review}${admitted.notes.length ? `\n${admitted.notes.join("\n")}` : ""}`
                   return { output, content: output, metadata: { agent: "build", revision: ready.revision, review } }
                 }),
               ).pipe(Effect.uninterruptible)
+              if (transition.metadata.agent === "build") yield* execution.wake(context.sessionID)
+              return transition
             }).pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error }))),
         }),
       )

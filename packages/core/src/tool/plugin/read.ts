@@ -265,13 +265,24 @@ export const toModelContent = (path: string, offset: number | undefined, output:
   }
 
   const start = output.type === "text-page" ? output.offset : 1
+  if (output.type === "text-page" && output.oversizedPreview !== undefined) {
+    const content = [
+      `Read file ${path}, line ${start} exceeds the ${ReadToolFileSystem.MAX_READ_BYTES / 1024} KiB page limit. Preview only:`,
+      `${start}: ${output.oversizedPreview}`,
+    ]
+    if (output.next !== undefined) content.push(`[Continue reading with offset: ${output.next}]`)
+    return content.join("\n")
+  }
   // Pages already join selected lines; a trailing newline represents a selected blank line.
   const text = output.type === "file" ? output.content.replace(/\n$/, "") : output.content
   const lines = output.content === "" ? [] : text.split("\n")
   const content = [
     lines.length === 0 ? `Read file ${path}, 0 lines` : `Read file ${path}, lines ${start}-${start + lines.length - 1}`,
   ]
-  lines.forEach((line, index) => content.push(`${start + index}: ${line}`))
+  lines.forEach((line, index) => {
+    const preview = ReadToolFileSystem.linePreview(line)
+    content.push(`${start + index}: ${preview}${preview.length < line.length ? " [line preview only]" : ""}`)
+  })
   if (output.type === "text-page" && output.truncated && output.next !== undefined)
     content.push(`[Output truncated. Continue reading with offset: ${output.next}]`)
   return content.join("\n")

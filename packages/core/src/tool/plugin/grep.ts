@@ -38,10 +38,10 @@ export const Input = Schema.Struct({
 })
 
 export const Output = Schema.Array(FileSystem.Match)
-type EncodedOutput = typeof Output.Encoded
+type ModelMatch = (typeof Output.Encoded)[number] & Pick<Ripgrep.GrepMatch, "excerptMatchCount">
 
 /** Format raw search matches into concise model content. */
-export const toModelContent = (matches: EncodedOutput, truncated = false) => {
+export const toModelContent = (matches: readonly ModelMatch[], truncated = false) => {
   const lines = matches.length === 0 ? ["No matches found"] : [`Found ${matches.length} matches`]
   let current = ""
   for (const match of matches) {
@@ -50,7 +50,9 @@ export const toModelContent = (matches: EncodedOutput, truncated = false) => {
       current = match.entry.path
       lines.push(`${match.entry.path}:`)
     }
-    lines.push(`  Line ${match.line}: ${match.text}`)
+    const excerpt = match.excerptMatchCount
+    const detail = excerpt && excerpt > 1 ? ` (${excerpt} matches, line excerpt)` : ""
+    lines.push(`  Line ${match.line}${detail}: ${match.text}`)
   }
   if (truncated)
     lines.push(
@@ -128,28 +130,25 @@ export const Plugin = {
                         }),
                       ),
                   }),
-                  Effect.map((result) =>
-                    result.map((match) =>
-                      FileSystem.Match.make({
-                        ...match,
-                        entry: FileSystem.Entry.make({
-                          ...match.entry,
-                          path: RelativePath.make(
-                            path.relative(location.directory, path.resolve(cwd, match.entry.path)),
-                          ),
-                        }),
-                      }),
-                    ),
-                  ),
                 )
-              return { matches: matches.slice(0, limit), truncated: matches.length > limit }
+              return { matches: matches.slice(0, limit), truncated: matches.length > limit, cwd }
             }).pipe(
               Effect.map((result) => ({
-                output: result.matches,
+                output: result.matches.map(({ excerptMatchCount: _, ...match }) =>
+                  FileSystem.Match.make({
+                    ...match,
+                    entry: FileSystem.Entry.make({
+                      ...match.entry,
+                      path: RelativePath.make(
+                        path.relative(location.directory, path.resolve(result.cwd, match.entry.path)),
+                      ),
+                    }),
+                  }),
+                ),
                 content: toModelContent(
                   result.matches.map((match) => ({
                     ...match,
-                    entry: { ...match.entry, path: path.resolve(location.directory, match.entry.path) },
+                    entry: { ...match.entry, path: path.resolve(result.cwd, match.entry.path) },
                   })),
                   result.truncated,
                 ),

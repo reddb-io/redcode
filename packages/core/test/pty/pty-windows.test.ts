@@ -6,11 +6,15 @@ import { it } from "../lib/effect"
 
 const windowsTest = process.platform === "win32" ? it.live : it.live.skip
 
-Array.of("interrupt", "raw").forEach((scenario) => {
+const cases = {
+  interrupt: "detached PTY hosts interrupt commands without closing the shell",
+  raw: "detached PTY hosts preserve Ctrl+C input for raw-mode programs",
+  "natural-exit": "detached PTY hosts release native handles after the shell exits naturally",
+}
+
+Object.entries(cases).forEach(([scenario, title]) => {
   windowsTest(
-    scenario === "interrupt"
-      ? "detached PTY hosts interrupt commands without closing the shell"
-      : "detached PTY hosts preserve Ctrl+C input for raw-mode programs",
+    title,
     Effect.gen(function* () {
       // Isolate the inheritable Windows console state from the test runner.
       const worker = yield* Effect.acquireRelease(

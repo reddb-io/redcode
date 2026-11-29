@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import { readdir, readlink } from "node:fs/promises"
 import { Cause, Deferred, Effect, Exit, Layer, Queue } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -21,6 +22,15 @@ const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Pty.node, Bus.node]), [Location.node.replace(locationLayer)]),
 )
 const ptyTest = process.platform === "win32" ? it.live.skip : it.live
+const countLinuxPtyDescriptors = () =>
+  Effect.promise(async () => {
+    if (process.platform !== "linux") return
+    const directory = "/proc/self/fd"
+    const descriptors = await Promise.all(
+      (await readdir(directory)).map((fd) => readlink(`${directory}/${fd}`).catch(() => undefined)),
+    )
+    return descriptors.filter((target) => target === "/dev/pts/ptmx" || target === "/dev/ptmx").length
+  })
 
 const subscribePtyEvents = Effect.fn("PtySessionTest.subscribePtyEvents")(function* () {
   const source = yield* Bus.Service
@@ -110,12 +120,14 @@ describe("pty", () => {
     Effect.gen(function* () {
       const pty = yield* Pty.Service
       const events = yield* subscribePtyEvents()
+      const descriptors = yield* countLinuxPtyDescriptors()
       const info = yield* createPty("/usr/bin/env", ["sh", "-c", "exit 3"])
 
       expect(yield* waitForEvents(events, info.id, 2)).toEqual(["created", "exited"])
       const exited = yield* pty.get(info.id)
       expect(exited.status).toBe("exited")
       expect(exited.exitCode).toBe(3)
+      expect(yield* countLinuxPtyDescriptors()).toBe(descriptors)
 
       yield* pty.remove(info.id)
       expect(yield* waitForEvents(events, info.id, 1)).toEqual(["deleted"])

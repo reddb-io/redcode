@@ -61,7 +61,6 @@ export const Plugin = {
                   message: `Approval is not possible yet. ${pending}`,
                 })
               const goal = yield* goals.get(context.sessionID)
-              const stay = goal?.status === "active" && goal.stopAfter === "design"
               const answer = yield* forms.ask({
                 sessionID: context.sessionID,
                 title: "Design approval",
@@ -76,9 +75,7 @@ export const Plugin = {
                       {
                         value: "Approve",
                         label: "Approve",
-                        description: stay
-                          ? "Record this revision and stay in Design"
-                          : "Record this revision and continue in Plan",
+                        description: "Record this revision and continue in Plan",
                       },
                       { value: "Continue", label: "Continue", description: "Keep reviewing" },
                     ],

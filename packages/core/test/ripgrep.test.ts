@@ -5,6 +5,7 @@ import { Effect } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
 import { Ripgrep } from "@opencode/core/ripgrep"
+import { GrepTool } from "@opencode/core/tool/plugin/grep"
 import { RelativePath } from "@opencode/core/schema"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
@@ -17,7 +18,9 @@ describe("Ripgrep", () => {
     Effect.gen(function* () {
       const { path: root } = yield* tmpdirScoped()
       const prefix = "漢🙂".repeat(1300)
-      yield* Effect.promise(() => Bun.write(path.join(root, "long.txt"), prefix + "unique-target" + "z".repeat(3000)))
+      yield* Effect.promise(() =>
+        Bun.write(path.join(root, "long.txt"), prefix + "unique-target" + "z".repeat(3000) + "unique-target"),
+      )
       const ripgrep = yield* Ripgrep.Service
       const [result] = yield* ripgrep.grep({ cwd: root, pattern: "unique-target", file: "long.txt", limit: 1 })
       expect(result.text).toContain("unique-target")
@@ -25,6 +28,8 @@ describe("Ripgrep", () => {
       expect(result.text.length).toBeLessThanOrEqual(2006)
       expect(result.text.isWellFormed()).toBe(true)
       expect(result.submatches[0].start).toBe(Buffer.byteLength(prefix))
+      expect(result.text.match(/unique-target/g)).toHaveLength(1)
+      expect(GrepTool.toModelContent([result])).toContain("Line 1 (2 matches, line excerpt):")
     }),
   )
 

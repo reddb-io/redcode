@@ -177,6 +177,7 @@
     "ghostty-web@github:anomalyco/ghostty-web#83c0a07": "patches/ghostty-web@0.3.0.patch",
     "vite@8.2.2": "patches/vite@8.2.2.patch",
     "effect@4.0.0-rc.112": "patches/effect@4.0.0-rc.112.patch",
-    "@modelcontextprotocol/client@2.4.0": "patches/@modelcontextprotocol%2Fclient@2.4.0.patch"
+    "@modelcontextprotocol/client@2.4.0": "patches/@modelcontextprotocol%2Fclient@2.4.0.patch",
+    "bun-pty@0.4.8": "patches/bun-pty@0.4.8.patch"
   }
 }

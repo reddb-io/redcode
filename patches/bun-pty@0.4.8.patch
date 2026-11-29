@@ -1,0 +1,12 @@
+diff --git a/src/terminal.ts b/src/terminal.ts
+index ec248d46a939f8a09cd669e853cefb126922c80a..b1e88c457eac47e434da58efaed2ee03c122f1bf 100644
+--- a/src/terminal.ts
++++ b/src/terminal.ts
+@@ -247 +247,6 @@ export class Terminal implements IPty {
+-				this._onExit.fire({ exitCode });
++				this._closing = true;
++				try {
++					this._onExit.fire({ exitCode });
++				} finally {
++					lib.symbols.bun_pty_close(this.handle);
++				}

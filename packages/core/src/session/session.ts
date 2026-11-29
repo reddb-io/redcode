@@ -129,12 +129,15 @@ export const make = Effect.fn("Session.make")(function* () {
     yield* get(sessionID)
     yield* bus.publish(SessionEvent.Permissions, { sessionID, permissions: input.permissions })
   })
+  const prepareBuild = Effect.fn("Session.prepareBuild")(function* (sessionID: SessionSchema.ID) {
+    yield* prepareBuildWorktree(yield* get(sessionID), SessionMessage.ID.create(), Agent.ID.make("build"))
+  })
   const switchAgent = Effect.fn("Session.switchAgent")(function* (
     sessionID: SessionSchema.ID,
-    input: { agent: Agent.ID },
+    input: { agent: Agent.ID; prepared?: true },
   ) {
     const session = yield* get(sessionID)
-    if (input.agent === Agent.ID.make("build"))
+    if (input.agent === Agent.ID.make("build") && !input.prepared)
       yield* prepareBuildWorktree(session, SessionMessage.ID.create(), input.agent)
     yield* bus.publish(SessionEvent.AgentSelected, { sessionID, agent: input.agent, previous: session.agent })
   })
@@ -421,6 +424,7 @@ export const make = Effect.fn("Session.make")(function* () {
     setMetadata,
     setPermissions,
     switchAgent,
+    prepareBuild,
     switchModel,
     inbox,
     prompt,
@@ -445,6 +449,7 @@ export const make = Effect.fn("Session.make")(function* () {
     const setMetadata = operations.setMetadata.bind(undefined, sessionID)
     const setPermissions = operations.setPermissions.bind(undefined, sessionID)
     const switchAgent = operations.switchAgent.bind(undefined, sessionID)
+    const prepareBuild = operations.prepareBuild.bind(undefined, sessionID)
     const switchModel = operations.switchModel.bind(undefined, sessionID)
     const inbox = operations.inbox.bind(undefined, sessionID)
     const prompt = operations.prompt.bind(undefined, sessionID)
@@ -472,6 +477,7 @@ export const make = Effect.fn("Session.make")(function* () {
       setMetadata,
       setPermissions,
       switchAgent,
+      prepareBuild,
       switchModel,
       inbox,
       prompt,

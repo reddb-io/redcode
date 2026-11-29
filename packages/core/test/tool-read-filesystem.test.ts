@@ -242,19 +242,50 @@ describe("ReadToolFileSystem", () => {
     }),
   )
 
-  it.effect("truncates long lines", () =>
+  it.effect("returns a whole JSON line in the structured output while labeling the model preview", () =>
     Effect.gen(function* () {
       const { environment, files, directory } = yield* fixture
       const file = path.join(directory, "long.txt")
-      yield* files.writeFileString(file, "a".repeat(2_001))
+      const value = { payload: "😀".repeat(3_000) }
+      const text = JSON.stringify(value)
+      yield* files.writeFileString(file, text)
 
-      const result = yield* ReadToolFileSystem.read(environment, absolute(file), "long.txt", { limit: 1 })
-
-      expect(result).toMatchObject({
+      const whole = yield* ReadToolFileSystem.read(environment, absolute(file), "long.txt")
+      const page = yield* ReadToolFileSystem.read(environment, absolute(file), "long.txt", { limit: 1 })
+      expect(whole).toMatchObject({ type: "file", content: text })
+      expect(page).toMatchObject({
         type: "text-page",
-        content: `${"a".repeat(2_000)}... (line truncated to 2000 chars)`,
+        content: text,
         truncated: false,
       })
+      if (page.type !== "text-page") throw new Error("expected text page")
+      expect(JSON.parse(page.content)).toEqual(value)
+      expect(ReadTool.toModelContent("long.txt", 1, page)).toEndWith(" [line preview only]")
+    }),
+  )
+
+  it.effect("keeps oversized line previews out of structured text and continues at the next line", () =>
+    Effect.gen(function* () {
+      const { environment, files, directory } = yield* fixture
+      const file = path.join(directory, "large.txt")
+      const oversized = "a".repeat(300 * 1024)
+      yield* files.writeFileString(file, `before\n${oversized}\nafter\n${oversized}`)
+
+      const read = (offset: number) => ReadToolFileSystem.read(environment, absolute(file), "large.txt", { offset })
+      expect(yield* read(1)).toMatchObject({ content: "before", truncated: true, next: 2 })
+      const page = yield* read(2)
+      expect(page).toMatchObject({
+        content: "",
+        offset: 2,
+        truncated: true,
+        next: 3,
+        oversizedPreview: "a".repeat(2_000),
+      })
+      expect(ReadTool.toModelContent("large.txt", 2, page)).toContain("[Continue reading with offset: 3]")
+      expect(yield* read(3)).toMatchObject({ content: "after", truncated: true, next: 4 })
+      const last = yield* read(4)
+      expect(last).toMatchObject({ content: "", offset: 4, truncated: true, oversizedPreview: "a".repeat(2_000) })
+      expect(last).not.toHaveProperty("next")
     }),
   )
 

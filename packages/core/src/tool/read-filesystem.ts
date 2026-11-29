@@ -15,10 +15,9 @@ export const MAX_READ_LINES = 2_000
 export const MAX_READ_BYTES = 50 * 1024
 export const MAX_MEDIA_INGEST_BYTES = 20 * 1024 * 1024
 const FIRST_CHUNK = 256 * 1024
-const MAX_LINE_LENGTH = 2_000
-// Enough UTF-8 bytes to preserve the complete displayable prefix even for four-byte code points.
-const LINE_BYTES = 4 * (MAX_LINE_LENGTH + 1)
-const MAX_LINE_SUFFIX = `... (line truncated to ${MAX_LINE_LENGTH} chars)`
+export const LINE_PREVIEW_LENGTH = 2_000
+// Allow a BOM and CRLF bookkeeping in addition to the maximum decoded line size.
+const LINE_BYTES = MAX_READ_BYTES + 5
 export const MEDIA_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"])
 
 export class BinaryFileError extends Schema.TaggedError<BinaryFileError>()("ReadTool.BinaryFileError", {
@@ -86,6 +85,7 @@ export class TextPage extends Schema.Class<TextPage>("ReadTool.TextPage")({
   offset: PositiveInt,
   truncated: Schema.Boolean,
   next: Schema.optionalKey(PositiveInt),
+  oversizedPreview: Schema.optionalKey(Schema.String),
 }) {}
 
 export interface ListEntry extends Schema.Schema.Type<typeof ListEntry> {}
@@ -157,7 +157,7 @@ export const read = Effect.fn("ReadTool.read")(function* (
       type: "file" as const,
       uri: virtual ? resource : pathToFileURL(input).href,
       name: virtual ? path.posix.basename(input) : path.basename(input),
-      content: new TextDecoder().decode(first.bytes).split("\n").map(clampLine).join("\n"),
+      content: new TextDecoder().decode(first.bytes),
       encoding: "utf8" as const,
       mime: mimeType(input),
     }
@@ -196,9 +196,10 @@ const readTextPage = Effect.fnUntraced(function* (
   let line = 1
   let lineHasBytes = false
   let next: number | undefined
+  let oversizedPreview: string | undefined
   let binary = false
 
-  const finishLine = () => {
+  const finishLine = (hasFollowingLine: boolean) => {
     if (line < offset) return true
     if (entries.length >= limit || outputBytes >= MAX_READ_BYTES) {
       next = line
@@ -208,8 +209,16 @@ const readTextPage = Effect.fnUntraced(function* (
     let text = decoder.decode(prefix.subarray(0, prefixLength))
     if (line === 1 && text.startsWith("\uFEFF")) text = text.slice(1)
     if (text.endsWith("\r")) text = text.slice(0, -1)
-    text = clampLine(text)
-    const cost = Buffer.byteLength(text, "utf8") + (entries.length > 0 ? 1 : 0)
+    const bytes = Buffer.byteLength(text, "utf8")
+    if (prefixLength === LINE_BYTES || bytes > MAX_READ_BYTES) {
+      if (entries.length > 0) next = line
+      else {
+        oversizedPreview = linePreview(text)
+        if (hasFollowingLine) next = line + 1
+      }
+      return false
+    }
+    const cost = bytes + (entries.length > 0 ? 1 : 0)
     if (outputBytes + cost > MAX_READ_BYTES) {
       next = line
       return false
@@ -225,7 +234,7 @@ const readTextPage = Effect.fnUntraced(function* (
       position++
       if (byte === 0) binary = true
       if (byte === 10) {
-        if (!finishLine()) break
+        if (!finishLine(position < first.info.size)) break
         line++
         lineHasBytes = false
         prefixLength = 0
@@ -238,26 +247,32 @@ const readTextPage = Effect.fnUntraced(function* (
 
       lineHasBytes = true
       if (line >= offset && prefixLength < prefix.length) prefix[prefixLength++] = byte
+      if (entries.length > 0 && prefixLength === prefix.length) {
+        next = line
+        break
+      }
     }
 
-    if (next !== undefined || position >= first.info.size) break
+    if (next !== undefined || oversizedPreview !== undefined || position >= first.info.size) break
     const more = yield* readFile(files, input, resource, { offset: position, length: FIRST_CHUNK })
     if (more.bytes.length === 0) break
     chunk = more.bytes
   }
 
-  if (next === undefined && lineHasBytes) finishLine()
+  if (next === undefined && oversizedPreview === undefined && lineHasBytes) finishLine(false)
   const lines = lineHasBytes ? line : line - 1
 
   if (binary) return yield* new BinaryFileError({ resource })
-  if (entries.length === 0 && offset !== 1) return yield* new OffsetOutOfRangeError({ offset, lines })
+  if (entries.length === 0 && oversizedPreview === undefined && offset !== 1)
+    return yield* new OffsetOutOfRangeError({ offset, lines })
   return new TextPage({
     type: "text-page",
     content: entries.join("\n"),
     mime: mimeType(input),
     offset,
-    truncated: next !== undefined,
+    truncated: next !== undefined || oversizedPreview !== undefined,
     ...(next === undefined ? {} : { next }),
+    ...(oversizedPreview === undefined ? {} : { oversizedPreview }),
   })
 })
 
@@ -294,11 +309,11 @@ const list = (items: ReadonlyArray<Environment.DirEntry>, page: PageInput, sep =
   })
 }
 
-const clampLine = (line: string) => {
-  if (line.length <= MAX_LINE_LENGTH) return line
-  const code = line.charCodeAt(MAX_LINE_LENGTH - 1)
-  const end = code >= 0xd800 && code <= 0xdbff ? MAX_LINE_LENGTH - 1 : MAX_LINE_LENGTH
-  return line.slice(0, end) + MAX_LINE_SUFFIX
+export const linePreview = (line: string) => {
+  if (line.length <= LINE_PREVIEW_LENGTH) return line
+  const code = line.charCodeAt(LINE_PREVIEW_LENGTH - 1)
+  const end = code >= 0xd800 && code <= 0xdbff ? LINE_PREVIEW_LENGTH - 1 : LINE_PREVIEW_LENGTH
+  return line.slice(0, end)
 }
 
 const layer = Layer.effect(

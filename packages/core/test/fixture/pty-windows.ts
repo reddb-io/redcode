@@ -1,5 +1,11 @@
 import assert from "node:assert/strict"
+import { dlopen, ptr } from "bun:ffi"
 import { spawn } from "../../src/pty/pty.bun"
+
+if (process.argv[2] === "natural-exit") {
+  await releasesExitedTerminals()
+  process.exit(0)
+}
 
 const raw = process.argv[2] === "raw"
 const pty = spawn(
@@ -66,4 +72,52 @@ function waitFor(text: string) {
     listeners.add(check)
     check()
   })
+}
+
+async function releasesExitedTerminals() {
+  const kernel = dlopen("kernel32.dll", {
+    GetCurrentProcess: { args: [], returns: "ptr" },
+    GetProcessHandleCount: { args: ["ptr", "ptr"], returns: "i32" },
+  })
+  try {
+    const processHandle = kernel.symbols.GetCurrentProcess()
+    const count = new Uint32Array(1)
+    const handles = () => {
+      assert.equal(kernel.symbols.GetProcessHandleCount(processHandle, ptr(count)), 1)
+      return count[0]
+    }
+    const run = async (explicitClose: boolean) => {
+      const terminal = spawn(
+        Bun.which("pwsh") ?? "powershell.exe",
+        ["-NoLogo", "-NoProfile", "-Command", "exit 7"],
+        { name: "xterm-256color" },
+      )
+      try {
+        const event = await new Promise<number>((resolve) => terminal.onExit(({ exitCode }) => resolve(exitCode)))
+        assert.equal(event, 7)
+        if (explicitClose) terminal.kill()
+      } catch (error) {
+        terminal.kill()
+        throw error
+      }
+    }
+    await run(true)
+    const growth = { automatic: 0, explicit: 0 }
+    for (let iteration = 0; iteration < 6; iteration++) {
+      const before = handles()
+      await run(true)
+      const afterControl = handles()
+      await run(false)
+      growth.explicit += afterControl - before
+      growth.automatic += handles() - afterControl
+    }
+    // Both paths use the same ConPTY driver. Compare to explicit close so background
+    // native handles common to both paths do not hide the leak specific to natural exits.
+    assert.ok(
+      growth.automatic <= growth.explicit,
+      `natural PTY exit retained more handles than explicit close: ${JSON.stringify(growth)}`,
+    )
+  } finally {
+    kernel.close()
+  }
 }

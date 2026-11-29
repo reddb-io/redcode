@@ -57,6 +57,7 @@ import {
   Fiber,
   Layer,
   PubSub,
+  Queue,
   Ref,
   Schedule,
   Schema,
@@ -114,6 +115,7 @@ function resourceServer(
     beforeFormResult?: () => Promise<void>
     urlElicitation?: boolean
     respond?: (request: Request) => Response | undefined | Promise<Response | undefined>
+    proxySubscription?: (response: Response) => Response
   } = {},
 ) {
   return Effect.acquireRelease(
@@ -293,7 +295,12 @@ function resourceServer(
           if (typeof body === "object" && body !== null && "method" in body && body.method === "initialize") {
             state.initializations += 1
           }
-          return (await input.respond?.(request)) ?? modern?.fetch(request) ?? current.transport.handleRequest(request)
+          const response =
+            (await input.respond?.(request)) ?? (await modern?.fetch(request)) ?? (await current.transport.handleRequest(request))
+          if (input.proxySubscription && typeof body === "object" && body !== null &&
+              "method" in body && body.method === "subscriptions/listen")
+            return input.proxySubscription(response)
+          return response
         },
       })
       return {
@@ -2468,6 +2475,44 @@ describe.each([
     )
   })
 })
+
+testEffect(Layer.empty).live("recovers MCP catalog notifications when the modern subscription ends", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      let closeSubscription: (() => void) | undefined
+      const server = yield* resourceServer({
+        modern: true,
+        listChanged: true,
+        proxySubscription(response) {
+          if (closeSubscription || !response.body) return response
+          const body = response.body.pipeThrough(new TransformStream({
+            start(controller) {
+              closeSubscription = () => controller.terminate()
+            },
+          }))
+          return new Response(body, response)
+        },
+      })
+      const connection = yield* connect(
+        "resources",
+        new ConfigMCP.Remote({ type: "remote", url: server.url, oauth: false, protocol: "auto" }),
+        import.meta.dir,
+      )
+      const notifications = yield* Queue.unbounded<void>()
+      connection.onResourcesChanged(() => Queue.offerUnsafe(notifications, undefined))
+      yield* Effect.promise(server.sendResourceListChanged)
+      yield* Queue.take(notifications).pipe(Effect.timeout("4 seconds"))
+
+      if (!closeSubscription) throw new Error("no subscription to close")
+      closeSubscription()
+      server.state.resources = [{ name: "After reconnect", uri: "docs://reconnected" }]
+      yield* Queue.take(notifications).pipe(Effect.timeout("4 seconds"))
+      expect((yield* connection.resources()).map((resource) => resource.uri)).toEqual(["docs://reconnected"])
+      yield* Effect.promise(server.sendResourceListChanged)
+      yield* Queue.take(notifications).pipe(Effect.timeout("4 seconds"))
+    }),
+  ),
+)
 
 test("lists, reads, and reports MCP resource changes", async () => {
   await Effect.runPromise(

@@ -2,7 +2,7 @@ export * as Ripgrep from "./ripgrep.js"
 
 import { Context, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
-import { Entry, Match } from "@opencode/schema/filesystem"
+import { Entry, type Match } from "@opencode/schema/filesystem"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { collectStream, waitForAbort } from "@opencode/util/process"
 import { Environment } from "./environment/index.js"
@@ -39,6 +39,8 @@ const RawMatch = Schema.Struct({
 const decodeJsonRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
 
 type RawMatchData = (typeof RawMatch.Type)["data"]
+type PreviewMatch = RawMatchData & { readonly excerptMatchCount?: number }
+export type GrepMatch = Match & { readonly excerptMatchCount?: number }
 
 export class Error extends Schema.TaggedError<Error>()("Ripgrep.Error", {
   message: Schema.String,
@@ -85,7 +87,7 @@ export interface GrepInput {
 export interface Interface {
   readonly find: (input: FindInput) => Effect.Effect<readonly Entry[], Error>
   readonly glob: (input: GlobInput) => Effect.Effect<readonly Entry[], Error>
-  readonly grep: (input: GrepInput) => Effect.Effect<readonly Match[], Error | InvalidPatternError>
+  readonly grep: (input: GrepInput) => Effect.Effect<readonly GrepMatch[], Error | InvalidPatternError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Ripgrep") {}
@@ -240,7 +242,7 @@ const layer = Layer.effect(
           onItem: input.onEntry,
         }).pipe(Effect.catchTag("Ripgrep.InvalidPatternError", (cause) => Effect.fail(failure(cause.message, cause)))),
       grep: (input) =>
-        run<RawMatchData>({
+        run<PreviewMatch>({
           ...input,
           args: [
             "--no-config",
@@ -267,6 +269,9 @@ const layer = Layer.effect(
                     lines: { text: matchPreview(match.data) },
                     path: { text: normalizePath(match.data.path.text) },
                     submatches: match.data.submatches.slice(0, MAX_SUBMATCHES),
+                    ...(match.data.lines.text.length > MAX_LINE_CHARS
+                      ? { excerptMatchCount: match.data.submatches.length }
+                      : {}),
                   })),
                   Effect.mapError((cause) => failure("Invalid ripgrep match output", cause)),
                 )
@@ -274,8 +279,8 @@ const layer = Layer.effect(
             ),
         }).pipe(
           Effect.map((result) =>
-            result.map((match) =>
-              Match.make({
+            result.map(
+              (match): GrepMatch => ({
                 entry: Entry.make({
                   path: RelativePath.make(match.path.text),
                   type: "file",
@@ -288,6 +293,7 @@ const layer = Layer.effect(
                   start: submatch.start,
                   end: submatch.end,
                 })),
+                ...(match.excerptMatchCount === undefined ? {} : { excerptMatchCount: match.excerptMatchCount }),
               }),
             ),
           ),

@@ -431,6 +431,44 @@ export const connect = Effect.fnUntraced(function* (
       }),
     )
     const catalog = { timeout: config.timeout?.catalog ?? DEFAULT_CATALOG_TIMEOUT }
+    const initialSubscription = client.autoOpenedSubscription
+    if (initialSubscription && Object.keys(initialSubscription.honoredFilter).length > 0) {
+      const filter = initialSubscription.honoredFilter
+      const reopen = Effect.scoped(
+        Effect.gen(function* () {
+          const subscription = yield* Effect.acquireRelease(
+            Effect.tryPromise({
+              try: (signal) => client.listen(filter, { signal, timeout: catalog.timeout }),
+              catch: toError,
+            }),
+            (opened) => Effect.tryPromise(() => opened.close()).pipe(Effect.timeout(TERMINATE_TIMEOUT), Effect.ignore),
+            { interruptible: true },
+          )
+          // The server may have changed a list while the stream was down.
+          if (subscription.honoredFilter.toolsListChanged) changed.tools()
+          if (subscription.honoredFilter.promptsListChanged) changed.prompts()
+          if (subscription.honoredFilter.resourcesListChanged) changed.resources()
+          return yield* Effect.promise(() => subscription.closed)
+        }),
+      )
+      yield* Effect.gen(function* () {
+        let reason = yield* Effect.promise(() => initialSubscription.closed)
+        while (reason !== "local" && !needsAuth) {
+          yield* Effect.sleep("1 second")
+          if (needsAuth) return
+          reason = yield* reopen.pipe(
+            Effect.catch((error) =>
+              Effect.succeed(
+                error instanceof UnauthorizedError ||
+                  (error instanceof SdkHttpError && [401, 403, 404].includes(error.status))
+                  ? "local" as const
+                  : "remote" as const,
+              ),
+            ),
+          )
+        }
+      }).pipe(Effect.forkScoped)
+    }
     const listed = new Map<string, Tool>()
     const execution = config.timeout?.execution ?? DEFAULT_EXECUTION_TIMEOUT
     const request = <A>(what: string, run: (signal: AbortSignal) => Promise<A>) =>

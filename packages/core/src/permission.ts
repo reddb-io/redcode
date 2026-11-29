@@ -103,6 +103,17 @@ export function evaluate(action: string, resource: string, ...rulesets: Permissi
   )
 }
 
+/** A narrower denial cannot reopen an action denied for every resource. */
+export function isActionDenied(action: string, rules: Permission.Ruleset): boolean {
+  let denied = false
+  for (const rule of rules) {
+    if (!Wildcard.match(action, rule.action)) continue
+    if (rule.resource === "*") denied = rule.effect === "deny"
+    else if (rule.effect !== "deny") denied = false
+  }
+  return denied
+}
+
 export function merge(...rulesets: Permission.Ruleset[]): Permission.Ruleset {
   return rulesets.flat()
 }

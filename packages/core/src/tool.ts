@@ -19,7 +19,6 @@ import { SessionMessage } from "./session/message.js"
 import { SessionSchema } from "./session/schema.js"
 import { State } from "./state.js"
 import { definition, effectiveName, execute, normalizedName, normalizeContent } from "./tool/runtime.js"
-import { Wildcard } from "./util/wildcard.js"
 
 const MAX_TOOL_FILE_BYTES = 20 * 1024 * 1024
 
@@ -325,10 +324,10 @@ const layer = Layer.effect(
           const active = new Map<string, Tool.Info>()
           const rules = permissions ?? []
           for (const [name, tool] of data.tools) {
-            if (whollyDisabled(tool.options?.permission ?? name, rules)) continue
+            if (Permission.isActionDenied(tool.options?.permission ?? name, rules)) continue
             active.set(name, tool)
           }
-          const codeMode = whollyDisabled("execute", rules) ? false : (options?.codeMode ?? CodeModeTool.DEFAULT_LIMITS)
+          const codeMode = Permission.isActionDenied("execute", rules) ? false : (options?.codeMode ?? CodeModeTool.DEFAULT_LIMITS)
           // With Code Mode off, tools that would sit behind `execute` are advertised directly.
           const direct = new Map(
             Array.from(active).filter(([, tool]) => codeMode === false || tool.options?.codemode === false),
@@ -338,7 +337,7 @@ const layer = Layer.effect(
           )
           const namespaces = data.namespaces
           const codeModeInventory = { tools: codeModeTools, namespaces, definitions: data.definitions }
-          const limits = codeMode === false || whollyDisabled("execute", rules) ? undefined : codeMode
+          const limits = codeMode === false ? undefined : codeMode
           const codeModeEnabled = limits !== undefined
           const codeModeTool =
             limits === undefined
@@ -398,11 +397,6 @@ const layer = Layer.effect(
     })
   }),
 )
-
-const whollyDisabled = (action: string, rules: Permission.Ruleset) => {
-  const rule = rules.findLast((rule) => Wildcard.match(action, rule.action))
-  return rule?.resource === "*" && rule.effect === "deny"
-}
 
 const formatSchemaIssue = SchemaIssue.makeFormatterDefault()
 
