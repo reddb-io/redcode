@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.91.5
+
+### Patch Changes
+
+- Resume idle Codex threads with their original ChatGPT account and model after a Windows server restart. Confirm that the previous processes have stopped before reattaching and keep unfinished turns out of automatic recovery.
+
 ## 0.91.4
 
 ### Patch Changes
