@@ -1,5 +1,13 @@
 # @reddb-io/redcode
 
+## 0.91.4
+
+### Patch Changes
+
+- Keep browser site data across desktop restarts when enabled from Browser options. Each profile belongs to one conversation and server account on this device. You can turn it off and clear the saved site data while keeping the tabs.
+- Use saved Sign in with ChatGPT accounts in the Codex app-server. Keep native threads attached to their original account, model, and isolated Codex profile when they resume.
+- Honor the ChatGPT OAuth renewal window and show actionable diagnostics when a saved ChatGPT connection fails to refresh.
+
 ## 0.91.3
 
 ### Patch Changes
