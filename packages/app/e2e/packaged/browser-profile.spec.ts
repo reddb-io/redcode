@@ -55,7 +55,7 @@ test("an opted-in site cookie survives desktop restart and clears on opt-out, is
     await initial.page.reload()
     await openSession(initial.page, primary.title)
     await openBrowser(initial.page)
-    const address = initial.page.getByRole("textbox", { name: "Browser address", exact: true })
+    const address = initial.page.getByRole("combobox", { name: "Browser address", exact: true })
     await address.fill(previewURL)
     await address.press("Enter")
     await expect
