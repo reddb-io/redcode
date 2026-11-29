@@ -21,6 +21,7 @@ export type Registration = {
   zoom(tabID: Browser.TabID, zoom: Zoom): void
   site(tabID: Browser.TabID): Promise<{ cookies: number }>
   clearSite(tabID: Browser.TabID): Promise<void>
+  profile(persistent: boolean): Promise<void>
   close(): void
 }
 
@@ -30,6 +31,7 @@ type ConnectionState = {
   /** Host embed per tab page of the current registration. */
   embeds: Readonly<Record<string, string>>
   suspended: boolean
+  persistent?: boolean
   error?: string
 }
 
@@ -70,6 +72,7 @@ export function createConnection(input: {
   let known: readonly Browser.TabID[] | undefined
   // A native inventory the strip has not received yet; the next mirror that runs prunes with it.
   let pruning = false
+  let changingProfile = false
   const openingURLs = new Map<string, Promise<void>>()
 
   // Mirrors the tabs into the strip, applied after the state so closing a strip tab already finds the desktop's answer.
@@ -130,7 +133,7 @@ export function createConnection(input: {
   }
 
   const register = () => {
-    if (disposed || blocked || state.registration) return
+    if (disposed || blocked || state.registration || changingProfile) return
     const current = input.client()
 
     if (!current) {
@@ -158,6 +161,10 @@ export function createConnection(input: {
         if (event.type === "page") return input.page(event)
 
         if (event.type === "address") return input.address(event.tabID)
+        if (event.type === "profile") {
+          state.persistent = event.persistent
+          return publish()
+        }
 
         if (event.type === "embed") {
           state.embeds = { ...state.embeds, [event.tabID]: event.embed }
@@ -210,6 +217,7 @@ export function createConnection(input: {
     state.registration = registration
     state.embeds = {}
     state.suspended = false
+    state.persistent = undefined
     state.error = undefined
     publish()
   }
@@ -270,6 +278,22 @@ export function createConnection(input: {
     /** The page's site data; undefined while no registration can answer. */
     site: (tabID: Browser.TabID) => state.registration?.site(tabID),
     clearSite: (tabID: Browser.TabID) => state.registration?.clearSite(tabID),
+    async profile(persistent: boolean) {
+      const registration = state.registration
+      if (!registration || changingProfile || state.persistent === undefined || state.persistent === persistent) return
+      changingProfile = true
+      try {
+        await registration.profile(persistent)
+      } finally {
+        changingProfile = false
+        if (!disposed && state.registration === registration) {
+          registration.close()
+          state.registration = undefined
+          state.embeds = {}
+          register()
+        }
+      }
+    },
     dispose() {
       disposed = true
       openingURLs.clear()
@@ -320,6 +344,7 @@ function open(
     },
     site: (tabID) => ready.then(() => client.site({ binding, tabID })),
     clearSite: (tabID) => ready.then(() => client.clearSite({ binding, tabID })),
+    profile: (persistent) => ready.then(() => client.profile({ binding, persistent })),
     close() {
       if (status.closed) return
       status.closed = true

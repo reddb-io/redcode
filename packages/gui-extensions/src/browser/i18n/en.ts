@@ -1,4 +1,7 @@
 export default {
+  "profile.enable": "Keep site data for this conversation",
+  "profile.clear": "Turn off and clear saved site data",
+  "profile.failed": "Couldn’t change the browser profile",
   "command.open": "Open browser",
   "command.reload": "Reload browser page",
   "command.inspect": "Select an element in the browser page",

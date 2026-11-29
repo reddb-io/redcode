@@ -25,6 +25,7 @@ type Attachment = {
   browser: Browser.State | null
   embeds: Readonly<Record<string, string>>
   suspended: boolean
+  persistent?: boolean
   error?: string
 }
 
@@ -230,6 +231,7 @@ export function createModel(ctx: SetupContext<typeof definition>) {
                 browser: next.browser,
                 embeds: next.embeds,
                 suspended: next.suspended,
+                persistent: next.persistent,
                 error: next.error ? describe(next.error) : undefined,
               }),
             )
@@ -449,6 +451,8 @@ export function createModel(ctx: SetupContext<typeof definition>) {
     site: (session: Session, tabID: Browser.TabID) => live.get(session.key)?.connection.site(tabID),
     /** Deletes the page's cookies and stored data, and reloads it. */
     clearSite: (session: Session, tabID: Browser.TabID) => live.get(session.key)?.connection.clearSite(tabID),
+    persistent: (session: Session) => state.attachments[session.key]?.persistent,
+    profile: (session: Session, persistent: boolean) => live.get(session.key)?.connection.profile(persistent),
     /** Pages the browser showed, newest first. */
     visits: () => history.value.visits,
     clearHistory: () => {

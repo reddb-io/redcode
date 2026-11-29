@@ -95,6 +95,18 @@ export async function packagedFlow() {
       if (!response.ok) throw new Error(`${route} returned ${response.status}: ${await response.text()}`)
       return response.json()
     },
+    async quit() {
+      if (!app) return
+      const child = app.process()
+      // Native app.quit follows the same before-quit cleanup without the preliminary UI confirmation.
+      await app
+        .evaluate(({ app }) => app.quit())
+        .catch((error: Error) => {
+          if (!/closed|destroyed/.test(error.message)) throw error
+        })
+      await expect.poll(() => child.exitCode).toBe(0)
+      app = undefined
+    },
     async close() {
       const child = app?.process()
       if (child?.exitCode === null && child.signalCode === null) {

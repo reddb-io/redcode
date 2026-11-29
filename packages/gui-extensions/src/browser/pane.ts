@@ -13,11 +13,14 @@ import { destinationOrigin, fileURLWithin, refusal, reviewAuthorization } from "
 import { createRefs } from "./refs"
 import type { PaneEvent } from "./ipc"
 import { createBrowserRestoreStore } from "./restore"
+import { browserProfile, profileKey } from "./profile"
 
 type Target = { readonly server: string; readonly session: string; readonly restore?: Browser.State }
 
 type Entry = {
   binding: string
+  server: string
+  session: SessionID
   window: number
   win: BrowserWindow
   abort: AbortController
@@ -29,6 +32,13 @@ type Entry = {
   tabs: Map<Browser.TabID, Browser.Tab>
   focusedTabID: Browser.TabID | null
   partition: string
+  persistent: boolean
+  profileKey: string
+  finished: ReturnType<typeof Promise.withResolvers<void>>
+  previous?: Promise<void>
+  networkLifetime?: Promise<void>
+  pageDisposals: Set<Promise<void>>
+  releasePartition?: () => Promise<void>
   lastState?: string
   network?: BrowserNetwork
   storageKey: string
@@ -51,6 +61,8 @@ export function createBrowserPane(input: {
   readonly emit: (window: number, value: { readonly binding: string; readonly event: PaneEvent }) => void
 }) {
   const entries = new Map<string, Entry>()
+  const leases = new Map<string, Entry>()
+  const updatingProfiles = new Set<string>()
   const restore = createBrowserRestoreStore(input.storage)
   const shared: Shared = { ref: createRefs(input.refs) }
   // Page disposals in flight. Finishing a trace or CPU profile can hold a page open, and the pane's own disposal waits
@@ -73,6 +85,10 @@ export function createBrowserPane(input: {
 
       if (win.isDestroyed() || win.webContents.isDestroyed()) throw new Error("browser.pane.owner.unavailable")
       const sessionID = SessionID.make(target.session)
+      const scope = profileKey(server, sessionID)
+      if (updatingProfiles.has(scope)) throw new Error("browser.pane.profile.busy")
+      const persistent = browserProfile(input.storage, scope).partition
+      const previousLease = persistent ? leases.get(persistent) : undefined
       const storageKey = `${target.server}\n${sessionID}`
       const saved = restore.load(storageKey)
 
@@ -87,6 +103,8 @@ export function createBrowserPane(input: {
 
       const entry: Entry = {
         binding,
+        server: target.server,
+        session: sessionID,
         window,
         win,
         abort: new AbortController(),
@@ -106,12 +124,36 @@ export function createBrowserPane(input: {
           ]),
         ),
         focusedTabID: previous.focusedTabID,
-        partition: `opencode-browser-${crypto.randomUUID()}`,
+        partition: persistent ?? `opencode-browser-${crypto.randomUUID()}`,
+        persistent: persistent !== undefined,
+        profileKey: scope,
+        finished: Promise.withResolvers(),
+        previous: previousLease?.finished.promise,
+        pageDisposals: new Set(),
         storageKey,
         fileRoots: [],
       }
 
-      const partition = electron.session.fromPartition(entry.partition)
+      void entry.registered.promise.catch(() => undefined)
+      entries.set(binding, entry)
+      if (persistent) leases.set(persistent, entry)
+      if (previousLease) void close(previousLease, "browser.pane.replaced")
+      // A previous attachment may still be closing its proxy. Its finalizers must finish before
+      // reusing this partition, including when several windows race to attach to the same session.
+      if (entry.previous) await entry.previous
+      if (entries.get(binding) !== entry || disposed || win.isDestroyed() || win.webContents.isDestroyed()) {
+        // This call has not started the attachment yet, so nothing needs to wait for its registration.
+        void close(entry)
+        throw new Error("browser.pane.registration.closed")
+      }
+      const partition = electron.session.fromPartition(entry.partition, { cache: !entry.persistent })
+      entry.releasePartition = async () => {
+        partition.webRequest.onBeforeRequest(null)
+        partition.webRequest.onBeforeSendHeaders(null)
+        if (!entry.persistent) return
+        partition.flushStorageData()
+        await Promise.all([partition.cookies.flushStore(), partition.clearAuthCache()])
+      }
       // Navigation guards cover documents; subresources (img, script, fetch) also must not read
       // file: URLs outside the roots. One listener per partition covers every page in this attachment.
       partition.webRequest.onBeforeRequest({ urls: ["file://*/*"] }, (details, callback) =>
@@ -120,26 +162,27 @@ export function createBrowserPane(input: {
       // The Design review the Design panel opens here signs in with this server's credential instead of a ticket;
       // reviewAuthorization keeps it from every other page and route. The pattern matches the server's host on any
       // port; the policy then requires its exact origin.
-      const credential = Object.entries(server.headers).find(([name]) => name.toLowerCase() === "authorization")?.[1]
       const host = new URL(server.url)
-      if (credential)
-        partition.webRequest.onBeforeSendHeaders(
-          { urls: [`${host.protocol}//${host.hostname}/*`] },
-          (details, callback) => {
-            const authorization = reviewAuthorization(details, {
-              url: server.url,
-              sessionID,
-              authorization: credential,
-            })
-            const present = Object.keys(details.requestHeaders).some((name) => name.toLowerCase() === "authorization")
-            if (authorization && !present) details.requestHeaders.Authorization = authorization
-            callback({ requestHeaders: details.requestHeaders })
-          },
-        )
+      partition.webRequest.onBeforeSendHeaders(
+        { urls: [`${host.protocol}//${host.hostname}/*`] },
+        (details, callback) => {
+          const current = input.serverEndpoints.get(entry.server)
+          const credential =
+            current?.url === server.url &&
+            current.username === server.username &&
+            (current.password === undefined) === (server.password === undefined)
+              ? Object.entries(current.headers).find(([name]) => name.toLowerCase() === "authorization")?.[1]
+              : undefined
+          const authorization = reviewAuthorization(details, { url: server.url, sessionID, authorization: credential })
+          const present = Object.keys(details.requestHeaders).some((name) => name.toLowerCase() === "authorization")
+          if (authorization && !present) details.requestHeaders.Authorization = authorization
+          callback({ requestHeaders: details.requestHeaders })
+        },
+      )
       // "unsupported" means the server has no browser plugin; the renderer stops retrying.
       let reason: "browser.pane.unsupported" | "browser.pane.replaced" | "browser.pane.suspended" | undefined
       let attached = false
-      const stop = () => close(entry, reason)
+      const stop = () => void close(entry, reason)
 
       const navigate = (event: Electron.Event<{ isMainFrame: boolean; isSameDocument: boolean }>) => {
         if (event.isMainFrame && !event.isSameDocument) stop()
@@ -153,8 +196,7 @@ export function createBrowserPane(input: {
         win.webContents.off("did-start-navigation", navigate)
       }
 
-      entries.set(binding, entry)
-      void runtime
+      entry.networkLifetime = runtime
         .runPromise(
           Effect.gen(function* () {
             const http = yield* HttpClient.HttpClient
@@ -329,12 +371,13 @@ export function createBrowserPane(input: {
           ),
           { signal: entry.abort.signal },
         )
-        .catch(stop)
+        .then(() => undefined, stop)
       const timeout = setTimeout(stop, 15_000)
       await entry.registered.promise.finally(() => clearTimeout(timeout))
 
       if (entries.get(binding) !== entry) throw new Error("browser.pane.registration.closed")
       publishState(entry)
+      publish(entry, { type: "profile", persistent: entry.persistent })
     },
     load(window: number, binding: string, tabID: Browser.TabID) {
       load(owned(window, binding), tabID)
@@ -354,6 +397,28 @@ export function createBrowserPane(input: {
     async clearSite(window: number, binding: string, tabID: Browser.TabID) {
       await owned(window, binding).pages.get(tabID)?.clearSite()
     },
+    async profile(window: number, binding: string, persistent: boolean) {
+      const entry = owned(window, binding)
+      const endpoint = input.serverEndpoints.get(entry.server)
+      if (!endpoint || !destinationOrigin(endpoint.url) || profileKey(endpoint, entry.session) !== entry.profileKey)
+        throw new Error("browser.pane.endpoint.invalid")
+      if (persistent === entry.persistent) return
+      if (updatingProfiles.has(entry.profileKey)) throw new Error("browser.pane.profile.busy")
+      const stored = browserProfile(input.storage, entry.profileKey)
+      updatingProfiles.add(entry.profileKey)
+      try {
+        // Keep the tab inventory. Changing profiles recreates the views under the new partition.
+        if (persistent) stored.enable()
+        await close(entry, "browser.pane.profile.changed")
+        if (!persistent) {
+          const partition = electron.session.fromPartition(entry.partition)
+          await partition.clearData()
+          stored.remove()
+        }
+      } finally {
+        updatingProfiles.delete(entry.profileKey)
+      }
+    },
     async command(window: number, binding: string, command: Browser.Action) {
       const entry = owned(window, binding)
       const url = command.type === "navigate" || command.type === "tabs.open" ? command.url : undefined
@@ -366,7 +431,7 @@ export function createBrowserPane(input: {
     async close(window: number, binding: string) {
       const entry = owned(window, binding)
       restore.remove(entry.storageKey)
-      close(entry)
+      await close(entry)
     },
     /**
      * The extension is going away (reload, disable, or quit). Windows keep each pane's tabs as a
@@ -374,7 +439,7 @@ export function createBrowserPane(input: {
      */
     async dispose() {
       disposed = true
-      entries.forEach((entry) => close(entry, "browser.pane.suspended"))
+      await Promise.all(Array.from(entries.values(), (entry) => close(entry, "browser.pane.suspended")))
       await Promise.all(releasing)
       await runtime.dispose()
     },
@@ -394,23 +459,31 @@ export function createBrowserPane(input: {
   }
 
   function close(entry: Entry, reason = "browser.pane.registration.closed") {
-    if (entries.get(entry.binding) !== entry) return
+    if (entries.get(entry.binding) !== entry) return entry.finished.promise
     entry.report = undefined
     entry.requests.forEach((request) => request.abort.abort())
     entry.requests.clear()
     const suspended = reason === "browser.pane.suspended"
 
     if (suspended) publishState(entry, reason)
-    entry.pages.forEach((page) => void release(page).catch(() => undefined))
+    entry.pages.forEach((page) => void release(entry, page).catch(() => undefined))
     entry.pages.clear()
     entry.tabs.clear()
     entry.focusedTabID = null
 
-    if (!suspended) publishState(entry, reason)
+    if (!suspended && reason !== "browser.pane.profile.changed") publishState(entry, reason)
     entries.delete(entry.binding)
     entry.registered.reject(new Error("browser.pane.registration.closed"))
     entry.cleanup?.()
     entry.abort.abort()
+    void Promise.allSettled([entry.previous, entry.networkLifetime, ...entry.pageDisposals])
+      .then(() => entry.releasePartition?.())
+      .catch(() => undefined)
+      .finally(() => {
+        if (leases.get(entry.partition) === entry) leases.delete(entry.partition)
+        entry.finished.resolve()
+      })
+    return entry.finished.promise
   }
 
   async function closePage(entry: Entry, tabID: Browser.TabID, error?: string) {
@@ -429,15 +502,22 @@ export function createBrowserPane(input: {
 
     if (focused) entry.focusedTabID = entry.tabs.keys().next().value ?? null
 
-    if (page) await release(page)
+    if (page) await release(entry, page)
     publishState(entry, error)
   }
 
-  function release(page: BrowserPage) {
-    const done = page.dispose()
+  function release(entry: Entry, page: BrowserPage) {
+    // Release the native view even when an ancillary cleanup (for example a profiler) fails.
+    const done = page.dispose().finally(() => {
+      if (!page.contents.isDestroyed()) page.contents.close({ waitForBeforeUnload: false })
+    })
     const settled = done.catch(() => undefined)
     releasing.add(settled)
-    void settled.finally(() => releasing.delete(settled))
+    entry.pageDisposals.add(settled)
+    void settled.finally(() => {
+      releasing.delete(settled)
+      entry.pageDisposals.delete(settled)
+    })
 
     return done
   }

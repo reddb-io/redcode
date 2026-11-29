@@ -149,7 +149,10 @@ test("approves a Design, reviews the Plan, and starts Build in the same packaged
   } catch (error) {
     if (window) {
       await info.attach("desktop-view", {
-        body: `${window.url()}\n${await window.locator("body").innerText({ timeout: 2_000 }).catch(() => "")}`,
+        body: `${window.url()}\n${await window
+          .locator("body")
+          .innerText({ timeout: 2_000 })
+          .catch(() => "")}`,
         contentType: "text/plain",
       })
       const screenshot = await window.screenshot({ timeout: 3_000 }).catch(() => undefined)

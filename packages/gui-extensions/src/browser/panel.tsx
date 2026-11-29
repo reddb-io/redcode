@@ -81,7 +81,14 @@ export default function SessionBrowserPane(props: {
   const address = () => (state()?.url === "about:blank" ? "" : (state()?.url ?? ""))
   const failed = () => !!state()?.loadError
   const suspended = () => props.model.suspended(props.session)
+  const persistent = () => props.model.persistent(props.session)
   const command = (action: Browser.Action) => props.model.command(props.session, action)
+
+  const setProfile = (enabled: boolean) => {
+    void props.model.profile(props.session, enabled)?.catch(() => {
+      showToast({ title: extension.t("profile.failed") })
+    })
+  }
 
   const page = () => {
     const tab = state()
@@ -843,6 +850,12 @@ export default function SessionBrowserPane(props: {
                 <Menu.Item disabled={!reachable()} onSelect={() => system.openExternal(address())}>
                   {extension.t("external.open")}
                 </Menu.Item>
+                <Show when={persistent() !== undefined}>
+                  <Menu.Separator />
+                  <Menu.Item onSelect={() => setProfile(!persistent())}>
+                    {extension.t(persistent() ? "profile.clear" : "profile.enable")}
+                  </Menu.Item>
+                </Show>
                 <Menu.Separator />
                 <Menu.Item disabled={props.model.visits().length === 0} onSelect={() => props.model.clearHistory()}>
                   {extension.t("history.clear")}

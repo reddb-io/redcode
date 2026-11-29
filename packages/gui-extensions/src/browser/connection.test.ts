@@ -45,6 +45,7 @@ function fixture(strip: string[] = []) {
   const listeners = new Map<string, (event: PaneEvent) => void>()
   const calls: { input: Parameters<Client["register"]>[0]; commands: Browser.Action[] }[] = []
   const closed: string[] = []
+  const profiles: { binding: string; persistent: boolean }[] = []
   const highlights: { binding: string; tabID: Browser.TabID; ref?: Browser.Ref }[] = []
 
   const routed: Record<"preview" | "inspect" | "focus", unknown[]> = {
@@ -76,6 +77,9 @@ function fixture(strip: string[] = []) {
     zoom: async () => undefined,
     site: async () => ({ cookies: 0 }),
     clearSite: async () => undefined,
+    profile: async (input) => {
+      profiles.push(input)
+    },
     close: async (input) => {
       closed.push(input.binding)
     },
@@ -117,8 +121,28 @@ function fixture(strip: string[] = []) {
   connection.wake()
   emit(0, { type: "state", state: browser })
 
-  return { connection, calls, states, target, ipc, owner, routed, highlights, closed, listeners, emit, strip }
+  return { connection, calls, states, target, ipc, owner, routed, highlights, closed, profiles, listeners, emit, strip }
 }
+
+test("changing the browser profile reconnects with the same tabs and ignores the old binding", async () => {
+  const app = fixture()
+  try {
+    app.emit(0, { type: "profile", persistent: false })
+    expect(app.states.at(-1)?.persistent).toBe(false)
+    await app.connection.profile(true)
+    expect(app.profiles).toEqual([{ binding: app.calls[0].input.binding, persistent: true }])
+    expect(app.calls).toHaveLength(2)
+    expect(app.calls[1].input.restore).toEqual(browser)
+    expect(app.strip).toEqual([tabID])
+    app.emit(0, { type: "profile", persistent: false })
+    expect(app.states.at(-1)?.persistent).toBeUndefined()
+    app.emit(1, { type: "profile", persistent: true })
+    expect(app.states.at(-1)?.persistent).toBe(true)
+    expect(app.calls[1].commands).toEqual([])
+  } finally {
+    app.connection.dispose()
+  }
+})
 
 const element = {
   ref: Browser.Ref.make("e4"),

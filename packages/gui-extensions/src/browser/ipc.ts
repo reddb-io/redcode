@@ -26,6 +26,7 @@ export const PaneElement = Schema.Struct({
 export type PaneElement = typeof PaneElement.Type
 
 export const PaneEvent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("profile"), persistent: Schema.Boolean }),
   Schema.Struct({ type: Schema.Literal("focus"), tabID: Browser.TabID }),
   Schema.Struct({ type: Schema.Literal("preview"), path: text(2_048) }),
   Schema.Struct({
@@ -90,6 +91,8 @@ export const BrowserPane = Ipc.define({
     },
     // Deletes the cookies the page's address can read and its origin's stored data, then reloads the page.
     clearSite: { input: Schema.Struct({ binding, tabID: Browser.TabID }) },
+    // Recreates the pane with a different profile. Turning persistence off clears that profile's site data.
+    profile: { input: Schema.Struct({ binding, persistent: Schema.Boolean }) },
     close: { input: Schema.Struct({ binding }) },
   },
   events: {
