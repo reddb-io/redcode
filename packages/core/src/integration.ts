@@ -274,6 +274,30 @@ const attemptLifetime = Duration.toMillis(Duration.minutes(10))
 const terminalRetention = Duration.toMillis(Duration.minutes(1))
 const scrubInterval = Duration.seconds(30)
 
+export const resolveOAuthCredential = Effect.fnUntraced(function* (
+  credentials: Credential.Interface,
+  saved: Credential.Info,
+  refresh: (value: Credential.OAuth) => Effect.Effect<Credential.OAuth, unknown>,
+) {
+  const expiring = (value: Credential.OAuth) =>
+    Clock.currentTimeMillis.pipe(Effect.map((now) => value.expires <= now + 300_000))
+  const previous = saved.value
+  if (previous.type !== "oauth") return undefined
+  if (!(yield* expiring(previous))) return previous
+  return yield* credentials.lock(
+    saved.id,
+    Effect.gen(function* () {
+      const current = yield* credentials.get(saved.id)
+      if (!current || current.value.type !== "oauth" || current.value.methodID !== previous.methodID) return undefined
+      // Another process may already have rotated the token while this caller waited.
+      if (!(yield* expiring(current.value))) return current.value
+      const value = yield* refresh(current.value).pipe(Effect.timeout("30 seconds"))
+      if (value !== current.value) yield* credentials.update(current.id, { value })
+      return value
+    }),
+  )
+})
+
 type AttemptTime = { created: number; expires: number }
 type PendingAttempt = {
   status: "pending"
@@ -735,25 +759,8 @@ const layer = Layer.effect(
             .get()
             .integrations.get(credential.integrationID)
             ?.implementations.get(credential.value.methodID)?.refresh
-          const expiring = (value: Credential.OAuth) =>
-            Clock.currentTimeMillis.pipe(
-              Effect.map((now) => value.expires <= now + Duration.toMillis(Duration.minutes(5))),
-            )
-          if (!refresh || !(yield* expiring(credential.value))) return credential.value
-          return yield* authorize(
-            credentials.lock(
-              credential.id,
-              Effect.gen(function* () {
-                const current = yield* credentials.get(credential.id)
-                if (!current || current.value.type !== "oauth") return undefined
-                // Another process may already have rotated the token while this caller waited.
-                if (!(yield* expiring(current.value))) return current.value
-                const value = yield* refresh(current.value).pipe(Effect.timeout("30 seconds"))
-                yield* credentials.update(current.id, { value })
-                return value
-              }),
-            ),
-          )
+          if (!refresh) return credential.value
+          return yield* authorize(resolveOAuthCredential(credentials, credential, refresh))
         }),
         key: Effect.fn("Integration.connection.key")(function* (input) {
           const entry = state.get().integrations.get(input.integrationID)

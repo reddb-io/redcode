@@ -831,6 +831,7 @@ export const dict = {
   "harness.driver.codex": "Codex",
   "harness.executor.claude": "Claude Code CLI",
   "harness.executor.codex": "Codex CLI",
+  "harness.chatgpt.managed": "Sign in with ChatGPT · managed in OpenAI provider settings",
   "harness.execution.defaultModel": "Default model",
   "harness.execution.wait.startup": "Starting the executor",
   "harness.execution.wait.resume": "Resuming the native thread",

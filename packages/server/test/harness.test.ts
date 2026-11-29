@@ -8,8 +8,14 @@ import { createHarnesses } from "../src/harness"
 import { harnessEnvironment } from "../src/harness-wire"
 import { Harness } from "@opencode/schema/harness"
 import { AbsolutePath } from "@opencode/schema/schema"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
+import { HttpClient, HttpClientResponse } from "effect/unstable/http"
 import { App } from "@opencode/core/app"
+import { Credential } from "@opencode/core/credential"
+import { Integration } from "@opencode/core/integration"
+import { codexChatGPT } from "../src/agent-runtime/codex-chatgpt"
+import { testEffect } from "../../core/test/lib/effect"
+import { PluginTestLayer } from "../../core/test/plugin/fixture"
 import { ExecutionCapability } from "@opencode/schema/execution-capability"
 
 const fixture = path.resolve(import.meta.dir, "fixture/harness-process.ts")
@@ -23,6 +29,95 @@ async function executable(root: string, driver: Harness.Driver, modelsError = fa
   )
   await chmod(file, 0o700)
   return file
+}
+
+testEffect(PluginTestLayer).live("managed Codex keeps its account, model and thread through rotation, restart and reauthorization", () =>
+  Effect.gen(function* () {
+    const credentials = yield* Credential.Service
+    yield* Effect.promise(async () => {
+      await using tmp = await tmpdir("redcode-managed-codex-")
+      const state = path.join(tmp.path, "state")
+      const source = path.resolve(import.meta.dir, "fixture/codex-multithread-process.ts")
+      const app = App.make({ name: "redcode" })
+      const model = "gpt-selected"
+      const jwt = (sub: string, revision: number) =>
+        ["e30", Buffer.from(JSON.stringify({ sub, revision })).toString("base64url"), "fixture"].join(".")
+      const hash = (token: string) => createHash("sha256").update(token).digest("hex")
+      const value = (sub: string, revision: number, expires = Date.now() + 3600_000) => Credential.OAuth.make({
+        type: "oauth",
+        methodID: Integration.MethodID.make("chatgpt-token-sharing"),
+        access: jwt(sub, revision),
+        refresh: "fixture-refresh",
+        expires,
+        metadata: { clientID: "fixture-client" },
+      })
+      const save = (sub: string, revision: number, label: string) => Effect.runPromise(credentials.create({
+        integrationID: Integration.ID.make("openai"), value: value(sub, revision), label,
+      }))
+      const original = await save("primary", 1, "Primary")
+      let refreshes = 0
+      const http = HttpClient.make((request) => Effect.sync(() => {
+        if (request.url.endsWith("/token")) {
+          refreshes++
+          return HttpClientResponse.fromWeb(request, Response.json({ access_token: jwt("primary", 2), refresh_token: "rotated" }))
+        }
+        return HttpClientResponse.fromWeb(request, Response.json({ models: [{ slug: model, display_name: "Selected", visibility: "list" }] }))
+      }))
+      const start = () => createHarnesses(state, app, {
+        deliver: async () => {}, codexChatGPT: codexChatGPT(credentials, app, http, Effect.runPromise),
+      })
+      const capture = async () => Bun.file(path.join(tmp.path, "wire.jsonl")).text()
+      let service = await start()
+      try {
+        await service.configure({ driver: "codex", executable: await executable(tmp.path, "codex", false, source) })
+        const account = (await service.listWithManaged()).providers.find((provider) => provider.account?.method === "chatgpt-token-sharing")!
+        expect(account.label).toBe("ChatGPT · Primary")
+        expect((await service.probeInstance(account.id!)).models?.map(({ id }) => id)).toEqual([model])
+        const run = await service.open({ driver: "codex", providerInstanceID: account.id, directory: AbsolutePath.make(tmp.path), model })
+        await save("secondary", 1, "Secondary")
+        await service.prompt(run.id, { id: "before", text: "before restart", delivery: "queue" })
+        await waitForRun(() => service.read(run.id).events.some((event) => event.text.includes("thread-1:before restart")))
+        await waitForRun(() => service.read(run.id).run.state === "ready")
+        expect(await capture()).toContain(hash(jwt("primary", 1)))
+        await service.dispose()
+        service = await start()
+        await Effect.runPromise(credentials.update(original.id, { value: value("primary", 1, 0) }))
+        const resumed = await service.resume(run.id)
+        expect(resumed).toMatchObject({ nativeID: run.nativeID, model, providerInstanceID: account.id })
+        expect(refreshes).toBe(1)
+        await service.prompt(run.id, { id: "after", text: "after restart", delivery: "queue" })
+        await waitForRun(() => service.read(run.id).events.some((event) => event.text.includes("thread-1:after restart")))
+        const resumedFrames = (await capture()).trim().split("\n").map((line) => JSON.parse(line))
+        expect(resumedFrames.find((frame) => frame.method === "thread/resume").params).toMatchObject({ threadId: run.nativeID, model })
+        expect(resumedFrames.filter((frame) => frame.method === "turn/start").every((frame) => frame.params.model === model)).toBeTrue()
+        expect(await capture()).toContain(hash(jwt("primary", 2)))
+        expect(await capture()).not.toContain(hash(jwt("secondary", 1)))
+        expect(await capture()).not.toContain(jwt("primary", 2))
+        const homes = resumedFrames.flatMap((frame) => frame.environment?.CODEX_HOME ?? []).filter(Boolean)
+        expect(homes.length).toBeGreaterThanOrEqual(2)
+        expect(new Set(homes).size).toBe(1)
+
+        await Effect.runPromise(credentials.remove(original.id))
+        await service.prompt(run.id, { id: "reconnect", text: "after reconnect", delivery: "queue" })
+        await waitForRun(() => service.read(run.id).run.state === "failed")
+        expect(service.read(run.id).run.queued).toBe(1)
+        expect(await capture()).not.toContain("after reconnect")
+        await save("primary", 3, "Primary reconnected")
+        await service.resume(run.id)
+        await waitForRun(() => service.read(run.id).events.some((event) => event.text.includes("thread-1:after reconnect")))
+        expect(await capture()).toContain(hash(jwt("primary", 3)))
+      } finally {
+        await service.dispose()
+      }
+    })
+  }),
+  25_000,
+)
+
+async function waitForRun(condition: () => boolean) {
+  const end = Date.now() + 6000
+  while (!condition() && Date.now() < end) await Bun.sleep(20)
+  expect(condition()).toBeTrue()
 }
 
 for (const driver of Harness.Driver.literals) {

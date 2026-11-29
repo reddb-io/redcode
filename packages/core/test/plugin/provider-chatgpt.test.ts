@@ -6,7 +6,7 @@ import { AIError, HttpContext, LLM, Message, RateLimitError } from "@opencode/ai
 import { classifyProviderFailure } from "@opencode/ai/provider-error"
 import { compileRequest } from "@opencode/ai/route/client"
 import { describe, expect } from "bun:test"
-import { DateTime, Deferred, Effect, Fiber, Schedule } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Layer, Schedule } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/unstable/http"
 import { exportJWK, generateKeyPair, SignJWT } from "jose"
 import { App } from "@opencode/core/app"
@@ -31,7 +31,7 @@ import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionRunnerRetry } from "@opencode/core/session/runner/retry"
 import { toSessionError } from "@opencode/core/session/to-session-error"
 import { testEffect } from "../lib/effect"
-import { PluginTestLayer } from "./fixture"
+import { makePluginTestLayer, PluginTestLayer } from "./fixture"
 
 const it = testEffect(PluginTestLayer)
 
@@ -47,6 +47,7 @@ const accountModels = ["gpt-5.5", "gpt-5.6-sol", "gpt-6-astra", "gpt-6.1-sol"].m
 const catalogModels = HttpClient.make((request) =>
   Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ models: accountModels }))),
 )
+const itWithCatalog = testEffect(makePluginTestLayer(undefined, Layer.succeed(HttpClient.HttpClient, catalogModels)))
 
 const addPlugin = Effect.fn(function* (http = catalogModels, wait = true) {
   const providers = yield* Provider.Service
@@ -397,6 +398,114 @@ describe("ChatGPTPlugin", () => {
         access: "saved-token",
         refresh: "saved-refresh",
       })
+    }),
+  )
+
+  it.live("keeps using a valid token until refresh is due and OpenAI permits it, then stores the rotated tokens", () =>
+    Effect.gen(function* () {
+      const credentials = yield* Credential.Service
+      const integrations = yield* Integration.Service
+      const now = Date.now()
+      const nextWindow = Math.floor(now / 1000) + 3500
+      const tokenCalls: string[] = []
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          if (!request.url.endsWith("/token"))
+            return HttpClientResponse.fromWeb(request, Response.json({ models: accountModels }))
+          tokenCalls.push(request.url)
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({ access_token: "rotated", refresh_token: "rotated-refresh", earliest_refresh_at: nextWindow }),
+          )
+        }),
+      )
+      const value = Credential.OAuth.make({
+        type: "oauth",
+        methodID: Integration.MethodID.make("chatgpt-token-sharing"),
+        access: "saved-token",
+        refresh: "saved-refresh",
+        expires: now + 141_000,
+        metadata: { clientID: "issued-client" },
+      })
+      const saved = yield* credentials.create({ integrationID: Integration.ID.make("openai"), value })
+      yield* addPlugin(http)
+      const connection = { type: "credential" as const, id: saved.id, label: saved.label, method: "oauth" as const }
+      const update = (expires: number, earliestRefreshAt: number) =>
+        credentials.update(saved.id, {
+          value: Credential.OAuth.make({ ...value, expires, metadata: { ...value.metadata, earliestRefreshAt } }),
+        })
+
+      expect(yield* integrations.connection.resolve(connection)).toEqual(value)
+      yield* update(now + 45_000, now + 30_000)
+      expect(yield* integrations.connection.resolve(connection)).toMatchObject({ access: "saved-token" })
+      yield* update(now - 1, now + 30_000)
+      const waiting = yield* integrations.connection.resolve(connection).pipe(Effect.flip)
+      expect(waiting.message).toContain("ChatGPT refresh is available after")
+      expect(tokenCalls).toHaveLength(0)
+
+      yield* update(now - 1, now - 1)
+      expect(yield* integrations.connection.resolve(connection)).toMatchObject({ access: "rotated" })
+      expect(tokenCalls).toEqual(["https://auth.openai.com/api/accounts/oauth/token"])
+      expect((yield* credentials.get(saved.id))?.value).toMatchObject({
+        access: "rotated",
+        refresh: "rotated-refresh",
+        metadata: { clientID: "issued-client", earliestRefreshAt: nextWindow * 1000 },
+      })
+    }),
+  )
+
+  it.live("classifies ChatGPT OAuth errors without exposing secrets or replacing the saved connection", () =>
+    Effect.gen(function* () {
+      const credentials = yield* Credential.Service
+      const integrations = yield* Integration.Service
+      const providers = yield* Provider.Service
+      let status = 503
+      let error: string | { code: string } = "unrecognized-server-secret"
+      const http = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            request.url.endsWith("/token")
+              ? Response.json(
+                  { error, error_description: "secret-error-description" },
+                  { status, headers: { "x-request-id": "req_refresh_test" } },
+                )
+              : Response.json({ models: accountModels }),
+          ),
+        ),
+      )
+      const value = Credential.OAuth.make({
+        type: "oauth",
+        methodID: Integration.MethodID.make("chatgpt-token-sharing"),
+        access: "saved-token",
+        refresh: "saved-refresh",
+        expires: Date.now() + 60 * 60_000,
+        metadata: { clientID: "issued-client" },
+      })
+      const saved = yield* credentials.create({ integrationID: Integration.ID.make("openai"), value })
+      yield* addPlugin(http)
+      const expired = Credential.OAuth.make({ ...value, expires: 0 })
+      yield* credentials.update(saved.id, { value: expired })
+
+      const temporary = yield* providers.refresh(Provider.ID.openai).pipe(Effect.flip)
+      expect(temporary.message).toContain("HTTP 503 [req_refresh_test]")
+      expect(temporary.message).toContain("Retry later")
+      expect(temporary.message).not.toContain("unrecognized-server-secret")
+      expect(temporary.message).not.toContain("secret-error-description")
+      expect((yield* credentials.get(saved.id))?.value).toEqual(expired)
+
+      status = 400
+      error = { code: "invalid_grant" }
+      const rejected = yield* providers.refresh(Provider.ID.openai).pipe(Effect.flip)
+      expect(rejected.message).toContain("HTTP 400 (invalid_grant) [req_refresh_test]")
+      expect(rejected.message).toContain("Reconnect this account with Sign in with ChatGPT")
+      expect((yield* providers.get(Provider.ID.openai))?.catalog).toMatchObject({
+        status: "stale",
+        httpStatus: 400,
+        code: "invalid_grant",
+        requestID: "req_refresh_test",
+      })
+      expect((yield* credentials.get(saved.id))?.value).toEqual(expired)
     }),
   )
 
@@ -891,7 +1000,7 @@ describe("ChatGPTPlugin", () => {
     }),
   )
 
-  it.effect("routes ChatGPT over HTTP with only models returned by the selected account", () =>
+  itWithCatalog.effect("routes ChatGPT over HTTP with only models returned by the selected account", () =>
     Effect.gen(function* () {
       const catalog = yield* Provider.Service
       const models = yield* Model.Service
@@ -960,7 +1069,7 @@ describe("ChatGPTPlugin", () => {
           methodID: Integration.MethodID.make("chatgpt-token-sharing"),
           access: "chatgpt-token",
           refresh: "refresh",
-          expires: Date.now() + 60_000,
+          expires: Date.now() + 60 * 60_000,
           metadata: { clientID: "oaiapp_issued" },
         }),
       })

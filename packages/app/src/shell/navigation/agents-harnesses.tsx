@@ -237,6 +237,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
   }
   const directory = () => state.directory || (typeof params.directory === "string" ? params.directory : "")
   const providerID = (provider: { id?: string; driver: Harness.Driver }) => provider.id ?? provider.driver
+  const managedChatGPT = (provider: Pick<Harness.Provider, "account">) => provider.account?.method === "chatgpt-token-sharing"
   const selectedProviderID = () => {
     if (state.driver === "redcode") return "redcode"
     const provider = query.data?.providers.find((item) => item.driver === state.driver)
@@ -878,7 +879,9 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                         ...(query.data?.providers ?? []).map((provider) => ({
                           value: providerID(provider),
                           label: `${language.t(`harness.executor.${provider.driver}`)} · ${provider.label ?? "Default"}`,
-                          description: provider.home || provider.executable,
+                          description: managedChatGPT(provider)
+                            ? language.t("harness.chatgpt.managed")
+                            : provider.home || provider.executable,
                         })),
                       ]}
                       onChange={(value) => {
@@ -887,7 +890,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                           return
                         }
                         const provider = query.data?.providers.find((item) => providerID(item) === value)
-                        if (provider)
+                        if (provider) {
                           setState({
                             driver: provider.driver,
                             providerInstanceID: providerID(provider),
@@ -898,6 +901,9 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                               ? state.permissionMode
                               : "default",
                           })
+                          if (managedChatGPT(provider) && !provider.models)
+                            void action(() => api().probe({ providerInstanceID: providerID(provider) }))
+                        }
                       }}
                     />
                   </label>
@@ -1164,19 +1170,22 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                         <h3 class="text-13-medium">
                           {language.t(`harness.executor.${provider.driver}`)} · {provider.label ?? "Default"}
                         </h3>
-                        <p class="text-caption text-ink-muted">
-                          {providerID(provider)}
-                          <Show when={provider.credentialRevision !== undefined}>
-                            {" · "}
-                            {language.t("harness.instance.credentialRevision", {
-                              revision: provider.credentialRevision ?? 0,
-                            })}
-                          </Show>
-                        </p>
+                        <Show
+                          when={!managedChatGPT(provider)}
+                          fallback={<p class="text-caption text-ink-muted">{language.t("harness.chatgpt.managed")}</p>}
+                        >
+                          <p class="text-caption text-ink-muted">
+                            {providerID(provider)}
+                            <Show when={provider.credentialRevision !== undefined}>
+                              {" · "}
+                              {language.t("harness.instance.credentialRevision", {
+                                revision: provider.credentialRevision ?? 0,
+                              })}
+                            </Show>
+                          </p>
+                        </Show>
                         <div class="flex flex-wrap items-center gap-2">
-                          <span
-                            class={badge({ tone: provider.installed ? "success" : "warning", variant: "tinted" })}
-                          >
+                          <span class={badge({ tone: provider.installed ? "success" : "warning", variant: "tinted" })}>
                             {language.t(provider.installed ? "harness.installed" : "harness.notInstalled")}
                           </span>
                           <span class="text-caption text-ink-muted">
@@ -1186,7 +1195,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                         <Show when={provider.authenticated !== undefined}>
                           <p>{language.t(provider.authenticated ? "harness.signedIn" : "harness.signedOut")}</p>
                         </Show>
-                        <Show when={provider.account}>
+                        <Show when={!managedChatGPT(provider) && provider.account}>
                           {(account) => (
                             <p class="text-ink-muted">
                               {account().method === "api_key"
@@ -1232,110 +1241,116 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                             {provider.detail}
                           </p>
                         </Show>
-                        <label>
-                          {language.t("harness.executable")}
-                          <input
-                            class={input({ size: "sm", class: "mt-1 w-full" })}
-                            value={state.executable[providerID(provider)] || provider.executable}
-                            onInput={(event) => setState("executable", providerID(provider), event.currentTarget.value)}
-                          />
-                        </label>
-                        <Show when={provider.driver === "codex"}>
+                        <Show when={!managedChatGPT(provider)}>
                           <label>
-                            {language.t("harness.instance.idleTimeout")}
+                            {language.t("harness.executable")}
                             <input
-                              type="number"
-                              min="0"
-                              step="1"
                               class={input({ size: "sm", class: "mt-1 w-full" })}
-                              value={
-                                state.idleTimeoutSeconds[providerID(provider)] ??
-                                String((provider.idleTimeoutMs ?? 60_000) / 1000)
-                              }
+                              value={state.executable[providerID(provider)] || provider.executable}
                               onInput={(event) =>
-                                setState("idleTimeoutSeconds", providerID(provider), event.currentTarget.value)
+                                setState("executable", providerID(provider), event.currentTarget.value)
+                              }
+                            />
+                          </label>
+                          <Show when={provider.driver === "codex"}>
+                            <label>
+                              {language.t("harness.instance.idleTimeout")}
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                class={input({ size: "sm", class: "mt-1 w-full" })}
+                                value={
+                                  state.idleTimeoutSeconds[providerID(provider)] ??
+                                  String((provider.idleTimeoutMs ?? 60_000) / 1000)
+                                }
+                                onInput={(event) =>
+                                  setState("idleTimeoutSeconds", providerID(provider), event.currentTarget.value)
+                                }
+                              />
+                              <span class="mt-1 block text-caption text-ink-muted">
+                                {language.t("harness.instance.idleTimeoutNote")}
+                              </span>
+                            </label>
+                          </Show>
+                          <label>
+                            {language.t("harness.instanceHome")}
+                            <input
+                              class={input({ size: "sm", class: "mt-1 w-full" })}
+                              value={state.home[providerID(provider)] ?? provider.home ?? ""}
+                              placeholder={language.t("harness.instanceHomeDefault")}
+                              onInput={(event) => setState("home", providerID(provider), event.currentTarget.value)}
+                            />
+                          </label>
+                          <label>
+                            {language.t("harness.instance.environment")}
+                            <textarea
+                              class={textarea({ class: "mt-1 w-full font-mono" })}
+                              rows={3}
+                              spellcheck={false}
+                              placeholder="NAME=value"
+                              value={state.environment[providerID(provider)] ?? environmentText(provider.environment)}
+                              onInput={(event) =>
+                                setState("environment", providerID(provider), event.currentTarget.value)
                               }
                             />
                             <span class="mt-1 block text-caption text-ink-muted">
-                              {language.t("harness.instance.idleTimeoutNote")}
+                              {language.t("harness.instance.environmentNote")}
+                            </span>
+                          </label>
+                          <label>
+                            {language.t("harness.instance.arguments")}
+                            <textarea
+                              class={textarea({ class: "mt-1 w-full font-mono" })}
+                              rows={2}
+                              spellcheck={false}
+                              value={state.arguments[providerID(provider)] ?? (provider.arguments ?? []).join("\n")}
+                              onInput={(event) =>
+                                setState("arguments", providerID(provider), event.currentTarget.value)
+                              }
+                            />
+                            <span class="mt-1 block text-caption text-ink-muted">
+                              {language.t("harness.instance.argumentsNote")}
                             </span>
                           </label>
                         </Show>
-                        <label>
-                          {language.t("harness.instanceHome")}
-                          <input
-                            class={input({ size: "sm", class: "mt-1 w-full" })}
-                            value={state.home[providerID(provider)] ?? provider.home ?? ""}
-                            placeholder={language.t("harness.instanceHomeDefault")}
-                            onInput={(event) => setState("home", providerID(provider), event.currentTarget.value)}
-                          />
-                        </label>
-                        <label>
-                          {language.t("harness.instance.environment")}
-                          <textarea
-                            class={textarea({ class: "mt-1 w-full font-mono" })}
-                            rows={3}
-                            spellcheck={false}
-                            placeholder="NAME=value"
-                            value={state.environment[providerID(provider)] ?? environmentText(provider.environment)}
-                            onInput={(event) =>
-                              setState("environment", providerID(provider), event.currentTarget.value)
-                            }
-                          />
-                          <span class="mt-1 block text-caption text-ink-muted">
-                            {language.t("harness.instance.environmentNote")}
-                          </span>
-                        </label>
-                        <label>
-                          {language.t("harness.instance.arguments")}
-                          <textarea
-                            class={textarea({ class: "mt-1 w-full font-mono" })}
-                            rows={2}
-                            spellcheck={false}
-                            value={state.arguments[providerID(provider)] ?? (provider.arguments ?? []).join("\n")}
-                            onInput={(event) => setState("arguments", providerID(provider), event.currentTarget.value)}
-                          />
-                          <span class="mt-1 block text-caption text-ink-muted">
-                            {language.t("harness.instance.argumentsNote")}
-                          </span>
-                        </label>
                         <div class="flex flex-wrap gap-2">
+                          <Show when={!managedChatGPT(provider)}>
+                            <Button
+                              variant="outline"
+                              disabled={state.busy}
+                              onClick={() =>
+                                void action(() =>
+                                  api().configure({
+                                    id: provider.id,
+                                    driver: provider.driver,
+                                    label: provider.label,
+                                    executable: state.executable[providerID(provider)] || provider.executable,
+                                    ...((state.home[providerID(provider)] ?? provider.home)?.trim()
+                                      ? { home: (state.home[providerID(provider)] ?? provider.home)!.trim() }
+                                      : {}),
+                                    idleTimeoutMs:
+                                      Number(
+                                        state.idleTimeoutSeconds[providerID(provider)] ??
+                                          (provider.idleTimeoutMs ?? 60_000) / 1000,
+                                      ) * 1000,
+                                    environment: parseEnvironment(
+                                      state.environment[providerID(provider)] ?? environmentText(provider.environment),
+                                    ),
+                                    arguments: lines(
+                                      state.arguments[providerID(provider)] ?? (provider.arguments ?? []).join("\n"),
+                                    ),
+                                  }),
+                                )
+                              }
+                            >
+                              {language.t("harness.saveAndCheck")}
+                            </Button>
+                          </Show>
                           <Button
                             variant="outline"
                             disabled={state.busy}
-                            onClick={() =>
-                              void action(() =>
-                                api().configure({
-                                  id: provider.id,
-                                  driver: provider.driver,
-                                  label: provider.label,
-                                  executable: state.executable[providerID(provider)] || provider.executable,
-                                  ...((state.home[providerID(provider)] ?? provider.home)?.trim()
-                                    ? { home: (state.home[providerID(provider)] ?? provider.home)!.trim() }
-                                    : {}),
-                                  idleTimeoutMs:
-                                    Number(
-                                      state.idleTimeoutSeconds[providerID(provider)] ??
-                                        (provider.idleTimeoutMs ?? 60_000) / 1000,
-                                    ) * 1000,
-                                  environment: parseEnvironment(
-                                    state.environment[providerID(provider)] ?? environmentText(provider.environment),
-                                  ),
-                                  arguments: lines(
-                                    state.arguments[providerID(provider)] ?? (provider.arguments ?? []).join("\n"),
-                                  ),
-                                }),
-                              )
-                            }
-                          >
-                            {language.t("harness.saveAndCheck")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            disabled={state.busy}
-                            onClick={() =>
-                              void action(() => api().probe({ providerInstanceID: providerID(provider) }))
-                            }
+                            onClick={() => void action(() => api().probe({ providerInstanceID: providerID(provider) }))}
                           >
                             {language.t("harness.check")}
                           </Button>
@@ -1348,7 +1363,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                               {language.t("harness.install")}
                             </Button>
                           </Show>
-                          <Show when={provider.driver !== "claude"}>
+                          <Show when={provider.driver !== "claude" && !managedChatGPT(provider)}>
                             <Button
                               variant="outline"
                               disabled={state.busy || !provider.installed}

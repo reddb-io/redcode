@@ -9,6 +9,8 @@ if (args.includes("--version")) {
 appendFileSync(capture, JSON.stringify({ environment: { CODEX_HOME: process.env.CODEX_HOME ?? null } }) + "\n")
 
 const threads = { count: 0 }
+const managed = args.find((arg) => arg.startsWith("model_providers.openai_token_sharing="))
+const managedProvider = managed ? "openai_token_sharing" : undefined
 const approvals = new Map<string, { thread: string; turn: string }>()
 const send = (value: object) => console.log(JSON.stringify(value))
 const complete = (thread: string, turn: string, text: string) => {
@@ -38,17 +40,29 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   if (value.method === "thread/start") {
     const thread = `thread-${++threads.count}`
-    send({ id: value.id, result: { thread: { id: thread } } })
+    send({ id: value.id, result: { thread: { id: thread }, model: value.params.model, modelProvider: managedProvider } })
     continue
   }
   if (value.method === "thread/resume") {
-    send({ id: value.id, result: { thread: { id: value.params.threadId } } })
+    send({ id: value.id, result: { thread: { id: value.params.threadId }, model: value.params.model, modelProvider: managedProvider } })
     continue
   }
   if (value.method === "turn/start") {
     const thread = value.params.threadId
     const turn = `turn-${value.id}`
     const text = value.params.input[0].text
+    if (managed) {
+      const command = JSON.parse(managed.match(/auth=\{command=("(?:\\.|[^"])*")/)?.[1] ?? "null")
+      const args = JSON.parse(managed.match(/,args=(\[.*?\]),timeout_ms/)?.[1] ?? "null")
+      const child = Bun.spawn([command, ...args], { stdout: "pipe", stderr: "pipe" })
+      const token = await new Response(child.stdout).text()
+      if (await child.exited || !token) {
+        send({ id: value.id, error: { code: -32000, message: "Managed token command failed" } })
+        continue
+      }
+      // Access tokens are checked by the parent fixture through a one-way hash.
+      appendFileSync(capture, JSON.stringify({ accessHash: new Bun.CryptoHasher("sha256").update(token).digest("hex") }) + "\n")
+    }
     send({ id: value.id, result: { turn: { id: turn } } })
     send({ method: "turn/started", params: { threadId: thread, turn: { id: turn } } })
     if (text === "reroute") {

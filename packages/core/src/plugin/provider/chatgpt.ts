@@ -4,6 +4,8 @@ import { define } from "@opencode/plugin/effect/plugin"
 import { Clock, Deferred, Effect, Fiber, Option, Result, Schedule, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import type { Server, ServerResponse } from "node:http"
+import { createHash } from "node:crypto"
+import { decodeJwt } from "jose"
 import { App } from "../../app.js"
 import { Credential } from "../../credential.js"
 import { Bus } from "../../bus.js"
@@ -25,6 +27,40 @@ const tokenSharingScope = "chatgpt.tokens.use.direct"
 const providerID = Provider.ID.openai
 const integrationID = Integration.ID.make("openai")
 const methodID = Integration.MethodID.make("chatgpt-token-sharing")
+
+export function chatGPTProfile(value: Credential.Value) {
+  if (value.type !== "oauth" || value.methodID !== methodID) return
+  const metadata = Option.getOrUndefined(decodeMetadata(value.metadata))
+  if (!metadata?.clientID) return
+  try {
+    // Stored access tokens came from the token endpoint. Read the stable identity, including for expired tokens.
+    const { sub } = decodeJwt(value.access)
+    if (sub) return createHash("sha256").update(JSON.stringify([metadata.clientID, sub])).digest("hex")
+  } catch {
+    return
+  }
+}
+
+export const resolveChatGPTAccess = Effect.fnUntraced(function* (
+  credentials: Credential.Interface,
+  saved: Credential.Info,
+  profile: string,
+  app: App.Info,
+  http: HttpClient.HttpClient,
+) {
+  const changed = () => new Error("This ChatGPT account changed or was disconnected. Reconnect the original account to resume.")
+  if (saved.integrationID !== integrationID || chatGPTProfile(saved.value) !== profile) return yield* Effect.fail(changed())
+  const value = yield* Integration.resolveOAuthCredential(credentials, saved, (current) =>
+    Effect.gen(function* () {
+      if (chatGPTProfile(current) !== profile) return yield* Effect.fail(changed())
+      const next = yield* refresh(current, app, http)
+      if (chatGPTProfile(next) !== profile) return yield* Effect.fail(changed())
+      return next
+    }),
+  )
+  if (!value || chatGPTProfile(value) !== profile) return yield* Effect.fail(changed())
+  return value.access
+})
 const modelCacheKey = (connection: Parameters<typeof IntegrationConnection.key>[0], clientID: string) =>
   `models:v2:${IntegrationConnection.key(connection)}:${clientID}`
 const catalogMaxAge = 5 * 60_000
@@ -42,13 +78,27 @@ type Pkce = {
   challenge: string
 }
 
-type TokenResponse = {
-  access_token: string
-  refresh_token: string
-  id_token?: string
-  expires_in?: number
-  scope?: string
-}
+const TokenResponse = Schema.Struct({
+  access_token: Schema.NonEmptyString,
+  refresh_token: Schema.NonEmptyString,
+  id_token: Schema.optional(Schema.String),
+  expires_in: Schema.optional(Schema.Finite),
+  scope: Schema.optional(Schema.String),
+  earliest_refresh_at: Schema.optional(Schema.Union([Schema.Finite, Schema.String])),
+})
+type TokenResponse = typeof TokenResponse.Type
+
+const invalidRefreshCodes = new Set([
+  "invalid_grant",
+  "invalid_refresh_token",
+  "token_expired",
+  "refresh_token_expired",
+  "refresh_token_invalidated",
+  "refresh_token_reused",
+])
+const TokenErrorResponse = Schema.Struct({
+  error: Schema.optional(Schema.Union([Schema.String, Schema.Struct({ code: Schema.optional(Schema.String) })])),
+})
 
 const RemoteModel = Schema.Struct({
   slug: Schema.String,
@@ -75,16 +125,29 @@ class CatalogError extends Schema.TaggedError<CatalogError>()("ChatGPT.CatalogEr
   requestID: Schema.optional(Schema.String),
 }) {}
 
+class TokenError extends Schema.TaggedError<TokenError>()("ChatGPT.TokenError", {
+  message: Schema.String,
+  httpStatus: Schema.Number,
+  code: Schema.optional(Schema.String),
+  requestID: Schema.optional(Schema.String),
+}) {}
+
 // Credential metadata is merged into provider settings; these keys are not OpenAI request options.
 const decodeMetadata = Schema.decodeUnknownOption(
   Schema.Struct({
     clientID: Schema.String,
     scopes: Schema.optional(Schema.Array(Schema.String)),
     models: Schema.optional(Schema.Array(RemoteModel)),
+    earliestRefreshAt: Schema.optional(Schema.Finite),
   }),
 )
 
-const signIn = (app: App.Info, savedClientID: () => string | undefined, storage: Context["storage"]) =>
+const signIn = (
+  app: App.Info,
+  savedClientID: () => string | undefined,
+  storage: Context["storage"],
+  http: HttpClient.HttpClient,
+) =>
   ({
     integrationID,
     method: {
@@ -150,7 +213,7 @@ const signIn = (app: App.Info, savedClientID: () => string | undefined, storage:
               const clientID = savedID ?? result.clientID
               if (!clientID)
                 return yield* Effect.fail(new Error("ChatGPT sign-in did not return a client ID. Connect again."))
-              const tokens = yield* exchange(result.code, clientID, redirect, pkce, app)
+              const tokens = yield* exchange(result.code, clientID, redirect, pkce, app, http)
               if (!tokens.scope?.split(" ").includes(tokenSharingScope))
                 return yield* Effect.fail(
                   new Error(
@@ -170,7 +233,7 @@ const signIn = (app: App.Info, savedClientID: () => string | undefined, storage:
           }),
         }
       }),
-    refresh: (value) => refresh(value, app),
+    refresh: (value) => refresh(value, app, http),
   }) satisfies IntegrationOAuthMethodRegistration
 
 function respond(response: ServerResponse, error?: string) {
@@ -260,7 +323,7 @@ export const ChatGPTPlugin = define({
 
     yield* ctx.integration.transform((editor) => {
       editor.method.update(
-        signIn(ctx.app, () => Option.getOrUndefined(decodeMetadata(chatgpt?.metadata))?.clientID, ctx.storage),
+        signIn(ctx.app, () => Option.getOrUndefined(decodeMetadata(chatgpt?.metadata))?.clientID, ctx.storage, http),
       )
     })
     yield* Effect.forEach(
@@ -396,6 +459,11 @@ export const ChatGPTPlugin = define({
             ? error
             : new CatalogError({
                 message: `Could not refresh the selected ChatGPT account: ${error instanceof Error ? error.message : String(error)}`,
+                ...(error instanceof TokenError && {
+                  httpStatus: error.httpStatus,
+                  code: error.code,
+                  requestID: error.requestID,
+                }),
               })
         }),
         Effect.result,
@@ -461,39 +529,42 @@ export const ChatGPTPlugin = define({
   }),
 } satisfies PluginInternal.InternalPlugin)
 
-function headers(app: App.Info) {
-  return { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": App.useragent(app) }
-}
-
-function exchange(code: string, clientID: string, redirect: string, pkce: Pkce, app: App.Info) {
-  return request<TokenResponse>(tokenURL, {
-    method: "POST",
-    headers: headers(app),
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      client_id: clientID,
-      code,
-      code_verifier: pkce.verifier,
-      redirect_uri: redirect,
-      resource,
-    }).toString(),
+function exchange(
+  code: string,
+  clientID: string,
+  redirect: string,
+  pkce: Pkce,
+  app: App.Info,
+  http: HttpClient.HttpClient,
+) {
+  return requestToken(http, app, "sign-in", {
+    grant_type: "authorization_code",
+    client_id: clientID,
+    code,
+    code_verifier: pkce.verifier,
+    redirect_uri: redirect,
+    resource,
   })
 }
 
-function refresh(value: Credential.OAuth, app: App.Info) {
+function refresh(value: Credential.OAuth, app: App.Info, http: HttpClient.HttpClient) {
   return Effect.gen(function* () {
     const metadata = Option.getOrUndefined(decodeMetadata(value.metadata))
     if (!metadata)
       return yield* Effect.fail(new Error("This ChatGPT connection has no registered client ID. Connect again."))
-    const tokens = yield* request<TokenResponse>(tokenURL, {
-      method: "POST",
-      headers: headers(app),
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        client_id: metadata.clientID,
-        refresh_token: value.refresh,
-        resource,
-      }).toString(),
+    const now = yield* Clock.currentTimeMillis
+    if (value.expires - now > 60_000) return value
+    if (metadata.earliestRefreshAt !== undefined && now < metadata.earliestRefreshAt) {
+      if (value.expires > now) return value
+      return yield* Effect.fail(
+        new Error(`ChatGPT refresh is available after ${new Date(metadata.earliestRefreshAt).toISOString()}.`),
+      )
+    }
+    const tokens = yield* requestToken(http, app, "refresh", {
+      grant_type: "refresh_token",
+      client_id: metadata.clientID,
+      refresh_token: value.refresh,
+      resource,
     })
     return credential(tokens, metadata.clientID, metadata.scopes)
   })
@@ -612,25 +683,76 @@ export function verifyIDToken(
   })
 }
 
-function request<A>(url: string, init: RequestInit) {
-  return Effect.tryPromise({
-    try: async (signal) => {
-      const response = await fetch(url, { ...init, signal })
-      if (!response.ok) throw new Error(`Request failed: ${response.status}`)
-      return response.json() as Promise<A>
-    },
-    catch: (cause) => cause,
+function requestToken(
+  http: HttpClient.HttpClient,
+  app: App.Info,
+  operation: "sign-in" | "refresh",
+  form: Record<string, string>,
+) {
+  return Effect.gen(function* () {
+    const response = yield* http
+      .execute(
+        HttpClientRequest.post(tokenURL).pipe(
+          HttpClientRequest.setHeader("User-Agent", App.useragent(app)),
+          HttpClientRequest.bodyUrlParams(form),
+        ),
+      )
+      .pipe(
+        Effect.mapError(
+          () => new Error(`Could not reach the ChatGPT ${operation} endpoint. Check connectivity and retry.`),
+        ),
+      )
+    if (response.status === 200) {
+      return yield* HttpClientResponse.schemaBodyJson(TokenResponse)(response).pipe(
+        Effect.mapError(() => new Error(`ChatGPT returned an invalid ${operation} token response.`)),
+      )
+    }
+
+    const body = yield* HttpClientResponse.schemaBodyJson(TokenErrorResponse)(response).pipe(
+      Effect.orElseSucceed(() => ({ error: undefined })),
+    )
+    const reportedCode = typeof body.error === "string" ? body.error : body.error?.code
+    // Descriptions and unknown values can echo submitted credentials. Expose only recognized codes.
+    const code =
+      reportedCode && (invalidRefreshCodes.has(reportedCode) || reportedCode === "invalid_client")
+        ? reportedCode
+        : undefined
+    const header = response.headers["x-request-id"]
+    const requestID = header && /^req_[a-z0-9_-]{1,128}$/i.test(header) ? header : undefined
+    const diagnostic = `ChatGPT ${operation} returned HTTP ${response.status}${code ? ` (${code})` : ""}${requestID ? ` [${requestID}]` : ""}.`
+    const next =
+      response.status === 429 || response.status >= 500
+        ? "The authentication service is temporarily unavailable. Retry later."
+        : code === "invalid_client"
+          ? "The registered OAuth client was rejected. Check the ChatGPT connection configuration."
+          : operation === "refresh" && code && invalidRefreshCodes.has(code)
+            ? "Reconnect this account with Sign in with ChatGPT."
+            : undefined
+    return yield* Effect.fail(
+      new TokenError({
+        message: next ? `${diagnostic} ${next}` : diagnostic,
+        httpStatus: response.status,
+        code,
+        requestID,
+      }),
+    )
   })
 }
 
 function credential(tokens: TokenResponse, clientID: string, scopes?: ReadonlyArray<string>) {
+  const earliest = tokens.earliest_refresh_at
+  const earliestRefreshAt = typeof earliest === "number" ? earliest * 1000 : Date.parse(earliest ?? "")
   return Credential.OAuth.make({
     type: "oauth",
     methodID,
     refresh: tokens.refresh_token,
     access: tokens.access_token,
     expires: Date.now() + (tokens.expires_in ?? 3600) * 1000,
-    metadata: { clientID, scopes: tokens.scope?.split(" ").filter(Boolean) ?? scopes ?? [] },
+    metadata: {
+      clientID,
+      scopes: tokens.scope?.split(" ").filter(Boolean) ?? scopes ?? [],
+      ...(!Number.isNaN(new Date(earliestRefreshAt).getTime()) && { earliestRefreshAt }),
+    },
   })
 }
 

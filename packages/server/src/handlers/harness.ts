@@ -23,7 +23,7 @@ export const HarnessHandler = HttpApiBuilder.group(Api, "server.harness", (handl
         })
       })
     return handlers
-      .handle("harness.list", () => call(() => harness.list()))
+      .handle("harness.list", () => call(() => harness.listWithManaged()))
       .handle("harness.reconcile", (ctx) => call(() => harness.reconcile(ctx.params.runID)))
       .handle("harness.install", (ctx) => call(() => harness.install(ctx.params.driver)))
       .handle("harness.cancelLogin", (ctx) => call(() => harness.cancelLogin(ctx.params.providerInstanceID)))

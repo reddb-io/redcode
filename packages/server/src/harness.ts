@@ -11,6 +11,7 @@ import { AbsolutePath } from "@opencode/schema/schema"
 import { Global } from "@opencode/util/global"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Exit, Layer, Option, Schema, Scope, Stream } from "effect"
+import { HttpClient } from "effect/unstable/http"
 import { HOST_SESSION_VARIABLES, harnessEnvironment, object, string, wire, type Frame, type Wire } from "./harness-wire"
 import { createHarnessTasks } from "./harness-tasks"
 import { createHarnessDelegation } from "./harness-delegation"
@@ -20,6 +21,7 @@ import {
   type ComputerUseBridge,
 } from "./harness-tools"
 import { App } from "@opencode/core/app"
+import { Credential } from "@opencode/core/credential"
 import { Session } from "@opencode/core/session"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionStore } from "@opencode/core/session/store"
@@ -32,11 +34,13 @@ import { ClaudeRuntimeProtocol } from "./agent-runtime/adapters/claude"
 import { claudeSdkWire } from "./agent-runtime/adapters/claude-sdk"
 import { agentRuntime } from "./agent-runtime/registry"
 import { createAgentRuntimeSupervisor } from "./agent-runtime/supervisor"
+import { codexChatGPT, codexChatGPTMethod, isManagedCodex, type CodexChatGPT, type CodexChatGPTAccount } from "./agent-runtime/codex-chatgpt"
 import { AgentTools } from "@opencode/core/agent-tools"
 import { McpClient } from "@opencode/core/mcp/client"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Environment } from "@opencode/core/environment/index"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
+import { LayerNodePlatform } from "@opencode/util/effect/app-node-platform"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 
 const StoredImages = Schema.fromJsonString(Schema.Array(Harness.Image))
@@ -44,7 +48,7 @@ const StoredTool = Schema.fromJsonString(Harness.Tool)
 const StoredTodos = Schema.fromJsonString(Schema.Array(Harness.Todo))
 const StoredEnvironment = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String))
 const StoredArguments = Schema.fromJsonString(Schema.Array(Schema.String))
-// Redcode never stores credentials; the provider's own sign-in or the host's environment supplies them.
+// User-configured process variables cannot store credentials.
 const CREDENTIAL_NAME = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH/i
 
 function instanceSettings(instance: { environment: string | null; arguments: string | null }) {
@@ -107,6 +111,7 @@ type Live = {
   started?: number
   tools?: ReturnType<typeof createHarnessTools>
   computerUse?: ComputerUseBridge
+  authorize?: () => Promise<unknown>
 }
 
 // Tokens distinguish independent server scopes hosted by the same OS process.
@@ -155,6 +160,7 @@ export async function createHarnesses(
     computerUse?: {
       open: (binding: Harness.ComputerUseBinding, directory: string) => Promise<ComputerUseBridge>
     }
+    codexChatGPT?: CodexChatGPT
   },
 ) {
   const { Database } = await import("bun:sqlite")
@@ -370,6 +376,19 @@ export async function createHarnesses(
     if (!instance) throw new Error("Provider instance is not configured")
     return instance
   }
+  const managedAccount = async (id: string) => {
+    const account = (await native?.codexChatGPT?.accounts())?.find((entry) => entry.id === id)
+    if (!account) throw new Error("Reconnect the original ChatGPT account to resume this Codex thread.")
+    return account
+  }
+  const managedInstance = (account: CodexChatGPTAccount): ProviderInstance => ({
+    ...providerInstance("codex"),
+    id: account.id,
+    label: `ChatGPT · ${account.label}`,
+    home: null,
+    environment: null,
+    arguments: null,
+  })
   // Redcode's defaults yield to the host's environment, and the instance's own variables win over both.
   const runtimeEnvironment = (instance: ProviderInstance) => ({
     ...Object.fromEntries(
@@ -454,6 +473,30 @@ export async function createHarnesses(
       ...shownSettings(instance),
       installed: false,
     }
+  const managedProvider = (account: CodexChatGPTAccount): Harness.Provider => {
+    const instance = managedInstance(account)
+    return {
+      ...provider(instance),
+      label: instance.label,
+      installed: providers.get(instance.id)?.installed ?? providers.get("codex-default")?.installed ?? false,
+      authenticated: providers.get(instance.id)?.authenticated ?? true,
+      account: { method: codexChatGPTMethod },
+    }
+  }
+  const probeManaged = async (account: CodexChatGPTAccount) => {
+    const current = managedProvider(account)
+    const version = await call(current.executable, ["--version"]).catch(() => undefined)
+    const result = { ...current, version, installed: !!version, detail: undefined as string | undefined }
+    try {
+      result.models = await native?.codexChatGPT?.models(account.profile)
+      result.authenticated = true
+    } catch (error) {
+      result.authenticated = false
+      result.detail = error instanceof Error ? error.message : "Could not check the selected ChatGPT connection"
+    }
+    providers.set(account.id, result)
+    return result
+  }
   const probe = async (driver: Harness.Driver, providerInstanceID?: string) => {
     const instance = providerInstance(driver, providerInstanceID)
     const environment = runtimeEnvironment(instance)
@@ -734,6 +777,17 @@ export async function createHarnesses(
     const canonical = await realpath(run.directory)
     if (lifetime.closed) throw new Error("Host is shutting down")
     if (canonical !== run.directory) throw new Error("Checkout moved; select its current canonical path")
+    const managed = run.driver === "codex" && isManagedCodex(run.providerInstanceID)
+    const account = managed ? await managedAccount(run.providerInstanceID!) : undefined
+    const chatGPT = native?.codexChatGPT
+    const authorize = account && chatGPT ? () => chatGPT.access(account.profile) : undefined
+    const runtime = account && chatGPT
+      ? await chatGPT.access(account.profile).then(() => chatGPT.runtime(directory, account.profile)).catch((error) => {
+          update(run.id, { state: "failed", detail: error instanceof Error ? error.message : String(error) })
+          throw error
+        })
+      : undefined
+    if (lifetime.closed) throw new Error("Host is shutting down")
     db.query("DELETE FROM harness_parked WHERE run=?").run(run.id)
     // The NULL child PID is a write-ahead marker: a crash during spawn is ambiguous.
     db.query(
@@ -747,7 +801,7 @@ export async function createHarnesses(
         })
       : undefined
     if (run.computerUse && !computerUse) throw new Error("Computer Use is unavailable on this server")
-    const instance = providerInstance(run.driver, run.providerInstanceID)
+    const instance = account ? managedInstance(account) : providerInstance(run.driver, run.providerInstanceID)
     const cliVersion = run.driver === "claude"
       ? (provider(instance).version ?? await call(instance.executable, ["--version"], 15_000, [0], runtimeEnvironment(instance)).catch(() => ""))
           .match(/\d+\.\d+\.\d+/)?.[0]
@@ -755,8 +809,9 @@ export async function createHarnesses(
     const sdk = cliVersion !== undefined && Bun.semver.order(cliVersion, ClaudeRuntimeProtocol.minimumVersion) >= 0
     const recordPID = (pid: number) =>
       db.query("UPDATE harness_process SET child_pid=? WHERE run=? AND owner_token=?").run(pid, run.id, ownerToken)
-    update(run.id, { host: localHost, account: { ...run.account, label: instance.label, ...provider(instance).account } })
-    const environment = runtimeEnvironment(instance)
+    const launchAccount = account ? { method: codexChatGPTMethod } : provider(instance).account
+    update(run.id, { host: localHost, account: { ...run.account, label: instance.label, ...launchAccount } })
+    const environment = runtime?.environment ?? runtimeEnvironment(instance)
     const reusable = adapter.capabilities.multipleThreadsPerRuntime
     const handle = supervisor.acquire({
       key: reusable ? JSON.stringify([instance.id, instance.credential_revision]) : `run:${run.id}`,
@@ -765,7 +820,7 @@ export async function createHarnesses(
       reusable,
       idleTimeoutMs: reusable ? instance.idle_timeout_ms : 0,
       executable: instance.executable,
-      args: [...adapter.launchArgs(run), ...instanceSettings(instance).arguments],
+      args: [...adapter.launchArgs(run), ...(runtime?.args ?? instanceSettings(instance).arguments)],
       directory: reusable ? process.cwd() : canonical,
       environment,
       ...(sdk ? {
@@ -794,6 +849,7 @@ export async function createHarnesses(
       turn: "",
       pending: new Map(),
       sending: false,
+      authorize,
       wait: { kind: run.nativeID ? "resume" : "startup", since: Date.now() },
       ...(run.driver === "codex" && !run.nativeID ? { openingMcp: [] } : {}),
       ...(computerUse ? { computerUse } : {}),
@@ -890,6 +946,14 @@ export async function createHarnesses(
     if (!next) return
     connection.sending = true
     try {
+      try {
+        await connection.authorize?.()
+      } catch (error) {
+        if (live.get(id) === connection && read(id).state === "ready")
+          update(id, { state: "failed", detail: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      if (live.get(id) !== connection || read(id).state !== "ready") return
       await deliver(id, {
         id: next.id,
         text: next.text,
@@ -900,6 +964,7 @@ export async function createHarnesses(
       update(id, { state: "unknown", detail: String(error) })
     } finally {
       connection.sending = false
+      if (connection.authorize && live.get(id) === connection && read(id).state === "ready") void drain(id)
       void delegation.flush(id).catch(() => {})
     }
   }
@@ -1004,8 +1069,13 @@ export async function createHarnesses(
       providers: providerInstances().map(provider),
       runs: runs().map(presentRun),
     }),
+    async listWithManaged() {
+      const accounts = (await native?.codexChatGPT?.accounts()) ?? []
+      return { providers: [...providerInstances().map(provider), ...accounts.map(managedProvider)], runs: runs().map(presentRun) }
+    },
     async configure(input: Harness.Config) {
       const id = input.id ?? defaultInstanceID(input.driver)
+      if (isManagedCodex(id)) throw new Error("Manage this Codex account under Providers → OpenAI → Sign in with ChatGPT")
       const current = db
         .query<ProviderInstance, [string]>(
           "SELECT id,driver,label,executable,home,credential_revision,configured,idle_timeout_ms,environment,arguments FROM provider_instance WHERE id=?",
@@ -1066,6 +1136,7 @@ export async function createHarnesses(
     },
     probe,
     probeInstance: (providerInstanceID: string) => {
+      if (isManagedCodex(providerInstanceID)) return managedAccount(providerInstanceID).then((account) => probeManaged(account))
       const instance = providerInstanceForKey(providerInstanceID)
       return probe(instance.driver, instance.id)
     },
@@ -1080,6 +1151,8 @@ export async function createHarnesses(
       return probe(driver)
     },
     async login(providerInstanceID: string): Promise<Harness.Login> {
+      if (isManagedCodex(providerInstanceID))
+        throw new Error("Reconnect this account under Providers → OpenAI → Sign in with ChatGPT")
       const instance = providerInstanceForKey(providerInstanceID)
       const driver = instance.driver
       // Anthropic requires Claude sign-in to complete through its own flow, so Redcode never relays it.
@@ -1191,11 +1264,17 @@ export async function createHarnesses(
     async open(input: Harness.Open) {
       if (input.permissionMode && !agentRuntime(input.driver).permissionModes.includes(input.permissionMode))
         throw new Error(`${input.driver} has no ${input.permissionMode} permission mode`)
-      const instance = providerInstance(input.driver, input.providerInstanceID)
+      const account = input.driver === "codex" && isManagedCodex(input.providerInstanceID)
+        ? await managedAccount(input.providerInstanceID!)
+        : undefined
+      const instance = account ? managedInstance(account) : providerInstance(input.driver, input.providerInstanceID)
+      const model = input.model ?? (account ? (await native?.codexChatGPT?.models(account.profile))?.[0]?.id : undefined)
+      if (account && !model) throw new Error("This ChatGPT account has no available Codex models. Select a model explicitly.")
       const run: Harness.Run = {
         ...input,
+        model,
         providerInstanceID: instance.id,
-        account: { label: instance.label, ...provider(instance).account },
+        account: { label: instance.label, ...(account ? managedProvider(account) : provider(instance)).account },
         host: localHost,
         directory: AbsolutePath.make(await realpath(input.directory)),
         id: crypto.randomUUID(),
@@ -1237,11 +1316,17 @@ export async function createHarnesses(
       }
       if (transitioning.has(id) || parked(id)) await wakeParked(id)
       const run = read(id)
-      if (!live.has(id) || ["closed", "failed", "unknown", "starting"].includes(run.state))
+      const connection = live.get(id)
+      if (!connection || ["closed", "failed", "unknown", "starting"].includes(run.state))
         throw new Error("Harness is not ready; resume it explicitly")
       const busy = run.state === "running" || run.state === "waiting"
       if (busy && input.delivery === "steer" && !run.capabilities.steer)
         throw new Error("This harness does not support active steering; queue the instruction")
+      if (busy && input.delivery === "steer" && connection.authorize) {
+        await connection.authorize()
+        if (live.get(id) !== connection || !["running", "waiting"].includes(read(id).state))
+          throw new Error("The Codex turn finished before the instruction was sent")
+      }
       const inserted = db
         .query("INSERT OR IGNORE INTO prompt(id,run,text,status,images) VALUES (?,?,?,?,?)")
         .run(input.id, id, input.text, "queued", input.images?.length ? JSON.stringify(input.images) : null)
@@ -1250,7 +1335,8 @@ export async function createHarnesses(
         if (owner?.run !== id) throw new Error("Input identity belongs to another run")
         return
       }
-      if (!busy || input.delivery === "steer") await deliver(id, input, busy)
+      if (!busy && connection.authorize) await drain(id)
+      else if (!busy || input.delivery === "steer") await deliver(id, input, busy)
     },
     async interrupt(id: string) {
       const run = read(id)
@@ -1308,13 +1394,15 @@ export async function createHarnesses(
       const run = read(id)
       if (run.state === "unknown") throw new Error("Confirm that the original process stopped before resuming")
       if (!run.nativeID) throw new Error("No native resume identity was recorded; start a new harness")
-      if (live.has(id) && ["ready", "interrupted"].includes(run.state)) {
+      const connection = live.get(id)
+      if (connection && (["ready", "interrupted"].includes(run.state) || (run.state === "failed" && connection.authorize))) {
+        await connection.authorize?.()
         db.query("UPDATE harness_process SET eligible=? WHERE run=? AND owner_token=?").run(
           run.delegation ? 1 : 0,
           id,
           ownerToken,
         )
-        const next = update(id, { state: "ready" })
+        const next = update(id, { state: "ready", detail: undefined })
         void drain(id)
         void delegation.flush(id).catch(() => {})
         return next
@@ -1415,6 +1503,13 @@ export async function createHarnesses(
         throw new Error("Close or reconcile this checkout's harness before changing its Git state")
     },
     async dispose() {
+      if (lifetime.closed) return
+      const idleManaged = [...live].flatMap(([id, connection]) => {
+        const run = read(id)
+        return connection.authorize && run.nativeID && run.state === "ready" && !connection.sending && !queued(id)
+          ? [id]
+          : []
+      })
       live.forEach((_connection, id) => {
         tasks.unavailable(id)
         abandonTools(id)
@@ -1429,6 +1524,14 @@ export async function createHarnesses(
       await Promise.all([...live.values()].map((connection) => connection.release()))
       live.clear()
       await supervisor.dispose()
+      await native?.codexChatGPT?.close()
+      if (idleManaged.length)
+        db.transaction(() => {
+          for (const id of idleManaged) {
+            db.query("DELETE FROM harness_process WHERE run=? AND owner_token=?").run(id, ownerToken)
+            db.query("INSERT OR IGNORE INTO harness_parked (run) VALUES (?)").run(id)
+          }
+        })()
       await Promise.allSettled([...recovering])
       await Promise.allSettled([...transitioning.values()])
       await stopping
@@ -1580,6 +1683,8 @@ const layer = (options: { sessionDelegation: boolean }) =>
       const sessions = yield* Session.Service
       const store = yield* SessionStore.Service
       const gateway = yield* ExternalDelegation.Service
+      const credentials = yield* Credential.Service
+      const http = yield* HttpClient.HttpClient
       const agentTools = yield* AgentTools.Service
       const computerUseSignature = (snapshot: AgentTools.Snapshot) => {
         const item = snapshot.tools.find((tool) => tool.id === "computer-use")
@@ -1604,6 +1709,7 @@ const layer = (options: { sessionDelegation: boolean }) =>
       const service = yield* Effect.acquireRelease(
         Effect.promise(() =>
           createHarnesses(path.join(global.state, "harnesses"), app, {
+            codexChatGPT: codexChatGPT(credentials, app, http, runEffect),
             deliver: async (sessionID, requestID, result) => {
               if (!options.sessionDelegation) throw new Error("Native harness delegation is unavailable on this server")
               const id = Session.ID.make(sessionID)
@@ -1817,6 +1923,8 @@ export const configured = (options: { sessionDelegation: boolean }) =>
     deps: [
       Global.node,
       App.node,
+      Credential.node,
+      LayerNodePlatform.httpClient,
       Session.node,
       SessionStore.node,
       ExternalDelegation.node,

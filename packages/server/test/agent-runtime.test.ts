@@ -6,6 +6,7 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { agentRuntime, agentRuntimes } from "../src/agent-runtime/registry"
 import { harnessCapabilities } from "../src/agent-runtime/adapter"
 import { createAgentRuntimeSupervisor } from "../src/agent-runtime/supervisor"
+import type { Wire } from "../src/harness-wire"
 
 function run(driver: Harness.Driver): Harness.Run {
   return {
@@ -82,6 +83,20 @@ describe("agent runtime registry", () => {
     expect(configured).toContain("bypassPermissions")
     expect(configured).toContain("--allow-dangerously-skip-permissions")
     expect(agentRuntime("codex").launchArgs(run("codex"))).toEqual(["app-server"])
+  })
+
+  test("managed Codex refuses a different thread, model or provider on resume", async () => {
+    const runtime = { ...run("codex"), providerInstanceID: `codex-chatgpt-${"a".repeat(64)}` }
+    const original = { thread: { id: runtime.nativeID }, model: runtime.model, modelProvider: "openai_token_sharing" }
+    for (const [result, message] of [
+      [{ ...original, thread: { id: "other-thread" } }, "different thread identity"],
+      [{ ...original, model: "other-model" }, "did not load the selected model"],
+      [{ ...original, modelProvider: "openai" }, "did not select the Redcode ChatGPT connection"],
+    ] as const) {
+      const wire = { request: async () => result } as unknown as Wire
+      await expect(agentRuntime("codex").open({ appVersion: "test", directory: runtime.directory, run: runtime, wire }))
+        .rejects.toThrow(message)
+    }
   })
 })
 

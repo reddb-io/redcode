@@ -47,6 +47,7 @@ import { WebSearch } from "@opencode/core/websearch"
 import { Worktree } from "@opencode/core/worktree"
 import { WorktreeStrategies } from "@opencode/core/worktree/strategies"
 import { Effect, Layer } from "effect"
+import type { HttpClient } from "effect/unstable/http"
 import { tempLocationLayer } from "../fixture/location"
 import { emptyMcpLayer } from "../fixture/mcp"
 import { offlineModels } from "../fixture/models"
@@ -80,7 +81,7 @@ const permissionLayer = Layer.succeed(
   }),
 )
 
-export const makePluginTestLayer = (permission = permissionLayer) =>
+export const makePluginTestLayer = (permission = permissionLayer, httpClient?: Layer.Layer<HttpClient.HttpClient>) =>
   AppNodeBuilder.build(
     LayerNode.group([
       AppProcess.node,
@@ -138,6 +139,7 @@ export const makePluginTestLayer = (permission = permissionLayer) =>
       offlineModels,
       Generate.node.replace(generateLayer),
       Permission.node.replace(permission),
+      ...(httpClient ? [LayerNodePlatform.httpClient.replace(httpClient)] : []),
     ],
   )
 

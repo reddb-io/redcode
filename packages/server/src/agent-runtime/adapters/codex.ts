@@ -1,4 +1,5 @@
 import { Harness } from "@opencode/schema/harness"
+import { codexChatGPTProvider, isManagedCodex } from "../codex-chatgpt"
 import { Schema } from "effect"
 import { backgroundWaitTool, computerUseDynamicTools, delegationTools } from "../../harness-tools"
 import { object, string, type Frame, type Wire } from "../../harness-wire"
@@ -445,12 +446,15 @@ export const CodexAgentRuntime: AgentRuntimeAdapter = {
   },
   launchArgs: () => ["app-server"],
   async open(input) {
+    const managed = isManagedCodex(input.run.providerInstanceID)
     const result = await input.wire.request(
       input.run.nativeID ? "thread/resume" : "thread/start",
       {
         ...(input.run.nativeID ? { threadId: input.run.nativeID, excludeTurns: true } : {}),
         cwd: input.directory,
         ...(input.run.model ? { model: input.run.model } : {}),
+        ...(managed ? { modelProvider: codexChatGPTProvider } : {}),
+        ...(managed && !input.run.nativeID ? { allowProviderModelFallback: false } : {}),
         ...permissions(input.run.permissionMode),
         config: {
           // Codex offers update_plan only when asked for it; its plan becomes the run's task list.
@@ -472,6 +476,11 @@ export const CodexAgentRuntime: AgentRuntimeAdapter = {
     )
     const nativeID = string(object(result.thread).id)
     if (!nativeID) throw new Error("Codex did not return a thread identity")
+    if (managed) {
+      if (input.run.nativeID && nativeID !== input.run.nativeID) throw new Error("Codex returned a different thread identity")
+      if (result.modelProvider !== codexChatGPTProvider) throw new Error("Codex did not select the Redcode ChatGPT connection")
+      if (result.model !== input.run.model) throw new Error(`Codex did not load the selected model ${input.run.model}`)
+    }
     return { nativeID, effectiveModel: string(result.model) || undefined }
   },
   async prompt(input) {
