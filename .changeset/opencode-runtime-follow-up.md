@@ -1,5 +1,5 @@
 ---
-"@reddb-io/redcode": patch
+"@reddb-io/redcode": minor
 ---
 
 Recover interrupted model streams even when a successful response carried a stale retry hint. Avoid reloading local plugins for changes inside Git metadata and installed dependency directories. End stale MCP event subscriptions when their connection changes.
