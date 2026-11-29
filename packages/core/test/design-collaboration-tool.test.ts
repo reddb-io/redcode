@@ -115,7 +115,7 @@ for (const scenario of ["execute", "refine", "new feedback"] as const) {
         agent: Agent.ID.make("design"),
         location: { directory: location.directory },
       })
-      yield* goals.start(session.id, { objective: "Design a checkout", agent: "design" })
+      yield* goals.start(session.id, { objective: "Design a checkout", agent: Agent.ID.make("design") })
       const document = yield* designs.create(session.id, {
         name: "Checkout",
         journey: "new",
@@ -126,7 +126,7 @@ for (const scenario of ["execute", "refine", "new feedback"] as const) {
       const published = yield* designs.publish(session.id, document.id, "Checkout")
       const approved = yield* DesignHandoff.approve(session.id, document.id, { revision: published.id })
       expect(approved).toMatchObject({ agent: "plan", resume: true })
-      expect((yield* sessions.get(session.id)).agent).toBe("plan")
+      expect((yield* sessions.get(session.id)).agent).toBe(Agent.ID.make("plan"))
       expect((yield* goals.get(session.id))?.stopAfter).toBe("plan")
       yield* SessionInbox.promote(db, bus, session.id, "input")
 
@@ -198,12 +198,12 @@ for (const scenario of ["execute", "refine", "new feedback"] as const) {
       }).pipe(Effect.forkScoped)
       const form = yield* Deferred.await(approval).pipe(Effect.timeout("4 seconds"))
       expect(form.title).toBe("Plan approval")
-      expect((yield* sessions.get(session.id)).agent).toBe("plan")
+      expect((yield* sessions.get(session.id)).agent).toBe(Agent.ID.make("plan"))
       yield* forms.reply({ id: form.id, answer: { choice: scenario === "refine" ? "Refine" : "Execute" } })
       const result = yield* Fiber.join(run).pipe(Effect.timeout("6 seconds"))
       if (scenario !== "execute") {
         expect(result).toMatchObject({ status: "completed", metadata: { agent: "plan" } })
-        expect((yield* sessions.get(session.id)).agent).toBe("plan")
+        expect((yield* sessions.get(session.id)).agent).toBe(Agent.ID.make("plan"))
         expect((yield* goals.get(session.id))?.stopAfter).toBe("plan")
         expect(
           (yield* sessions.inbox(session.id)).filter(
@@ -216,7 +216,7 @@ for (const scenario of ["execute", "refine", "new feedback"] as const) {
         status: "completed",
         metadata: { agent: "build" },
       })
-      expect((yield* sessions.get(session.id)).agent).toBe("build")
+      expect((yield* sessions.get(session.id)).agent).toBe(Agent.ID.make("build"))
       expect((yield* goals.get(session.id))?.stopAfter).toBe("build")
       expect(yield* plans.list(session.id)).toEqual([expect.objectContaining({ status: "approved" })])
       const handoffItems = () =>
@@ -234,7 +234,7 @@ for (const scenario of ["execute", "refine", "new feedback"] as const) {
       expect((yield* handoffItems()).map((item) => item.type)).toEqual(["move", "synthetic"])
 
       yield* DesignHandoff.approve(session.id, document.id, { revision: published.id })
-      expect((yield* sessions.get(session.id)).agent).toBe("build")
+      expect((yield* sessions.get(session.id)).agent).toBe(Agent.ID.make("build"))
       expect((yield* handoffItems()).map((item) => item.type)).toEqual(["move", "synthetic"])
     }),
   )
