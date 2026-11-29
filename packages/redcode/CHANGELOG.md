@@ -1,5 +1,17 @@
 # @reddb-io/redcode
 
+## 0.91.3
+
+### Patch Changes
+
+- Carry the same conversation from Design into Plan on design approval, and into Build on plan approval. Prepare Build worktrees outside the session inbox lock and preserve newer user steering at the handoff.
+
+  Keep fully denied tools out of the model's catalog when a narrower denial follows a blanket denial.
+
+- Preserve complete lines in structured file reads, label previews separately, and show the match count when a grep excerpt covers only part of a matching line.
+
+  Restore MCP catalog notifications after a dropped modern subscription and release native Bun PTY handles when shells exit on their own.
+
 ## 0.91.2
 
 ### Patch Changes
