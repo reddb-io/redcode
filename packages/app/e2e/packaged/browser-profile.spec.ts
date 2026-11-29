@@ -19,10 +19,10 @@ async function openBrowser(page: Page) {
 }
 
 function partitions(app: ElectronApplication) {
-  return app.evaluate(({ webContents }) =>
+  return app.evaluate(({ webContents, session }) =>
     webContents
       .getAllWebContents()
-      .filter((view) => view.getType() === "browserView")
+      .filter((view) => view.session !== session.defaultSession)
       .map((view) => ({ id: view.id, storage: view.session.storagePath ?? null })),
   )
 }
@@ -86,10 +86,10 @@ test("an opted-in site cookie survives desktop restart and clears on opt-out, is
     await openSession(restored.page, other.title)
     await openBrowser(restored.page)
     await expect.poll(async () => (await partitions(restored.app)).some((item) => item.storage === null)).toBe(true)
-    const otherCookies = await restored.app.evaluate(async ({ webContents }, url) => {
+    const otherCookies = await restored.app.evaluate(async ({ webContents, session }, url) => {
       const view = webContents
         .getAllWebContents()
-        .find((item) => item.getType() === "browserView" && !item.session.storagePath)
+        .find((item) => item.session !== session.defaultSession && !item.session.storagePath)
       if (!view) throw new Error("The second conversation has no private browser view")
       return view.session.cookies.get({ url })
     }, site)
