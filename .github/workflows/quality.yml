@@ -375,10 +375,11 @@ jobs:
         working-directory: packages/app
         run: |
           set -euo pipefail
+          playwright=$(node -p 'require.resolve("@playwright/test/cli")')
           if [ "$RUNNER_OS" = Linux ]; then
-            GTK_USE_PORTAL=0 xvfb-run -a dbus-run-session -- bun x playwright test --config e2e/packaged.config.ts
+            GTK_USE_PORTAL=0 xvfb-run -a dbus-run-session -- node "$playwright" test --config e2e/packaged.config.ts
           else
-            bun x playwright test --config e2e/packaged.config.ts
+            node "$playwright" test --config e2e/packaged.config.ts
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

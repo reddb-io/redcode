@@ -1,4 +1,4 @@
-param([int]$Owner, [string]$Button, [switch]$Diagnostic)
+param([int]$Owner, [long]$ParentHandle, [string]$Button, [switch]$Diagnostic)
 $ErrorActionPreference = 'Stop'
 
 Add-Type -TypeDefinition @'
@@ -16,6 +16,9 @@ public static class QuitDialog {
 
     private delegate bool Enumerator(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll")] private static extern bool EnumWindows(Enumerator callback, IntPtr parameter);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool EnumDesktopWindows(IntPtr desktop, Enumerator callback, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, Enumerator callback, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint thread);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr window, Enumerator callback, IntPtr parameter);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
@@ -39,14 +42,32 @@ public static class QuitDialog {
         return new Window { Handle = handle, Text = text.ToString().Replace("&", ""), Class = kind.ToString() };
     }
 
-    public static List<Window> OwnedWindows(uint owner) {
+    public static uint Owner(IntPtr parent) {
+        uint pid;
+        GetWindowThreadProcessId(parent, out pid);
+        return pid;
+    }
+
+    public static List<Window> OwnedWindows(uint owner, IntPtr parent) {
         var windows = new List<Window>();
-        EnumWindows((window, _) => {
+        Enumerator visit = (window, _) => {
             uint pid;
             GetWindowThreadProcessId(window, out pid);
-            if (pid == owner && IsWindowVisible(window)) windows.Add(Describe(window, false));
+            if (pid == owner && IsWindowVisible(window) && !windows.Exists(item => item.Handle == window))
+                windows.Add(Describe(window, false));
             return true;
-        }, IntPtr.Zero);
+        };
+        uint pidForParent;
+        var thread = GetWindowThreadProcessId(parent, out pidForParent);
+        if (pidForParent == owner) {
+            var desktop = GetThreadDesktop(thread);
+            if (desktop != IntPtr.Zero) EnumDesktopWindows(desktop, visit, IntPtr.Zero);
+            using (var process = System.Diagnostics.Process.GetProcessById((int)owner)) {
+                foreach (System.Diagnostics.ProcessThread item in process.Threads)
+                    EnumThreadWindows((uint)item.Id, visit, IntPtr.Zero);
+            }
+        }
+        EnumWindows(visit, IntPtr.Zero);
         return windows;
     }
 
@@ -66,13 +87,19 @@ public static class QuitDialog {
 }
 '@
 
-$windows = @([QuitDialog]::OwnedWindows([uint32]$Owner))
+$parent = [IntPtr]::new($ParentHandle)
+$windows = @([QuitDialog]::OwnedWindows([uint32]$Owner, $parent))
 $dialogs = @($windows | Where-Object { $_.Text -ceq 'Quit Redcode' })
 $buttons = @()
 if ($dialogs.Count -eq 1) { $buttons = @([QuitDialog]::Buttons($dialogs[0].Handle)) }
 
 if ($Diagnostic) {
-  ConvertTo-Json -Compress -InputObject @($windows | Select-Object Text, Class)
+  ConvertTo-Json -Compress -InputObject @{
+    expectedOwner = $Owner
+    nativeOwner = [QuitDialog]::Owner($parent)
+    automationSession = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+    windows = @($windows | Select-Object Text, Class)
+  }
 } elseif ($Button) {
   $matching = @($buttons | Where-Object { $_.Text -ceq $Button })
   if ($matching.Count -ne 1) { throw "Expected one native dialog button named '$Button'" }

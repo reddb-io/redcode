@@ -14,8 +14,9 @@ const stop = "Quit and stop server"
 const cancel = "Cancel"
 
 type Registration = { id: string; pid: number; url: string; password: string }
+type NativeOwner = { pid: string; window?: string }
 
-function windowsDialog(pid: string, args: string[]) {
+function windowsDialog(owner: NativeOwner, args: string[]) {
   return execute(
     "powershell.exe",
     [
@@ -27,19 +28,25 @@ function windowsDialog(pid: string, args: string[]) {
       "-File",
       fileURLToPath(new URL("../utils/desktop-quit-dialog.ps1", import.meta.url)),
       "-Owner",
-      pid,
+      owner.pid,
+      "-ParentHandle",
+      owner.window!,
       ...args,
     ],
     { timeout: 12_000 },
   )
 }
 
-async function dialog(pid: string, button?: string): Promise<string[]> {
+async function dialog(owner: NativeOwner, button?: string): Promise<string[]> {
   const result = windows
-    ? await windowsDialog(pid, button ? ["-Button", button] : [])
+    ? await windowsDialog(owner, button ? ["-Button", button] : [])
     : await execute(
         "/usr/bin/python3",
-        [fileURLToPath(new URL("../utils/desktop-quit-dialog.py", import.meta.url)), pid, ...(button ? [button] : [])],
+        [
+          fileURLToPath(new URL("../utils/desktop-quit-dialog.py", import.meta.url)),
+          owner.pid,
+          ...(button ? [button] : []),
+        ],
         { timeout: 12_000 },
       )
   return button ? [] : JSON.parse(result.stdout)
@@ -109,21 +116,28 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
     const current = await _electron.launch({ executablePath: executable, env, args: ["--lang=en-US"], timeout: 60_000 })
     const process = current.process()
     child = process
-    if (!process.pid) throw new Error("The packaged desktop process did not start")
+    const identity = await current.evaluate(({ app }) => ({ pid: globalThis.process.pid, packaged: app.isPackaged }))
+    expect(identity.packaged).toBe(true)
     const page = await current.firstWindow({ timeout: 30_000 })
     await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible({ timeout: 45_000 })
     const window = await current.browserWindow(page)
     await expect.poll(() => window.evaluate((win) => win.isVisible())).toBe(true)
     await expect.poll(async () => ready(await registration()), { timeout: 30_000 }).toBe(true)
-    return { page, window, process, pid: String(process.pid), service: (await registration())! }
+    const owner = {
+      pid: String(identity.pid),
+      window: windows
+        ? await window.evaluate((win) => win.getNativeWindowHandle().readBigUInt64LE().toString())
+        : undefined,
+    }
+    return { page, window, process, owner, service: (await registration())! }
   }
-  const choose = async (pid: string, button: string, label: string, expected: string[]) => {
+  const choose = async (owner: NativeOwner, button: string, label: string, expected: string[]) => {
     let observed: string[] = []
     try {
-      await expect.poll(async () => (observed = (await dialog(pid)).sort())).toEqual([...expected].sort())
+      await expect.poll(async () => (observed = (await dialog(owner)).sort())).toEqual([...expected].sort())
     } catch (error) {
       if (windows) {
-        const native = await windowsDialog(pid, ["-Diagnostic"]).catch(() => undefined)
+        const native = await windowsDialog(owner, ["-Diagnostic"]).catch(() => undefined)
         if (native) await info.attach(`${label}-windows`, { body: native.stdout, contentType: "application/json" })
       } else {
         const tree = await execute("xwininfo", ["-root", "-tree"], { timeout: 5_000 }).catch(() => undefined)
@@ -132,7 +146,7 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
       throw error
     }
     await info.attach(`${label}-native-buttons`, { body: JSON.stringify(observed), contentType: "application/json" })
-    await dialog(pid, button)
+    await dialog(owner, button)
   }
 
   const exited = (process: ChildProcess) => expect.poll(() => process.exitCode, { timeout: 25_000 }).toBe(0)
@@ -141,15 +155,15 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
     const owned = await launch()
     await test.step("cancel the first last-window quit and keep the existing window", async () => {
       await owned.window.evaluate((window) => window.close())
-      await choose(owned.pid, cancel, "owned-first-quit", [quit, stop, cancel])
-      await expect.poll(() => dialog(owned.pid)).toEqual([])
+      await choose(owned.owner, cancel, "owned-first-quit", [quit, stop, cancel])
+      await expect.poll(() => dialog(owned.owner)).toEqual([])
       await expect(owned.page.getByRole("button", { name: "Settings", exact: true })).toBeVisible()
       expect(await ready(owned.service)).toBe(true)
     })
 
     await test.step("quit normally and leave the original server running", async () => {
       await options(owned.page)
-      await choose(owned.pid, quit, "owned-keep-server", [quit, stop, cancel])
+      await choose(owned.owner, quit, "owned-keep-server", [quit, stop, cancel])
       await exited(owned.process)
       child = undefined
       expect(await ready(owned.service)).toBe(true)
@@ -160,7 +174,7 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
       expect(adopted.service.id).toBe(owned.service.id)
       expect(adopted.service.pid).toBe(owned.service.pid)
       await options(adopted.page)
-      await choose(adopted.pid, quit, "adopted-server", [quit, cancel])
+      await choose(adopted.owner, quit, "adopted-server", [quit, cancel])
       await exited(adopted.process)
       child = undefined
       expect(await ready(owned.service)).toBe(true)
@@ -172,7 +186,7 @@ test("packaged desktop cancels, keeps or stops its local service through the nat
       const fresh = await launch()
       expect(fresh.service.id).not.toBe(owned.service.id)
       await options(fresh.page)
-      await choose(fresh.pid, stop, "owned-stop-server", [quit, stop, cancel])
+      await choose(fresh.owner, stop, "owned-stop-server", [quit, stop, cancel])
       await exited(fresh.process)
       child = undefined
       await expect.poll(registration).toBeUndefined()
