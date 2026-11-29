@@ -1,9 +1,8 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import path from "node:path"
 import { packagedFlow } from "../utils/packaged-flow"
-import { sessionHref } from "../utils/app"
 import { expectSessionTitle } from "../utils/waits"
 
 const step = "Implement the approved checkout."
@@ -88,6 +87,7 @@ test("approves a Design, reviews the Plan, and starts Build in the same packaged
   const title = "Packaged checkout handoff"
   const model = { providerID: "fixture", id: "chat" }
   const route = `/api/session/${sessionID}`
+  let window: Page | undefined
   try {
     await writeFile(
       path.join(fixture.directory, "opencode.json"),
@@ -102,6 +102,7 @@ test("approves a Design, reviews the Plan, and starts Build in the same packaged
       }),
     )
     const { page } = await fixture.launch()
+    window = page
     await fixture.request("/api/session", {
       id: sessionID,
       title,
@@ -119,7 +120,9 @@ test("approves a Design, reviews the Plan, and starts Build in the same packaged
     })
     await fixture.request(`${designRoute}/${document.id}/revision`, { name: "Checkout" })
     provider.design(document.id)
-    await page.goto(new URL(sessionHref(sessionID, "sidecar"), page.url()).href)
+    // Reload Home's persisted inventory, then navigate through the production desktop session link.
+    await page.reload()
+    await page.locator('[data-component="home-session-row"]').filter({ hasText: title }).click({ timeout: 30_000 })
     await expectSessionTitle(page, title)
     const agent = async () => (await fixture.request<{ data: { agent: string } }>(route)).data.agent
 
@@ -143,6 +146,16 @@ test("approves a Design, reviews the Plan, and starts Build in the same packaged
     await expect.poll(agent).toBe("build")
     await expect(page.getByText(buildReply, { exact: true })).toBeVisible()
     await expect(page).toHaveURL(new RegExp(`/session/${sessionID}$`))
+  } catch (error) {
+    if (window) {
+      await info.attach("desktop-view", {
+        body: `${window.url()}\n${await window.locator("body").innerText({ timeout: 2_000 }).catch(() => "")}`,
+        contentType: "text/plain",
+      })
+      const screenshot = await window.screenshot({ timeout: 3_000 }).catch(() => undefined)
+      if (screenshot) await info.attach("desktop", { body: screenshot, contentType: "image/png" })
+    }
+    throw error
   } finally {
     await info.attach("fixture-tool-catalogs", {
       body: JSON.stringify(provider.offered),
