@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.91.2
+
+### Patch Changes
+
+- Show Plan approvals as Markdown in the desktop and web conversation. Long plans scroll within the review, with Execute, Refine, and Dismiss available below the content.
+
 ## 0.91.1
 
 ### Patch Changes
