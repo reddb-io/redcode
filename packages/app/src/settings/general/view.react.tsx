@@ -106,6 +106,25 @@ export function General(props: {
                 />
               )}
             </SettingsRow>
+            {services.platform.quitOptions && (
+              <SettingsRow
+                title={language.t("settings.general.row.quitOptions.title")}
+                description={language.t("settings.general.row.quitOptions.description")}
+              >
+                {(association) => (
+                  <Button
+                    {...association}
+                    aria-labelledby={undefined}
+                    data-action="settings-quit-options"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void services.platform.quitOptions?.()}
+                  >
+                    {language.t("settings.general.row.quitOptions.button")}
+                  </Button>
+                )}
+              </SettingsRow>
+            )}
             <SettingsRow title={language.t("https.title")} description={language.t("https.description")}>
               {(association) => (
                 <Button

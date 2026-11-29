@@ -1,6 +1,23 @@
 import { describe, expect, test } from "bun:test"
-import { isContextOverflow } from "../src/index.js"
+import { AIError, isContextOverflow, isRetryable } from "../src/index.js"
 import { classifyProviderFailure } from "../src/provider-error.js"
+import { TransportError } from "../src/schema/errors.js"
+
+test("retry hints from successful responses do not override transport recovery", () => {
+  const failure = (status: number, hint: string, operation: "read" | "write") =>
+    new AIError({
+      reason: new TransportError({
+        message: "Connection reset",
+        transport: "http",
+        operation,
+        delivery: "accepted",
+        http: { url: "https://example.test", status, headers: { "x-should-retry": hint } },
+      }),
+    })
+  expect(isRetryable(failure(200, "false", "read"))).toBe(true)
+  expect(isRetryable(failure(200, "true", "write"))).toBe(false)
+  expect(isRetryable(failure(503, "false", "read"))).toBe(false)
+})
 
 describe("provider error classification", () => {
   test("classifies provider token limit messages as context overflow", () => {

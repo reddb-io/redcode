@@ -57,6 +57,7 @@ export const registerIpcHandlers = Effect.gen(function* () {
     createWindow: lifecycle.createWindow,
     openExternal: (url: string) => runFork(openExternalURL(url)),
     relaunch: lifecycle.relaunch,
+    quit: () => lifecycle.quit(),
   }
 
   const wire = (win: BrowserWindow) => {

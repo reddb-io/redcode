@@ -150,6 +150,9 @@ export function DeliveryAutomationsView(props: {
           <DescriptionList
             className="my-3 [&_dd]:break-words"
             items={[
+              { term: copy.autoServer, detail: view.serverName },
+              { term: copy.autoWakeSession, detail: view.sessionLabel },
+              ...(view.directory ? [{ term: copy.autoDirectory, detail: view.directory }] : []),
               { term: copy.autoSchedule, detail: task.scheduleLabel },
               ...(task.condition
                 ? [

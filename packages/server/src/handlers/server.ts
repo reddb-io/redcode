@@ -7,6 +7,7 @@ import { Duration, Effect, RcMap } from "effect"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { ModelsDev } from "@opencode/core/models-dev"
 import { SessionExecution } from "@opencode/core/session/execution"
+import { AutomationRuntime } from "@opencode/core/automation"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { InvalidRequestError, UnauthorizedError } from "@opencode/protocol/errors"
@@ -38,6 +39,7 @@ const capabilities = ServerCapabilities.Info.make({
     [ServerCapabilities.Feature.workerLease]: ServerCapabilities.Version.make(1),
     [ServerCapabilities.Feature.memoryCaptures]: ServerCapabilities.Version.make(1),
     [ServerCapabilities.Feature.computerUseHarnessBinding]: ServerCapabilities.Version.make(1),
+    [ServerCapabilities.Feature.automationOverview]: ServerCapabilities.Version.make(1),
   },
   // Old coordinators still require these fields while the versioned map rolls out.
   sessionObservation: true,
@@ -169,6 +171,9 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
       )
       .handle("server.resources", () => Effect.promise(resources))
       .handle("server.attention", () => attention())
+      .handle("server.automations", ({ query }) =>
+        AutomationRuntime.Service.use((automation) => automation.overview(query.limit ?? 50, query.cursor)),
+      )
       .handle("server.info", () =>
         Effect.gen(function* () {
           const info = yield* ServerInfo.Service

@@ -144,6 +144,50 @@ const sourceProbe = (options: { execution?: boolean } = {}) =>
   })
 
 describe("Session.move", () => {
+  itWithInstance.live("moves descendants from the same placement while preserving isolated worktrees", () =>
+    Effect.gen(function* () {
+      const { path: root } = yield* tmpdirScoped()
+      const source = Location.Ref.make({ directory: AbsolutePath.make(path.join(root, "missing")) })
+      const separate = Location.Ref.make({ directory: AbsolutePath.make(path.join(root, "separate")) })
+      const destination = AbsolutePath.make(root)
+      const context = yield* Layer.build(
+        AppNodeBuilder.build(LayerNode.group([SessionMove.node, SessionStore.node, Bus.node, Project.node]), [
+          Global.node.replace(tempGlobalLayer),
+          Project.node.replace(globalProjectNode),
+          SessionExecution.node.replace(SessionExecution.noopLayer),
+          offlineModels,
+        ]),
+      )
+      const projects = Context.get(context, Project.Service)
+      yield* projects.resolve(destination)
+      const bus = Context.get(context, Bus.Service)
+      const store = Context.get(context, SessionStore.Service)
+      const moves = Context.get(context, SessionMove.Service)
+      const parent = Session.ID.create()
+      const child = Session.ID.create()
+      const grandchild = Session.ID.create()
+      const isolated = Session.ID.create()
+      for (const [id, owner, location] of [
+        [parent, undefined, source],
+        [child, parent, source],
+        [grandchild, child, source],
+        [isolated, parent, separate],
+      ] as const) {
+        yield* bus.publish(SessionEvent.Created, {
+          sessionID: id,
+          parentID: owner,
+          location,
+          projectID: Project.ID.global,
+          slug: id,
+          version: "test",
+        })
+      }
+      yield* moves.move({ sessionID: parent, directory: destination })
+      for (const id of [parent, child, grandchild]) expect((yield* store.get(id))?.location.directory).toBe(destination)
+      expect((yield* store.get(isolated))?.location.directory).toBe(separate.directory)
+    }),
+  )
+
   itWithInstance.live("moves through the bound service without depending on the Session facade", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()

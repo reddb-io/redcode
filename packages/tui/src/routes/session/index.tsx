@@ -1255,6 +1255,94 @@ export function Session(props: {
       },
     },
     {
+      title: "Find in conversation",
+      id: "session.find",
+      group: "Session",
+      slash: { name: "find" },
+      run: () => {
+        dialog.replace(() => {
+          const [query, setQuery] = createSignal("")
+          const searchable = createMemo(() =>
+            messagesBeforeRevert().flatMap((message) => {
+              if (message.type === "user")
+                return [{ messageID: message.id, partID: "message", text: message.text, author: "You" }]
+              if (message.type !== "assistant") return []
+              return message.content
+                .filter((part) => part.type === "text")
+                .map((part, index) => ({
+                  messageID: message.id,
+                  partID: `text:${index}`,
+                  text: part.text,
+                  author: "Assistant",
+                }))
+            }),
+          )
+          const matches = createMemo(() => {
+            const needle = query().trim().toLowerCase()
+            if (!needle) return []
+            return searchable().flatMap(({ messageID, partID, text, author }) => {
+              const index = text.toLowerCase().indexOf(needle)
+              if (index < 0) return []
+              const start = Math.max(0, index - 24)
+              const end = index + needle.length
+              const before = (start ? "…" : "") + text.slice(start, index).replace(/\s+/g, " ")
+              const match = text.slice(index, end).replace(/\s+/g, " ")
+              const tail = text.slice(end, end + 48).replace(/\s+/g, " ")
+              return [
+                {
+                  title: before + match + tail,
+                  get titleView() {
+                    return (
+                      <span>
+                        {before}
+                        <b>{match}</b>
+                        {tail}
+                      </span>
+                    )
+                  },
+                  description: author,
+                  value: { messageID, partID },
+                },
+              ]
+            })
+          })
+          return (
+            <DialogSelect
+              title={query().trim() ? `Find in conversation · ${matches().length}` : "Find in conversation"}
+              placeholder="Search loaded messages…"
+              options={matches()}
+              onFilter={setQuery}
+              skipFilter
+              virtualRows
+              focusCurrent={false}
+              emptyView={
+                <text fg={theme.text.muted} paddingLeft={4}>
+                  Search user messages and replies.
+                </text>
+              }
+              onSelect={({ value }) => {
+                const target = { type: "part", ref: value } as const
+                const index = rows.findIndex((row) => containsAnchor(row, target))
+                if (index < 0) return
+                dialog.clear()
+                clearMessageNavigation()
+                scroll.stickyScroll = false
+                setAwayFromBottom(true)
+                setHiddenRows(rowsBefore(weights(), index, TRANSCRIPT_BACKFILL_CHUNK))
+                const end = rowsAfter(weights(), index, TRANSCRIPT_BACKFILL_CHUNK)
+                setVisibleRowsEnd(end === rows.length ? undefined : end)
+                afterLayout(() => {
+                  const anchor = anchors.get(target)
+                  if (!anchor) return
+                  alignMessage(value.messageID, Math.max(0, scroll.scrollTop + anchor.node.y - scroll.viewport.y))
+                })
+              }}
+            />
+          )
+        })
+      },
+    },
+    {
       title: "Jump to message",
       id: "session.timeline",
       group: "Session",

@@ -59,6 +59,7 @@ export const AppSetNativeTranslations = Rpc.make("AppSetNativeTranslations", {
 })
 
 export const AppRelaunch = Rpc.make("AppRelaunch")
+export const AppQuitOptions = Rpc.make("AppQuitOptions")
 
 export const AppRpcs = RpcGroup.make(
   AppAwaitInitialization,
@@ -74,4 +75,5 @@ export const AppRpcs = RpcGroup.make(
   AppRecordFatalRendererError,
   AppSetNativeTranslations,
   AppRelaunch,
+  AppQuitOptions,
 )

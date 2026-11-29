@@ -10,6 +10,7 @@ import {
   dialogSelectContentWidth,
   type DialogSelectOption,
   type DialogSelectProps,
+  type DialogSelectRef,
 } from "../../../src/ui/dialog-select"
 import { truncateFilePath } from "../../../src/ui/file-path"
 import { stringWidth } from "../../../src/util/string-width"
@@ -93,7 +94,7 @@ async function mountSelect<T>(
   focusCurrent?: boolean,
   select?: Pick<
     DialogSelectProps<T>,
-    "flat" | "ref" | "onFilter" | "renderFilter" | "onCancel" | "focusTarget" | "search"
+    "flat" | "ref" | "onFilter" | "renderFilter" | "onCancel" | "focusTarget" | "search" | "virtualRows"
   >,
 ) {
   const state = path.join(root, "state")
@@ -168,6 +169,33 @@ async function mountSelect<T>(
     await app.waitFor(() => app.renderer.currentFocusedEditor instanceof InputRenderable)
   return { app, moved, replaceOptions, replaceCurrent, selected }
 }
+
+test("virtual selection reaches items outside the mounted window and searches the full catalog", async () => {
+  await using tmp = await tmpdir()
+  const options = Array.from({ length: 1000 }, (_, index) => ({
+    title: `Catalog item ${index}`,
+    category: index < 500 ? "First provider" : "Second provider",
+    value: String(index),
+  }))
+  let control: DialogSelectRef<string> | undefined
+  const select = await mountSelect(tmp.path, options, undefined, false, {
+    virtualRows: true,
+    ref: (ref) => {
+      control = ref
+    },
+  })
+  try {
+    control!.moveTo("999")
+    await select.app.waitForFrame((frame) => frame.includes("Catalog item 999"))
+    control!.setFilter("Catalog item 638")
+    await select.app.waitForFrame((frame) => frame.includes("Catalog item 638"))
+    control!.moveTo("638")
+    select.app.mockInput.pressEnter()
+    await select.app.waitFor(() => select.selected.includes("638"))
+  } finally {
+    select.app.renderer.destroy()
+  }
+})
 
 test.each([true, false])("filter refs are ready when published with renderFilter=%s", async (renderFilter) => {
   await using tmp = await tmpdir()

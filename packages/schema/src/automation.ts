@@ -77,6 +77,24 @@ export const Info = Schema.Struct({
   updated: Timestamp,
 }).annotate({ identifier: "Automation.Info" })
 export interface Info extends Schema.Schema.Type<typeof Info> {}
+export const Overview = Schema.Struct({
+  id: ID,
+  title: Input.fields.title,
+  sessionID: SessionID,
+  sessionTitle: Schema.NullOr(Schema.String),
+  directory: Schema.String,
+  archived: Schema.Boolean,
+  trigger: Schema.Literals(["once", "interval", "fixed_time", "mcp_event"]),
+  event: Schema.optionalKey(Schema.Struct({ server: Schema.String, name: Schema.String })),
+  conditional: Schema.Boolean,
+  enabled: Schema.Boolean,
+  nextAt: Schema.NullOr(Timestamp),
+}).annotate({ identifier: "Automation.Overview" })
+export interface Overview extends Schema.Schema.Type<typeof Overview> {}
+export const OverviewCursor = Schema.String.check(Schema.isPattern(/^\d{1,16}:auto_[\w-]+$/)).annotate({
+  identifier: "Automation.OverviewCursor",
+})
+export type OverviewCursor = typeof OverviewCursor.Type
 export const Run = Schema.Struct({
   id: RunID,
   automationID: ID,

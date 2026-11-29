@@ -267,9 +267,9 @@ test("provider instances isolate account homes, pools and credential revisions",
     })
     const reusedOwnership = new Database(path.join(tmp.path, "state", "harness.sqlite"))
     expect(
-      reusedOwnership.query<{ child_pid: number }, [string]>("SELECT child_pid FROM harness_process WHERE run=?").get(
-        reused.id,
-      )?.child_pid,
+      reusedOwnership
+        .query<{ child_pid: number }, [string]>("SELECT child_pid FROM harness_process WHERE run=?")
+        .get(reused.id)?.child_pid,
     ).toBe(pids[0])
     reusedOwnership.close()
     await service.close(reused.id)
@@ -392,8 +392,17 @@ for (const parentDriver of ["codex", "claude"] as const) {
         events: expect.arrayContaining([expect.objectContaining({ kind: "text", text: "fixture response" })]),
       })
       const initial = service.delegationStatus(parent.id, "review-1")
+      const nativeID = service.read(launched.childID).run.nativeID
+      if (target === "claude") {
+        using lifecycle = new Database(path.join(directory, "harness.sqlite"), { readonly: true })
+        await until(() => !!lifecycle.query("SELECT run FROM harness_parked WHERE run=?").get(launched.childID))
+        expect(lifecycle.query("SELECT run FROM harness_process WHERE run=?").get(launched.childID)).toBeNull()
+        expect(service.memoryOwners().every((owner) => owner.id !== launched.childID)).toBe(true)
+        expect(service.read(launched.childID).run.state).toBe("ready")
+      }
       await service.prompt(launched.childID, { id: "later-follow-up", text: "review again", delivery: "queue" })
       await until(() => service.read(launched.childID).run.state === "ready")
+      expect(service.read(launched.childID).run.nativeID).toBe(nativeID)
       expect(service.delegationStatus(parent.id, "review-1")).toEqual(initial)
       const retried = await service.delegate(parent.id, {
         requestID: "review-1",

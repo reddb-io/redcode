@@ -32,6 +32,13 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
   { tab: "general", label: "settings.general.row.language.title", target: "settings-language" },
   {
     tab: "general",
+    label: "settings.general.row.quitOptions.title",
+    target: "settings-quit-options",
+    available: "desktop",
+    keywords: "background server quit close exit stop",
+  },
+  {
+    tab: "general",
     label: "settings.general.install.title",
     target: "settings-install-app",
     available: "browser",

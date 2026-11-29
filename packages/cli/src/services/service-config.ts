@@ -2,7 +2,7 @@ import { Global } from "@opencode/util/global"
 import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "../version"
 import { Hash } from "@opencode/util/hash"
 import { Service } from "@opencode/client/effect/service"
-import { Effect, FileSystem, Option, Schedule, Schema } from "effect"
+import { Effect, FileSystem, Option, Schedule, Schema, SchemaIssue } from "effect"
 import { randomBytes } from "crypto"
 import path from "path"
 import { selfCommand } from "../util/process"
@@ -32,7 +32,15 @@ export type Info = typeof Info.Type
 const keys = ["disabled", "remote", "relay", "hostname", "port", "password", "cors", "env"] as const
 type Key = (typeof keys)[number]
 
-const decodeInfo = Schema.decodeUnknownEffect(Schema.fromJsonString(Info))
+const decodeInfo = Schema.decodeUnknownEffect(Schema.fromJsonString(Info), { errors: "all" })
+const safeIssues = SchemaIssue.makeFormatterStandardSchemaV1({
+  leafHook: () => "Invalid value",
+  checkHook: () => "Invalid value",
+})
+export class InvalidError extends Schema.TaggedError<InvalidError>()("ServiceConfig.InvalidError", {
+  message: Schema.String,
+  file: Schema.String,
+}) {}
 // Earlier builds stored remote access as a boolean.
 const decodeLegacy = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ ...Info.fields, remote: Schema.Boolean })),
@@ -138,12 +146,31 @@ export const options = Effect.fnUntraced(function* (input: { readonly checkVersi
 export const read = Effect.fn("cli.service-config.read")(function* () {
   const { fs, configFile, legacyConfigFile } = yield* paths
   if (legacyConfigFile) yield* migrateConfig(legacyConfigFile, configFile)
-  const text = yield* fs.readFileString(configFile).pipe(Effect.option)
-  if (Option.isNone(text)) return {} as Info
-  const info = yield* decodeInfo(text.value).pipe(Effect.option)
-  if (Option.isSome(info)) return info.value
-  const legacy = decodeLegacy(text.value)
-  if (Option.isNone(legacy)) return {} as Info
+  const text = yield* fs.readFileString(configFile).pipe(
+    Effect.catchIf(
+      (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+      () => Effect.undefined,
+    ),
+  )
+  if (text === undefined) return {} as Info
+  const info = yield* decodeInfo(text).pipe(Effect.result)
+  if (info._tag === "Success") return info.success
+  const legacy = decodeLegacy(text)
+  if (Option.isNone(legacy)) {
+    const fields = [
+      ...new Set(
+        safeIssues(info.failure.issue).issues.flatMap((issue) => {
+          const part = issue.path?.[0]
+          const key = typeof part === "object" ? part.key : part
+          return typeof key === "string" && Object.hasOwn(Info.fields, key) ? [key] : []
+        }),
+      ),
+    ]
+    return yield* new InvalidError({
+      file: configFile,
+      message: `Invalid service configuration at ${configFile}${fields.length ? ` (fields: ${fields.join(", ")})` : ""}. Correct the JSON or restore the file from a backup.`,
+    })
+  }
   // Repair the file in place so every reader sees the same route.
   const { remote: enabled, ...rest } = legacy.value
   const repaired: Info = enabled ? { ...rest, remote: { route: route() } } : rest

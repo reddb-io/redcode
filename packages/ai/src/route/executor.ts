@@ -84,8 +84,14 @@ export const responseHttp = (response: HttpClientResponse.HttpClientResponse) =>
     headers: headerDetails(response.headers),
   })
 
-const providerMessage = (status: number, body: string | void) => {
-  return (body === undefined ? undefined : providerErrorMessage(body)) ?? `Provider request failed with HTTP ${status}`
+const providerMessage = (response: HttpClientResponse.HttpClientResponse, body: string | void) => {
+  const detail = body === undefined ? undefined : providerErrorMessage(body)
+  if (detail) return detail
+  const url = URL.parse(response.request.url)
+  const target = url && (url.protocol === "https:" || url.protocol === "http:")
+    ? ` (${response.request.method} ${url.origin}${url.pathname})`
+    : ""
+  return `Provider request failed with HTTP ${response.status}${target}`
 }
 
 export const statusError = (response: HttpClientResponse.HttpClientResponse, body?: Effect.Effect<string, AIError>) =>
@@ -95,7 +101,7 @@ export const statusError = (response: HttpClientResponse.HttpClientResponse, bod
     // transport reason and HTTP context rather than become a generic status error.
     const result = body ? { _tag: "Success" as const, success: yield* body } : yield* response.text.pipe(Effect.result)
     return yield* httpFailure({
-      message: providerMessage(response.status, result._tag === "Success" ? result.success : undefined),
+      message: providerMessage(response, result._tag === "Success" ? result.success : undefined),
       url: response.request.url,
       status: response.status,
       responseHeaders: headerDetails(response.headers),

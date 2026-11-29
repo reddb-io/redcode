@@ -271,14 +271,17 @@ export async function mockDeliveryHooks(page: Page) {
 }
 
 /** Conversation-owned schedules and explicit prompt-admission receipts for the Delivery keeper. */
-export async function mockDeliveryAutomations(page: Page, options: { mcpEvents?: boolean } = {}) {
+export async function mockDeliveryAutomations(
+  page: Page,
+  options: { mcpEvents?: boolean; overview?: { server: string; title: string } } = {},
+) {
   const now = Date.now()
   const state = {
     items: [
       {
         id: "auto_parent",
         sessionID: fixture.sourceID,
-        title: "Parent schedule",
+        title: options.overview?.title ?? "Parent schedule",
         prompt: "Parent only",
         schedule: { type: "interval", everyMs: 60000 },
         enabled: true,
@@ -299,10 +302,32 @@ export async function mockDeliveryAutomations(page: Page, options: { mcpEvents?:
     conditionalAttempts: 0,
     failRun: false,
   }
+  if (options.overview) {
+    await page.route(`${options.overview.server}/api/automations**`, (route) =>
+      route.fulfill({
+        json: {
+          data: state.items.map((item) => ({
+            id: item.id,
+            title: item.title,
+            sessionID: item.sessionID,
+            sessionTitle: fixture.sessions.find((session) => session.id === item.sessionID)?.title ?? null,
+            directory: fixture.directory,
+            archived: false,
+            trigger: item.schedule.type,
+            conditional: !!item.condition,
+            enabled: item.enabled,
+            nextAt: item.nextAt,
+          })),
+        },
+      }),
+    )
+  }
   await page.route(
     /\/api\/session\/[^/?]+\/automation(?:\/[^/?]+(?:\/control|\/run|\/history)?)?(?:\?.*)?$/,
     (route) => {
-      const parts = new URL(route.request().url()).pathname.split("/")
+      const url = new URL(route.request().url())
+      if (options.overview && url.origin !== options.overview.server) return route.fallback()
+      const parts = url.pathname.split("/")
       const sessionID = parts[3]
       const automationID = parts[5]
       const method = route.request().method()

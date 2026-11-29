@@ -191,6 +191,7 @@ export type MockFileContent =
 
 export interface MockServerConfig {
   budget?: (sessionID: string) => SessionBudgetView
+  automationOverview?: boolean
   attention?: Resolvable<AttentionSnapshot>
   resources?: Resolvable<HostResourcesSnapshot>
   memory?: Resolvable<unknown>
@@ -1056,6 +1057,7 @@ function mockHandlers(
             pid: 1,
             urls: config.server ? [config.server] : [],
             paths: { tmp: "/tmp/opencode" },
+            ...(config.automationOverview ? { capabilities: { features: { "automation.overview": 1 } } } : {}),
           }),
         config: () => Effect.succeed(configEntries),
         reference: () => Effect.succeed({ location: location(config), data: [] }),

@@ -21,6 +21,7 @@ type Deps = {
   createWindow: () => void
   openExternal: (url: string) => void
   relaunch: () => void
+  quit: () => void
 }
 
 /** A GUI extension's contribution to the native menu, already translated by the extension. */
@@ -109,6 +110,8 @@ function nativeMenu(menu: DesktopMenu, extra: readonly MenubarEntry[], deps: Dep
 function nativeItem(entry: DesktopMenuEntry, deps: Deps): MenuItemConstructorOptions {
   if (entry.type === "separator") return { type: "separator" }
 
+  if (entry.role === "quit")
+    return { label: nativeT("desktop.quit.title"), accelerator: "Cmd+Q", click: deps.quit }
   if (entry.role) return { role: nativeRole(entry.role), label: entry.labelKey ? nativeT(entry.labelKey) : undefined }
 
   const item: MenuItemConstructorOptions = {

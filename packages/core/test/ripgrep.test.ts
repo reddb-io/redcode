@@ -13,6 +13,21 @@ import { tempLocationLayer } from "./fixture/location"
 const it = testEffect(AppNodeBuilder.build(Ripgrep.node, [Location.node.replace(tempLocationLayer)]))
 
 describe("Ripgrep", () => {
+  it.live("centers a bounded preview on a late match using its UTF-8 offset", () =>
+    Effect.gen(function* () {
+      const { path: root } = yield* tmpdirScoped()
+      const prefix = "漢🙂".repeat(1300)
+      yield* Effect.promise(() => Bun.write(path.join(root, "long.txt"), prefix + "unique-target" + "z".repeat(3000)))
+      const ripgrep = yield* Ripgrep.Service
+      const [result] = yield* ripgrep.grep({ cwd: root, pattern: "unique-target", file: "long.txt", limit: 1 })
+      expect(result.text).toContain("unique-target")
+      expect(result.text).toMatch(/^\.\.\..*\.\.\.$/u)
+      expect(result.text.length).toBeLessThanOrEqual(2006)
+      expect(result.text.isWellFormed()).toBe(true)
+      expect(result.submatches[0].start).toBe(Buffer.byteLength(prefix))
+    }),
+  )
+
   for (const hidden of [undefined, false, true]) {
     for (const limit of hidden ? [10] : [1, 10]) {
       it.live(`glob honors hidden=${hidden} before limit=${limit}`, () =>

@@ -1,21 +1,33 @@
 export * as ApplicationLifecycle from "./index"
 
-import { app, BrowserWindow } from "electron"
+import { app, BrowserWindow, dialog, powerMonitor } from "electron"
 import type { Event } from "electron"
 import { Context, Effect, Layer } from "effect"
 import { DeepLinksOpened } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
 import { DesktopLogging, scoped } from "../native/logging"
+import { nativeT } from "../native/translations"
 import { DesktopStorage } from "../storage"
 import { safeWebContentsURL } from "../windows/state"
-import { getLastFocusedWindow, getWindowByID, makeMainWindows, setAppQuitting, setRelaunchHandler } from "../windows"
+import {
+  getLastFocusedWindow,
+  getMainWindows,
+  getWindowByID,
+  makeMainWindows,
+  onMainWindow,
+  setAppQuitting,
+  setRelaunchHandler,
+} from "../windows"
 import { marks } from "./marks"
 import { initializeFirstLaunchOnboarding } from "./onboarding"
 import { Shutdown } from "./shutdown"
 import { consoleReturnWindow } from "./deep-link"
+import { chooseBackgroundQuit, type Background, type Choice } from "./background-quit"
 
 export interface Interface {
   readonly relaunch: () => void
+  readonly quit: (alwaysAsk?: boolean) => void
+  readonly watchBackground: (service: Background) => void
   readonly prepareToRestart: Effect.Effect<void>
   readonly consumeInitialDeepLinks: () => string[]
   readonly createWindow: () => BrowserWindow
@@ -28,12 +40,18 @@ const runtime = Layer.effect(
   Service,
   Effect.gen(function* () {
     const shutdown = yield* Shutdown.Service
+    const storage = yield* DesktopStorage.Service
     const runFork = Effect.runForkWith(yield* Effect.context())
     const windows = yield* makeMainWindows()
     const createWindow = windows.create
     const restoreWindows = windows.restore
     const pendingDeepLinks: string[] = []
     let shutdownReady = false
+    let quitState: "open" | "asking" | "closing" = "open"
+    let systemStopping = false
+    let background: Background | undefined
+    const local = !process.env.REDCODE_DESKTOP_SERVER_URL
+    const seenBackgroundNotice = () => storage.state.get("desktop-lifecycle", "background-notice") === "1"
     const prepareToRestart = shutdown.run.pipe(Effect.ensuring(Effect.sync(() => (shutdownReady = true))))
 
     const focusWindow = (win: BrowserWindow | null) => {
@@ -63,6 +81,7 @@ const runtime = Layer.effect(
     }
 
     const relaunch = () => {
+      quitState = "closing"
       setAppQuitting()
       runFork(
         prepareToRestart.pipe(
@@ -74,6 +93,49 @@ const runtime = Layer.effect(
           ),
         ),
       )
+    }
+
+    const quit = (alwaysAsk = false, parent?: BrowserWindow) => {
+      if (quitState !== "open" || shutdownReady || systemStopping) return
+      quitState = "asking"
+      runFork(
+        Effect.gen(function* () {
+          const interrupted = () => quitState === "closing" || shutdownReady || systemStopping
+          const decision = yield* chooseBackgroundQuit({
+            local,
+            alwaysAsk,
+            seen: seenBackgroundNotice(),
+            interrupted,
+            service: background,
+            choose: (owned) =>
+              quitDialog(local, owned, parent).pipe(
+                Effect.tapError((error) => Effect.logWarning("Desktop quit dialog could not be opened", { error })),
+                Effect.orElseSucceed(() => (alwaysAsk ? "cancel" : "quit")),
+              ),
+            remember: () => storage.state.set("desktop-lifecycle", "background-notice", "1"),
+          })
+          if (interrupted()) return
+          if (decision === "quit") {
+            quitState = "closing"
+            app.quit()
+            return
+          }
+          quitState = "open"
+          if (BrowserWindow.getAllWindows().length === 0) restoreWindows()
+          if (decision === "failed")
+            dialog.showErrorBox(nativeT("desktop.quit.stopFailedTitle"), nativeT("desktop.quit.stopFailedDetail"))
+        }),
+      )
+    }
+
+    const beforeWindowClose = (event: Event) => {
+      if (process.platform === "darwin" || quitState === "closing" || shutdownReady || systemStopping) return
+      if (!local || seenBackgroundNotice()) return
+      const windows = getMainWindows()
+      if (windows.length !== 1) return
+      // Keep a native owner for the modal. Cancel keeps the existing window and renderer alive.
+      event.preventDefault()
+      quit(false, windows[0])
     }
 
     const secondInstance = (_event: Event, argv: string[]) => {
@@ -94,6 +156,7 @@ const runtime = Layer.effect(
     }
 
     const beforeQuit = (event: Event) => {
+      quitState = "closing"
       setAppQuitting()
 
       if (shutdownReady) return
@@ -102,6 +165,7 @@ const runtime = Layer.effect(
     }
 
     const willQuit = () => {
+      systemStopping = true
       setAppQuitting()
       runFork(shutdown.run)
     }
@@ -121,12 +185,21 @@ const runtime = Layer.effect(
     }
 
     const signal = () => {
+      systemStopping = true
       setAppQuitting()
       runFork(prepareToRestart.pipe(Effect.ensuring(Effect.sync(() => app.quit()))))
     }
 
     const windowAllClosed = () => {
       if (process.platform !== "darwin") app.quit()
+    }
+
+    const systemShutdown = () => {
+      systemStopping = true
+    }
+    const wire = (window: BrowserWindow) => {
+      window.on("close", beforeWindowClose)
+      window.on("session-end", systemShutdown)
     }
 
     const activate = () => {
@@ -142,6 +215,9 @@ const runtime = Layer.effect(
     app.on("will-quit", willQuit)
     app.on("child-process-gone", childProcessGone)
     app.on("render-process-gone", renderProcessGone)
+    const removeWindowHook = onMainWindow(wire)
+    getMainWindows().forEach(wire)
+    powerMonitor.on("shutdown", systemShutdown)
     process.on("SIGINT", signal)
     process.on("SIGTERM", signal)
     yield* Effect.addFinalizer(() =>
@@ -152,6 +228,12 @@ const runtime = Layer.effect(
         app.off("will-quit", willQuit)
         app.off("child-process-gone", childProcessGone)
         app.off("render-process-gone", renderProcessGone)
+        removeWindowHook()
+        getMainWindows().forEach((window) => {
+          window.off("close", beforeWindowClose)
+          window.off("session-end", systemShutdown)
+        })
+        powerMonitor.off("shutdown", systemShutdown)
         app.off("window-all-closed", windowAllClosed)
         app.off("activate", activate)
         process.off("SIGINT", signal)
@@ -162,6 +244,10 @@ const runtime = Layer.effect(
 
     return Service.of({
       relaunch,
+      quit,
+      watchBackground: (service) => {
+        background = service
+      },
       prepareToRestart,
       consumeInitialDeepLinks: () => pendingDeepLinks.splice(0),
       createWindow,
@@ -177,6 +263,27 @@ const runtime = Layer.effect(
     })
   }),
 )
+
+function quitDialog(local: boolean, owned: boolean, parent?: BrowserWindow) {
+  const options = {
+    type: "info" as const,
+    title: nativeT("desktop.quit.title"),
+    message: nativeT(local ? "desktop.quit.local" : "desktop.quit.external"),
+    detail: nativeT(owned ? "desktop.quit.ownedDetail" : "desktop.quit.sharedDetail"),
+    buttons: [
+      nativeT("desktop.recovery.action.quit"),
+      ...(owned ? [nativeT("desktop.quit.stop")] : []),
+      nativeT("desktop.quit.cancel"),
+    ],
+    defaultId: 0,
+    cancelId: owned ? 2 : 1,
+    noLink: true,
+  }
+  const win = parent ?? getLastFocusedWindow() ?? getMainWindows()[0]
+  return Effect.tryPromise(() =>
+    win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options),
+  ).pipe(Effect.map(({ response }): Choice => (response === 0 ? "quit" : response === 1 && owned ? "stop" : "cancel")))
+}
 
 // Storage opens after the entry module has set userData and before the renderer loads, so window
 // teardown can clear a window's persisted state and every renderer request finds it ready.

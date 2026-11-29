@@ -21,6 +21,31 @@ test("managed service ports are stable per installation channel", () => {
   expect(ServiceConfig.defaultPort("preview-a")).not.toBe(ServiceConfig.defaultPort("preview-b"))
 })
 
+test("preserves malformed service settings and reports only the invalid field names", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "redcode-service-invalid-"))
+  const config = path.join(root, "config")
+  const file = path.join(config, ServiceConfig.filename())
+  const layer = Global.layerWith({ config, state: path.join(root, "state") })
+  const run = <A, E>(effect: Effect.Effect<A, E, Global.Service | FileSystem.FileSystem>) =>
+    Effect.runPromise(effect.pipe(Effect.provide(layer), Effect.provide(NodeFileSystem.layer)))
+  try {
+    const invalid = '{ "port": "bad", "password": { "secret": "fixture-secret" } }'
+    await Bun.write(file, invalid)
+    await expect(run(ServiceConfig.set("hostname", "127.0.0.2"))).rejects.toMatchObject({
+      _tag: "ServiceConfig.InvalidError",
+      file,
+      message: expect.stringMatching(/fields:.*port.*password/),
+    })
+    await expect(run(ServiceConfig.password())).rejects.not.toThrow("fixture-secret")
+    expect(await Bun.file(file).text()).toBe(invalid)
+    await Bun.write(file, '{"port":')
+    await expect(run(ServiceConfig.password())).rejects.toMatchObject({ _tag: "ServiceConfig.InvalidError" })
+    expect(await Bun.file(file).text()).toBe('{"port":')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
 test("remote routes persist, migrate legacy booleans, and stay hidden in service summaries", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "redcode-service-remote-"))
   const config = path.join(root, "config")
@@ -349,6 +374,38 @@ test("configured managed service port overrides the channel default", async () =
     await fs.rm(root, { recursive: true, force: true })
   }
 }, 30_000)
+
+test("desktop launch claims only the managed service that it starts", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-desktop-"))
+  const config = path.join(root, "config", ServiceConfig.filename())
+  const file = path.join(root, "state", "opencode", ServiceConfig.filename())
+  const command = [process.execPath, path.join(import.meta.dir, "../src/index.ts"), "service", "start"]
+  const id = crypto.randomUUID()
+  const other = crypto.randomUUID()
+  const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
+    Effect.runPromise(effect.pipe(Effect.provide(NodeFileSystem.layer)))
+  await fs.mkdir(path.dirname(config), { recursive: true })
+  await fs.writeFile(config, JSON.stringify({ port: await availablePort() }))
+  const launch = (startID: string) => Bun.spawn(command, {
+    env: { ...serviceEnv(root), REDCODE_MANAGED_SERVICE_START_ID: startID },
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  try {
+    for (const instance of [id, other]) {
+      const cli = launch(instance)
+      const exit = await cli.exited
+      expect(exit, await new Response(cli.stderr).text()).toBe(0)
+      expect((await waitForInfo(file)).id).toBe(id)
+    }
+    expect(await run(Service.owns(file, other))).toBe(false)
+    await run(Service.stop({ file, instanceID: id }))
+    expect(await Bun.file(file).exists()).toBe(false)
+  } finally {
+    await run(Service.stop({ file })).catch(() => undefined)
+    await fs.rm(root, { recursive: true, force: true })
+  }
+}, 45_000)
 
 test.each([
   { args: [], origins: ["http://192.0.2.10:3001", "https://configured.example.com"] },

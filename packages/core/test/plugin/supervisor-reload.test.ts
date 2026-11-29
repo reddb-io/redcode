@@ -113,6 +113,57 @@ const failed = (plugins: Plugin.Interface) =>
   )
 
 describe("PluginSupervisor reload", () => {
+  it.live("ignores local plugin dependency and git writes while still replacing plugin generations", () =>
+    Effect.gen(function* () {
+      const directory = yield* tmpdirScoped()
+      const root = path.join(directory.path, "external/greeter")
+      const file = path.join(root, "index.ts")
+      const write = (generation: number) =>
+        Effect.promise(async () => {
+          await Bun.write(file, greeter(`greet-${generation}`))
+          const timestamp = new Date(Date.now() - 60_000 + generation * 1000)
+          await fs.utimes(file, timestamp, timestamp)
+        })
+      yield* write(0)
+      yield* Effect.promise(() =>
+        Bun.write(path.join(directory.path, ".opencode/opencode.json"), JSON.stringify({ plugins: [root] })),
+      )
+      const watcher = yield* Watcher.Test
+      const locations = yield* LocationServiceMap.Service
+      const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+      yield* Effect.gen(function* () {
+        const plugins = yield* Plugin.Service
+        const commands = yield* Command.Service
+        yield* plugins.awaitActivation
+        expect((yield* watcher.subscriptions()).find((entry) => entry.path === root)).toMatchObject({
+          type: "directory",
+          ignore: expect.arrayContaining(["node_modules", ".git"]),
+        })
+        const samples: number[] = []
+        const measure = () => {
+          if (process.env.REDCODE_TEST_PLUGIN_HEAP !== "1") return
+          Bun.gc(true)
+          samples.push(Math.round(process.memoryUsage().heapUsed / 1024 / 1024))
+        }
+        measure()
+        for (let generation = 1; generation <= 8; generation++) {
+          yield* write(generation)
+          yield* watcher.emit({ path: path.join(root, "node_modules", "dependency.js"), type: "update" })
+          yield* watcher.emit({ path: path.join(root, ".git", "index"), type: "update" })
+          yield* Effect.sleep("25 millis")
+          expect(yield* commands.get(`greet-${generation}`)).toBeUndefined()
+          yield* watcher.emit({ path: file, type: "update" })
+          yield* commands.get(`greet-${generation}`).pipe(
+            Effect.flatMap((command) => (command ? Effect.void : Effect.fail("plugin is reloading"))),
+            Effect.retry({ times: 150, schedule: Schedule.spaced("10 millis") }),
+          )
+          expect(yield* commands.get(`greet-${generation - 1}`)).toBeUndefined()
+          measure()
+        }
+        if (samples.length) console.log("Plugin reload heap MiB:", samples.join(", "))
+      }).pipe(Effect.scoped, Effect.provide(locations.get(location)), Effect.ensuring(locations.invalidate(location)))
+    }),
+  )
   ;(
     [
       { name: "on a helper-only save", helper: "nested/helper.ts", touchEntry: false },

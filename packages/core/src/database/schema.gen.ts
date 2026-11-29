@@ -745,6 +745,9 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
       yield* tx.run(`CREATE INDEX \`session_automation_due_idx\` ON \`session_automation\` (\`enabled\`,\`next_at\`);`)
       yield* tx.run(`CREATE INDEX \`session_automation_session_idx\` ON \`session_automation\` (\`session_id\`);`)
       yield* tx.run(
+        `CREATE INDEX \`session_automation_overview_idx\` ON \`session_automation\` (\`created_at\`,\`id\`);`,
+      )
+      yield* tx.run(
         `CREATE UNIQUE INDEX \`console_invite_email\` ON \`console_invite\` (\`organization_id\`,\`email\`);`,
       )
       yield* tx.run(`CREATE INDEX \`design_document_session_idx\` ON \`design_document\` (\`session_id\`);`)

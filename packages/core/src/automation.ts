@@ -517,6 +517,39 @@ export const make = Effect.gen(function* () {
   )
   return {
     tick,
+    overview: Effect.fn("Automation.overview")(function* (limit: number, cursor?: string) {
+      const [created, id] = cursor?.split(":") ?? []
+      const rows = yield* database.db
+        .select({
+          id: AutomationTable.id,
+          title: AutomationTable.title,
+          sessionID: SessionTable.id,
+          sessionTitle: SessionTable.title,
+          directory: SessionTable.directory,
+          archivedAt: SessionTable.time_archived,
+          schedule: AutomationTable.schedule,
+          conditional: sql<number>`${AutomationTable.condition} is not null`,
+          enabled: AutomationTable.enabled,
+          nextAt: AutomationTable.next_at,
+          createdAt: AutomationTable.created_at,
+        })
+        .from(AutomationTable)
+        .innerJoin(SessionTable, eq(SessionTable.id, AutomationTable.session_id))
+        .where(id ? sql`(${AutomationTable.created_at}, ${AutomationTable.id}) < (${Number(created)}, ${id})` : undefined)
+        .orderBy(desc(AutomationTable.created_at), desc(AutomationTable.id))
+        .limit(limit + 1)
+        .all()
+        .pipe(Effect.orDie)
+      const last = rows.length > limit ? rows[limit - 1] : undefined
+      const data = rows.slice(0, limit).map(({ schedule, createdAt, archivedAt, conditional, ...row }): Automation.Overview => ({
+        ...row,
+        archived: archivedAt !== null,
+        trigger: schedule.type,
+        ...(schedule.type === "mcp_event" ? { event: { server: schedule.server, name: schedule.event } } : {}),
+        conditional: conditional === 1,
+      }))
+      return { data, ...(last ? { next: `${last.createdAt}:${last.id}` } : {}) }
+    }),
     mcpEvents: Effect.fn("Automation.mcpEvents")(function* (sessionID: SessionID, server?: string) {
       const session = yield* sessions.get(sessionID)
       if (server !== undefined)

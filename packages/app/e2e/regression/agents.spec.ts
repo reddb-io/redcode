@@ -3,7 +3,7 @@ import type { Worker } from "@opencode/schema/worker"
 import { WorkerLease } from "@opencode/schema/worker-lease"
 import { Schema } from "effect"
 import { fixture, installStressSessionTabs, mockStressTimeline } from "../utils/session-fixture"
-import { seed, sessionHref } from "../utils/app"
+import { expectPath, seed, sessionHref } from "../utils/app"
 import { status } from "../utils/timeline"
 import {
   mockRemoteWorkers,
@@ -24,6 +24,7 @@ import {
 import { SERVER, REMOTE_SERVER } from "../utils/app"
 import { chooseSearchOption } from "../utils/search-select"
 import { mockAgentTasks } from "../utils/agent-task-fixture"
+import { mockDeliveryAutomations } from "../utils/delivery-fixture"
 
 test.use({ viewport: { width: 1440, height: 900 } })
 
@@ -32,6 +33,62 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(crypto, "randomUUID", { configurable: true, value: undefined })
   })
+})
+
+test("automation overview loads on demand and manages schedules on the selected server", async ({ page }) => {
+  const legacy = "http://127.0.0.1:4098"
+  await mockStressTimeline(page, { automationOverview: true })
+  await mockStressTimeline(page, { server: REMOTE_SERVER, automationOverview: true })
+  await mockStressTimeline(page, { server: legacy })
+  await seed(page, { servers: [{ url: REMOTE_SERVER, name: "Build server" }, { url: legacy, name: "Old server" }] })
+  const local = await mockDeliveryAutomations(page, { overview: { server: SERVER, title: "Local schedule" } })
+  const remote = await mockDeliveryAutomations(page, { overview: { server: REMOTE_SERVER, title: "Remote schedule" } })
+  const overviewRequests: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === "/api/automations") overviewRequests.push(url.origin)
+  })
+
+  await page.goto("/agents?view=sessions")
+  const menu = page.getByRole("navigation", { name: "Agents", exact: true })
+  const tab = menu.getByRole("button", { name: "Automations", exact: true })
+  await expect(tab).toBeVisible()
+  expect(overviewRequests).toEqual([])
+  await tab.click()
+  const localRow = page.getByRole("listitem", { name: "Local schedule", exact: true })
+  const remoteRow = page.getByRole("listitem", { name: "Remote schedule", exact: true })
+  await expect(localRow.getByText("Active", { exact: true })).toBeVisible()
+  await expect(remoteRow.getByText("Active", { exact: true })).toBeVisible()
+  await expect(page.getByText(/This server doesn’t support the overview yet/)).toBeVisible()
+  expect(new Set(overviewRequests)).toEqual(new Set([SERVER, REMOTE_SERVER]))
+
+  await remoteRow.getByRole("button", { name: "Pause", exact: true }).click()
+  await expect(remoteRow.getByText("Paused", { exact: true })).toBeVisible()
+  await expect(localRow.getByText("Active", { exact: true })).toBeVisible()
+  await remoteRow.getByRole("button", { name: "Resume", exact: true }).click()
+  await expect(remoteRow.getByText("Active", { exact: true })).toBeVisible()
+  expect(remote.controls).toEqual([
+    { sessionID: fixture.sourceID, id: "auto_parent", enabled: false },
+    { sessionID: fixture.sourceID, id: "auto_parent", enabled: true },
+  ])
+  expect(local.controls).toEqual([])
+
+  await localRow.getByRole("button", { name: "Remove", exact: true }).click()
+  const confirm = page.getByRole("dialog", { name: "Remove automation?", exact: true })
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(localRow).toBeVisible()
+  await localRow.getByRole("button", { name: "Remove", exact: true }).click()
+  await confirm.getByRole("button", { name: "Remove", exact: true }).click()
+  await expect(localRow).toHaveCount(0)
+  expect(local.removals).toEqual([{ sessionID: fixture.sourceID, id: "auto_parent" }])
+  expect(remote.removals).toEqual([])
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const workspace = page.getByRole("region", { name: "Agents", exact: true })
+  await expect.poll(() => workspace.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0)
+  const session = fixture.sessions.find((item) => item.id === fixture.sourceID)!
+  await remoteRow.getByRole("button", { name: session.title, exact: true }).click()
+  await expectPath(page, sessionHref(fixture.sourceID, REMOTE_SERVER))
 })
 
 test("one server topology scopes its workers and explains local, remote and browser access", async ({ page }) => {

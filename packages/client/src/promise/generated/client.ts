@@ -17,6 +17,8 @@ import type {
   ServerDownloadMemoryCaptureOutput,
   ServerResourcesOutput,
   ServerAttentionOutput,
+  ServerAutomationsInput,
+  ServerAutomationsOutput,
   ServerInfoOutput,
   ServerSystemOutput,
   ServerPerformanceOutput,
@@ -970,6 +972,18 @@ export function make(options: ClientOptions) {
           {
             method: "GET",
             path: `/api/attention`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      automations: (input?: ServerAutomationsInput, requestOptions?: RequestOptions) =>
+        request<ServerAutomationsOutput>(
+          {
+            method: "GET",
+            path: `/api/automations`,
+            query: { limit: input?.["limit"], cursor: input?.["cursor"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 403, 409],
             empty: false,

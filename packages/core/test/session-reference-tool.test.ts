@@ -27,6 +27,7 @@ const assistant = Schema.decodeUnknownSync(SessionMessage.Assistant)({
 const asked: Permission.AssertInput[] = []
 const reads: unknown[] = []
 let denied = false
+let restricted = false
 const node = makeLocationNode({
   name: "test/session-reference",
   layer: Layer.effectDiscard(Effect.gen(function* () { yield* registerToolPlugin(SessionHistoryTool.Plugin) })),
@@ -37,6 +38,10 @@ const fixture = testEffect(AppNodeBuilder.build(LayerNode.group([Tool.node, node
   Image.node.replace(imagePassthrough),
   Permission.node.replace(permissionLayer({ assert: (input) => Effect.sync(() => { asked.push(input); if (denied) throw new Permission.BlockedError({ permission: input.action, resources: input.resources, rules: [] }) }) })),
   Session.node.replace(Layer.mock(Session.Service, {
+    get: (id) => Effect.succeed({
+      id, projectID: "global", location: { directory: "test" },
+      metadata: restricted ? { restricted: { [user.id]: "withheld" } } : {},
+    } as Session.Info),
     messages: (input) => Effect.sync(() => { reads.push(input); return input.cursor ? [user] : [assistant, user] }),
     message: (input) => Effect.sync(() => { reads.push(input); return input.sessionID === target && input.messageID === user.id ? user : undefined }),
     revert: { stage: () => Effect.die("unused"), clear: () => Effect.die("unused"), commit: () => Effect.die("unused") },
@@ -77,5 +82,13 @@ describe("reading a referenced conversation", () => {
     denied = false
     expect(Exit.isFailure(result)).toBe(true)
     expect(reads).toEqual([])
+  }))
+  fixture.effect("does not include restricted user text from a referenced conversation", () => Effect.gen(function* () {
+    restricted = true
+    const result = yield* executeTool(yield* Tool.Service, call({ sessionID: target, messageID: user.id })).pipe(
+      Effect.ensuring(Effect.sync(() => { restricted = false })),
+    )
+    expect(result.status).toBe("completed")
+    expect(JSON.parse(result.output).text).not.toContain("xxxxx")
   }))
 })

@@ -65,9 +65,11 @@ export const appHandlers = AppRpcs.toLayer(
             createWindow: lifecycle.createWindow,
             openExternal: (url) => runFork(openExternalURL(url)),
             relaunch: lifecycle.relaunch,
+            quit: () => lifecycle.quit(),
           })
         }),
       AppRelaunch: () => Effect.sync(lifecycle.relaunch),
+      AppQuitOptions: () => Effect.sync(() => lifecycle.quit(true)),
     })
   }),
 )

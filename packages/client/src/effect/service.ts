@@ -155,8 +155,15 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
 })
 
 /** Stop the registered local service. */
-export const stop = Effect.fn("service.stop")(function* (options: StopOptions = {}) {
+export const stop = Effect.fn("service.stop")(function* (options: StopOptions & { readonly instanceID?: string } = {}) {
   const info = yield* read(options.file)
+  if (options.instanceID !== undefined) {
+    if (info?.id !== options.instanceID) return
+    const service = yield* probe(info)
+    if (!service?.compatible || service.state !== "ready") return
+    const current = yield* read(options.file)
+    if (!current || !same(current, info)) return
+  }
   // Terminal preservation is best-effort; preparation must not block an authorized restart.
   yield* Effect.tryPromise(() =>
     options.pty === "handoff" && info !== undefined
@@ -168,6 +175,10 @@ export const stop = Effect.fn("service.stop")(function* (options: StopOptions = 
     ),
   )
   if (info !== undefined) yield* terminate(info, options, defaultEnsureTiming)
+})
+
+const owns = Effect.fn("service.owns")(function* (file: string, instanceID: string) {
+  return (yield* read(file))?.id === instanceID
 })
 
 function fallback() {
@@ -323,4 +334,4 @@ const terminate = Effect.fnUntraced(function* (info: Info, options: { readonly f
 })
 
 /** Effect-based local service lifecycle operations. */
-export const Service = { discover, incumbent, failure, ensure, stop, headers, Info }
+export const Service = { discover, incumbent, failure, ensure, stop, owns, headers, Info }

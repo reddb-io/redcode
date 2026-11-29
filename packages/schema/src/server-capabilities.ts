@@ -13,6 +13,7 @@ export const Feature = {
   workerLease: "worker.lease",
   memoryCaptures: "diagnostics.memory-captures",
   computerUseHarnessBinding: "harness.computer-use-binding",
+  automationOverview: "automation.overview",
 } as const
 export type Feature = (typeof Feature)[keyof typeof Feature]
 

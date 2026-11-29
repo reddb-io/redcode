@@ -23,6 +23,8 @@ import type {
   ServerDownloadMemoryCaptureOutput,
   ServerResourcesOutput,
   ServerAttentionOutput,
+  ServerAutomationsInput,
+  ServerAutomationsOutput,
   ServerInfoOutput,
   ServerSystemOutput,
   ServerPerformanceOutput,
@@ -717,6 +719,13 @@ const EndpointServerResources = (raw: RawClient["server.server"]) => () =>
 const EndpointServerAttention = (raw: RawClient["server.server"]) => () =>
   preserveEffect<ServerAttentionOutput>()(raw["server.attention"]({}).pipe(Effect.mapError(mapClientError)))
 
+const EndpointServerAutomations = (raw: RawClient["server.server"]) => (input?: ServerAutomationsInput) =>
+  preserveEffect<ServerAutomationsOutput>()(
+    raw["server.automations"]({ query: { limit: input?.["limit"], cursor: input?.["cursor"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
 const EndpointServerInfo = (raw: RawClient["server.server"]) => () =>
   preserveEffect<ServerInfoOutput>()(raw["server.info"]({}).pipe(Effect.mapError(mapClientError)))
 
@@ -753,6 +762,7 @@ const adaptGroupServer = (raw: RawClient["server.server"]) => ({
   downloadMemoryCapture: EndpointServerDownloadMemoryCapture(raw),
   resources: EndpointServerResources(raw),
   attention: EndpointServerAttention(raw),
+  automations: EndpointServerAutomations(raw),
   info: EndpointServerInfo(raw),
   system: EndpointServerSystem(raw),
   performance: EndpointServerPerformance(raw),

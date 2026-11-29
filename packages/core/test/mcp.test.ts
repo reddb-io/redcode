@@ -466,6 +466,27 @@ testEffect(Layer.empty).live("routes modern MCP push notifications and validates
 )
 
 // Reads no longer wait for startup, so tests that assert on a connected server settle it first.
+testEffect(Layer.empty).live("invalid MCP targets fail individually and remain diagnosable on reconnect", () =>
+  Effect.gen(function* () {
+    const server = yield* resourceServer()
+    yield* Effect.gen(function* () {
+      const mcp = yield* Mcp.Service
+      yield* mcp.add("bad-command", { type: "local", command: [] })
+      yield* mcp.add("bad-oauth", {
+        type: "remote",
+        url: server.url,
+        oauth: { redirect_uri: "https://fixture-secret@localhost/callback" },
+      })
+      yield* mcp.connect("bad-oauth")
+      const status = yield* settled(mcp, "bad-oauth")
+      expect(status).toMatchObject({ status: "failed", error: expect.stringContaining("oauth.redirect_uri") })
+      expect(JSON.stringify(status)).not.toContain("fixture-secret")
+      expect(yield* settled(mcp, "bad-command")).toMatchObject({ status: "failed" })
+      expect(yield* settled(mcp)).toMatchObject({ status: "connected" })
+    }).pipe(Effect.provide(resourceMcpLayer(server.url)))
+  }),
+)
+
 const settled = (service: Mcp.Interface, name = "resources") =>
   Effect.gen(function* () {
     const status = (yield* service.servers()).find((server) => server.name === name)?.status
@@ -710,7 +731,33 @@ testEffect(Layer.empty).live(
   "projects using the same MCP authorization header share a connection until the last holder releases it",
   () =>
     Effect.gen(function* () {
-      const server = yield* resourceServer({ modern: true })
+      const subscribed = yield* Deferred.make<void>()
+      const server = yield* resourceServer({
+        modern: true,
+        events: true,
+        respond: async (request) => {
+          if (request.method !== "POST") return
+          const body = (await request.clone().json()) as { id: number; method: string }
+          if (body.method === "events/list")
+            return Response.json({
+              jsonrpc: "2.0", id: body.id, result: {
+                resultType: "complete",
+                events: [{ name: "build.finished", delivery: ["push"], inputSchema: {}, payloadSchema: {} }],
+              },
+            })
+          if (body.method !== "events/stream") return
+          await Effect.runPromise(Deferred.succeed(subscribed, undefined))
+          return new Response(new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({
+                jsonrpc: "2.0", method: "notifications/events/active",
+                params: { cursor: "checkpoint", heartbeatMs: 30_000,
+                  _meta: { "io.modelcontextprotocol/subscriptionId": body.id } },
+              })}\n\n`))
+            },
+          }), { headers: { "content-type": "text/event-stream" } })
+        },
+      })
       const pool = Context.get(yield* Layer.build(McpPool.layer), McpPool.Service)
       const shared = Layer.succeed(McpPool.Service, pool)
       const ready = yield* Deferred.make<void>()
@@ -721,8 +768,16 @@ testEffect(Layer.empty).live(
         Effect.gen(function* () {
           const mcp = yield* Mcp.Service
           expect((yield* mcp.tools({ waitForStartup: true })).map((tool) => tool.name)).toContain("echo")
+          const stream = !call
+            ? yield* (yield* mcp.eventServer("resources")).events.stream({ name: "build.finished", cursor: null })
+                .pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }))
+            : undefined
           if (++joined === 2) yield* Deferred.succeed(ready, undefined)
           yield* Deferred.await(release)
+          if (stream) {
+            yield* mcp.disconnect("resources")
+            yield* Fiber.join(stream).pipe(Effect.timeout("3 seconds"))
+          }
           if (call) expect((yield* mcp.callTool({ server: "resources", name: "echo" })).isError).toBe(false)
         }).pipe(
           Effect.provide(
@@ -748,6 +803,7 @@ testEffect(Layer.empty).live(
         Effect.forkChild({ startImmediately: true }),
       )
       yield* Deferred.await(ready).pipe(Effect.timeout("10 seconds"))
+      yield* Deferred.await(subscribed).pipe(Effect.timeout("5 seconds"))
       expect(pool.stats()).toEqual({ connections: 1, holders: 2 })
       yield* Deferred.succeed(releaseFirst, undefined)
       yield* Fiber.join(first)

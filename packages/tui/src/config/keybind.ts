@@ -197,6 +197,7 @@ export const Definitions = {
   "session.first": keybind("ctrl+g,home,alt+home,kphome", "Navigate to first message"),
   "session.last": keybind("ctrl+alt+g,end,kpend", "Navigate to last message"),
   "session.message.next": keybind("none", "Navigate to next message"),
+  "session.find": keybind("<leader>f", "Find in conversation"),
   "session.message.previous": keybind("none", "Navigate to previous message"),
   "session.message.user.next": keybind("none", "Navigate to next user message"),
   "session.message.user.previous": keybind("none", "Navigate to previous user message"),
