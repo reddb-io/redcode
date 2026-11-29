@@ -31,7 +31,7 @@ async function executable(root: string, driver: Harness.Driver, modelsError = fa
   return file
 }
 
-testEffect(PluginTestLayer).live("managed Codex keeps its account, model and thread through rotation, restart and reauthorization", () =>
+testEffect(PluginTestLayer).live("managed Codex resumes after a hard restart with the original account, model and thread", () =>
   Effect.gen(function* () {
     const credentials = yield* Credential.Service
     yield* Effect.promise(async () => {
@@ -79,17 +79,44 @@ testEffect(PluginTestLayer).live("managed Codex keeps its account, model and thr
         await waitForRun(() => service.read(run.id).events.some((event) => event.text.includes("thread-1:before restart")))
         await waitForRun(() => service.read(run.id).run.state === "ready")
         expect(await capture()).toContain(hash(jwt("primary", 1)))
+        const busy = await service.open({ driver: "codex", providerInstanceID: account.id, directory: AbsolutePath.make(tmp.path), model })
+        await service.prompt(busy.id, { id: "unsettled", text: "hold", delivery: "queue" })
+        await waitForRun(() => service.read(busy.id).run.state === "running")
+
+        // Recreate the durable ownership record a Windows service termination leaves behind.
+        const database = path.join(state, "harness.sqlite")
+        const previous = new Database(database, { readonly: true })
+        const owner = previous.query<{ host: string; owner_pid: number; owner_token: string }, [string]>(
+          "SELECT host, owner_pid, owner_token FROM harness_process WHERE run=?",
+        ).get(run.id)!
+        previous.close()
         await service.dispose()
-        service = await start()
+        const lingering = Bun.spawn([process.execPath, "-e", "await Bun.sleep(60000)"])
+        try {
+          const journal = new Database(database)
+          journal.query("DELETE FROM harness_parked WHERE run=?").run(run.id)
+          journal.query("INSERT INTO harness_process (run,host,owner_pid,owner_token,child_pid,eligible) VALUES (?,?,?,?,?,0)")
+            .run(run.id, owner.host, owner.owner_pid, owner.owner_token, lingering.pid)
+          journal.close()
+          service = await start()
+          const after = { id: "after", text: "after restart", delivery: "queue" } as const
+          await expect(service.prompt(run.id, after)).rejects.toThrow("previous Codex process is still exiting")
+          expect(service.read(busy.id).run.state).toBe("unknown")
+          await expect(service.resume(busy.id)).rejects.toThrow("Confirm that the original process stopped")
+          expect(await capture()).not.toContain("after restart")
+        } finally {
+          lingering.kill()
+          await lingering.exited
+        }
         await Effect.runPromise(credentials.update(original.id, { value: value("primary", 1, 0) }))
-        const resumed = await service.resume(run.id)
-        expect(resumed).toMatchObject({ nativeID: run.nativeID, model, providerInstanceID: account.id })
-        expect(refreshes).toBe(1)
         await service.prompt(run.id, { id: "after", text: "after restart", delivery: "queue" })
         await waitForRun(() => service.read(run.id).events.some((event) => event.text.includes("thread-1:after restart")))
+        expect(service.read(run.id).run).toMatchObject({ nativeID: run.nativeID, model, providerInstanceID: account.id })
+        expect(refreshes).toBe(1)
         const resumedFrames = (await capture()).trim().split("\n").map((line) => JSON.parse(line))
         expect(resumedFrames.find((frame) => frame.method === "thread/resume").params).toMatchObject({ threadId: run.nativeID, model })
         expect(resumedFrames.filter((frame) => frame.method === "turn/start").every((frame) => frame.params.model === model)).toBeTrue()
+        expect(resumedFrames.filter((frame) => frame.method === "turn/start" && frame.params.input[0].text === "hold")).toHaveLength(1)
         expect(await capture()).toContain(hash(jwt("primary", 2)))
         expect(await capture()).not.toContain(hash(jwt("secondary", 1)))
         expect(await capture()).not.toContain(jwt("primary", 2))

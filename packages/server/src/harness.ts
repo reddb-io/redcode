@@ -403,31 +403,30 @@ export async function createHarnesses(
     db.query("UPDATE provider_instance SET credential_revision=credential_revision+1 WHERE id=?").run(id)
     providers.delete(id)
   }
-  runs()
-    .filter((run) => {
-      const owner = processOwner(run.id)
-      return !owner || !ownerAlive(owner, localHost)
-    })
-    .forEach((run) => {
-      tasks.unavailable(run.id)
-      abandonTools(run.id)
-    })
-  runs()
-    .filter((run) => {
-      const owner = processOwner(run.id)
-      return (
-        !["closed", "failed", "interrupted"].includes(run.state) &&
-        !parked(run.id) &&
-        (!owner || !ownerAlive(owner, localHost))
-      )
-    })
-    .forEach((run) =>
-      write({
-        ...run,
-        state: "unknown",
-        detail: "Host restarted. Resume explicitly; unfinished input is not replayed.",
-      }),
-    )
+
+  const canParkManaged = (run: Harness.Run) =>
+    !!native?.codexChatGPT &&
+    run.driver === "codex" &&
+    isManagedCodex(run.providerInstanceID) &&
+    !!run.nativeID &&
+    !!run.model &&
+    run.state === "ready" &&
+    !db.query("SELECT 1 FROM prompt WHERE run=? AND status IN ('queued','admitted') LIMIT 1").get(run.id) &&
+    !db.query("SELECT 1 FROM event WHERE run=? AND call IS NOT NULL AND json_extract(tool,'$.status')='running' LIMIT 1").get(run.id) &&
+    !tasks.list(run.id).some((task) => task.status === "running" || task.status === "unknown" || task.wait?.state === "waiting") &&
+    (!run.delegation || !db.query(
+      "SELECT 1 FROM harness_delegation WHERE parent=? AND (phase IN ('starting','admitted','unknown') OR notified=0) LIMIT 1",
+    ).get(run.id))
+
+  const recoverIdleManaged = db.transaction((id: string) => {
+    const owner = processOwner(id)
+    if (!owner?.child_pid || owner.host !== localHost || ownerAlive(owner, localHost) || !canParkManaged(read(id))) return
+    // Preserve the durable idle state while an orphan is exiting. A later prompt can retry the ownership check.
+    if (processAlive(owner.child_pid)) return "stopping"
+    db.query("DELETE FROM harness_process WHERE run=? AND owner_token=?").run(id, owner.owner_token)
+    db.query("INSERT OR IGNORE INTO harness_parked (run) VALUES (?)").run(id)
+    return "parked"
+  })
 
   const call = (
     command: string,
@@ -772,7 +771,7 @@ export async function createHarnesses(
         if (runtimeEvent.outcome === "completed") void delegation.flush(id).catch(() => {})
       })
   }
-  const launch = async (run: Harness.Run) => {
+  const launch = async (run: Harness.Run, fromParked = false) => {
     if (live.has(run.id)) throw new Error("Harness is already attached")
     const canonical = await realpath(run.directory)
     if (lifetime.closed) throw new Error("Host is shutting down")
@@ -783,17 +782,24 @@ export async function createHarnesses(
     const authorize = account && chatGPT ? () => chatGPT.access(account.profile) : undefined
     const runtime = account && chatGPT
       ? await chatGPT.access(account.profile).then(() => chatGPT.runtime(directory, account.profile)).catch((error) => {
-          update(run.id, { state: "failed", detail: error instanceof Error ? error.message : String(error) })
+          if (!fromParked) update(run.id, { state: "failed", detail: error instanceof Error ? error.message : String(error) })
           throw error
         })
       : undefined
     if (lifetime.closed) throw new Error("Host is shutting down")
-    db.query("DELETE FROM harness_parked WHERE run=?").run(run.id)
-    // The NULL child PID is a write-ahead marker: a crash during spawn is ambiguous.
-    db.query(
-      "INSERT OR REPLACE INTO harness_process(run,host,owner_pid,owner_token,child_pid,eligible) VALUES (?,?,?,?,NULL,?)",
-    ).run(run.id, localHost, process.pid, ownerToken, run.delegation ? 1 : 0)
-    update(run.id, { state: "starting", detail: undefined })
+    db.transaction(() => {
+      const owner = processOwner(run.id)
+      if (fromParked && (owner || !parked(run.id) || read(run.id).state !== "ready"))
+        throw new Error("Another server already claimed the parked harness")
+      if (managed && owner && owner.owner_token !== ownerToken && ownerAlive(owner, localHost))
+        throw new Error("This Codex thread is still owned by another server")
+      db.query("DELETE FROM harness_parked WHERE run=?").run(run.id)
+      // The NULL child PID is a write-ahead marker: a crash during spawn is ambiguous.
+      db.query(
+        "INSERT OR REPLACE INTO harness_process(run,host,owner_pid,owner_token,child_pid,eligible) VALUES (?,?,?,?,NULL,?)",
+      ).run(run.id, localHost, process.pid, ownerToken, run.delegation ? 1 : 0)
+      update(run.id, { state: "starting", detail: undefined })
+    }).immediate()
     const adapter = agentRuntime(run.driver)
     const computerUse = run.computerUse
       ? await native?.computerUse?.open(run.computerUse, canonical).catch((error) => {
@@ -1011,10 +1017,15 @@ export async function createHarnesses(
     // A caller that joined a retirement can arrive here just after another caller started reopening.
     const current = transitioning.get(id)
     if (current) return current
-    if (!parked(id)) return
+    if (lifetime.closed || live.has(id)) return
+    if (!parked(id)) {
+      const recovered = recoverIdleManaged.immediate(id)
+      if (recovered === "stopping") throw new Error("The previous Codex process is still exiting. Retry in a moment.")
+      if (recovered !== "parked") return
+    }
     const run = read(id)
     if (run.state !== "ready") return
-    const opening = launch(run).then(() => {}).finally(() => transitioning.delete(id))
+    const opening = launch(run, true).then(() => {}).finally(() => transitioning.delete(id))
     transitioning.set(id, opening)
     return opening
   }
@@ -1314,7 +1325,7 @@ export async function createHarnesses(
         if (existing.run !== id) throw new Error("Input identity belongs to another run")
         return
       }
-      if (transitioning.has(id) || parked(id)) await wakeParked(id)
+      if (transitioning.has(id) || !live.has(id)) await wakeParked(id)
       const run = read(id)
       const connection = live.get(id)
       if (!connection || ["closed", "failed", "unknown", "starting"].includes(run.state))
@@ -1387,7 +1398,7 @@ export async function createHarnesses(
         })
     },
     async resume(id: string) {
-      if (transitioning.has(id) || parked(id)) {
+      if (transitioning.has(id) || !live.has(id)) {
         await wakeParked(id)
         if (live.has(id)) return read(id)
       }
@@ -1506,7 +1517,7 @@ export async function createHarnesses(
       if (lifetime.closed) return
       const idleManaged = [...live].flatMap(([id, connection]) => {
         const run = read(id)
-        return connection.authorize && run.nativeID && run.state === "ready" && !connection.sending && !queued(id)
+        return connection.authorize && !connection.sending && !connection.pending.size && canParkManaged(run)
           ? [id]
           : []
       })
@@ -1597,6 +1608,15 @@ export async function createHarnesses(
       )
     },
   })
+  const recoverAtStartup = db.transaction((id: string) => {
+    const owner = processOwner(id)
+    if ((owner && ownerAlive(owner, localHost)) || recoverIdleManaged(id)) return
+    tasks.unavailable(id)
+    abandonTools(id)
+    if (!parked(id) && !["closed", "failed", "interrupted"].includes(read(id).state))
+      update(id, { state: "unknown", detail: "Host restarted. Resume explicitly; unfinished input is not replayed." })
+  })
+  for (const run of runs()) recoverAtStartup.immediate(run.id)
   // Preserve startup roots before a durable outbox can be acknowledged by flushNative.
   const recoveryAtStartup = delegation.recoverySessions()
   delegation.flushNative()
