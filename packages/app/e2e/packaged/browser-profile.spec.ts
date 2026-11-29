@@ -1,4 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test"
+import { writeFile } from "node:fs/promises"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { packagedFlow } from "../utils/packaged-flow"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -25,7 +28,7 @@ function partitions(app: ElectronApplication) {
     webContents
       .getAllWebContents()
       .filter((view) => view.session !== session.defaultSession)
-      .map((view) => ({ id: view.id, storage: view.session.storagePath ?? null })),
+      .map((view) => ({ id: view.id, storage: view.session.storagePath ?? null, url: view.getURL() })),
   )
 }
 
@@ -37,6 +40,9 @@ async function profileAction(page: Page, name: string) {
 test("an opted-in site cookie survives desktop restart and clears on opt-out, isolated from other conversations", async () => {
   const fixture = await packagedFlow()
   try {
+    const preview = path.join(fixture.directory, "browser-preview.html")
+    await writeFile(preview, "<!doctype html><title>Profile fixture</title><h1>Profile fixture</h1>")
+    const previewURL = pathToFileURL(preview).href
     const initial = await fixture.launch()
     await Promise.all(
       [primary, other].map((item) =>
@@ -49,9 +55,16 @@ test("an opted-in site cookie survives desktop restart and clears on opt-out, is
     await initial.page.reload()
     await openSession(initial.page, primary.title)
     await openBrowser(initial.page)
-    await expect.poll(() => partitions(initial.app)).toEqual([{ id: expect.any(Number), storage: null }])
+    const address = initial.page.getByRole("textbox", { name: "Browser address", exact: true })
+    await address.fill(previewURL)
+    await address.press("Enter")
+    await expect
+      .poll(() => partitions(initial.app))
+      .toEqual([{ id: expect.any(Number), storage: null, url: previewURL }])
     await profileAction(initial.page, "Keep site data for this conversation")
-    await expect.poll(() => partitions(initial.app)).toEqual([{ id: expect.any(Number), storage: expect.any(String) }])
+    await expect
+      .poll(() => partitions(initial.app))
+      .toEqual([{ id: expect.any(Number), storage: expect.any(String), url: previewURL }])
     const [saved] = await partitions(initial.app)
     if (!saved?.storage) throw new Error("Persistent Chromium profile is absent")
     const storage = saved.storage
@@ -74,7 +87,7 @@ test("an opted-in site cookie survives desktop restart and clears on opt-out, is
     await openSession(restored.page, primary.title)
     // It must reattach the saved tab. Opening a new tab would hide a restoration bug.
     await expect(restored.page.getByRole("button", { name: "Browser options", exact: true })).toBeEnabled()
-    await expect.poll(() => partitions(restored.app)).toEqual([{ id: expect.any(Number), storage }])
+    await expect.poll(() => partitions(restored.app)).toEqual([{ id: expect.any(Number), storage, url: previewURL }])
     const cookies = (storage: string) =>
       restored.app.evaluate(
         async ({ session }, value) => {
@@ -99,6 +112,7 @@ test("an opted-in site cookie survives desktop restart and clears on opt-out, is
 
     await openSession(restored.page, primary.title)
     await profileAction(restored.page, "Turn off and clear saved site data")
+    await expect.poll(async () => (await partitions(restored.app)).some((item) => item.storage === storage)).toBe(false)
     await restored.page.getByRole("button", { name: "Browser options", exact: true }).click()
     await expect(
       restored.page.getByRole("menuitem", { name: "Keep site data for this conversation", exact: true }),
