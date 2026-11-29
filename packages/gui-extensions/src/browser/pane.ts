@@ -413,6 +413,7 @@ export function createBrowserPane(input: {
         if (!persistent) {
           const partition = electron.session.fromPartition(entry.partition)
           await partition.clearData()
+          await partition.cookies.flushStore()
           stored.remove()
         }
       } finally {

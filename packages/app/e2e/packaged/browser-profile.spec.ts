@@ -88,15 +88,18 @@ test("an opted-in site cookie survives desktop restart and clears on opt-out, is
     // It must reattach the saved tab. Opening a new tab would hide a restoration bug.
     await expect(restored.page.getByRole("button", { name: "Browser options", exact: true })).toBeEnabled()
     await expect.poll(() => partitions(restored.app)).toEqual([{ id: expect.any(Number), storage, url: previewURL }])
-    const cookies = (storage: string) =>
+    // fromPath would open a second Chromium context for this directory and cache its own cookie jar.
+    const cookies = () =>
       restored.app.evaluate(
         async ({ session }, value) => {
-          const list = await session.fromPath(value.storage).cookies.get({ url: value.site })
+          const profile = session.fromPartition(value.partition)
+          if (profile.storagePath !== value.storage) throw new Error("Unexpected browser profile")
+          const list = await profile.cookies.get({ url: value.site })
           return list.map((cookie) => `${cookie.name}=${cookie.value}`)
         },
-        { storage, site },
+        { storage, site, partition: `persist:${path.basename(storage)}` },
       )
-    expect(await cookies(storage)).toEqual(["packaged_profile_test=remembered"])
+    expect(await cookies()).toEqual(["packaged_profile_test=remembered"])
 
     await openSession(restored.page, other.title)
     await openBrowser(restored.page)
@@ -117,7 +120,7 @@ test("an opted-in site cookie survives desktop restart and clears on opt-out, is
     await expect(
       restored.page.getByRole("menuitem", { name: "Keep site data for this conversation", exact: true }),
     ).toBeVisible()
-    expect(await cookies(storage)).toEqual([])
+    expect(await cookies()).toEqual([])
   } finally {
     await fixture.close()
   }
