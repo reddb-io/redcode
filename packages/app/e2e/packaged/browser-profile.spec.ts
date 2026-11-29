@@ -14,7 +14,9 @@ async function openSession(page: Page, title: string) {
 }
 
 async function openBrowser(page: Page) {
-  await page.keyboard.press("Control+Shift+B")
+  await page.keyboard.press("Control+K")
+  await page.getByRole("textbox", { name: "Search files, commands, and sessions", exact: true }).fill("> Open browser")
+  await page.getByRole("option", { name: /^Open browser\b/ }).click()
   await expect(page.getByRole("button", { name: "Browser options", exact: true })).toBeEnabled()
 }
 

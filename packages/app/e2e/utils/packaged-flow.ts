@@ -110,9 +110,11 @@ export async function packagedFlow() {
     async close() {
       const child = app?.process()
       if (child?.exitCode === null && child.signalCode === null) {
-        const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
-        child.kill("SIGKILL")
-        await exited
+        if (process.platform === "win32" && child.pid)
+          await execute("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], { timeout: 15_000 }).catch(
+            () => undefined,
+          )
+        else child.kill("SIGKILL")
       }
       if (await registration())
         await execute(process.env.REDCODE_QUIT_CLI!, ["service", "stop"], { env, timeout: 30_000 }).catch(

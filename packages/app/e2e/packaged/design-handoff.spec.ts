@@ -11,6 +11,7 @@ const buildReply = "Build received the approved checkout plan."
 async function modelFixture() {
   const offered: string[][] = []
   const used = new Set<string>()
+  let saidBuildReply = false
   let designID = ""
   const server = createServer(async (request, response) => {
     if (request.url !== "/v1/chat/completions" || request.method !== "POST") {
@@ -41,6 +42,12 @@ async function modelFixture() {
         choices: [{ index: 0, delta, finish_reason }],
         usage,
       })}\n\n`
+    const reply = !used.has("plan_exit")
+      ? "Waiting for design approval."
+      : saidBuildReply
+        ? "Fixture follow-up."
+        : buildReply
+    if (!call && reply === buildReply) saidBuildReply = true
     const delta = call
       ? {
           role: "assistant",
@@ -56,7 +63,7 @@ async function modelFixture() {
             },
           ],
         }
-      : { role: "assistant", content: used.has("plan_exit") ? buildReply : "Waiting for design approval." }
+      : { role: "assistant", content: reply }
     response.writeHead(200, { "Content-Type": "text/event-stream" })
     response.end(
       chunk(delta, null) +
@@ -76,7 +83,11 @@ async function modelFixture() {
       designID = id
     },
     offered,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      }),
   }
 }
 
@@ -146,6 +157,7 @@ test("approves a Design, reviews the Plan, and starts Build in the same packaged
     await expect.poll(agent).toBe("build")
     await expect(page.getByText(buildReply, { exact: true })).toBeVisible()
     await expectSessionTitle(page, title)
+    await fixture.quit()
   } catch (error) {
     if (window) {
       await info.attach("desktop-view", {
