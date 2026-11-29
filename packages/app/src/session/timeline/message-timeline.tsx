@@ -110,6 +110,7 @@ type MessageTimelineProps = {
   setScrollToEnd?: (fn: () => void) => void
   reveal?: { target: () => string | undefined; done: () => void }
   search?: JSX.Element
+  footer?: (onResize: () => void) => JSX.Element
 }
 
 export function MessageTimeline(props: MessageTimelineProps) {
@@ -503,6 +504,20 @@ function MessageTimelineView(
   return (
     <VirtualizedTimeline
       workspaceSession={workspaceSession}
+      footer={
+        props.footer &&
+        ((onResize) => (
+          <div
+            classList={{
+              "min-w-0 w-full max-w-full": true,
+              "md:max-w-session md:mx-auto": props.centered,
+              [turnPadding()]: true,
+            }}
+          >
+            {props.footer?.(onResize)}
+          </div>
+        ))
+      }
       bottomSpacer={
         <Show
           when={

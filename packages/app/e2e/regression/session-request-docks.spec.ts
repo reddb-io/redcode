@@ -3,7 +3,7 @@ import { holdRoute, SERVER, sessionHref } from "../utils/app"
 import { installSseTransport } from "../utils/sse-transport"
 import { APP_READY_TIMEOUT, expectSessionTitle } from "../utils/waits"
 import { mockWorkspace, type WorkspaceInput } from "../utils/workspace"
-import { questionRequestForm, vaultRequestForm, webSearchRequestForm } from "../utils/request-forms"
+import { planApprovalForm, questionRequestForm, vaultRequestForm, webSearchRequestForm } from "../utils/request-forms"
 import type { FormInfo } from "@opencode/client/promise"
 
 const directory = "C:/OpenCode/RequestDocks"
@@ -13,6 +13,63 @@ const sessionID = "ses_request_docks"
 const title = "Request dock regression"
 
 test.use({ serviceWorkers: "block" })
+
+for (const choice of ["Execute", "Refine"] as const) {
+  test(`reviews a long plan inline and sends ${choice} directly`, async ({ page }) => {
+    const form = planApprovalForm(sessionID, choice === "Execute" ? "plan" : undefined)
+    const forms = [form]
+    const replies: unknown[] = []
+    const prompt = "Prepare the implementation plan for the approved design."
+    await page.setViewportSize(choice === "Execute" ? { width: 1140, height: 640 } : { width: 390, height: 520 })
+    await mockServer(page, {
+      pageMessages: () => ({
+        items:
+          choice === "Execute"
+            ? [{ id: "msg_review_plan", type: "user", text: prompt, time: { created: 1700000000000 } }]
+            : [],
+      }),
+      forms: () => forms,
+      onFormReply: ({ body }) => {
+        replies.push(body)
+        forms.splice(0)
+      },
+    })
+    const held = await holdRoute(page, (url) => url.pathname.endsWith(`/form/${form.id}/reply`), { method: "POST" })
+    await page.goto(sessionHref(sessionID))
+    await expectSessionTitle(page, title)
+
+    const timeline = page.locator('[data-slot="session-timeline-scroll"]')
+    if (choice === "Execute") await expect(timeline.getByText(prompt, { exact: true })).toBeInViewport()
+    const plan = timeline.getByRole("region", { name: "Plan approval" })
+    const markdown = plan.getByRole("region", { name: "Plan details" })
+    await expect(markdown.getByRole("heading", { name: "Implementation plan" })).toBeInViewport()
+    await expect(markdown.getByRole("listitem").filter({ hasText: "Verify the approved design." })).toBeVisible()
+    await expect(page.locator('[data-component="dock-prompt"][data-kind="question"]')).toHaveCount(0)
+    for (const label of ["Execute", "Refine", "Dismiss"])
+      await expect(plan.getByRole("button", { name: label, exact: true })).toBeInViewport({ ratio: 1 })
+
+    const end = markdown.getByRole("heading", { name: "End of reviewed plan" })
+    await expect(end).not.toBeInViewport()
+    await markdown.focus()
+    await markdown.press("End")
+    await expect(end).toBeInViewport()
+
+    const response = page.waitForResponse(
+      (event) =>
+        event.request().method() === "POST" && new URL(event.url()).pathname.endsWith(`/form/${form.id}/reply`),
+    )
+    await plan.getByRole("button", { name: choice, exact: true }).click()
+    await held.arrived
+    await expect(plan.getByRole("button", { name: "Execute", exact: true })).toBeDisabled()
+    await expect(plan.getByRole("button", { name: "Refine", exact: true })).toBeDisabled()
+    expect(held.requests).toHaveLength(1)
+    held.release()
+    expect((await response).status()).toBe(204)
+    expect(replies).toEqual([{ answer: { choice } }])
+    await expect(plan).toHaveCount(0)
+    await expect(page.locator('[data-component="composer"]')).toBeVisible()
+  })
+}
 
 test("loads a child permission from the server without a live request event", async ({ page }) => {
   const child = "ses_request_docks_child"
@@ -602,7 +659,13 @@ function mockServer(
   page: Page,
   requests: Pick<
     WorkspaceInput,
-    "sessionPermissions" | "onPermissionReply" | "forms" | "onFormReply" | "onWebsearchProviders" | "sessions"
+    | "sessionPermissions"
+    | "onPermissionReply"
+    | "forms"
+    | "onFormReply"
+    | "onWebsearchProviders"
+    | "sessions"
+    | "pageMessages"
   >,
 ) {
   return mockWorkspace(page, { name: "RequestDocks", directory, sessions: [{ id: sessionID, title }], ...requests })

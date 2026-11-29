@@ -46,6 +46,37 @@ export function questionRequestForm(sessionID: string) {
   } satisfies FormInfo
 }
 
+export function planApprovalForm(sessionID: string, presentation?: "plan") {
+  return {
+    id: Form.ID.create("frm_plan_approval"),
+    sessionID,
+    title: "Plan approval",
+    metadata: presentation ? { kind: "question", presentation } : { kind: "question" },
+    fields: [
+      {
+        key: "choice",
+        type: "string",
+        title: "Execute this plan?",
+        description: [
+          "session plan, revision fixture-revision",
+          "# Implementation plan",
+          "- Verify the **approved** design.",
+          ...Array.from(
+            { length: 70 },
+            (_, index) => `## Step ${index + 1}\n\nVerify \`deliverable-${index + 1}\`.`,
+          ),
+          "## End of reviewed plan",
+        ].join("\n\n"),
+        options: [
+          { value: "Execute", label: "Execute", description: "Approve this revision and continue in Build" },
+          { value: "Refine", label: "Refine", description: "Stay in Plan" },
+        ],
+        custom: false,
+      },
+    ],
+  } satisfies FormInfo
+}
+
 export function vaultRequestForm(sessionID: string) {
   return {
     id: Form.ID.create("frm_vault_request"),

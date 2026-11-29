@@ -139,7 +139,11 @@ export const Plugin = {
                 const answer = yield* forms.ask({
                   sessionID: context.sessionID,
                   title: "Plan approval",
-                  metadata: { kind: "question", tool: { messageID: context.messageID, id: context.id } },
+                  metadata: {
+                    kind: "question",
+                    presentation: "plan",
+                    tool: { messageID: context.messageID, id: context.id },
+                  },
                   fields: [
                     {
                       key: "choice",

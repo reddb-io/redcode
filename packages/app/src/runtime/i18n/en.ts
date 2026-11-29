@@ -2072,6 +2072,10 @@ export const dict = {
   "session.websearch.retry": "Retry",
   "session.question.minimize": "Minimize question",
   "session.question.restore": "Restore question",
+  "session.plan.approval": "Plan approval",
+  "session.plan.details": "Plan details",
+  "session.plan.execute": "Execute",
+  "session.plan.refine": "Refine",
 
   "session.new.project.new": "New project",
   "session.new.project.search": "Search projects",

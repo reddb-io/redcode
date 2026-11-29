@@ -85,6 +85,7 @@ type Input = {
 type ViewProps = {
   header: JSX.Element
   bottomSpacer?: JSX.Element
+  footer?: (onResize: () => void) => JSX.Element
   /** Floats over the transcript without scrolling with it, such as the session outputs card. */
   overlay?: JSX.Element
   workspaceSession: Accessor<boolean>
@@ -236,7 +237,7 @@ export function createTimelineVirtualizer(input: Input) {
         if (!active()) return
         virtualContent?.querySelectorAll<HTMLDivElement>("[data-index]").forEach(virtualizer.measureElement)
 
-        if (input.pinned()) virtualizer.scrollToEnd()
+        if (input.pinned()) scrollToEnd()
         settleColdBottom()
       })
     },
@@ -294,6 +295,14 @@ export function createTimelineVirtualizer(input: Input) {
       return rangeExtractor()
     },
   })
+
+  const scrollToEnd = () => {
+    const root = listRoot()
+    // With no message rows, the virtualizer can only see the fixed status spacer.
+    // The transcript footer still belongs to the native scroll extent.
+    if (!rows().length && root) virtualizer.scrollToOffset(root.scrollHeight - root.clientHeight)
+    else virtualizer.scrollToEnd()
+  }
 
   const resizeItem = virtualizer.resizeItem
   const pendingSizes = new Map<number, { key: string; size: number }>()
@@ -358,7 +367,7 @@ export function createTimelineVirtualizer(input: Input) {
 
       // Reopening a settled scroll-to-end operation can fight subsequent keyboard scrolling.
       if (root && Math.abs(root.scrollHeight - root.clientHeight - root.scrollTop) > endEpsilon)
-        virtualizer.scrollToEnd()
+        scrollToEnd()
     })
   }
 
@@ -508,7 +517,7 @@ export function createTimelineVirtualizer(input: Input) {
       const target = input.reveal?.target()
 
       if (target && revealPart(target)) input.reveal?.done()
-      else if (input.pinned()) virtualizer.scrollToEnd()
+      else if (input.pinned()) scrollToEnd()
 
       reportOffset?.(root.scrollTop, false)
       settleColdBottom()
@@ -533,7 +542,7 @@ export function createTimelineVirtualizer(input: Input) {
       if (!active() || !listRoot()?.isConnected) return
       prepareNavigation()
       input.onPin()
-      virtualizer.scrollToEnd()
+      scrollToEnd()
     })
   })
 
@@ -544,6 +553,14 @@ export function createTimelineVirtualizer(input: Input) {
       if (active()) input.onContentResize()
     }),
   )
+
+  const footerResized = () => {
+    queueMicrotask(() => {
+      if (!active() || !listRoot()?.isConnected) return
+      if (input.pinned()) scrollToEnd()
+      input.onContentResize()
+    })
+  }
 
   let coldPending = coldBottomMount
   let settleQueued = false
@@ -558,7 +575,7 @@ export function createTimelineVirtualizer(input: Input) {
     // scrollToEnd computes its target from the DOM, not the new size cache.
     virtualContent.style.height = `${virtualizer.getTotalSize()}px`
 
-    if (Math.abs(root.scrollHeight - root.clientHeight - root.scrollTop) > endEpsilon) virtualizer.scrollToEnd()
+    if (Math.abs(root.scrollHeight - root.clientHeight - root.scrollTop) > endEpsilon) scrollToEnd()
 
     // Report after core size adjustments finish so they cannot apply a delta
     // twice. This avoids waiting a frame for the native scroll event.
@@ -829,7 +846,7 @@ export function createTimelineVirtualizer(input: Input) {
                 })
                 virtualizer.resizeItem(item().index, element.offsetHeight)
                 virtualContent.style.height = `${virtualizer.getTotalSize()}px`
-                virtualizer.scrollToEnd()
+                scrollToEnd()
               })
             }}
             data-index={item().index}
@@ -920,6 +937,7 @@ export function createTimelineVirtualizer(input: Input) {
               {props.bottomSpacer}
             </div>
           </div>
+          {props.footer?.(footerResized)}
         </ScrollView>
         {props.overlay}
       </div>

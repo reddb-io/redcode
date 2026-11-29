@@ -41,6 +41,7 @@ import { createSessionTimelineInteraction } from "./timeline/interaction"
 import { createTimelineSearchController } from "./timeline/search-controller"
 import { TimelineSearchBar } from "./timeline/search-bar"
 import { ActiveSessionComposerRegion, createActiveSessionRegion } from "./composer/region"
+import { planApprovalMarkdown, SessionPlanApproval } from "./requests/plan-approval"
 import { SessionIdentityHeader } from "./session-identity-header"
 import { SessionPanelToggles } from "./header/session-header-actions"
 import { SessionRunningMenu } from "./header/session-running-menu"
@@ -271,6 +272,22 @@ function SessionScreenContent(props: {
           setRevealMessage={timeline.view.setRevealMessage}
           reveal={timeline.view.reveal}
           setScrollToEnd={timeline.view.setScrollToEnd}
+          footer={(onResize) => (
+            <Show when={active() && composer.requests.questionRequest()} keyed>
+              {(request) => (
+                <Show when={planApprovalMarkdown(request)}>
+                  {(markdown) => (
+                    <SessionPlanApproval
+                      request={request}
+                      markdown={markdown()}
+                      onSubmit={() => composer.active()?.region.onResponseSubmit()}
+                      onResize={onResize}
+                    />
+                  )}
+                </Show>
+              )}
+            </Show>
+          )}
           search={
             <Show when={active()}>
               <TimelineSearchBar controller={timelineSearch} />

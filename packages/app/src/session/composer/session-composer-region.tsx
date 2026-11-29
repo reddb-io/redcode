@@ -5,6 +5,7 @@ import { SessionQuestionDock } from "@/session/requests/session-question-dock"
 import { SessionMcpDock } from "@/session/requests/session-mcp-dock"
 import { SessionVaultDock } from "@/session/requests/session-vault-dock"
 import { SessionWebSearchDock } from "@/session/requests/session-websearch-dock"
+import { planApprovalMarkdown } from "@/session/requests/plan-approval"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 type SessionComposerRegionState = Pick<
@@ -43,9 +44,9 @@ export function SessionComposerRegion(props: {
         </Show>
         <Show when={controller.state.questionRequest()} keyed>
           {(request) => (
-            <div>
+            <Show when={!planApprovalMarkdown(request)}>
               <SessionQuestionDock request={request} onSubmit={controller.onResponseSubmit} />
-            </div>
+            </Show>
           )}
         </Show>
         <Show when={controller.state.mcpRequest()} keyed>
