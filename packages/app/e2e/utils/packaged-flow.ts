@@ -1,0 +1,112 @@
+import { _electron, expect, type ElectronApplication } from "@playwright/test"
+import { execFile } from "node:child_process"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { promisify } from "node:util"
+
+const execute = promisify(execFile)
+
+type Registration = { url: string; password: string; pid: number }
+
+export async function packagedFlow() {
+  const root = await mkdtemp(path.join(tmpdir(), "redcode-packaged-flow-"))
+  const home = path.join(root, "home")
+  const profile = path.join(root, "desktop")
+  const config = path.join(home, ".red", "code")
+  const directory = path.join(root, "workspace")
+  const registration = () =>
+    readFile(path.join(config, "state", "service.json"), "utf8").then(
+      (data): Registration => JSON.parse(data),
+      () => undefined,
+    )
+  const env = {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => !/^(?:REDCODE_|OPENCODE_|ELECTRON_|OTEL_)/i.test(name)),
+    ),
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: path.join(root, "config"),
+    XDG_DATA_HOME: path.join(root, "data"),
+    REDCODE_TEST_HOME: home,
+    REDCODE_DESKTOP_USER_DATA: profile,
+    OPENCODE_DISABLE_MODELS_FETCH: "1",
+    OPENCODE_DISABLE_FILEWATCHER: "1",
+    LANG: "en_US.UTF-8",
+    LANGUAGE: "en_US:en",
+  }
+  const socket = createServer()
+  await new Promise<void>((resolve, reject) => {
+    socket.once("error", reject)
+    socket.listen(0, "127.0.0.1", resolve)
+  })
+  const address = socket.address()
+  await new Promise<void>((resolve) => socket.close(() => resolve()))
+  if (!address || typeof address === "string") throw new Error("Expected a loopback service port")
+  await Promise.all([config, profile, directory].map((folder) => mkdir(folder, { recursive: true })))
+  await Promise.all([
+    writeFile(path.join(config, "service.json"), JSON.stringify({ hostname: "127.0.0.1", port: address.port })),
+    writeFile(path.join(profile, "opencode.settings"), "{}"),
+  ])
+
+  let app: ElectronApplication | undefined
+  return {
+    directory,
+    async launch() {
+      app = await _electron.launch({
+        executablePath: process.env.REDCODE_QUIT_DESKTOP!,
+        env,
+        args: ["--lang=en-US"],
+        timeout: 60_000,
+      })
+      expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(true)
+      const page = await app.firstWindow({ timeout: 45_000 })
+      await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible({ timeout: 45_000 })
+      await expect
+        .poll(async () => {
+          const entry = await registration()
+          if (!entry) return false
+          try {
+            const response = await fetch(new URL("/api/info", entry.url), {
+              headers: { authorization: `Basic ${btoa(`opencode:${entry.password}`)}` },
+              signal: AbortSignal.timeout(2_000),
+            })
+            return response.ok && (await response.json()).pid === entry.pid
+          } catch {
+            return false
+          }
+        })
+        .toBe(true)
+      return { app, page }
+    },
+    async request<T>(route: string, body?: object): Promise<T> {
+      const entry = await registration()
+      if (!entry) throw new Error("The isolated desktop server has not registered")
+      const response = await fetch(new URL(route, entry.url), {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          authorization: `Basic ${btoa(`opencode:${entry.password}`)}`,
+          "content-type": "application/json",
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(20_000),
+      })
+      if (!response.ok) throw new Error(`${route} returned ${response.status}: ${await response.text()}`)
+      return response.json()
+    },
+    async close() {
+      const child = app?.process()
+      if (child?.exitCode === null && child.signalCode === null) {
+        const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
+        child.kill("SIGKILL")
+        await exited
+      }
+      if (await registration())
+        await execute(process.env.REDCODE_QUIT_CLI!, ["service", "stop"], { env, timeout: 30_000 }).catch(
+          () => undefined,
+        )
+      await rm(root, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined)
+    },
+  }
+}

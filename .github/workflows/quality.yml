@@ -5,8 +5,12 @@ on:
       suite:
         type: choice
         description: Quality suite to run
-        options: [checks, unit, browser, browser-tunnel, desktop-quit, windows, coverage, workers, all]
+        options: [checks, unit, browser, browser-tunnel, desktop-quit, desktop-handoff, windows, coverage, workers, all]
         default: checks
+      release_tag:
+        type: string
+        description: Published Redcode tag for desktop-handoff
+        default: ''
       upstream_full:
         type: boolean
         description: Include inherited upstream unit suites
@@ -385,6 +389,81 @@ jobs:
         if: always()
         with:
           name: desktop-quit-report-${{ matrix.name }}
+          path: packages/app/e2e/test-results-packaged-quit
+          if-no-files-found: warn
+          retention-days: 3
+
+  desktop-handoff:
+    name: released desktop handoff (${{ matrix.name }})
+    if: ${{ inputs.suite == 'desktop-handoff' && !inputs.preview_platforms && needs.platforms.outputs.enabled_tests == 'true' }}
+    needs: [plan, platforms]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.platforms.outputs.matrix_tests) }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      REDCODE_PACKAGED_TEST: handoff
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - name: Download and verify the published distribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          install_dir="$RUNNER_TEMP/redcode-handoff"
+          mkdir -p "$install_dir"
+          cd "$install_dir"
+          if [ "$RUNNER_OS" = Windows ]; then
+            archive=redcode-windows-x64.zip
+            cli=redcode.exe
+            desktop=Redcode.exe
+          else
+            archive=redcode-linux-x64.tar.gz
+            cli=redcode
+            desktop=io.reddb.redcode
+          fi
+          gh release download "$RELEASE_TAG" --pattern "$archive" --pattern SHA256SUMS
+          awk -v file="$archive" '$2 == file || $2 == "*" file' SHA256SUMS | sha256sum --check
+          if [ "$RUNNER_OS" = Windows ]; then
+            unzip -q "$archive"
+            install_dir=$(cygpath -m "$install_dir")
+          else
+            tar xf "$archive"
+          fi
+          test -f "$install_dir/$cli"
+          test -f "$install_dir/desktop/$desktop"
+          test "$("$install_dir/$cli" --version | tr -d '\r')" = "redcode $RELEASE_TAG"
+          echo "REDCODE_QUIT_DESKTOP=$install_dir/desktop/$desktop" >> "$GITHUB_ENV"
+          echo "REDCODE_QUIT_CLI=$install_dir/$cli" >> "$GITHUB_ENV"
+      - name: Prepare a Linux graphical session
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb dbus-x11 libgtk-3-0t64
+      - name: Exercise Design approval and Execute in the released desktop
+        working-directory: packages/app
+        run: |
+          set -euo pipefail
+          playwright=$(node -p 'require.resolve("@playwright/test/cli")')
+          if [ "$RUNNER_OS" = Linux ]; then
+            GTK_USE_PORTAL=0 xvfb-run -a dbus-run-session -- node "$playwright" test --config e2e/packaged.config.ts
+          else
+            node "$playwright" test --config e2e/packaged.config.ts
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: desktop-handoff-report-${{ matrix.name }}
           path: packages/app/e2e/test-results-packaged-quit
           if-no-files-found: warn
           retention-days: 3

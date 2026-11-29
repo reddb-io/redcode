@@ -5,6 +5,7 @@ if (!process.env.REDCODE_QUIT_DESKTOP || !process.env.REDCODE_QUIT_CLI)
 
 export default defineConfig({
   testDir: "./packaged",
+  testMatch: process.env.REDCODE_PACKAGED_TEST === "handoff" ? "**/design-handoff.spec.ts" : "**/desktop-quit.spec.ts",
   outputDir: "./test-results-packaged-quit",
   workers: 1,
   retries: 0,
