@@ -1,5 +1,37 @@
 # @reddb-io/redcode
 
+## 0.91.0
+
+### Minor Changes
+
+- Recover interrupted model streams even when a successful response carried a stale retry hint. Avoid reloading local plugins for changes inside Git metadata and installed dependency directories. End stale MCP event subscriptions when their connection changes.
+
+  Keep the TUI model picker responsive with large catalogs and add Find in conversation via `/find`. Search earlier conversations in the current project with an explicit history grant, and preserve subagent references through compaction and project moves.
+
+  Release finished Claude delegation processes when idle and resume the saved Claude session if a follow-up arrives.
+
+### Patch Changes
+
+- Open Agents → Automations in desktop or web to see schedules across connected servers, including their target sessions, triggers, and next runs. Pause, resume, and remove schedules from the same screen. The overview loads on demand and recognizes older servers, where schedules remain accessible in each session’s Delivery panel.
+- Redcode Desktop explains on the first user-initiated quit that the local server can stay running. Open Preferences → Quit options any time to keep the server running or explicitly stop the local instance started by this desktop. Servers started separately and external connections remain available to their other clients.
+- Refresh the shared server model catalog from the Desktop, web, TUI or CLI, and see its source and last successful update. Restore daily GitHub mirror updates.
+
+  Accept the latest models.dev V2 tool-update capabilities and keep the GitHub mirror readable by older Redcode servers.
+
+- Improve prompt caching and native compaction across Responses routes. Speed up patches for new and emptied files and reuse MCP connections with equivalent settings. Scope web fetch permissions by origin, improve MCP fallback, preserve timeline focus, restore unanswered prompts when interrupted, recover child-session permissions after reconnect, and show session attention on the Windows taskbar.
+
+  Opt in to verifiable MCP skills by setting `skills: true` on the MCP server. Code Mode asks for permission when loading a new skill version.
+
+  Virtualize the full model picker and create MCP Events automations in Delivery or the TUI `/automation` command. The server resumes MCP push streams from their saved cursors and deduplicates replayed events.
+
+- Keep malformed background-service settings intact and identify the invalid fields without printing credential values. Include the request method and endpoint in generic provider HTTP errors. Show the matching part of long lines in grep previews.
+
+  Validate MCP entries independently, preserve the OAuth scope when the provider omits it on sign-in, and ignore malformed saved dynamic client registrations. Include local MCP stderr in debug diagnostics with redaction.
+
+  Show which server schedules an automation, which conversation it wakes, and its workspace directory in Delivery.
+
+- Stream remote desktop browser traffic over a binary WebSocket when the server supports it. Fall back to the existing RPC transport on older servers and when an intermediary blocks the WebSocket upgrade. Reconnect with a fresh ticket and fail interrupted streams without replaying their bytes.
+
 ## 0.90.17
 
 ### Patch Changes
