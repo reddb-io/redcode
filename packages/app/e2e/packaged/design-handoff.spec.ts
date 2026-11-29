@@ -96,7 +96,7 @@ test("approves a Design, reviews the Plan, and starts Build in the same packaged
           fixture: {
             package: "@opencode/ai/providers/openai-compatible",
             settings: { baseURL: provider.baseURL, apiKey: "fixture-key" },
-            models: { chat: { name: "Fixture Chat", tool_call: true } },
+            models: { chat: { name: "Fixture Chat", capabilities: { tools: true }, limit: { context: 100_000 } } },
           },
         },
       }),
