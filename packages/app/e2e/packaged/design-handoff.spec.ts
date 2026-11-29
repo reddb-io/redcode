@@ -134,7 +134,7 @@ test("approves a Design, reviews the Plan, and starts Build in the same packaged
       maxTurns: 8,
     })
     const approval = page.locator('[data-component="dock-prompt"][data-kind="question"]')
-    await expect(approval.getByText("Design approval", { exact: true })).toBeVisible()
+    await expect(approval.getByText(/^Approve Checkout, revision /)).toBeVisible()
     expect(await agent()).toBe("design")
     await approval.getByRole("radio", { name: /^Approve\b/ }).click()
     await approval.getByRole("button", { name: "Submit", exact: true }).click()
@@ -145,7 +145,7 @@ test("approves a Design, reviews the Plan, and starts Build in the same packaged
     await plan.getByRole("button", { name: "Execute", exact: true }).click()
     await expect.poll(agent).toBe("build")
     await expect(page.getByText(buildReply, { exact: true })).toBeVisible()
-    await expect(page).toHaveURL(new RegExp(`/session/${sessionID}$`))
+    await expectSessionTitle(page, title)
   } catch (error) {
     if (window) {
       await info.attach("desktop-view", {
