@@ -410,7 +410,7 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
 
 async function openOwner(registration: Registration, ticket: string | undefined, signal: AbortSignal) {
   const socket = net.createConnection({ path: registration.socket })
-  const frames = decoder(socket)
+  const frames = decodeFrames(socket)
   const abort = () => socket.destroy()
   signal.addEventListener("abort", abort, { once: true })
   const exchange = async (request: object, signal: AbortSignal) => {
@@ -472,7 +472,7 @@ const oneShot = Effect.fn("PersistentPty.daemon.oneShot")(function* (registratio
         })
         const first = yield* Effect.tryPromise({
           try: async (signal) => {
-            const frames = decoder(socket)
+            const frames = decodeFrames(socket)
             const abort = () => socket.destroy()
             signal.addEventListener("abort", abort, { once: true })
             try {
@@ -519,7 +519,7 @@ async function subscribePromise(
   input: Parameters<DaemonTransport["subscribe"]>[1],
 ): Promise<DaemonAttachment> {
   const socket = net.createConnection(registration.socket)
-  const frames = decoder(socket)
+  const frames = decodeFrames(socket)
   try {
     await new Promise<void>((resolve, reject) => {
       socket.once("connect", resolve)
@@ -630,20 +630,56 @@ function encode(value: unknown) {
   return output
 }
 
-async function* decoder(socket: net.Socket) {
-  let pending = Buffer.alloc(0)
-  for await (const value of socket) {
+export async function* decodeFrames(chunks: AsyncIterable<Uint8Array>) {
+  let header: Buffer | undefined
+  let headerBytes = 0
+  let length: number | undefined
+  let payload: Buffer | undefined
+  let received = 0
+  for await (const value of chunks) {
     const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value)
-    pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk])
-    while (pending.length >= 4) {
-      const length = pending.readUInt32BE(0)
-      if (length > MaxFrameBytes) throw new Error("opencode-pty frame too large")
-      if (pending.length < length + 4) break
-      yield pending.subarray(4, length + 4)
-      pending = pending.subarray(length + 4)
+    let offset = 0
+    while (offset < chunk.length) {
+      if (length === undefined) {
+        if (headerBytes === 0 && chunk.length - offset >= 4) {
+          length = chunk.readUInt32BE(offset)
+          offset += 4
+        } else {
+          header ??= Buffer.allocUnsafe(4)
+          const copied = chunk.copy(header, headerBytes, offset, Math.min(chunk.length, offset + 4 - headerBytes))
+          headerBytes += copied
+          offset += copied
+          if (headerBytes < 4) break
+          length = header.readUInt32BE(0)
+          headerBytes = 0
+        }
+        if (length > MaxFrameBytes) throw new Error("opencode-pty frame too large")
+      }
+
+      const available = chunk.length - offset
+      if (!payload && available >= length) {
+        const frame = chunk.subarray(offset, offset + length)
+        offset += length
+        length = undefined
+        yield frame
+        continue
+      }
+      if (available === 0) break
+
+      // The header gives the final size, so fragmented payloads can be filled in place.
+      payload ??= Buffer.allocUnsafe(length)
+      const copied = chunk.copy(payload, received, offset, offset + Math.min(available, length - received))
+      received += copied
+      offset += copied
+      if (received < length) break
+      const frame = payload
+      payload = undefined
+      received = 0
+      length = undefined
+      yield frame
     }
   }
-  if (pending.length !== 0) throw new Error("opencode-pty truncated frame")
+  if (headerBytes !== 0 || length !== undefined) throw new Error("opencode-pty truncated frame")
 }
 
 function decode(payload: Uint8Array) {

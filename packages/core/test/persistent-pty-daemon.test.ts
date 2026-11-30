@@ -1,4 +1,4 @@
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
 import { spawn } from "node:child_process"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import net from "node:net"
@@ -6,10 +6,37 @@ import os from "node:os"
 import path from "node:path"
 import { binaryPath } from "@opencode-ai/pty"
 import { Effect, Schedule } from "effect"
-import { makeDaemonTransport } from "../src/persistent-pty/daemon"
+import { decodeFrames, makeDaemonTransport } from "../src/persistent-pty/daemon"
 import { it } from "./lib/effect"
 
 const pong = { type: "pong", instance_id: "test", pid: process.pid, protocol: 7 }
+
+async function* chunks(values: readonly Uint8Array[]) {
+  yield* values
+}
+
+test("decodes multiple PTY frames with headers and payloads split across chunks", async () => {
+  const wire = Buffer.from([0, 0, 0, 3, 0, 15, 255, 0, 0, 0, 0, 0, 0, 0, 2, 2, 3])
+  for (let width = 1; width <= wire.length; width++) {
+    const fragments = Array.from({ length: Math.ceil(wire.length / width) }, (_, index) =>
+      wire.subarray(index * width, (index + 1) * width),
+    )
+    const decoded = await Array.fromAsync(decodeFrames(chunks(fragments)))
+    expect(decoded).toEqual([Buffer.from([0, 15, 255]), Buffer.alloc(0), Buffer.from([2, 3])])
+  }
+})
+
+test("rejects incomplete and oversized PTY frames", async () => {
+  await expect(Array.fromAsync(decodeFrames(chunks([Buffer.from([0, 0])])))).rejects.toThrow(
+    "opencode-pty truncated frame",
+  )
+  await expect(Array.fromAsync(decodeFrames(chunks([Buffer.from([0, 0, 0, 2, 1])])))).rejects.toThrow(
+    "opencode-pty truncated frame",
+  )
+  await expect(Array.fromAsync(decodeFrames(chunks([Buffer.from([0, 128]), Buffer.from([0, 1])])))).rejects.toThrow(
+    "opencode-pty frame too large",
+  )
+})
 
 const windows = process.platform === "win32" ? it.live : it.live.skip
 windows(

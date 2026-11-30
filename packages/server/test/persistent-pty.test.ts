@@ -33,6 +33,7 @@ windowsSmoke(
         app: { version: "test-version" },
         database: { path: fixture.database },
         fs: { filewatcher: false },
+        models: { fetch: false },
       })
       const base = HttpServer.formatAddress(server.address)
       const client = OpenCode.make({ baseUrl: base, headers: { authorization: `Basic ${btoa("opencode:secret")}` } })
@@ -98,6 +99,7 @@ windowsSmoke(
         app: { version: "test-version" },
         database: { path: fixture.database },
         fs: { filewatcher: false },
+        models: { fetch: false },
       }
       const original = yield* ServerProcess.start<never, never>(options).pipe(
         Effect.provideService(Scope.Scope, originalScope),
