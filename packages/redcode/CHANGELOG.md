@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.91.6
+
+### Patch Changes
+
+- Reduce memory and elapsed time when receiving fragmented persistent terminal frames.
+
 ## 0.91.5
 
 ### Patch Changes
