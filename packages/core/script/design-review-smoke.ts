@@ -745,7 +745,9 @@ try {
   await refreshJobs()
   assert.match((await page.locator("#agent-state").textContent()) ?? "", /^Verifying feedback notes · /)
   assert.ok((await page.locator("#jobs").textContent())?.includes("Verifying feedback notes · running · 50%"))
+  await page.locator("#tab-assets").click()
   assert.equal(await page.locator("#jobs").getByRole("button", { name: "Cancel", exact: true }).count(), 1)
+  await page.locator("#tab-review").click()
   state.jobs = [...jobs, { ...reviewing, status: "completed", progress: 1 }]
   await refreshJobs()
   assert.match((await page.locator("#agent-state").textContent()) ?? "", /^Agent idle/)
