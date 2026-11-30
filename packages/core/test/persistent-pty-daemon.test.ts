@@ -5,8 +5,15 @@ import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { binaryPath } from "@opencode-ai/pty"
-import { Effect, Schedule } from "effect"
+import { Pty } from "@opencode/schema/pty"
+import { Session } from "@opencode/schema/session"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Global } from "@opencode/util/global"
+import { Effect, Layer, Schedule } from "effect"
+import { Bus } from "../src/bus"
 import { decodeFrames, makeDaemonTransport } from "../src/persistent-pty/daemon"
+import { PersistentPty } from "../src/persistent-pty/index"
+import { tempGlobalLayer } from "./fixture/global"
 import { it } from "./lib/effect"
 
 const pong = { type: "pong", instance_id: "test", pid: process.pid, protocol: 7 }
@@ -66,9 +73,13 @@ windows(
       const handoff = yield* daemon.handoff
       expect(handoff).not.toBeNull()
       if (!handoff) throw new Error("terminal handoff was not prepared")
-      const secondClient = yield* makeDaemonTransport(directory, () => Promise.resolve(binaryPath!), handoff)
+      const secondClient = yield* makeDaemonTransport(
+        directory,
+        () => Promise.reject(new Error("Handoff must reuse the running daemon")),
+        handoff,
+      )
       yield* Effect.addFinalizer(() => secondClient.shutdown.pipe(Effect.ignore))
-      const listed = yield* secondClient.request({ op: "list" })
+      const listed = yield* secondClient.request({ op: "list", group_id: "ses_windows_fixture" })
       expect(listed.type).toBe("terminals")
       if (listed.type !== "terminals") throw new Error("terminal list was unavailable")
       expect(listed.terminals.map((terminal) => terminal.id)).toContain(created.terminal.id)
@@ -303,6 +314,46 @@ it.live("continues to use a successfully inherited PTY daemon", () =>
       expiresAt: Date.now() + 60_000,
     })
     expect(yield* daemon.requestIfRunning({ op: "list" })).toEqual({ type: "terminals", terminals: [] })
+  }),
+)
+
+it.live("filters a legacy full inventory when listing terminals by session", () =>
+  Effect.gen(function* () {
+    const directory = yield* temporaryDirectory()
+    const socketPath = path.join(directory, "daemon.sock")
+    const terminals = [1, 2].map((id) => ({ ...terminal(id), group_id: `ses_lookup_${id}` }))
+    const requests: Record<string, unknown>[] = []
+    yield* listen(socketPath, (_socket, request) => {
+      if (request.op === "ping") return pong
+      requests.push(request)
+      return { type: "terminals", terminals }
+    })
+    yield* Effect.promise(() => writeRegistration(directory, socketPath))
+    const launch = {
+      origin: "desktop",
+      policyFingerprint: "initial",
+      scope: { server: "server", location: "location", project: "project", credential: "fixture" },
+    } as const
+    const launchFile = path.join(directory, "launch-2.json")
+    yield* Effect.promise(() => writeFile(launchFile, JSON.stringify(launch)))
+    const node = PersistentPty.configured({
+      handoff: { directory, instanceID: "test", ticket: "fixture", expiresAt: Date.now() + 60_000 },
+    })
+    const layer = LayerNode.compile(node, {
+      replacements: [Bus.node.replace(Layer.mock(Bus.Service, {})), Global.node.replace(tempGlobalLayer)],
+    })
+    yield* Effect.gen(function* () {
+      const pty = yield* PersistentPty.Service
+      const id = Pty.ID.make("pty_persistent_2")
+      expect(yield* pty.list(Session.ID.make("ses_lookup_2"))).toMatchObject([{ id, launch }])
+      expect(yield* pty.list(Session.ID.make("ses_lookup_missing"))).toEqual([])
+      expect((yield* pty.list()).map((terminal) => terminal.id)).toEqual([Pty.ID.make("pty_persistent_1"), id])
+      expect(requests).toEqual([
+        { op: "list", group_id: "ses_lookup_2" },
+        { op: "list", group_id: "ses_lookup_missing" },
+        { op: "list" },
+      ])
+    }).pipe(Effect.provide(layer))
   }),
 )
 

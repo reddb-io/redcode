@@ -568,6 +568,49 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
       - uses: ./.github/actions/setup-bun
+      - name: Check out the terminal daemon source
+        if: matrix.name == 'windows-x64'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: anomalyco/opencode-pty
+          ref: 443945a666cad3b0c00da0c1c9f2bcd5bc00e28a # v0.3.1
+          path: opencode-pty-src
+          persist-credentials: false
+      - name: Set up Zig for the terminal daemon
+        if: matrix.name == 'windows-x64'
+        uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
+        with:
+          version: 0.16.0
+      - name: Build and test the Windows x64 terminal daemon
+        if: matrix.name == 'windows-x64'
+        shell: pwsh
+        working-directory: .
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/redcode-pty-target
+          OPENCODE_ZIG_CPU: baseline
+          RUSTFLAGS: -C target-feature=+crt-static
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.longpaths
+          GIT_CONFIG_VALUE_0: "true"
+        run: |
+          $patch = (Resolve-Path patches/opencode-pty-0.3.1-session-filter.patch).Path
+          git -C opencode-pty-src apply --ignore-space-change $patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup toolchain install 1.90.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.90.0 test --manifest-path opencode-pty-src/Cargo.toml --locked --release --lib --test windows-daemon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $daemon = Join-Path $env:CARGO_TARGET_DIR 'release/opencode-pty.exe'
+          $report = bun packages/core/script/benchmark-pty-daemon-session-list.ts scoped 4 1 $daemon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (($report | ConvertFrom-Json).scopedCount -ne 2) { throw 'The Windows daemon did not filter by session' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.name == 'windows-x64'
+        with:
+          name: pty-windows-x64
+          path: ${{ runner.temp }}/redcode-pty-target/release/opencode-pty.exe
+          if-no-files-found: error
+          retention-days: 7
       - name: Prepare Electron runtime
         run: |
           set -euo pipefail
@@ -714,6 +757,11 @@ jobs:
           echo "REDCODE_DESKTOP_DIST=$RUNNER_TEMP/desktop-dist" >> "$GITHUB_ENV"
         env:
           DESKTOP_MATRIX: ${{ needs.platforms.outputs.matrix_desktop }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.platforms.outputs.windows_x64 == 'true'
+        with:
+          name: pty-windows-x64
+          path: ${{ runner.temp }}/redcode-pty
       - name: Build Redcode native packages
         working-directory: packages/redcode
         env:
@@ -721,6 +769,7 @@ jobs:
           BUN_COMPILE_RELEASE: bun-v1.4.2
           REDCODE_RPC_SIDECAR_DIR: ${{ github.workspace }}/packages/rpc-sidecar/dist/release
           REDCODE_PATH_SEARCH_PACKAGE_DIR: ${{ runner.temp }}/path-search
+          REDCODE_PTY_WINDOWS_X64_BIN: ${{ needs.platforms.outputs.windows_x64 == 'true' && format('{0}/redcode-pty/opencode-pty.exe', runner.temp) || '' }}
         run: bun run build
       - name: Exercise compiled Redcode CLI and agents
         shell: bash

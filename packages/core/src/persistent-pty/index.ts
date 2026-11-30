@@ -187,13 +187,13 @@ const makeLayer = (options: Options = {}) =>
       })
 
       const list = Effect.fn("PersistentPty.list")(function* (sessionID?: Session.ID) {
-        const response = yield* optionalRequest(daemon, { op: "list" })
+        const response = yield* optionalRequest(daemon, { op: "list", group_id: sessionID })
         if (!response) return []
         if (response.type !== "terminals") return yield* unexpected(response)
-        const terminals = response.terminals
-          .map(toInfo)
-          .filter((terminal) => sessionID === undefined || terminal.sessionID === sessionID)
-        return yield* Effect.all(terminals.map(withLaunch), { concurrency: 16 })
+        // Protocol 7 daemons that predate group filtering still return the full inventory.
+        const terminals =
+          sessionID === undefined ? response.terminals : response.terminals.filter((terminal) => terminal.group_id === sessionID)
+        return yield* Effect.all(terminals.map((terminal) => withLaunch(toInfo(terminal))), { concurrency: 16 })
       })
 
       const get = Effect.fn("PersistentPty.get")(function* (id: Pty.ID) {

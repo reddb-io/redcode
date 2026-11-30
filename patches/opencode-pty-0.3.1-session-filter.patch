@@ -1,0 +1,139 @@
+diff --git a/src/client.rs b/src/client.rs
+index 83879c9..9e9f711 100644
+--- a/src/client.rs
++++ b/src/client.rs
+@@ -171,7 +171,7 @@ impl TerminalClient {
+     }
+ 
+     pub fn list(&self) -> Result<Vec<TerminalInfo>> {
+-        match self.request(Request::List)? {
++        match self.request(Request::List { group_id: None })? {
+             Response::Terminals { terminals } => Ok(terminals),
+             response => unexpected(response),
+         }
+diff --git a/src/daemon/server.rs b/src/daemon/server.rs
+index b3603ad..796db22 100644
+--- a/src/daemon/server.rs
++++ b/src/daemon/server.rs
+@@ -372,8 +372,8 @@ fn dispatch(
+                 rows,
+             })?,
+         },
+-        Request::List => Response::Terminals {
+-            terminals: service.list()?,
++        Request::List { group_id } => Response::Terminals {
++            terminals: service.list_group(group_id.as_deref())?,
+         },
+         Request::Write {
+             id,
+diff --git a/src/protocol.rs b/src/protocol.rs
+index 26f05b7..d7b8969 100644
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -42,7 +42,10 @@ pub enum Request {
+         cols: u16,
+         rows: u16,
+     },
+-    List,
++    List {
++        #[serde(skip_serializing_if = "Option::is_none")]
++        group_id: Option<String>,
++    },
+     Write {
+         id: TerminalId,
+         attachment_id: Option<String>,
+diff --git a/src/service.rs b/src/service.rs
+index 6b13c8b..f9fbe73 100644
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -215,13 +215,27 @@ impl TerminalService {
+     }
+ 
+     pub fn list(&self) -> Result<Vec<TerminalInfo>> {
+-        let handles = self
++        self.list_group(None)
++    }
++
++    pub(crate) fn list_group(&self, group_id: Option<&str>) -> Result<Vec<TerminalInfo>> {
++        let mut handles = self
+             .terminals
+             .lock()
+             .map_err(|_| anyhow!("terminal registry lock poisoned"))?
+             .values()
+             .cloned()
+             .collect::<Vec<_>>();
++        if let Some(group_id) = group_id {
++            handles.retain(|terminal| {
++                terminal
++                    .info
++                    .read()
++                    .unwrap_or_else(|error| error.into_inner())
++                    .group_id
++                    == group_id
++            });
++        }
+         let mut terminals = Vec::with_capacity(handles.len());
+         for terminal in handles {
+             // Windows has no foreground query; do not wait behind actor
+diff --git a/tests/ownership.rs b/tests/ownership.rs
+index a9f6725..4db3fe3 100644
+--- a/tests/ownership.rs
++++ b/tests/ownership.rs
+@@ -317,7 +317,7 @@ fn handoff_preserves_daemon_and_terminal_and_shutdown_overrides_it() {
+         if instance_id == daemon.registration.instance_id && pid == daemon.child.id())
+     );
+     assert!(
+-        matches!(daemon.request(Request::List), Response::Terminals { terminals }
++        matches!(daemon.request(Request::List { group_id: None }), Response::Terminals { terminals }
+         if terminals.len() == 1 && terminals[0].id == terminal.id && terminals[0].pid == terminal.pid)
+     );
+     assert!(matches!(
+diff --git a/tests/windows-daemon.rs b/tests/windows-daemon.rs
+index 281f0fa..8114d48 100644
+--- a/tests/windows-daemon.rs
++++ b/tests/windows-daemon.rs
+@@ -557,7 +557,7 @@ fn natural_exit_delivers_contiguous_output_and_retains_final_state() {
+         Response::Ok
+     ));
+     assert!(
+-        matches!(daemon.request(Request::List), Response::Terminals { terminals } if terminals.is_empty())
++        matches!(daemon.request(Request::List { group_id: None }), Response::Terminals { terminals } if terminals.is_empty())
+     );
+     assert!(matches!(daemon.request(Request::Shutdown), Response::Ok));
+     drop(owner);
+@@ -573,7 +573,9 @@ fn observer_disconnect_and_control_input_preserve_independent_terminals() {
+     let first_fixture = Fixture::new();
+     let second_fixture = Fixture::new();
+     let first = daemon.create(first_fixture.request());
+-    let second = daemon.create(second_fixture.request());
++    let mut second_request = second_fixture.request();
++    second_request.group_id = "second-group".into();
++    let second = daemon.create(second_request);
+     assert_ne!(first.id, second.id);
+     let mut first_child = first_fixture.connect();
+     let mut second_child = second_fixture.connect();
+@@ -648,7 +650,14 @@ fn observer_disconnect_and_control_input_preserve_independent_terminals() {
+     assert!(!first_text.contains("SECOND_ONLY_MARKER"));
+     assert!(!second_text.contains("FIRST_ONLY_MARKER"));
+     assert!(
+-        matches!(daemon.request(Request::List), Response::Terminals { terminals } if terminals.len() == 2)
++        matches!(daemon.request(Request::List { group_id: None }), Response::Terminals { terminals } if terminals.len() == 2)
++    );
++    assert!(
++        matches!(daemon.request(Request::List { group_id: Some(second.group_id.clone()) }), Response::Terminals { terminals }
++        if terminals.len() == 1 && terminals[0].id == second.id)
++    );
++    assert!(
++        matches!(daemon.request(Request::List { group_id: Some("missing-group".into()) }), Response::Terminals { terminals } if terminals.is_empty())
+     );
+     assert!(
+         matches!(daemon.request(Request::Ping), Response::Pong { instance_id, pid, protocol: 7 }
+@@ -662,7 +671,7 @@ fn observer_disconnect_and_control_input_preserve_independent_terminals() {
+     ));
+     drop(first_control);
+     assert!(
+-        matches!(daemon.request(Request::List), Response::Terminals { terminals }
++        matches!(daemon.request(Request::List { group_id: None }), Response::Terminals { terminals }
+         if terminals.len() == 1 && terminals[0].id == second.id)
+     );
+     let input = b"after-first-exit";

@@ -30,11 +30,13 @@ export async function resolveOpencodePty(target: Target): Promise<OpencodePtyAss
   const local = process.env.OPENCODE_PTY_BIN
   if (local && (target.platform !== process.platform || target.arch !== process.arch))
     throw new Error("OPENCODE_PTY_BIN can only be embedded in a build for the current platform and architecture")
-  const source = local
-    ? path.resolve(local)
+  const staged = target.platform === "win32" && target.arch === "x64" ? process.env.REDCODE_PTY_WINDOWS_X64_BIN : undefined
+  const override = local || staged
+  const source = override
+    ? path.resolve(override)
     : pty.resolve(`${name}/bin/opencode-pty${target.platform === "win32" ? ".exe" : ""}`)
-  const manifest: unknown = local
-    ? { version: "local" }
+  const manifest: unknown = override
+    ? { version: local ? "local" : "0.3.1-redcode.1" }
     : JSON.parse(await readFile(pty.resolve(`${name}/package.json`), "utf8"))
   if (!manifest || typeof manifest !== "object" || !("version" in manifest) || typeof manifest.version !== "string")
     throw new Error(`Invalid package metadata for ${name}`)
