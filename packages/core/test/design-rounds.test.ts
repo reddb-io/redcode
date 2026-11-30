@@ -621,20 +621,19 @@ describe("DesignRounds checklist", () => {
       id: designID,
       revision: "rev_2",
     }
-    // Published: only the verify is named.
-    expect(DesignRounds.continuation(answered, [])).toContain(
-      'Next step: run one verify of the current revision per round: design_export {"revision":"rev_2","format":"verify","round":1}, then wait for its native monitor.',
-    )
+    // Published without a verification job: keep the preview usable and leave retries to the user.
+    expect(DesignRounds.continuation(answered, [])).toBeUndefined()
     // Marked, answered and verified: only the outcomes are left.
     const verified = [job("render_1", "rev_2", 1, [seen(feedback, 1, true), seen(feedback, 2, true)])]
+    for (const status of ["queued", "running", "cancelled", "interrupted", "failed"] as const) {
+      expect(DesignRounds.continuation(answered, [{ ...verified[0]!, status }])).toBeUndefined()
+    }
     const outcomes = DesignRounds.continuation(answered, verified)!
     expect(outcomes).toContain("Next step: record every note's outcome in ONE design_document")
     expect(outcomes).not.toContain("A verify failed")
     expect(outcomes).toContain(closing)
     // A verify of an older revision does not count.
-    expect(DesignRounds.continuation({ ...answered, revision: "rev_3" }, verified)).toContain(
-      'design_export {"revision":"rev_3","format":"verify","round":1}',
-    )
+    expect(DesignRounds.continuation({ ...answered, revision: "rev_3" }, verified)).toBeUndefined()
     // After one failed verify of a note, partial with a reason is offered for it.
     const failing = [job("render_2", "rev_2", 1, [seen(feedback, 1, true), seen(feedback, 2, false)])]
     expect(DesignRounds.continuation(answered, failing)).toContain(
@@ -872,7 +871,7 @@ describe("DesignVerify", () => {
     expect(gate(resolved(3))).toBeUndefined()
     expect(gate(resolved(4))).toContain("saw no change to its element")
     // Each still needs a completed verify that found the element without a blocking finding.
-    expect(gate({ feedback, index: 3, status: "resolved" })).toContain("needs evidence: run one verify")
+    expect(gate({ feedback, index: 3, status: "resolved" })).toContain("needs evidence: cite the completed verify job")
     expect(gate(resolved(3), [job("render_1", "rev_2", 1, verify.verify.notes, "running")])).toContain(
       "is not a completed verify job",
     )

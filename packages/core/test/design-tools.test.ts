@@ -341,7 +341,7 @@ describe("Design tools", () => {
     }),
   )
 
-  tools.effect("waits for the exact job and returns verification evidence when it completes", () =>
+  tools.effect("releases the turn while the verification job runs and makes its evidence readable", () =>
     Effect.gen(function* () {
       yield* reset()
       const registry = yield* Tool.Service
@@ -349,14 +349,8 @@ describe("Design tools", () => {
         registry,
         call("design_export", { id: designID, input: { revision: "rev_one", format: "verify", round: 1 } }),
       )
-      expect(result).toMatchObject({ status: "completed", metadata: { monitorID: "monitor_design" } })
-      const monitor = monitored[0]!
-      expect(monitor.command).toStartWith("Applying anti-slop verify:")
-      const pending = yield* monitor.run(() => Effect.void)
-      expect(Monitor.verdict(monitor.options, pending, undefined)).toBeUndefined()
-      // An unrelated completed job must not release the Session's wait.
-      jobs.push({ ...queued, id: "job_other", status: "completed" })
-      expect(Monitor.verdict(monitor.options, yield* monitor.run(() => Effect.void), undefined)).toBeUndefined()
+      expect(result).toMatchObject({ status: "completed", metadata: { jobID: "job_export", jobStatus: "queued" } })
+      expect(monitored).toHaveLength(0)
       jobs[0] = {
         ...queued,
         input: { revision: "rev_one", format: "verify", round: 1 },
@@ -383,11 +377,11 @@ describe("Design tools", () => {
           ],
         },
       }
-      const completed = yield* monitor.run(() => Effect.void)
-      expect(Monitor.verdict(monitor.options, completed, undefined)?.status).toBe("succeeded")
-      expect(completed.output).toContain("Updated profile found")
-      expect(completed.output).toContain("/capture/after.png")
-      expect(completed.output).toContain('"job":"job_export"')
+      const completed = yield* executeTool(registry, call("design_jobs", { id: designID }))
+      expect(completed).toMatchObject({ status: "completed" })
+      if (completed.status !== "completed") throw new Error("Expected verification evidence")
+      expect(JSON.stringify(completed.content)).toContain("Updated profile found")
+      expect(JSON.stringify(completed.content)).toContain("/capture/after.png")
     }),
   )
 

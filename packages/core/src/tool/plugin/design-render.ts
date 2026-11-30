@@ -26,7 +26,7 @@ export const Plugin = {
           name: "design_export",
           options: { codemode: false },
           description:
-            "Start an HTML export, a creative PNG/PDF export, presentation PDF, rendered audit, implementation comparison, SVG to GIF export, feedback verification or S1 analysis. Analysis reviews this published revision's structure/content; visual true explicitly includes rendered images through the configured S1's experimental image support. Judgments are advisory, not proof of defects or campaign performance. A native monitor waits for completion and resumes this Session with the result and evidence; do not repeatedly poll design_jobs.",
+            "Start an HTML export, PNG/PDF export, rendered audit, implementation comparison, SVG to GIF export, feedback verification or S1 analysis. Feedback verification runs in the background. Other queued exports use a native monitor. Inspect the result with design_jobs after completion. Analysis is advisory; visual true includes rendered evidence when supported.",
           input: Schema.Struct({ id: Design.ID, input: Design.Render }),
           output: Design.Job,
           execute: (input, context) =>
@@ -41,7 +41,16 @@ export const Plugin = {
               })
               const document = yield* designs.get(context.sessionID, input.id)
               const output = yield* renderer.start(context.sessionID, input.id, input.input)
-              const reviewing = input.input.format === "audit" || input.input.format === "verify"
+              const operation = input.input.format === "audit" ? "Auditing design quality" : "Design export"
+              if (input.input.format === "verify")
+                return {
+                  output,
+                  content:
+                    output.status === "queued" || output.status === "running"
+                      ? `Verifying feedback notes in the background (${output.id}). The published preview is available. Do not wait or poll for this job.`
+                      : DesignQuality.report([output], document.revision, document.notes ?? []),
+                  metadata: { designID: input.id, jobID: output.id, jobStatus: output.status },
+                }
               if (output.status !== "queued" && output.status !== "running")
                 return {
                   output,
@@ -56,7 +65,7 @@ export const Plugin = {
                 sessionID: context.sessionID,
                 originMessageID: messages.findLast((message) => message.type === "user")?.id,
                 autonomous: recentInput?.type === "synthetic",
-                command: `${reviewing ? "Applying anti-slop" : "Design"} ${input.input.format}: ${output.id} revision=${input.input.revision}`,
+                command: `${operation}: ${output.id} revision=${input.input.revision}`,
                 workdir: document.root,
                 options: {
                   mode: "poll",
@@ -95,7 +104,7 @@ export const Plugin = {
                 output,
                 content:
                   monitor.status === "running"
-                    ? `${reviewing ? "Applying anti-slop. " : ""}Job ${output.id}: ${output.status}. Monitor ${monitor.id} is waiting for completion and will resume this Session with the rendered evidence. Do not poll design_jobs or promise future verification; wait for the monitor result before recording note outcomes.`
+                    ? `${operation}. Job ${output.id}: ${output.status}. Monitor ${monitor.id} will resume this Session with the rendered evidence. Do not poll design_jobs.`
                     : (monitor.evidence?.output ?? `Job ${output.id}: monitor ${monitor.status}.`),
                 metadata: { designID: input.id, jobID: output.id, jobStatus: output.status, monitorID: monitor.id },
               }

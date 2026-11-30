@@ -403,13 +403,13 @@ describe("DesignContext", () => {
 
         yield* reset([document], [job("running")])
         const running = yield* readUpdate(context.load(sessionID), initial)
-        expect(running.text).toContain("verify: running (render_running); next step: wait for the native monitor")
+        expect(running.text).toContain("verify: running (render_running); next step: verification render_running is in the background")
 
         yield* reset([document], [job("failed", { error: "Browser unavailable: Chromium setup failed.\n    at x" })])
         const failed = yield* readUpdate(context.load(sessionID), running)
         expect(failed.text).toContain("verify: failed (render_failed): Browser unavailable: Chromium setup failed.;")
         expect(failed.text).toContain(
-          'record each open note partial with the reason "verification unavailable: Browser unavailable: Chromium setup failed." citing render_failed',
+          "report the failed verification (render_failed: Browser unavailable: Chromium setup failed.). Keep affected notes pending",
         )
         expect(failed.text).not.toContain("    at x")
 

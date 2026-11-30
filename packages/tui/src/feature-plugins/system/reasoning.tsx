@@ -5,6 +5,7 @@ import { IntelligenceLabel } from "@opencode/util/intelligence-label"
 import { createResource, createSignal, onCleanup, Show } from "solid-js"
 import { useLocal } from "../../context/local"
 import { DialogDesignList } from "../../component/dialog-design-list"
+import { DialogDesignJobs } from "../../component/dialog-design-jobs"
 import { DialogIntelligence } from "../../component/dialog-intelligence"
 import { configureReasoning } from "../../component/reasoning-setup"
 import { errorMessage } from "../../util/error"
@@ -140,6 +141,19 @@ export default Plugin.define({
               slash: { name: "design-review" },
               enabled: () => context.ui.router.current().type === "session",
               run: () => context.ui.dialog.show(() => <DialogDesignList context={context} review />),
+            },
+            {
+              id: "design.jobs",
+              title: "Manage Design review jobs",
+              group: "Session",
+              palette: true,
+              slash: { name: "design-jobs" },
+              enabled: () => context.ui.router.current().type === "session",
+              run: () => {
+                const route = context.ui.router.current()
+                if (route.type === "session")
+                  context.ui.dialog.show(() => <DialogDesignJobs sessionID={route.sessionID} />)
+              },
             },
           ],
         }))

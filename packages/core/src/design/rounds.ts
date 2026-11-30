@@ -317,7 +317,7 @@ function refusal(
   if (!update.evidence)
     return claimed
       ? refuse(
-          `${update.status} for ${name} needs evidence: run one verify for the round on the current revision (design_export format verify, wait for its native monitor to complete) and cite it as {"evidence":{"job":"<verify job id>"}}.`,
+          `${update.status} for ${name} needs evidence: cite the completed verify job for the round on the current revision as {"evidence":{"job":"<verify job id>"}}. If it is still running, report the preview and keep the note pending.`,
         )
       : undefined
   const job = jobs.find((item) => item.id === update.evidence!.job)
@@ -600,12 +600,30 @@ export function continuation(document: Rounds & Pick<Design.Info, "id" | "revisi
   const pending = open(document)
   const last = latest(document)
   if (!pending.length || !last) return undefined
+  const verification = latestVerification(document, last.number, jobs)
+  if (last.published && verification?.status !== "completed") return undefined
   return [
     `Design ${document.id}: the feedback round is not finished; ${pending.length === 1 ? "1 note still has" : `${pending.length} notes still have`} no recorded outcome.`,
     `Next step: ${step(document, last, pending, jobs)}`,
     recite(document),
     "Do this step now, then go on to the next one until every note has an outcome, and reply to the reviewer with the outcomes. If you need the reviewer's answer first, ask it in one line and stop.",
   ].join("\n")
+}
+
+export function latestVerification(
+  document: Pick<Design.Info, "revision" | "rounds">,
+  round: number,
+  jobs: ReadonlyArray<Design.Job>,
+) {
+  const latestRound = latest(document)?.number
+  return jobs
+    .filter(
+      (job) =>
+        job.input.format === "verify" &&
+        job.input.revision === document.revision &&
+        (job.verify?.round ?? job.input.round ?? latestRound) === round,
+    )
+    .toSorted((left, right) => right.created - left.created)[0]
 }
 
 /** The first missing step of a round, in the order the round is worked through. */
@@ -633,7 +651,7 @@ function step(
         ),
     )
   if (unverified.length)
-    return `run one verify of the current revision per round: ${unverified.map((round) => `design_export {"revision":"${document.revision}","format":"verify","round":${round}}`).join(", ")}, then wait for its native monitor.`
+    return `start any missing verification in the background: ${unverified.map((round) => `design_export {"revision":"${document.revision}","format":"verify","round":${round}}`).join(", ")}. Share the published preview while verification runs.`
   const failing = pending.filter((note) => failedVerify(document, note, jobs))
   return `record every note's outcome in ONE design_document {"action":"update","id":"${document.id}","input":{"notes":[{"feedback":"<feedback>","index":<n>,"status":"resolved","evidence":{"job":"<verify job>"}}]}}, citing the round's verify job: resolved needs the element found without blocking findings; partial, unresolved and accepted need a reason.${failing.length ? ` A verify failed for ${failing.map((note) => `${note.feedback} #${note.index}`).join(", ")}: record partial with a reason saying what still differs, or unresolved or accepted with a reason.` : ""}`
 }
@@ -645,7 +663,7 @@ export function describeJobs(jobs: ReadonlyArray<Design.Job>, limit = 5) {
     .toSorted((a, b) => (b.finished ?? b.created) - (a.finished ?? a.created))
     .slice(0, limit)
   if (!recent.length)
-    return "Verify jobs: none. Start one with design_export format verify and wait for its native monitor to complete."
+    return "Verify jobs: none. Publication schedules background verification for a new feedback round. Use design_export format verify for an explicit retry."
   return `Recent verify jobs (newest first): ${recent
     .map((job) => {
       const found =

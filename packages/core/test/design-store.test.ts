@@ -1180,7 +1180,7 @@ describe("DesignStore note statuses", () => {
             feedback: round.feedback,
             index: 2,
             reason:
-              'Note status refused: resolved for msg_a_round_01 #2 needs evidence: run one verify for the round on the current revision (design_export format verify, wait for its native monitor to complete) and cite it as {"evidence":{"job":"<verify job id>"}}. Or record it unresolved or accepted with a reason.',
+              'Note status refused: resolved for msg_a_round_01 #2 needs evidence: cite the completed verify job for the round on the current revision as {"evidence":{"job":"<verify job id>"}}. If it is still running, report the preview and keep the note pending. Or record it unresolved or accepted with a reason.',
           },
         ],
         // What the refusals point at, with the notes as this update left them.

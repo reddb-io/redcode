@@ -63,13 +63,13 @@ export const reviewCopy = {
   shareUnavailable:
     "Local network sharing is off. Run redcode service set hostname 0.0.0.0 and redcode service restart, then reopen this review.",
   shareLink: "Send this link to a colleague on the same network:",
-  stateReviewing: "Applying anti-slop…",
+  stateReviewing: "Auditing design quality…",
   qualityReview: "Anti-slop review",
-  runAntiSlop: "Run anti-slop",
+  runAntiSlop: "Apply quality corrections",
   antiSlopFocus: "What should the review and fixes focus on? (optional)",
   antiSlopScope:
     "Audit this variant, fix the findings and publish the changes. Verify once, then stop for your review.",
-  antiSlopRequested: "Anti-slop requested. Follow the audit and fixes in the conversation.",
+  antiSlopRequested: "Quality corrections requested. Follow the audit and fixes in the conversation.",
   feedEmpty: "Replies from the agent appear here.",
   feedUnavailable: "Conversation unavailable",
   accessLost:
@@ -121,7 +121,10 @@ export const reviewCopy = {
   liveTool: "Running {{tool}}",
   liveIdle: "Agent idle",
   liveIdleSince: "Agent idle since {{time}}",
-  liveVerify: "Verify running · {{time}}",
+  liveVerify: "Verifying feedback notes · {{time}}",
+  verifyingNotes: "Verifying feedback notes",
+  feedbackVerification: "Feedback verification",
+  retryVerification: "Retry verification",
   chipRevision: "R{{ordinal}}",
   chipLatest: "Latest",
   chipBehind: "{{count}} behind",

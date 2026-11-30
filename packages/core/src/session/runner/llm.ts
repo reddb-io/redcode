@@ -1028,6 +1028,13 @@ const layer = Layer.effect(
       const all = yield* designs.list(sessionID)
       const documents = all.filter((document) => !document.ended)
       if (all.length && !documents.length) return undefined
+      if (
+        documents.some((document) => {
+          const round = DesignRounds.latest(document)
+          return round?.published && DesignRounds.open(document).some((note) => note.round === round.number)
+        })
+      )
+        return undefined
       const jobs = (yield* Effect.forEach(documents, (document) => designs.jobs(sessionID, document.id))).flat()
       if (jobs.some((job) => job.status === "queued" || job.status === "running")) return undefined
       const user = (yield* store.messages({ sessionID, type: "user", limit: 1 }))[0]
@@ -1810,7 +1817,9 @@ const layer = Layer.effect(
                       outcome.truncated.contextExceeded
                         ? "Compact the conversation or choose a model with a larger context window, then resume."
                         : "Try a lower reasoning budget or another model, then resume.",
-                    ].filter(Boolean).join(" "),
+                    ]
+                      .filter(Boolean)
+                      .join(" "),
                     provider: loaded.model.ref.providerID,
                     model: loaded.model.ref.id,
                   },

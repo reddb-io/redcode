@@ -205,14 +205,7 @@ function progressed(previous: ReadonlyArray<typeof Entry.Type>, current: Readonl
 function state(document: Design.Info, round: number, jobs: ReadonlyArray<Design.Job>) {
   const open = DesignRounds.open(document).toSorted((a, b) => b.round - a.round)
   const last = DesignRounds.latest(document)
-  const verify = jobs
-    .filter(
-      (job) =>
-        job.input.format === "verify" &&
-        job.input.revision === document.revision &&
-        (job.verify?.round ?? job.input.round ?? last?.number) === round,
-    )
-    .toSorted((a, b) => b.created - a.created)[0]
+  const verify = DesignRounds.latestVerification(document, round, jobs)
   const seen = (note: Design.Note) =>
     verify?.status === "completed" && DesignRounds.observed(verify, note) !== undefined
   const cause = verify?.error ? DesignApproval.clip(verify.error.split("\n")[0]!.trim(), 160) : "unknown cause"
@@ -248,11 +241,13 @@ function nextStep(document: Design.Info, round: number, verify: Design.Job | und
   if (unaddressed)
     return `fix the ${unaddressed} unaddressed note${unaddressed === 1 ? "" : "s"} of round ${last?.number ?? round} and mark each with design_document update addressed, or record its outcome`
   if (!last?.published) return `publish one revision with design_preview; it answers round ${last?.number ?? round}`
-  if (!verify || verify.status === "cancelled" || verify.status === "interrupted")
-    return `design_export {"id":"${document.id}","input":{"revision":"${document.revision}","format":"verify","round":${round}}}, then wait for its native monitor`
+  if (!verify)
+    return `design_export {"id":"${document.id}","input":{"revision":"${document.revision}","format":"verify","round":${round}}} if the published round is missing its verification job.`
   if (verify.status === "queued" || verify.status === "running")
-    return `wait for the native monitor of ${verify.id}; do not poll design_jobs`
+    return `verification ${verify.id} is in the background. Report the preview now and record outcomes when evidence is ready; do not wait or poll.`
+  if (verify.status === "cancelled" || verify.status === "interrupted")
+    return `verification ${verify.id} was ${verify.status}. Keep unverified notes pending and retry only on request.`
   if (verify.status === "failed")
-    return `if the failure is outside the design (the browser could not be prepared), record each open note partial with the reason "verification unavailable: ${cause}" citing ${verify.id}; otherwise fix the cause, publish and verify again`
+    return `report the failed verification (${verify.id}: ${cause}). Keep affected notes pending, or record partial with evidence where supported. Let the user decide whether to retry or edit.`
   return `record each note's outcome in one design_document update notes citing ${verify.id}`
 }

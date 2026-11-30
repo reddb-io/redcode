@@ -13,6 +13,7 @@ import { DesignAppConnection } from "../../design/app-connection.js"
 import { DesignAppMode } from "../../design/app-mode.js"
 import { DesignLegacy } from "../../design/legacy.js"
 import { DesignQuality } from "../../design/quality.js"
+import { DesignRenderer } from "../../design/renderer.js"
 import { DesignRounds } from "../../design/rounds.js"
 import { DesignStore } from "../../design/store.js"
 import { FileAccess } from "../../file-access.js"
@@ -43,6 +44,7 @@ export const Plugin = {
   id: "redcode.tool.design-preview",
   effect: Effect.fn("DesignPreviewTool.Plugin")(function* (ctx: Context) {
     const designs = yield* DesignStore.Service
+    const renderer = yield* DesignRenderer.Service
     const apps = yield* DesignAppConnection.Service
     const access = yield* FileAccess.Service
     const permission = yield* Permission.Service
@@ -164,7 +166,8 @@ export const Plugin = {
                   : undefined
               const document =
                 "path" in input
-                  ? existing ?? (yield* DesignLegacy.importPrototype({
+                  ? (existing ??
+                    (yield* DesignLegacy.importPrototype({
                       sessionID: context.sessionID,
                       directory: location.directory,
                       path: input.path,
@@ -179,7 +182,7 @@ export const Plugin = {
                         const { DesignVendor } = await import("../../design/vendor.js")
                         return DesignVendor.FILES[asset].body
                       },
-                    }).pipe(Effect.provideService(DesignStore.Service, designs)))
+                    }).pipe(Effect.provideService(DesignStore.Service, designs))))
                   : yield* designs.get(context.sessionID, input.id)
               const assigned = DesignCollaboration.author(document, context.agent)
               if (assigned) return yield* new Design.Error({ code: "conflict", message: assigned })
@@ -199,8 +202,51 @@ export const Plugin = {
                 yield* tooling(document, context),
                 !importing,
               )
-              // What every round still waits for, so the next step (verify, then record) is in this result.
-              const recited = DesignRounds.recite(yield* designs.get(context.sessionID, document.id))
+              const published = yield* designs.get(context.sessionID, document.id)
+              const round = DesignRounds.latest(published)
+              const answered =
+                round?.published === revision.id && DesignRounds.latest(document)?.published !== revision.id
+              const pending =
+                answered && round ? DesignRounds.open(published).filter((note) => note.round === round.number) : []
+              const verifyAllowed =
+                pending.length > 0 &&
+                (yield* permission
+                  .evaluate({
+                    action: "design_export",
+                    resources: [document.id],
+                    save: [document.id],
+                    sessionID: context.sessionID,
+                    agent: context.agent,
+                    source: source(context),
+                  })
+                  .pipe(Effect.orElseSucceed(() => "deny" as const))) !== "deny"
+              const verification =
+                verifyAllowed && round
+                  ? yield* renderer
+                      .start(context.sessionID, document.id, {
+                        revision: revision.id,
+                        format: "verify",
+                        round: round.number,
+                      })
+                      .pipe(
+                        Effect.match({
+                          onFailure: (error) => ({
+                            jobID: undefined,
+                            text: `Verification could not start: ${error.message}`,
+                          }),
+                          onSuccess: (job) => ({
+                            jobID: job.id,
+                            text: `Verification of ${pending.length} feedback note(s) is ${job.status} in the background (${job.id}). Report the published preview now. Record verified outcomes when the evidence is available.`,
+                          }),
+                        }),
+                      )
+                  : pending.length
+                    ? {
+                        jobID: undefined,
+                        text: "Automatic verification was skipped by the export policy. Report the preview and keep unverified notes pending.",
+                      }
+                    : undefined
+              const recited = DesignRounds.recite(published)
               const notice = yield* Effect.promise(() =>
                 DesignQuality.screenNotice(revision.document.root, revision.document.engine, revision.document.entry),
               )
@@ -231,8 +277,13 @@ export const Plugin = {
                     : ""
               return {
                 output: revision,
-                content: `Published revision R${number} (${revision.id}) for ${revision.designID}. Name it R${number} in your reply. The user can annotate this revision. Root: ${revision.document.root}${unchanged}${notice ?? ""}${link ? `\n${link}` : ""}${recited ? `\n${recited}` : ""}`,
-                metadata: { designID: document.id, revision: revision.id, ordinal: number },
+                content: `Published revision R${number} (${revision.id}) for ${revision.designID}. Name it R${number} in your reply. The user can annotate this revision. Root: ${revision.document.root}${unchanged}${notice ?? ""}${link ? `\n${link}` : ""}${verification ? `\n${verification.text}` : ""}${recited ? `\n${recited}` : ""}`,
+                metadata: {
+                  designID: document.id,
+                  revision: revision.id,
+                  ordinal: number,
+                  ...(verification?.jobID ? { jobID: verification.jobID } : {}),
+                },
               }
             }).pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error }))),
         })

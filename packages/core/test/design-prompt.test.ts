@@ -48,9 +48,9 @@ describe("Design prompt", () => {
       "Every note of the message is listed and none is dropped",
       "read that note in full with design_read section notes, passing its feedback id and note number",
       "Notes arrive in rounds",
-      "design_export format verify with round set to the round's number",
+      "Publication starts one verification in the background",
       "The anti-slop review is optional and not a step of a round",
-      "Announce “Applying anti-slop” only while it runs",
+      "Feedback verification is a separate job",
       "Audit findings are reported, never fixed on your own",
       "The fixes the user's notes ask for are always completed",
     ])
@@ -104,7 +104,7 @@ describe("Design prompt", () => {
       "Fix the notes in the prototype source. After each note or group, mark it",
       "A note you will not change: record it instead",
       "Publish one revision with design_preview",
-      "Run one verify: design_export",
+      "Share the preview immediately",
       "Record every note's outcome in ONE",
       "Reply for the",
     ].entries()) {

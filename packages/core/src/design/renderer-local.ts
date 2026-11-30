@@ -279,6 +279,7 @@ export const make = Effect.gen(function* () {
   const processes = yield* AppProcess.Service
   const scope = yield* Scope.Scope
   const lock = yield* Semaphore.make(1)
+  const admission = yield* Semaphore.make(1)
   const active = new Map<string, Fiber.Fiber<void, Design.Error>>()
   const builds = new Map<string, Promise<string>>()
 
@@ -1670,6 +1671,15 @@ export const make = Effect.gen(function* () {
         })
       if (!DesignRounds.notes(document, round).length)
         return yield* new Design.Error({ code: "invalid", message: `Round ${round} has no notes to verify` })
+      const existing = (yield* store.jobs(sessionID, id)).find(
+        (job) =>
+          active.has(job.id) &&
+          job.input.format === "verify" &&
+          job.input.revision === input.revision &&
+          (job.input.round ?? round) === round,
+      )
+      if (existing) return existing
+      input = { ...input, round }
       budget = Math.min(1800, 90 + 50 * DesignRounds.notes(document, round).length)
     }
     const candidate =
@@ -1750,7 +1760,7 @@ export const make = Effect.gen(function* () {
         force: true,
       }),
     )
-    return yield* store.putJob(sessionID, { ...job, status: "cancelled", finished: Date.now() })
+    return yield* store.putJob(sessionID, { ...current, status: "cancelled", finished: Date.now() })
   })
   const jobs = Effect.fn("DesignRenderer.jobs")(function* (sessionID: Design.Info["sessionID"], id: Design.ID) {
     return yield* Effect.forEach(yield* store.jobs(sessionID, id), (job) =>
@@ -1759,7 +1769,12 @@ export const make = Effect.gen(function* () {
         : Effect.succeed(job),
     )
   })
-  return { start, cancel, jobs, directory }
+  return {
+    start: (...args: Parameters<typeof start>) => admission.withPermit(start(...args)),
+    cancel,
+    jobs,
+    directory,
+  }
 })
 
 /** Renders, exports and previews in the location's process. */

@@ -3782,18 +3782,23 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
     drawEvidence()
     const jobList = element("jobs")
     const rows = jobs.map((job) => {
-      const signature = JSON.stringify([current.id, current.name, job])
+      const signature = JSON.stringify([current.id, current.name, current.revision, job])
       const previous = jobRows.get(job.id)
       if (previous?.signature === signature) return previous.row
       const row = document.createElement("div")
       row.className = "note"
       const reviewing = job.input.format === "audit" || job.input.format === "verify"
-      const label = reviewing
-        ? job.status === "queued" || job.status === "running"
-          ? copy.stateReviewing
-          : copy.qualityReview
-        : job.input.format
-      row.textContent = `${label}${reviewing ? ` (${job.input.format})` : ""} · ${job.status} · ${Math.round(job.progress * 100)}%${job.error ? ` · ${job.error}` : ""}`
+      const label =
+        job.input.format === "verify"
+          ? job.status === "queued" || job.status === "running"
+            ? copy.verifyingNotes
+            : copy.feedbackVerification
+          : reviewing
+            ? job.status === "queued" || job.status === "running"
+              ? copy.stateReviewing
+              : copy.qualityReview
+            : job.input.format
+      row.textContent = `${label} · ${job.status} · ${Math.round(job.progress * 100)}%${job.error ? ` · ${job.error}` : ""}`
       if (job.audit) {
         const details = document.createElement("details")
         const summary = document.createElement("summary")
@@ -3807,12 +3812,22 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
         details.append(summary, content)
         row.append(details)
       }
-      if (job.status === "queued" || job.status === "running" || job.status === "completed") {
+      const retry =
+        job.input.format === "verify" &&
+        job.input.revision === current.revision &&
+        (job.status === "failed" || job.status === "cancelled" || job.status === "interrupted")
+      if (retry || job.status === "queued" || job.status === "running" || job.status === "completed") {
         const button = document.createElement("button")
-        button.dataset.copy = job.status !== "completed" ? "cancel" : "download"
-        button.textContent = job.status !== "completed" ? copy.cancel : copy.download
+        const action = retry ? "retryVerification" : job.status !== "completed" ? "cancel" : "download"
+        button.dataset.copy = action
+        button.textContent = copy[action]
         button.onclick = () =>
           void run(async () => {
+            if (retry) {
+              await api(`/${current.id}/job`, "POST", job.input)
+              await refresh()
+              return
+            }
             if (job.status !== "completed") {
               await api(`/${current.id}/job/${job.id}/cancel`, "POST")
               await refresh()

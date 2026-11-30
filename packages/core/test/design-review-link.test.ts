@@ -4,10 +4,13 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
 import { Design } from "@opencode/schema/design"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { DesignAppConnection } from "@opencode/core/design/app-connection"
 import { DesignApp } from "@opencode/core/design/app"
 import { DesignStore } from "@opencode/core/design/store"
+import { DesignRenderer } from "@opencode/core/design/renderer"
+import { DesignRounds } from "@opencode/core/design/rounds"
 import { FileAccess } from "@opencode/core/file-access"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
@@ -81,6 +84,8 @@ const revision: Design.Revision = {
   files: { "index.html": "hash" },
   document,
 }
+let activeDocument = document
+const verifications: Design.Render[] = []
 
 const linkNode = makeLocationNode({
   name: "test/design-review-link-plugins",
@@ -90,29 +95,66 @@ const linkNode = makeLocationNode({
       yield* registerToolPlugin(DesignPreviewTool.Plugin)
     }),
   ),
-  deps: [Tool.node, Permission.node, DesignAppConnection.node, DesignStore.node, FileAccess.node, Location.node],
+  deps: [
+    Tool.node,
+    Permission.node,
+    DesignAppConnection.node,
+    DesignStore.node,
+    DesignRenderer.node,
+    FileAccess.node,
+    Location.node,
+  ],
 })
 
 const tools = testEffect(
   AppNodeBuilder.build(LayerNode.group([Tool.node, linkNode]), [
     Location.node.replace(tempLocationLayer),
-    Permission.node.replace(permissionLayer({ assert: (input) => Effect.sync(() => assertions.push(input)) })),
+    Permission.node.replace(
+      permissionLayer({
+        assert: (input) => Effect.sync(() => assertions.push(input)),
+        evaluate: () => Effect.succeed("allow"),
+      }),
+    ),
     DesignStore.node.replace(
       Layer.mock(DesignStore.Service, {
         storage: path.join(root, "store"),
         blobs: path.join(root, "blobs"),
         configured: () => Effect.succeed(undefined),
-        get: () => Effect.succeed(document),
+        get: () => Effect.sync(() => activeDocument),
         list: () => Effect.succeed([document]),
         publish: (_session, id, name, _read, _tooling, answer) =>
           Effect.sync(() => {
             publishes.push({ id, name, answer })
+            if (answer)
+              activeDocument = {
+                ...activeDocument,
+                ...DesignRounds.published(activeDocument, revision.id),
+                revision: revision.id,
+              }
             return revision
           }),
         revisions: () => Effect.succeed([revision]),
       }),
     ),
     FileAccess.node.replace(Layer.mock(FileAccess.Service, {})),
+    DesignRenderer.node.replace(
+      Layer.mock(DesignRenderer.Service, {
+        start: (_session, designID, input) =>
+          Effect.sync(() => {
+            verifications.push(input)
+            return {
+              id: "render_verify",
+              designID,
+              input,
+              created: 1,
+              status: "queued",
+              progress: 0,
+              result: null,
+              error: null,
+            }
+          }),
+      }),
+    ),
     DesignAppConnection.node.replace(
       Layer.mock(DesignAppConnection.Service, {
         host: () => served.host,
@@ -134,6 +176,8 @@ const reset = (host?: DesignApp.Host) =>
     requests.length = 0
     assertions.length = 0
     publishes.length = 0
+    verifications.length = 0
+    activeDocument = document
   })
 
 describe("design_link", () => {
@@ -180,6 +224,36 @@ describe("design_link", () => {
 })
 
 describe("design_preview", () => {
+  tools.effect("publishes the review link and queues feedback verification once for the answered round", () =>
+    Effect.gen(function* () {
+      yield* reset({ url: redcode.url.origin, authorization })
+      activeDocument = {
+        ...document,
+        ...DesignRounds.admit(
+          document,
+          Design.Feedback.make({
+            id: SessionMessage.ID.make("msg_feedback"),
+            revision: "rev_previous",
+            text: "",
+            items: [{ target: "#profile", text: "Make Profile stand out" }],
+            assets: [],
+            snapshot: "",
+            delivery: "steer",
+            end: false,
+          }),
+        ),
+      }
+      const tool = yield* Tool.Service
+      const input = call({ id: designID }, DesignPreviewTool.name)
+      const first = yield* executeTool(tool, input)
+      expect(first).toMatchObject({ status: "completed", metadata: { jobID: "render_verify" } })
+      expect(JSON.stringify(first.content)).toContain("in the background")
+      expect(JSON.stringify(first.content)).toContain("/review")
+      expect((yield* executeTool(tool, input)).status).toBe("completed")
+      expect(verifications).toEqual([{ revision: revision.id, format: "verify", round: 1 }])
+    }),
+  )
+
   for (const input of [{ id: designID }, { path: root }, { path: path.join(root, ".") }])
     tools.effect(`reuses the existing document and feedback gate for ${JSON.stringify(input)}`, () =>
       Effect.gen(function* () {
