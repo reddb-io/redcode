@@ -1,13 +1,7 @@
 import { Option, Schema } from "effect"
 
 /** What a notice means, so surfaces with their own copy can translate it; `message` stays the English fallback. */
-export type NoticeCode =
-  | "unreachable"
-  | "browserDisabled"
-  | "alreadyOpen"
-  | "pending"
-  | "opened"
-  | "launchFailed"
+export type NoticeCode = "unreachable" | "browserDisabled" | "alreadyOpen" | "pending" | "opened" | "launchFailed"
 
 export interface Notice {
   readonly variant: "info" | "error"
@@ -36,11 +30,32 @@ const Link = Schema.Struct({ url: Schema.String, network: Schema.optional(Schema
  * it directly; any other browser gets a page that explains how to get in. `embed` asks for the simplified review
  * shown beside the session, without the conversation the session already shows.
  */
-export function designReviewURL(origin: string, sessionID: string, options?: { readonly embed?: boolean }) {
+export function designReviewURL(
+  origin: string,
+  sessionID: string,
+  options?: { readonly embed?: boolean; readonly canvas?: boolean },
+) {
   const url = new URL(`/design/session/${encodeURIComponent(sessionID)}/review`, origin)
-  if (options?.embed) url.searchParams.set("embed", "1")
+  if (options?.embed || options?.canvas) url.searchParams.set("embed", "1")
+  if (options?.canvas) url.searchParams.set("canvas", "1")
   return url.toString()
 }
+
+/** Commands from the desktop chrome to the trusted review shell. The prototype remains sandboxed inside it. */
+export type DesignCanvasAction =
+  | "notes"
+  | "settings"
+  | "jobs"
+  | "annotate"
+  | "present"
+  | "approve"
+  | "device-ios"
+  | "device-android"
+  | "canvas-fit"
+  | "canvas-actual"
+
+export const DESIGN_CANVAS_EVENT = "redcode:design-canvas"
+export const DESIGN_CANVAS_TITLE = "Design preview · Redcode"
 
 function usePublicReviewOrigin<T extends { readonly url: string }>(link: T, endpoint: string, sessionID: string): T {
   const target = new URL(designReviewURL(endpoint, sessionID))

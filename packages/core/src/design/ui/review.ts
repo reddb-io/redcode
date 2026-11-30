@@ -50,6 +50,8 @@ export interface ReviewOptions {
    * out. The preview, variants, screens, devices, params, notes, the composer that sends them and approval stay.
    */
   embedded?: boolean
+  /** Dedicated desktop surface. App chrome owns the shortcuts and opens the review tools on demand. */
+  canvas?: boolean
   /** Follows the server's conversation feed; absent when the host renders the conversation itself. */
   feed?: (
     url: string,
@@ -91,6 +93,7 @@ export function mountReview(host: HTMLElement, options: ReviewOptions) {
   const root = host.attachShadow({ mode: "open" })
   host.dataset.theme = "application"
   host.dataset.embedded = String(!!options.embedded)
+  host.dataset.canvas = String(!!options.canvas)
   const scheme = matchMedia("(prefers-color-scheme: dark)")
   const compactViewport = matchMedia("(max-width: 767px)")
   const densitySource = host.parentElement?.closest<HTMLElement>("[data-density]") ?? document.documentElement
@@ -984,6 +987,24 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
   const inspectorSheet = element<HTMLDialogElement>("inspector-sheet")
   const inspectorSlot = document.createComment("inspector")
   inspector.before(inspectorSlot)
+  if (options.canvas) {
+    const canvasStyle = document.createElement("style")
+    canvasStyle.textContent = `
+      #toolbar, main > #inspector, #share { display: none !important }
+      main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) }
+      #mobile-preview-settings { display: block }
+      #mobile-preview-settings .variant-bar { padding: 4px 0; flex-wrap: wrap; overflow: visible }
+      #inspector-sheet { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(360px, 100%); height: 100%; max-height: none; border-radius: 0 }
+      .canvas-presentation { width: 100%; height: 100%; max-width: none; max-height: none; inset: 0; margin: 0; padding: 0; border: 0; background: var(--surface); color: var(--ink) }
+      .canvas-presentation[open] { display: flex; flex-direction: column }
+      .canvas-presentation header { justify-content: flex-end; padding: 4px 8px }
+      .canvas-presentation iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #111 }
+    `
+    root.append(canvasStyle)
+    const settings = element("mobile-preview-settings")
+    settings.prepend(element("designs"))
+    settings.append(element("variants").closest(".variant-bar")!, element("present"))
+  }
   const previewControls = [
     ["revision-tools", "mobile-revisions"],
     ["width", "mobile-width"],
@@ -996,6 +1017,13 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
   })
   let inspectorOpener: HTMLElement | undefined
   const openInspector = (settings = false) => {
+    if (inspectorSheet.open) {
+      if (settings) {
+        selectTab("details")
+        input("revisions").focus()
+      }
+      return
+    }
     inspectorOpener = root.activeElement instanceof HTMLElement ? root.activeElement : element("inspect")
     inspectorSheet.querySelector<HTMLElement>("[data-action-status]")!.textContent = ""
     if (settings) selectTab("details")
@@ -1010,11 +1038,11 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
   inspectorSheet.addEventListener(
     "close",
     () => {
-      if (state.stopped) return
+      if (state.stopped || inspectorSheet.open) return
       const focused = root.activeElement
       inspectorSlot.after(inspector)
       element("inspect").setAttribute("aria-expanded", "false")
-      if (host.clientWidth > 640) {
+      if (!options.canvas && host.clientWidth > 640) {
         if (focused instanceof HTMLElement && inspector.contains(focused)) focused.focus({ preventScroll: true })
         else inspector.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.focus({ preventScroll: true })
         return
@@ -1024,7 +1052,7 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
     { signal: controller.signal },
   )
   const syncInspectorLayout = () => {
-    const narrow = host.clientWidth <= 640
+    const narrow = options.canvas || host.clientWidth <= 640
     // Only controls and the inspector move. The live preview iframes keep their DOM parent and state.
     for (const control of previewControls) {
       const parent = narrow ? control.slot : control.anchor.parentNode!
@@ -1037,6 +1065,25 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
   const inspectorLayout = new ResizeObserver(syncInspectorLayout)
   inspectorLayout.observe(host)
   syncInspectorLayout()
+
+  if (options.canvas)
+    host.addEventListener(
+      "redcode:design-canvas",
+      (event) => {
+        const action = (event as CustomEvent<unknown>).detail
+        if (action === "settings") return openInspector(true)
+        if (action === "notes" || action === "jobs") {
+          selectTab(action === "notes" ? "review" : "assets")
+          return openInspector()
+        }
+        if (
+          action === "annotate" || action === "present" || action === "approve" ||
+          action === "device-ios" || action === "device-android" ||
+          action === "canvas-fit" || action === "canvas-actual"
+        ) element<HTMLButtonElement>(action).click()
+      },
+      { signal: controller.signal },
+    )
 
   const paramContext = (): Design.ParamContext => ({
     values: structuredClone(state.params),
@@ -4238,6 +4285,53 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
     if (state.revision) url.searchParams.set("revision", state.revision)
     if (state.variant) url.searchParams.set("variant", state.variant)
     url.hash = currentScreen()
+    if (options.canvas) {
+      if (root.querySelector(".canvas-presentation[open]")) return
+      const revision = state.revision
+      const variant = state.variant
+      const dialog = document.createElement("dialog")
+      dialog.className = "canvas-presentation"
+      dialog.setAttribute("aria-label", copy.presentTitle)
+      const toolbar = document.createElement("header")
+      const view = document.createElement("button")
+      view.type = "button"
+      view.textContent = copy.presenterView
+      const close = document.createElement("button")
+      close.type = "button"
+      close.textContent = copy.cancel
+      toolbar.append(view, close)
+      const frame = document.createElement("iframe")
+      frame.title = copy.presentTitle
+      frame.allowFullscreen = true
+      url.searchParams.set("workspace", "1")
+      frame.src = url.toString()
+      const slide = () => {
+        try {
+          return frame.contentWindow?.location.hash || url.hash
+        } catch {
+          return url.hash
+        }
+      }
+      close.onclick = () => dialog.close()
+      view.onclick = () => {
+        const presenter = url.searchParams.get("view") !== "presenter"
+        url.hash = slide()
+        url.searchParams.set("view", presenter ? "presenter" : "audience")
+        view.textContent = presenter ? copy.audienceView : copy.presenterView
+        frame.src = url.toString()
+      }
+      frame.onload = () => frame.contentWindow?.focus()
+      dialog.addEventListener("close", () => {
+        const screen = slide().slice(1)
+        dialog.remove()
+        if (screen && state.design?.id === design.id && state.revision === revision && state.variant === variant)
+          selectScreen(screen)
+      }, { once: true })
+      dialog.append(toolbar, frame)
+      root.append(dialog)
+      dialog.showModal()
+      return
+    }
     open(url.toString(), `redcode-audience-${design.id}`)
   }
   /** Offers the open design's target viewports, keeping the chosen width when the new list has it. */
@@ -5197,7 +5291,7 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
       if (!paramComponents().some((item) => item.id === event.data.component)) return
       state.component = event.data.component
       selectTab("params")
-      if (host.clientWidth <= 640 && !inspectorSheet.open) openInspector()
+      if ((options.canvas || host.clientWidth <= 640) && !inspectorSheet.open) openInspector()
       drawParams()
       save()
       return

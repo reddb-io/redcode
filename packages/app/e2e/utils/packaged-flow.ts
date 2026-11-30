@@ -15,12 +15,29 @@ export async function packagedFlow() {
   const home = path.join(root, "home")
   const profile = path.join(root, "desktop")
   const config = path.join(home, ".red", "code")
+  const state = path.join(config, "state")
   const directory = path.join(root, "workspace")
   const registration = () =>
-    readFile(path.join(config, "state", "service.json"), "utf8").then(
+    readFile(path.join(state, "service.json"), "utf8").then(
       (data): Registration => JSON.parse(data),
       () => undefined,
     )
+  // Opening a Design review starts a detached app under this fixture's private state directory.
+  // Stop it by its authenticated loopback endpoint before removing that directory.
+  const stopDesign = async () => {
+    const [info, secret] = await Promise.all([
+      readFile(path.join(state, "design.json"), "utf8"),
+      readFile(path.join(state, "design.token"), "utf8"),
+    ])
+    const url = URL.parse(JSON.parse(info).url)
+    if (url?.protocol !== "http:" || (url.hostname !== "127.0.0.1" && url.hostname !== "[::1]")) return
+    const response = await fetch(new URL("/app/shutdown", url), {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret.trim()}`, connection: "close" },
+      signal: AbortSignal.timeout(3_000),
+    })
+    await response.arrayBuffer()
+  }
   const env = {
     ...Object.fromEntries(
       Object.entries(process.env).filter(([name]) => !/^(?:REDCODE_|OPENCODE_|ELECTRON_|OTEL_)/i.test(name)),
@@ -116,6 +133,7 @@ export async function packagedFlow() {
           )
         else child.kill("SIGKILL")
       }
+      await stopDesign().catch(() => undefined)
       if (await registration())
         await execute(process.env.REDCODE_QUIT_CLI!, ["service", "stop"], { env, timeout: 30_000 }).catch(
           () => undefined,

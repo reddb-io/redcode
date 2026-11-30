@@ -3,6 +3,12 @@ import { createStore, reconcile } from "solid-js/store"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import type { Browser } from "@opencode/plugin-browser/rpc"
 import { createKeyed, type SessionRef, type SetupContext } from "../sdk"
+import {
+  DESIGN_CANVAS_EVENT,
+  DESIGN_CANVAS_TITLE,
+  designReviewURL,
+  type DesignCanvasAction,
+} from "@opencode/util/design-review"
 import { readHref } from "./comment"
 import {
   createConnection,
@@ -388,6 +394,12 @@ export function createModel(ctx: SetupContext<typeof definition>) {
 
   const openURL = (session: Session, url: string) => command(session, { type: "tabs.open", url })
 
+  const canvasURL = (session: SessionRef) => designReviewURL(session.server.url, session.id, { canvas: true })
+  const canvasTab = (session: SessionRef) => {
+    const url = canvasURL(session)
+    return attachment(session)?.browser?.tabs.find((item) => item.url === url)
+  }
+
   // Only the routed session has a file model to resolve workspace paths with: the session screen's.
   const files = (session: Session) => {
     const screen = ctx.screen.current()
@@ -432,6 +444,35 @@ export function createModel(ctx: SetupContext<typeof definition>) {
     canOpen,
     openFile,
     openURL,
+    openDesign(session: SessionRef) {
+      command(session, { type: "tabs.open", url: canvasURL(session), focus: false })
+    },
+    designTab(session: SessionRef) {
+      const item = canvasTab(session)
+      if (!item) return
+      const embed = attachment(session)?.embeds[item.id]
+      return {
+        id: item.id,
+        ...(embed ? { embed } : {}),
+        loading: item.loading,
+        failed: !!item.loadError,
+        controls: item.title === DESIGN_CANVAS_TITLE,
+      }
+    },
+    loadDesign(session: SessionRef, id: string) {
+      const item = canvasTab(session)
+      if (!item || item.id !== id) return
+      live.get(session.key)?.registration?.load(item.id)
+    },
+    designAction(session: SessionRef, action: DesignCanvasAction) {
+      const item = canvasTab(session)
+      if (!item || item.loading || item.loadError || item.title !== DESIGN_CANVAS_TITLE) return
+      // Recheck location inside the document in case this tab navigated after the last inventory.
+      const url = JSON.stringify(canvasURL(session))
+      const event = JSON.stringify(DESIGN_CANVAS_EVENT)
+      const script = `if(location.href===${url})document.getElementById("review")?.dispatchEvent(new CustomEvent(${event},{detail:${JSON.stringify(action)}}))`
+      command(session, { type: "evaluate", tabID: item.id, script })
+    },
     command,
     tab,
     /** Opens a blank tab for the user, whose pane then focuses the address field. */
@@ -481,7 +522,12 @@ export function createModel(ctx: SetupContext<typeof definition>) {
 
       if (!attached(session)) return []
 
-      return attachment(session)?.browser?.tabs.flatMap((item) => (open.includes(item.id) ? [item.id] : [])) ?? []
+      const canvas = canvasURL(session)
+      return (
+        attachment(session)?.browser?.tabs.flatMap((item) =>
+          open.includes(item.id) && item.url !== canvas ? [item.id] : [],
+        ) ?? []
+      )
     },
     error: (session: Session) => state.errors[session.key] ?? attachment(session)?.error,
     suspended: (session: Session) => attachment(session)?.suspended ?? false,

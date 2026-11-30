@@ -390,7 +390,13 @@ function read(
       // The review frames each design in turn, so the page allows what any of the session's designs was granted.
       const grants = (yield* store.list(sessionID)).flatMap((document) => (document.live ? [document.live] : []))
       return html(
-        DesignPage.review(sessionID, endpoint, configured?.breakpoints, url.searchParams.get("embed") === "1"),
+        DesignPage.review(
+          sessionID,
+          endpoint,
+          configured?.breakpoints,
+          url.searchParams.get("embed") === "1",
+          url.searchParams.get("canvas") === "1",
+        ),
         200,
         DesignPage.livePolicy(pageCSP, {
           microphone: grants.some((grant) => grant.microphone),

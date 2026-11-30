@@ -48,6 +48,12 @@ const setup: Setup<typeof definition> = (ctx) => {
     canOpen: (session, path) => model()?.canOpen(session, path) ?? false,
     open: (session, url) => model()?.openURL(session, url),
     openFile: (session, path) => model()?.openFile(session, path),
+    design: {
+      open: (session) => model()?.openDesign(session),
+      tab: (session) => model()?.designTab(session),
+      load: (session, id) => model()?.loadDesign(session, id),
+      action: (session, action) => model()?.designAction(session, action),
+    },
   })
 
   ctx.add(Command, (): Command | undefined => {
