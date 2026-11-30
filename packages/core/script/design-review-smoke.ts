@@ -738,8 +738,14 @@ try {
   const reviewing = { ...jobs[0]!, id: "job_live_review", status: "running" as const, progress: 0.5, audit: undefined }
   state.jobs = [...jobs, reviewing]
   await refreshJobs()
-  assert.equal(await page.locator("#agent-state").textContent(), "Applying anti-slop…")
-  assert.ok((await page.locator("#jobs").textContent())?.includes("Applying anti-slop… (audit) · running · 50%"))
+  assert.equal(await page.locator("#agent-state").textContent(), "Auditing design quality…")
+  assert.ok((await page.locator("#jobs").textContent())?.includes("Auditing design quality… · running · 50%"))
+  const verifying = { ...reviewing, input: { revision: "rev_latest", format: "verify" as const, round: 1 } }
+  state.jobs = [...jobs, verifying]
+  await refreshJobs()
+  assert.match((await page.locator("#agent-state").textContent()) ?? "", /^Verifying feedback notes · /)
+  assert.ok((await page.locator("#jobs").textContent())?.includes("Verifying feedback notes · running · 50%"))
+  assert.equal(await page.locator("#jobs").getByRole("button", { name: "Cancel", exact: true }).count(), 1)
   state.jobs = [...jobs, { ...reviewing, status: "completed", progress: 1 }]
   await refreshJobs()
   assert.match((await page.locator("#agent-state").textContent()) ?? "", /^Agent idle/)
