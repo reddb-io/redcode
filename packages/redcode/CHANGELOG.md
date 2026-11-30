@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.91.7
+
+### Patch Changes
+
+- Publish the first interactive design sooner and verify feedback in the background with a distinct review status.
+
 ## 0.91.6
 
 ### Patch Changes
