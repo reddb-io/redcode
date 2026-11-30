@@ -29,6 +29,28 @@ function browser(opens: boolean) {
 }
 
 describe("openDesignReview", () => {
+  test("uses the configured HTTPS origin for a signed review behind a reverse proxy", async () => {
+    const publicEndpoint = { ...endpoint, url: "https://redcode.example:8443" }
+    const expected = "https://redcode.example:8443/design/session/ses_a/review?ticket=signed"
+    const network = "http://192.168.1.10:4096/design/session/ses_a/review?ticket=signed"
+    const remote = server([{ outcome: "claimed", token: 1, url: review, network }])
+    const opener = browser(true)
+    expect(
+      await openDesignReview({
+        sessionID: "ses_a",
+        endpoint: publicEndpoint,
+        explicit: true,
+        reportOpened: true,
+        fetch: remote.fetch,
+        launch: opener.launch,
+      }),
+    ).toMatchObject({ url: expected, network })
+    expect(opener.launched).toEqual([expected])
+    expect(await getDesignReviewLink({ sessionID: "ses_a", endpoint: publicEndpoint, fetch: remote.fetch })).toEqual({
+      url: expected,
+    })
+  })
+
   test("reportOpened returns a persistent address even on loopback and never opens a connected review twice", async () => {
     const remote = server([
       { outcome: "claimed", token: 1, url: review },
