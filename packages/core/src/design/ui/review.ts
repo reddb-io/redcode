@@ -1239,7 +1239,7 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
   const save = () => {
     if (!state.design) return
     try {
-      localStorage.setItem(
+      sessionStorage.setItem(
         key(),
         JSON.stringify({
           notes: state.notes,
@@ -2872,10 +2872,10 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
   /** Removes the message parts from a revision's stored draft once they moved to another revision. */
   const release = (name: string) => {
     try {
-      const stored = JSON.parse(localStorage.getItem(name) ?? "null")
+      const stored = JSON.parse(sessionStorage.getItem(name) ?? "null")
       if (!stored || typeof stored !== "object") return
       for (const field of draftFields) delete stored[field]
-      localStorage.setItem(name, JSON.stringify(stored))
+      sessionStorage.setItem(name, JSON.stringify(stored))
     } catch {
       // Without storage nothing was left behind to move.
     }
@@ -2887,9 +2887,9 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
   const sweep = (sent: Design.Feedback) => {
     const prefix = `redcode:design:${endpoint}:${state.design?.id}:`
     try {
-      for (const name of Object.keys(localStorage)) {
+      for (const name of Object.keys(sessionStorage)) {
         if (!name.startsWith(prefix) || name === key()) continue
-        const stored = JSON.parse(localStorage.getItem(name) ?? "null")
+        const stored = JSON.parse(sessionStorage.getItem(name) ?? "null")
         if (!stored || typeof stored !== "object" || Array.isArray(stored)) continue
         const notes = Array.isArray(stored.notes)
           ? stored.notes.filter(
@@ -2905,7 +2905,7 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
         const text = !!sent.text && typeof stored.text === "string" && stored.text.trim() === sent.text
         const dropped = Array.isArray(notes) && notes.length !== stored.notes.length
         if (!dropped && !pending && !text) continue
-        localStorage.setItem(
+        sessionStorage.setItem(
           name,
           JSON.stringify({
             ...stored,
@@ -2940,7 +2940,11 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
     input("variant-prompt").value = ""
     input("note").value = ""
     try {
-      const stored = JSON.parse(localStorage.getItem(key()) ?? "null")
+      const name = key()
+      const saved = sessionStorage.getItem(name)
+      // Give an existing draft to the first tab that opens this revision after upgrading.
+      const legacy = saved === null ? localStorage.getItem(name) : null
+      const stored = JSON.parse(saved ?? legacy ?? "null")
       if (stored) {
         state.notes = stored.notes ?? []
         state.params = stored.params ?? {}
@@ -2965,6 +2969,10 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
         state.retarget = stored.retarget ?? {}
         input("variant-prompt").value = stored.variantPrompt ?? ""
         input("note").value = stored.text ?? ""
+        if (legacy !== null) {
+          sessionStorage.setItem(name, legacy)
+          localStorage.removeItem(name)
+        }
       }
     } catch {
       status(copy.failure, "failure")

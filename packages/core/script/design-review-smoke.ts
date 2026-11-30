@@ -262,7 +262,8 @@ const server = Bun.serve({
   },
 })
 const browser = await chromium.launch({ headless: true })
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+const page = await context.newPage()
 try {
   // The review's slide frames are always 1920×1080, even when their host scales them down.
   // A padded deck must not turn that native-size frame into a scrolling document.
@@ -843,7 +844,7 @@ try {
   // The live reload moved the typed message: the revision it left keeps no copy to offer again.
   const draftOf = (revision: string) =>
     page.evaluate(
-      (name) => JSON.parse(localStorage.getItem(name) ?? "{}"),
+      (name) => JSON.parse(sessionStorage.getItem(name) ?? "{}"),
       `redcode:design:${endpoint}:${design.id}:${revision}`,
     )
   assert.equal((await draftOf("rev_new")).text, undefined)
@@ -1061,7 +1062,10 @@ try {
   // thousands of hidden elements, or whose variant root has no box of its own, still yields its screenshot.
   for (const mode of ["opt-out", "capture-failure", "scrolled-capture", "hidden-screens", "boxless-variant"]) {
     state.document = { ...state.document, approvedRevision: null, ended: false }
-    await page.evaluate(() => localStorage.clear())
+    await page.evaluate(() => {
+      localStorage.clear()
+      sessionStorage.clear()
+    })
     await page.reload()
     await page.waitForFunction(
       () => !document.querySelector("#review")!.shadowRoot!.querySelector<HTMLButtonElement>("#approve")?.disabled,
@@ -1182,6 +1186,41 @@ try {
   await page.screenshot({
     path: path.join(process.env.REDCODE_DESIGN_SMOKE_ARTIFACTS ?? directory.path, "creative-mobile.png"),
   })
+  const draftKey = `redcode:design:${endpoint}:${design.id}:${state.document.revision}`
+  await page.evaluate(
+    (key) => localStorage.setItem(key, JSON.stringify({ text: "Draft from the previous version" })),
+    draftKey,
+  )
+  const firstTab = await page.context().newPage()
+  const secondTab = await page.context().newPage()
+  try {
+    await firstTab.goto(page.url())
+    await firstTab.waitForFunction(
+      () =>
+        document.querySelector("#review")?.shadowRoot?.querySelector<HTMLTextAreaElement>("#note")?.value ===
+        "Draft from the previous version",
+    )
+    await firstTab.locator("#note").fill("First tab draft")
+    await secondTab.goto(page.url())
+    await secondTab.waitForFunction(
+      (revision) =>
+        document.querySelector("#review")?.shadowRoot?.querySelector<HTMLSelectElement>("#revisions")?.value ===
+        revision,
+      state.document.revision,
+    )
+    assert.equal(await secondTab.locator("#note").inputValue(), "")
+    await secondTab.locator("#note").fill("Second tab draft")
+    await firstTab.reload()
+    await firstTab.waitForFunction(
+      () =>
+        document.querySelector("#review")?.shadowRoot?.querySelector<HTMLTextAreaElement>("#note")?.value ===
+        "First tab draft",
+    )
+    assert.equal(await secondTab.locator("#note").inputValue(), "Second tab draft")
+  } finally {
+    await firstTab.close()
+    await secondTab.close()
+  }
   assert.deepEqual(errors, [])
   console.log(
     JSON.stringify({

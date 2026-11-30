@@ -42,6 +42,18 @@ export function designReviewURL(origin: string, sessionID: string, options?: { r
   return url.toString()
 }
 
+function usePublicReviewOrigin<T extends { readonly url: string }>(link: T, endpoint: string, sessionID: string): T {
+  const target = new URL(designReviewURL(endpoint, sessionID))
+  if (target.protocol !== "https:") return link
+  const signed = URL.parse(link.url)
+  if (signed?.protocol !== "http:" || signed.pathname !== target.pathname) return link
+  const ticket = signed.searchParams.get("ticket")
+  if (!ticket) return link
+  // The proxy can terminate HTTPS before Redcode signs the link. Keep the review grant on the origin used by this client.
+  target.searchParams.set("ticket", ticket)
+  return { ...link, url: target.toString() }
+}
+
 /** Read a signed review address, which any browser opens, without launching a browser. */
 export async function getDesignReviewLink(input: {
   readonly sessionID: string
@@ -55,6 +67,7 @@ export async function getDesignReviewLink(input: {
     .then(async (response) =>
       response.ok ? Option.getOrUndefined(Schema.decodeUnknownOption(Link)(await response.json())) : undefined,
     )
+    .then((link) => link && usePublicReviewOrigin(link, input.endpoint.url, input.sessionID))
     .catch(() => undefined)
 }
 
@@ -126,6 +139,7 @@ export async function openDesignReview(input: {
     .then(async (response) =>
       response.ok ? Option.getOrUndefined(Schema.decodeUnknownOption(Claim)(await response.json())) : undefined,
     )
+    .then((link) => link && usePublicReviewOrigin(link, input.endpoint.url, input.sessionID))
     .catch(() => undefined)
   if (!claim) {
     // A server without launch claims (or one refusing this client's claim) cannot count review pages;
