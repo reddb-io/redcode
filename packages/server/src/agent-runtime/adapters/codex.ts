@@ -191,6 +191,10 @@ function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
     ]
   if (method === "item/started") {
     const item = object(params.item)
+    if (item.type === "contextCompaction") {
+      const id = string(item.id)
+      return id ? [{ type: "tool", id, name: "compact", title: "Compacting context" }] : []
+    }
     const name = toolName(item)
     if (name) return [{ type: "tool", id: string(item.id), name, title: toolTitle(name, item) }]
     // Messages and reasoning arrive as their own text.
@@ -200,6 +204,10 @@ function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
   }
   if (method === "item/completed") {
     const item = object(params.item)
+    if (item.type === "contextCompaction") {
+      const id = string(item.id)
+      return id ? [{ type: "tool.result", id, status: "succeeded", output: "Context compacted" }] : []
+    }
     // Web searches and image views carry no status; they complete when their item does.
     const status =
       item.status === undefined || item.status === "completed"
@@ -477,8 +485,10 @@ export const CodexAgentRuntime: AgentRuntimeAdapter = {
     const nativeID = string(object(result.thread).id)
     if (!nativeID) throw new Error("Codex did not return a thread identity")
     if (managed) {
-      if (input.run.nativeID && nativeID !== input.run.nativeID) throw new Error("Codex returned a different thread identity")
-      if (result.modelProvider !== codexChatGPTProvider) throw new Error("Codex did not select the Redcode ChatGPT connection")
+      if (input.run.nativeID && nativeID !== input.run.nativeID)
+        throw new Error("Codex returned a different thread identity")
+      if (result.modelProvider !== codexChatGPTProvider)
+        throw new Error("Codex did not select the Redcode ChatGPT connection")
       if (result.model !== input.run.model) throw new Error(`Codex did not load the selected model ${input.run.model}`)
     }
     return { nativeID, effectiveModel: string(result.model) || undefined }

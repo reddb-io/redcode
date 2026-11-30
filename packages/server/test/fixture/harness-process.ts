@@ -212,6 +212,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id: value.id, result: { turn: { id: state.turn } } })
       send({ method: "turn/started", params: { threadId: state.thread, turn: { id: state.turn } } })
       const text = value.params.input.find((item: { type: string }) => item.type === "text")?.text ?? ""
+      if (text === "compact-success" || text === "compact-without-result") {
+        const item = { type: "contextCompaction", id: text }
+        const params = { threadId: state.thread, turnId: state.turn, item }
+        send({ method: "item/started", params })
+        send({ method: "item/started", params })
+        if (text === "compact-success") send({ method: "item/completed", params })
+        complete()
+        continue
+      }
       if (text.startsWith("delegate:")) {
         send({
           id: 910,

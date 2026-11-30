@@ -106,6 +106,7 @@ type Live = {
   sending: boolean
   wait?: Harness.Run["wait"]
   mcpStarting?: Map<string, number>
+  compactions?: Set<string>
   openingMcp?: Frame[]
   input?: string
   started?: number
@@ -657,6 +658,11 @@ export async function createHarnesses(
         }
         if (runtimeEvent.type === "tool") {
           if (!connection.pending.size) connection.wait = undefined
+          if (runtimeEvent.name === "compact") {
+            if (db.query("SELECT 1 FROM event WHERE run=? AND call=?").get(id, runtimeEvent.id)) return
+            const compactions = (connection.compactions ??= new Set())
+            compactions.add(runtimeEvent.id)
+          }
           db.query("INSERT INTO event(run,kind,text,call,tool) VALUES (?,?,?,?,?)").run(
             id,
             "tool",
@@ -672,6 +678,7 @@ export async function createHarnesses(
           return
         }
         if (runtimeEvent.type === "tool.result") {
+          connection.compactions?.delete(runtimeEvent.id)
           toolResult(id, runtimeEvent.id, runtimeEvent.status, runtimeEvent.output, runtimeEvent.diff)
           return
         }
@@ -747,6 +754,15 @@ export async function createHarnesses(
           return
         }
         delegation.settle(id, runtimeEvent.outcome, runtimeEvent.detail)
+        for (const call of connection.compactions ?? []) {
+          toolResult(
+            id,
+            call,
+            runtimeEvent.outcome === "interrupted" ? "stopped" : "failed",
+            "The turn ended before Codex reported the compaction result.",
+          )
+        }
+        connection.compactions?.clear()
         connection.tools?.cancel()
         runtimeEvent.metrics.forEach((value) =>
           metric(id, value.identity, value.tokens, value.cost, value.scope, value.status, value.model, value.pricing),

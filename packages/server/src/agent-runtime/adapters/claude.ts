@@ -116,8 +116,7 @@ function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
       ? [{ type: "text", text: string(delta.text) }]
       : []
   }
-  if (value.type === "control_cancel_request")
-    return [{ type: "request.resolved", id: string(value.request_id) }]
+  if (value.type === "control_cancel_request") return [{ type: "request.resolved", id: string(value.request_id) }]
   if (value.type === "control_request") {
     const request = object(value.request)
     const requestInput = object(request.input)
@@ -138,10 +137,15 @@ function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
     ]
   }
   // Approving a plan moves the CLI out of plan mode; later launches must not restore the mode it left.
-  if (value.type === "system" && value.subtype === "status")
-    return Schema.is(Harness.PermissionMode)(value.permissionMode)
-      ? [{ type: "permissionMode", mode: value.permissionMode }]
-      : []
+  if (value.type === "system" && value.subtype === "status") {
+    const events: AgentRuntimeEvent[] = []
+    if (value.status === "compacting") events.push({ type: "activity", text: "Compacting context" })
+    if (Schema.is(Harness.PermissionMode)(value.permissionMode))
+      events.push({ type: "permissionMode", mode: value.permissionMode })
+    return events
+  }
+  if (value.type === "system" && value.subtype === "compact_boundary")
+    return [{ type: "activity", text: "Context compacted" }]
   if (value.type === "system" && value.subtype === "init") {
     const nativeID = string(value.session_id)
     return nativeID ? [{ type: "session", nativeID }] : []
