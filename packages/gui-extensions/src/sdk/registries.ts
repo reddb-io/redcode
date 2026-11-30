@@ -604,6 +604,11 @@ export interface SlotMap {
     /** The routed session; a new object when another session is routed. */
     readonly session: MountedSession
   }
+  /** A surface that occupies the session workspace with the conversation beside it on request. */
+  readonly "session.workspace": {
+    readonly screen: SessionScreen
+    readonly session: MountedSession
+  }
 }
 
 /** Content for one of the host's slots, typed by `at`. */
@@ -622,7 +627,7 @@ export type Slot = {
      * @param input - The slot's input.
      */
     render(input: SlotMap[At]): JSX.Element
-  }
+  } & (At extends "session.workspace" ? { layout(input: SlotMap[At]): "focus" | "split" | undefined } : {})
 }[keyof SlotMap]
 
 /**

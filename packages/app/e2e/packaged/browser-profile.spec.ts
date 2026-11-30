@@ -125,3 +125,92 @@ test("an opted-in site cookie survives desktop restart and clears on opt-out, is
     await fixture.close()
   }
 })
+
+test("Design uses the session workspace and keeps the browser view and chat draft when switching", async () => {
+  const fixture = await packagedFlow()
+  try {
+    const { app, page } = await fixture.launch()
+    const session = { id: "ses_packaged_design_workspace", title: "Design workspace checkout" }
+    await fixture.request("/api/session", {
+      ...session,
+      agent: "design",
+      location: { directory: fixture.directory },
+    })
+    const route = `/design/session/${session.id}`
+    const design = await fixture.request<{ id: string; root: string; entry: string }>(route, {
+      name: "Checkout",
+      target: "app",
+      journey: "new",
+      engine: "html",
+      kind: "screen",
+    })
+    await writeFile(
+      path.join(design.root, design.entry),
+      '<!doctype html><label>Checkout <input id="checkout"></label>',
+    )
+    await fixture.request(`${route}/${design.id}/revision`, { name: "Checkout" })
+    await page.reload()
+    await openSession(page, session.title)
+    const prompt = page.getByRole("textbox", { name: "Prompt", exact: true })
+    await prompt.fill("Keep the chat draft")
+    const designButton = page.getByRole("button", { name: "Design", exact: true })
+    await designButton.click()
+    const workspace = page.locator('[data-slot="session-primary-workspace"]')
+    const header = workspace.locator('[data-slot="design-workspace-header"]')
+    const canvas = workspace.locator('[data-slot="design-workspace-canvas"]')
+    await expect(canvas).toBeVisible()
+    expect((await header.boundingBox())?.height).toBeLessThanOrEqual(48)
+    expect((await canvas.boundingBox())?.y).toBeCloseTo((await header.boundingBox())!.y + 48)
+    const views = async () => (await partitions(app)).filter((item) => item.url.includes("canvas=1"))
+    await expect.poll(async () => (await views()).length).toBe(1)
+    const [view] = await views()
+    if (!view) throw new Error("Design preview has no browser view")
+    await expect
+      .poll(() =>
+        app.evaluate(
+          ({ webContents }, id) =>
+            webContents
+              .fromId(id)
+              ?.executeJavaScript(
+                '!!document.getElementById("review")?.shadowRoot?.getElementById("preview")?.getAttribute("srcdoc")',
+              ),
+          view.id,
+        ),
+      )
+      .toBe(true)
+    await header.getByRole("button", { name: "Notes", exact: true }).click()
+    await expect
+      .poll(() =>
+        app.evaluate(
+          ({ webContents }, id) =>
+            webContents
+              .fromId(id)
+              ?.executeJavaScript(
+                'document.getElementById("review")?.shadowRoot?.getElementById("inspector-sheet")?.open',
+              ),
+          view.id,
+        ),
+      )
+      .toBe(true)
+    await header.getByRole("button", { name: "Conversation", exact: true }).click()
+    await expect(prompt).toHaveText("Keep the chat draft")
+    await designButton.click()
+    await expect(canvas).toBeVisible()
+    await expect.poll(views).toEqual([view])
+    await expect
+      .poll(() =>
+        app.evaluate(
+          ({ webContents }, id) =>
+            webContents
+              .fromId(id)
+              ?.executeJavaScript(
+                'document.getElementById("review")?.shadowRoot?.getElementById("inspector-sheet")?.open',
+              ),
+          view.id,
+        ),
+      )
+      .toBe(true)
+  } finally {
+    await fixture.close()
+  }
+})

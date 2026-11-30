@@ -15,17 +15,15 @@ const noticeKeys = {
 } as const
 
 /**
- * Opens a session's Design review. `open` shows it beside the session in the desktop's browser pane, at the review's
- * stable address in its simplified form; the pane signs in with the desktop's own server credential, so no ticket
- * is involved. While the pane is still loading the request is held and opened there the moment it attaches, with
- * `waiting` answering the click meanwhile. Where the pane cannot open it (the web app, the pane turned off, a narrow
- * window) and for `external`, the review opens in a system browser: that link carries a short-lived ticket, so it is
- * requested on each open instead of cached, and the launch is claimed on the server like the TUI's, so a review open
- * elsewhere is reported instead of doubled.
+ * Opens the desktop workspace when available, then falls back to the session's browser pane or a system browser.
+ * An external launch uses a fresh review ticket and the same server-side launch claim as the TUI.
  */
 export function createDesignReview(
   ctx: SetupContext<typeof Design>,
-  options?: { readonly waiting?: (session: SessionRef) => void },
+  options?: {
+    readonly waiting?: (session: SessionRef) => void
+    readonly workspace?: (session: SessionRef) => boolean
+  },
 ) {
   // The browser pane's provider can still be loading when a review is asked for. One run per provider
   // generation: a held request opens in the pane as soon as it attaches.
@@ -81,8 +79,9 @@ export function createDesignReview(
     })
   }
   return {
-    /** The review beside the session when the browser pane can show it, else in a system browser. */
+    /** The review in the desktop workspace when available, with the usual browser fallback. */
     open: (session: SessionRef) => {
+      if (options?.workspace?.(session)) return Promise.resolve()
       const browser = ctx.uses.browser()
       // A pane that is about to exist is not a reason to exile the review to a system browser the user
       // did not ask for: hold it for the pane and let `waiting` answer the click meanwhile.

@@ -1,6 +1,7 @@
 export * as DesignPage from "./page.js"
 
 import type { Design } from "@opencode/schema/design"
+import { DESIGN_CANVAS_TITLE } from "@opencode/util/design-review"
 import { DesignExport } from "../export.js"
 import { appearance, fonts } from "./brand.gen.js"
 import { annotations } from "./annotations.js"
@@ -59,7 +60,14 @@ const UNTICKET =
  * The browser review keeps its conversation and controls in the trusted shell. `embedded` leaves out the views that
  * repeat the conversation of the session shown beside it (see `ReviewOptions.embedded`).
  */
-export function review(sessionID: string, endpoint: string, breakpoints?: readonly number[], embedded = false) {
+export function review(
+  sessionID: string,
+  endpoint: string,
+  breakpoints?: readonly number[],
+  embedded = false,
+  canvas = false,
+) {
+  const title = canvas ? DESIGN_CANVAS_TITLE : "Design · Redcode"
   const options = JSON.stringify({
     base: "",
     endpoint,
@@ -67,11 +75,12 @@ export function review(sessionID: string, endpoint: string, breakpoints?: readon
     copy: reviewCopy,
     appearance,
     breakpoints,
-    embedded,
-    shortcuts: embedded ? "scoped" : "global",
+    embedded: embedded || canvas,
+    canvas,
+    shortcuts: embedded || canvas ? "scoped" : "global",
   }).replaceAll("<", "\\u003c")
   // The review's code builds preview documents holding </script, which would end this inline script early.
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Design · Redcode</title><link rel="icon" type="image/svg+xml" href="${appearance.favicon}"><style>${fonts}</style><style>html,body,#review{height:100%;margin:0}</style></head><body><div id="review"></div><script>${UNTICKET}(${mountReview.toString().replaceAll("</script", "<\\/script")})(document.getElementById("review"), Object.assign(${options}, { feed: ${designFeed.toString()}, viewports: ${viewports.toString()}, device: ${device.toString()}, stage: ${stage.toString()}, deck: ${deck.toString()}, loading: ${previewLoading.toString()}, live: ${liveHost.toString()}, ask: ${liveAsk.toString()} }))</script></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="icon" type="image/svg+xml" href="${appearance.favicon}"><style>${fonts}</style><style>html,body,#review{height:100%;margin:0}</style></head><body><div id="review"></div><script>${UNTICKET}(${mountReview.toString().replaceAll("</script", "<\\/script")})(document.getElementById("review"), Object.assign(${options}, { feed: ${designFeed.toString()}, viewports: ${viewports.toString()}, device: ${device.toString()}, stage: ${stage.toString()}, deck: ${deck.toString()}, loading: ${previewLoading.toString()}, live: ${liveHost.toString()}, ask: ${liveAsk.toString()} }))</script></body></html>`
 }
 
 export function present(

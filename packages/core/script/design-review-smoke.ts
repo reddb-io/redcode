@@ -9,7 +9,7 @@ import { PNG } from "pngjs"
 import { DesignAssets } from "@opencode/core/design/assets"
 import { DesignAnalysis } from "@opencode/core/design/analysis"
 import { Design } from "@opencode/schema/design"
-import { DesignPage } from "@opencode/core/design/ui/page"
+import { DesignPage } from "../src/design/ui/page"
 import { tmpdir } from "../test/fixture/tmpdir"
 
 // Exercise the serialized production shell and sandbox runtimes through a real local HTTP server.
@@ -121,10 +121,13 @@ const server = Bun.serve({
   port: 0,
   idleTimeout: 60,
   async fetch(request) {
-    const route = new URL(request.url).pathname
+    const url = new URL(request.url)
+    const route = url.pathname
     state.calls.push(`${request.method} ${route}`)
-    if (route === "/")
-      return new Response(DesignPage.review("ses_browser", endpoint), { headers: { "content-type": "text/html" } })
+    if (route === "/" || route === "/canvas")
+      return new Response(DesignPage.review("ses_browser", endpoint, undefined, false, route === "/canvas"), {
+        headers: { "content-type": "text/html" },
+      })
     if (route === `${endpoint}/feed`) {
       if (state.feedDown) return new Response("Unavailable", { status: 503 })
       return new Response(
@@ -143,6 +146,12 @@ const server = Bun.serve({
       await state.hold?.promise
       return Response.json([state.document])
     }
+    if (route === `${endpoint}/${design.id}/present`)
+      return new Response(
+        DesignPage.present(endpoint, design.id, url.searchParams.get("view") === "presenter" ? "presenter" : "audience", url.searchParams.get("revision") ?? undefined),
+        { headers: { "content-type": "text/html" } },
+      )
+    if (route === `${endpoint}/${design.id}` && request.method === "GET") return Response.json(state.document)
     if (route === `${endpoint}/${design.id}/approve` && request.method === "POST") {
       state.approvals.push(Schema.decodeUnknownSync(Design.Approve)(await request.json()))
       if (state.failApproval) {
@@ -1220,6 +1229,58 @@ try {
   } finally {
     await firstTab.close()
     await secondTab.close()
+  }
+  const canvas = await context.newPage()
+  try {
+    state.document = { ...state.document, target: "app", ended: false, approvedRevision: null, platform: undefined }
+    state.revisions = state.revisions.map((revision) => ({
+      ...revision,
+      document: { ...revision.document, target: "app", platform: undefined },
+    }))
+    await canvas.goto(new URL("/canvas", page.url()).href)
+    await canvas.locator('#preview-device .device-overlay[data-platform="ios"]').waitFor()
+    assert.equal(await canvas.title(), "Design preview · Redcode")
+    assert.equal(await canvas.locator("#toolbar").isHidden(), true)
+    assert.equal(await canvas.locator("#inspector").isHidden(), true)
+    const prototype = canvas.frameLocator("#preview")
+    assert.equal(await prototype.locator("html").evaluate(() => innerWidth), 393)
+    await prototype.locator("textarea").fill("The canvas keeps this draft")
+    const action = (detail: string) =>
+      canvas.locator("#review").evaluate((host, detail) => {
+        host.dispatchEvent(new CustomEvent("redcode:design-canvas", { detail }))
+      }, detail)
+    await action("device-android")
+    assert.equal(await prototype.locator("html").evaluate(() => innerWidth), 412)
+    await action("notes")
+    await canvas.locator("#inspector-sheet[open]").waitFor()
+    await canvas.locator("#inspector-close").click()
+    await action("settings")
+    await canvas.locator("#inspector-sheet #revisions").waitFor()
+    assert.equal(await canvas.locator("#inspector-sheet #variants").isVisible(), true)
+    await canvas.locator("#inspector-close").click()
+    assert.equal(await prototype.locator("textarea").inputValue(), "The canvas keeps this draft")
+
+    await Bun.write(path.join(directory.path, "canvas-slides.html"), `<!doctype html><html><body>
+      <section class="slide" id="intro"><h1>Introduce the design</h1><aside class="notes">Start with the goal.</aside></section>
+      <section class="slide" id="summary"><h1>Summarize the design</h1></section></body></html>`)
+    state.document = { ...state.document, target: "presentation", entry: "canvas-slides.html" }
+    state.revisions = state.revisions.map((revision) => ({
+      ...revision,
+      document: { ...revision.document, target: "presentation", entry: "canvas-slides.html" },
+    }))
+    await canvas.reload()
+    await prototype.getByRole("heading", { name: "Introduce the design" }).waitFor()
+    await action("present")
+    const dialog = canvas.locator(".canvas-presentation[open]")
+    const player = canvas.frameLocator(".canvas-presentation iframe")
+    await player.frameLocator("#slide").getByRole("heading", { name: "Introduce the design" }).waitFor()
+    await dialog.locator("button").first().click()
+    await player.locator("#next").click()
+    await player.frameLocator("#slide").getByRole("heading", { name: "Summarize the design" }).waitFor()
+    await dialog.locator("button").last().click()
+    await prototype.getByRole("heading", { name: "Summarize the design" }).waitFor()
+  } finally {
+    await canvas.close()
   }
   assert.deepEqual(errors, [])
   console.log(

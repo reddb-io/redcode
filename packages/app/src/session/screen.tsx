@@ -21,7 +21,7 @@ import type { SessionModel } from "@/session/model"
 import { SESSION_PANEL_WIDTH_MIN } from "@/session/session-panel-width"
 import { SessionPanelFrame } from "@/session/session-frame"
 import { useExtensionHost } from "@/runtime/extension/host"
-import { ExtensionLinks } from "@/runtime/extension/render"
+import { Contribution, ExtensionLinks } from "@/runtime/extension/render"
 import {
   createDockEntry,
   createPanelSidebar,
@@ -80,6 +80,22 @@ function SessionScreenContent(props: {
   const bottomMobileTabs = () => settings.general.mobileTitlebarPosition() === "bottom"
   const sidebar = createPanelSidebar()
   const workbench = createWorkbench(session.layout.tabKey)
+  const workspaceInput = {
+    get session() {
+      return props.view()
+    },
+    screen: props.screen,
+  }
+  const workspace = createMemo(() => {
+    if (!isDesktop() || !session.identity.params.id) return
+    for (const item of host.items(Slot)) {
+      if (item.value.at !== "session.workspace") continue
+      const mode = item.value.layout(workspaceInput)
+      if (mode) return { mode, extension: item.extension, render: item.value.render }
+    }
+  })
+  const workspaceOpen = () => !!workspace()
+  const splitWorkspace = () => workspace()?.mode === "split"
   const dockEntry = createDockEntry(props.view, props.screen)
   // The dock is a workbench tab while the terminal sits beside the timeline; below it, it keeps its own region.
   const workbenchDock = createMemo(() =>
@@ -391,8 +407,19 @@ function SessionScreenContent(props: {
 
   return (
     <>
-      <div class="flex-1 min-h-0 flex flex-col gap-2 px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]">
-        <div ref={screen.panel.ref} class="relative flex-1 min-h-0 flex flex-col md:flex-row gap-2">
+      <div
+        class="flex-1 min-h-0 min-w-0 grid grid-rows-[minmax(0,1fr)] gap-2 px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]"
+        style={{ "grid-template-columns": splitWorkspace() ? "min(36%, 460px) minmax(0, 1fr)" : "minmax(0, 1fr)" }}
+      >
+        <div
+          ref={screen.panel.ref}
+          class="relative min-w-0 min-h-0 flex flex-col md:flex-row gap-2"
+          classList={{
+            "hidden": workspaceOpen() && !splitWorkspace(),
+          }}
+          inert={workspaceOpen() && !splitWorkspace()}
+          aria-hidden={workspaceOpen() && !splitWorkspace()}
+        >
           <div
             classList={{
               "@container relative z-10 min-w-0 shrink-0 flex flex-col min-h-0 h-full flex-1 md:flex-none transition-[width]": true,
@@ -400,9 +427,9 @@ function SessionScreenContent(props: {
                 !screen.size.active() && sidePresence.animate(),
               "transition-none": screen.size.active() || !sidePresence.animate(),
               // Full width: the conversation gives the column its width and the gap beside it.
-              "-me-2 invisible": screen.expanded(),
+              "-me-2 invisible": screen.expanded() && !workspaceOpen(),
             }}
-            inert={screen.expanded() || undefined}
+            inert={(screen.expanded() && !workspaceOpen()) || undefined}
             data-slot="session-chat-panel"
             data-width-animating={store.sideWidthMotion}
             data-scrollbar-hidden={store.timelineScrollbarHidden || store.sideWidthMotion}
@@ -414,7 +441,7 @@ function SessionScreenContent(props: {
             onTransitionEnd={trackSideWidthMotion}
             onTransitionCancel={trackSideWidthMotion}
             style={{
-              width: screen.panel.width(),
+              width: splitWorkspace() ? "100%" : screen.panel.width(),
               "--session-header-toggles-width": `${store.togglesWidth}px`,
             }}
           >
@@ -424,7 +451,7 @@ function SessionScreenContent(props: {
               </SessionPanelFrame>
             </Show>
             {/* The panel toggles sit at the end of the session header row, which reserves their width. */}
-            <Show when={isDesktop() && messagesReady() && session.identity.params.id}>
+            <Show when={isDesktop() && messagesReady() && session.identity.params.id && !workspaceOpen()}>
               <div
                 class="absolute end-3 top-0 z-30 h-12 flex items-center"
                 data-slot="session-panel-toggles"
@@ -438,7 +465,7 @@ function SessionScreenContent(props: {
               </div>
             </Show>
 
-            <Show when={screen.panel.resizable()}>
+            <Show when={screen.panel.resizable() && !workspaceOpen()}>
               <div onPointerDown={() => screen.size.start()}>
                 <ResizeHandle
                   class="-end-1"
@@ -469,6 +496,7 @@ function SessionScreenContent(props: {
                   setStore("sideColumnPresent", false)
               }}
               classList={{
+                "hidden": workspaceOpen(),
                 "relative z-0 min-w-0 h-full flex-1 overflow-visible": sidePresence.present(),
                 "absolute inset-y-0 end-0 z-0 w-0 invisible pointer-events-none overflow-visible":
                   !sidePresence.present(),
@@ -495,6 +523,15 @@ function SessionScreenContent(props: {
             </div>
           </Show>
         </div>
+        <Show when={workspace()}>
+          {(item) => (
+            <section class="flex min-w-0 min-h-0 flex-1" data-slot="session-primary-workspace">
+              <SessionPanelFrame raised>
+                <Contribution extension={item().extension}>{() => item().render(workspaceInput)}</Contribution>
+              </SessionPanelFrame>
+            </section>
+          )}
+        </Show>
 
         <Show when={isDesktop() && (bottomDockPresence.present() || store.bottomDockCached)}>
           <div
@@ -502,8 +539,8 @@ function SessionScreenContent(props: {
             data-slot="terminal-panel-presence"
             data-opened={bottomDockPresence.animate() ? bottomDockPresence.show() : undefined}
             classList={{
-              hidden: !bottomDockPresence.present(),
-              "relative min-h-0 shrink-0": isDesktop(),
+              hidden: !bottomDockPresence.present() || workspaceOpen(),
+              "relative min-h-0 col-span-full": isDesktop(),
             }}
           >
             <Show when={isDesktop()}>

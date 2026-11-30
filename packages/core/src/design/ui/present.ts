@@ -50,6 +50,7 @@ export function mountPresent(host: HTMLElement, options: PresentOptions) {
   const geometry = options.stage()
   const transport = options.request ?? fetch
   const presenter = options.view === "presenter"
+  const workspace = new URLSearchParams(location.search).get("workspace") === "1"
   const SLIDE = { width: 1920, height: 1080 }
   const ID = /^[a-zA-Z0-9_-]{1,64}$/
   const escape = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;")
@@ -305,7 +306,7 @@ export function mountPresent(host: HTMLElement, options: PresentOptions) {
       turn(device, !state.devices[device], true)
       return
     }
-    if (event.key.toLowerCase() === "p" && !presenter) {
+    if (event.key.toLowerCase() === "p" && !presenter && !workspace) {
       event.preventDefault()
       other()
       return
@@ -327,6 +328,7 @@ export function mountPresent(host: HTMLElement, options: PresentOptions) {
       channel?.postMessage({ type: "reset", started, sender: self })
       tick()
     }
+    element("other").hidden = workspace
     element("other").onclick = other
     for (const device of ["microphone", "camera", "location"] as const)
       if (granted[device]) element(device).onclick = () => turn(device, !state.devices[device], true)
