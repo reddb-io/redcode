@@ -1605,7 +1605,18 @@ const splitConversation = (
     turns === undefined ? 0 : turns === 0 || !users.length ? entries.length : (users.at(-turns) ?? users[0] ?? 0)
   const split = (first: number) => {
     const start = entries[Math.max(first, byTurns)]?.index ?? messages.length
-    return { older: messages.slice(0, start), recent: recentOf(messages.slice(start), preserve) }
+    const retained = messages[start]
+    // The final tool step of a single exchange also belongs in the summarizer's input so it can
+    // account for the work already performed. Its verbatim copy remains available for the next step.
+    const throughTool =
+      byBudget.allowance === 0 &&
+      start === entries.at(-1)?.index &&
+      retained?.type === "assistant" &&
+      retained.finish === "tool-calls"
+    return {
+      older: messages.slice(0, throughTool ? start + 1 : start),
+      recent: recentOf(messages.slice(start), preserve),
+    }
   }
   const extended = split(byBudget.start)
   if (byBudget.start >= byBudget.allowance || Token.estimate(extended.recent) <= room) return extended
