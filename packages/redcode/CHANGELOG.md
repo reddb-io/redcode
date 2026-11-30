@@ -1,5 +1,14 @@
 # @reddb-io/redcode
 
+## 0.91.10
+
+### Patch Changes
+
+- Reduce server work when listing persistent terminals for a session by building response objects only for matching terminals.
+- Reduce backend memory when listing a session's persistent terminals on Windows x64 by filtering the inventory before it leaves the terminal daemon.
+- Keep Design review drafts separate in each tab and restore drafts saved before the upgrade.
+  Keep signed Design review links on the configured HTTPS origin when launching through a reverse proxy.
+
 ## 0.91.9
 
 ### Patch Changes
