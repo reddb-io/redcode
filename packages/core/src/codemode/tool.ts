@@ -142,7 +142,7 @@ export const create = (
         const collected = (yield* Ref.get(files))
           .toSorted((left, right) => left.index - right.index)
           .flatMap((item) => item.files)
-        const output = formatResult(result)
+        const output = formatResult(result, toolCalls)
         const value: typeof ExecuteOutput.Type = {
           output,
           toolCalls,
@@ -340,7 +340,7 @@ function displayInput(input: unknown): Record<string, typeof Schema.Json.Type> |
   return input as Record<string, typeof Schema.Json.Type>
 }
 
-function formatResult(result: CodeMode.Result) {
+function formatResult(result: CodeMode.Result, calls: ReadonlyArray<ExecuteCall>) {
   const output = result.ok
     ? formatValue(result.value)
     : [result.error.message, ...(result.error.suggestions ?? []).filter((hint) => !result.error.message.includes(hint))]
@@ -351,7 +351,22 @@ function formatResult(result: CodeMode.Result) {
       ? `Warnings:\n${result.warnings.map((item) => `- [${item.kind}] ${item.message}`).join("\n")}`
       : undefined
   const logs = result.logs && result.logs.length > 0 ? `Logs:\n${result.logs.join("\n")}` : undefined
-  return [output, warnings, logs].filter((part) => part !== undefined && part !== "").join("\n\n")
+  const errors = result.ok
+    ? []
+    : calls.flatMap((call, index) => (call.status === "error" ? [`#${index + 1} ${call.tool}`] : []))
+  const succeeded = calls.filter((call) => call.status === "completed").length
+  const activity =
+    !result.ok && calls.length
+      ? [
+          `${succeeded} ${succeeded === 1 ? "call" : "calls"} succeeded before the script stopped.${succeeded ? " Check their effects before retrying." : ""}`,
+          ...(errors.length
+            ? [
+                `Failed calls: ${errors.slice(0, 8).join(", ")}${errors.length > 8 ? ` (+${errors.length - 8} more)` : ""}.`,
+              ]
+            : []),
+        ].join("\n")
+      : undefined
+  return [output, activity, warnings, logs].filter((part) => part !== undefined && part !== "").join("\n\n")
 }
 
 function formatValue(value: CodeMode.DataValue) {

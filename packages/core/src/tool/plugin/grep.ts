@@ -3,6 +3,7 @@ export * as GrepTool from "./grep.js"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ToolFailure } from "@opencode/ai"
 import { Effect, Schema } from "effect"
+import { Buffer } from "node:buffer"
 import path from "path"
 import { Environment } from "../../environment/index.js"
 import { FileSystem } from "../../filesystem.js"
@@ -39,25 +40,30 @@ export const Input = Schema.Struct({
 
 export const Output = Schema.Array(FileSystem.Match)
 type ModelMatch = (typeof Output.Encoded)[number] & Pick<Ripgrep.GrepMatch, "excerptMatchCount">
+const MODEL_CONTENT_BYTES = 50 * 1024
+const TRUNCATION_NOTICE_BYTES = 160
 
 /** Format raw search matches into concise model content. */
 export const toModelContent = (matches: readonly ModelMatch[], truncated = false) => {
   const lines = matches.length === 0 ? ["No matches found"] : [`Found ${matches.length} matches`]
+  let bytes = Buffer.byteLength(lines[0]!)
+  let shown = 0
   let current = ""
   for (const match of matches) {
-    if (current !== match.entry.path) {
-      if (current) lines.push("")
-      current = match.entry.path
-      lines.push(`${match.entry.path}:`)
-    }
+    const file = current !== match.entry.path ? `${current ? "\n" : ""}${match.entry.path}:\n` : ""
     const excerpt = match.excerptMatchCount
     const detail = excerpt && excerpt > 1 ? ` (${excerpt} matches, line excerpt)` : ""
-    lines.push(`  Line ${match.line}${detail}: ${match.text}`)
+    const line = `${file}  Line ${match.line}${detail}: ${match.text}`
+    bytes += 1 + Buffer.byteLength(line)
+    if (bytes > MODEL_CONTENT_BYTES - TRUNCATION_NOTICE_BYTES) break
+    lines.push(line)
+    current = match.entry.path
+    shown++
   }
-  if (truncated)
+  if (truncated || shown < matches.length)
     lines.push(
       "",
-      `(Results are truncated: showing first ${matches.length} results. Consider using a more specific path or pattern.)`,
+      `(Results are truncated: showing first ${shown} results. Consider using a more specific path or pattern.)`,
     )
   return lines.join("\n")
 }

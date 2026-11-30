@@ -30,6 +30,11 @@ describe("Ripgrep", () => {
       expect(result.submatches[0].start).toBe(Buffer.byteLength(prefix))
       expect(result.text.match(/unique-target/g)).toHaveLength(1)
       expect(GrepTool.toModelContent([result])).toContain("Line 1 (2 matches, line excerpt):")
+      const capped = GrepTool.toModelContent(
+        Array.from({ length: 100 }, (_, index) => ({ ...result, line: index + 1 })),
+      )
+      expect(Buffer.byteLength(capped)).toBeLessThanOrEqual(50 * 1024)
+      expect(capped).toContain("Results are truncated")
     }),
   )
 

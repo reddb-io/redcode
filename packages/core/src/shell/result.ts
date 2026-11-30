@@ -19,8 +19,12 @@ export const unavailable: Shell.Output = {
 }
 
 export function output(result: Result): Output {
+  const capture = result.capture?.output ?? unavailable.output
+  const lost = result.info.status === "exited" && result.info.exit === undefined && result.info.signal === undefined
   return {
-    output: result.capture?.output ?? unavailable.output,
+    output: lost
+      ? `${capture}\n\n[The execution host did not report an exit code or signal. The command's result is unknown.]`
+      : capture,
     truncated: result.capture?.truncated ?? false,
     ...(result.info.exit !== undefined ? { exit: result.info.exit } : {}),
     ...(result.info.signal !== undefined ? { signal: result.info.signal } : {}),

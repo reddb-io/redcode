@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import path from "path"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellResult } from "@opencode/core/shell/result"
+import { Shell } from "@opencode/schema/shell"
 import { FSUtil } from "@opencode/util/fs-util"
 import { which } from "@opencode/core/util/which"
 import fs from "node:fs/promises"
@@ -72,6 +73,25 @@ describe("shell", () => {
     expect(ShellResult.notice({ signal: "SIGTERM", timeout: true }, 120_000)).toBe(
       "Command timed out after 120 seconds. If it needs longer and isn't waiting for input, rerun with a larger timeout.\nExit code: 143 (SIGTERM)",
     )
+  })
+
+  test("keeps captured output when the execution host does not report the exit status", () => {
+    const capture = { output: "Last line received", truncated: false }
+    const info: Shell.Info = {
+      id: Shell.ID.create(),
+      status: "exited",
+      command: "test",
+      cwd: ".",
+      shell: "sh",
+      file: "captured.txt",
+      metadata: {},
+      time: { started: 0, completed: 1 },
+    }
+    const lost = ShellResult.output({ info, capture })
+    expect(lost.output).toStartWith(capture.output)
+    expect(lost.output).toContain("execution host did not report an exit code or signal")
+    expect(lost.exit).toBeUndefined()
+    expect(ShellResult.output({ info: { ...info, exit: 0 }, capture }).output).toBe(capture.output)
   })
 
   if (process.platform !== "win32") {
