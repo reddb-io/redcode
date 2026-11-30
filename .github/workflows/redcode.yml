@@ -198,7 +198,7 @@ jobs:
                   "flag": "windows_x64",
                   "row": {
                     "name": "windows-x64",
-                    "host": "windows-2025",
+                    "host": "windows-2022",
                     "os": "win",
                     "arch": "x64"
                   }
