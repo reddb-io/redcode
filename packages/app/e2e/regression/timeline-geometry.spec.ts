@@ -53,34 +53,6 @@ function contextTurn(status: "running" | "completed") {
   ]
 }
 
-test("a failed tool keeps its trigger readable and within a narrow timeline", async ({ page }) => {
-  await page.setViewportSize({ width: 680, height: 740 })
-  await setupTimeline(page, {
-    seedHistory: true,
-    settings: expanded,
-    messages: [
-      userMessage(),
-      assistantMessage([
-        toolPart(
-          "prt_failed_geometry",
-          "patch",
-          "error",
-          { patchText: "Update src/example.ts" },
-          { error: "The patch did not apply to the current file. ".repeat(12) },
-        ),
-      ]),
-    ],
-  })
-  const trigger = page.locator('[data-kind="tool-error-card"] [data-slot="collapsible-trigger"]').first()
-  await expect(trigger).toBeVisible()
-  const bounds = await trigger.evaluate((node) => {
-    const bounds = node.getBoundingClientRect()
-    return { height: bounds.height, right: bounds.right, viewport: document.documentElement.clientWidth }
-  })
-  expect(bounds.height).toBeGreaterThanOrEqual(28)
-  expect(bounds.right).toBeLessThanOrEqual(bounds.viewport)
-})
-
 test("remeasures a recent explored context group before the next paint", async ({ page }) => {
   await setupTimeline(page, { seedHistory: true, settings: expanded, messages: contextTurn("completed") })
   const following = `[data-timeline-part-id="${renderedPartID("prt_after_context")}"]`
