@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.91.9
+
+### Patch Changes
+
+- Preserve skill reload instructions and work references across context compaction, and surface native Codex and Claude compaction events.
+
 ## 0.91.8
 
 ### Patch Changes
