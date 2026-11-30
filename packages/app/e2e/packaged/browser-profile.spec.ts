@@ -210,6 +210,7 @@ test("Design uses the session workspace and keeps the browser view and chat draf
         ),
       )
       .toBe(true)
+    await fixture.quit()
   } finally {
     await fixture.close()
   }
