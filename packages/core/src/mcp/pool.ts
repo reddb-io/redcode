@@ -61,6 +61,8 @@ export const layer = Layer.effect(
     const slots = new Map<string, Slot>()
     const locks = KeyedMutex.makeUnsafe<string>()
     const acquire = (input: Input) => {
+      const url = new URL(input.config.url)
+      url.hash = ""
       // Hash the connection settings because URLs may contain credentials in their query string.
       const key = createHash("sha256")
         .update(
@@ -69,7 +71,7 @@ export const layer = Layer.effect(
             clientInfo: [input.clientInfo?.name ?? "opencode", input.clientInfo?.version ?? "unknown"],
             config: {
               type: "remote",
-              url: input.config.url,
+              url: url.href,
               protocol: input.config.protocol,
               pool: input.config.pool,
               oauth: input.config.oauth,
@@ -79,7 +81,9 @@ export const layer = Layer.effect(
               codemode: input.config.codemode !== false,
               skills: input.config.skills === true,
               timeout: [input.config.timeout?.startup, input.config.timeout?.catalog, input.config.timeout?.execution],
-              headers: Object.entries(input.config.headers ?? {}).toSorted(([a], [b]) => a.localeCompare(b)),
+              headers: Object.entries(input.config.headers ?? {})
+                .map(([name, value]) => [name.toLowerCase(), value] as const)
+                .toSorted(([left], [right]) => left.localeCompare(right)),
             } satisfies Record<keyof typeof Mcp.RemoteConfig.fields, unknown>,
           }),
         )

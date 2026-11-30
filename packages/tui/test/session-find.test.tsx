@@ -3,7 +3,7 @@ import { InputRenderable } from "@opentui/core"
 import { createAppFixture } from "./fixture/app"
 import { directory, json } from "./fixture/tui-client"
 
-test("/find locates an off-screen reply and jumps there from the result", async () => {
+test("/find searches an older history page and jumps there from the result", async () => {
   const session = {
     id: "ses_find_conversation",
     title: "Find fixture",
@@ -29,7 +29,9 @@ test("/find locates an off-screen reply and jumps there from the result", async 
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
       if (url.pathname === `/api/session/${session.id}/message`)
-        return json({ data: messages.toReversed(), cursor: {} })
+        return url.searchParams.get("cursor") === "older"
+          ? json({ data: messages.slice(0, 50).reverse(), cursor: {} })
+          : json({ data: messages.slice(50).reverse(), cursor: { next: "older" } })
       if (url.pathname === `/api/session/${session.id}/inbox`) return json({ data: [] })
     },
   })
@@ -42,6 +44,10 @@ test("/find locates an off-screen reply and jumps there from the result", async 
   await setup.waitForFrame((frame) => frame.includes("Search loaded messages"), { maxPasses: 100 })
   await setup.waitFor(() => setup.renderer.currentFocusedEditor instanceof InputRenderable)
   await setup.mockInput.typeText("unique needle")
+  await setup.waitForFrame(
+    (frame) => frame.includes("Find in conversation · 0") && frame.includes("Search older messages"),
+  )
+  setup.mockInput.pressKey("o", { ctrl: true })
   await setup.waitForFrame((frame) => frame.includes("Find in conversation · 1") && frame.includes("Unique needle"), {
     maxPasses: 100,
   })

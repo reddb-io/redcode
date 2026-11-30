@@ -434,7 +434,7 @@ test("combines adjacent patch calls and repeated files into one group", async ({
   await expect(page.locator(`[data-timeline-part-id="${first}"], [data-timeline-part-id="${second}"]`)).toHaveCount(0)
 })
 
-test("keeps a failed patch in Used without losing the surviving file choice", async ({ page }) => {
+test("conversation width stays aligned around a failed patch in Used", async ({ page }) => {
   const failed = "prt_grouped_patch_failed"
   const surviving = "prt_grouped_patch_surviving"
 
@@ -487,10 +487,18 @@ test("keeps a failed patch in Used without losing the surviving file choice", as
   await expect(used).toHaveAttribute("aria-expanded", "true")
   await expect(failedRow).toHaveAttribute("data-timeline-key", /^assistant-part:context:/)
   await expect(survivingRow).toHaveAttribute("data-timeline-key", /^assistant-part:context:/)
-  await group.locator(`[data-timeline-part-id="${failed}"] [data-slot="collapsible-trigger"]`).click()
+  const failedTrigger = group.locator(`[data-timeline-part-id="${failed}"] [data-slot="collapsible-trigger"]`)
+  await failedTrigger.click()
   await expect(failedRow.getByText("Patch failed visibly")).toBeVisible()
   await expect(survivingRow).toHaveAttribute("data-group-identity", "preserved")
   await expect(survivingRow.locator('[data-scope="apply-patch"] button')).toHaveAttribute("aria-expanded", "true")
+  await page.setViewportSize({ width: 900, height: 740 })
+  const bounds = await failedTrigger.evaluate((node) => {
+    const bounds = node.getBoundingClientRect()
+    return { height: bounds.height, right: bounds.right, viewport: document.documentElement.clientWidth }
+  })
+  expect(bounds.height).toBeGreaterThanOrEqual(28)
+  expect(bounds.right).toBeLessThanOrEqual(bounds.viewport)
 })
 
 test("does not remount an edit diff when a sibling part arrives", async ({ page }) => {

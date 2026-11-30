@@ -795,7 +795,7 @@ testEffect(Layer.empty).live(
                 oauth: false,
                 protocol: "2026-07-28",
                 pool: true,
-                headers: { authorization: "Bearer same-account" },
+                headers: call ? { Authorization: "Bearer same-account" } : { authorization: "Bearer same-account" },
                 ...(call ? { codemode: true, skills: false, timeout: {} } : {}),
               }),
               undefined,
@@ -4194,7 +4194,12 @@ it.effect("does not call MCP when permission is blocked", () =>
         input: { code: "return await tools.demo.search({})" },
       },
     })
-    expect(execution.content).toEqual([{ type: "text", text: "Unable to execute demo_search" }])
+    expect(execution.content).toEqual([
+      {
+        type: "text",
+        text: "Unable to execute demo_search\n\n0 calls succeeded before the script stopped.\nFailed calls: #1 demo.search.",
+      },
+    ])
     expect(execution.metadata).toEqual({
       toolCalls: [{ tool: "demo.search", status: "error" }],
       error: true,

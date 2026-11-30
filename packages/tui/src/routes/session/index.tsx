@@ -1262,6 +1262,11 @@ export function Session(props: {
       run: () => {
         dialog.replace(() => {
           const [query, setQuery] = createSignal("")
+          const [searchError, setSearchError] = createSignal("")
+          const request = new AbortController()
+          onCleanup(() => request.abort())
+          const hasOlder = () => data.session.message.more(route.sessionID)
+          const loadingOlder = () => data.session.message.loading(route.sessionID)
           const searchable = createMemo(() =>
             messagesBeforeRevert().flatMap((message) => {
               if (message.type === "user")
@@ -1315,6 +1320,26 @@ export function Session(props: {
               skipFilter
               virtualRows
               focusCurrent={false}
+              actions={
+                hasOlder()
+                  ? [
+                      {
+                        command: "session.find.older",
+                        title: loadingOlder() ? "Loading older messages…" : "Search older messages",
+                        bind: "ctrl+o",
+                        selection: "none",
+                        disabled: loadingOlder(),
+                        onTrigger: () => {
+                          setSearchError("")
+                          void data.session.message.loadMore(route.sessionID, { signal: request.signal }).catch(() => {
+                            if (!request.signal.aborted) setSearchError("Could not load older messages. Try again.")
+                          })
+                        },
+                      },
+                    ]
+                  : []
+              }
+              footer={searchError() ? <text fg={theme.text.feedback.error.base}>{searchError()}</text> : undefined}
               emptyView={
                 <text fg={theme.text.muted} paddingLeft={4}>
                   Search user messages and replies.
