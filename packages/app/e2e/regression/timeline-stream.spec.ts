@@ -31,7 +31,7 @@ import {
 
 const detailed = timelinePresets[2].value
 
-test("a failed tool keeps its trigger readable and within a narrow timeline", async ({ page }) => {
+test("conversation width stays aligned around a failed tool in a narrow timeline", async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 740 })
   await setupTimeline(page, {
     seedHistory: true,
