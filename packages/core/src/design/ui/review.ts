@@ -5291,7 +5291,7 @@ main{grid-template-rows:minmax(0,1fr)}main>#inspector{display:none}
       if (!paramComponents().some((item) => item.id === event.data.component)) return
       state.component = event.data.component
       selectTab("params")
-      if (host.clientWidth <= 640 && !inspectorSheet.open) openInspector()
+      if ((options.canvas || host.clientWidth <= 640) && !inspectorSheet.open) openInspector()
       drawParams()
       save()
       return
