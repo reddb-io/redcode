@@ -101,6 +101,36 @@ describe("agent runtime registry", () => {
 })
 
 describe("agent runtime event normalization", () => {
+  test("projects native context compaction without changing runtime identity", () => {
+    const params = {
+      threadId: "native-session",
+      turnId: "turn-1",
+      item: { type: "contextCompaction", id: "compact-1" },
+    }
+    const codex = (method: string) =>
+      agentRuntime("codex").events({ run: run("codex"), turn: "turn-1", frame: { method, params } })
+    expect(codex("item/started")).toEqual([
+      { type: "tool", id: "compact-1", name: "compact", title: "Compacting context" },
+    ])
+    expect(codex("item/completed")).toEqual([
+      { type: "tool.result", id: "compact-1", status: "succeeded", output: "Context compacted" },
+    ])
+    expect(
+      agentRuntime("claude").events({
+        run: run("claude"),
+        turn: "",
+        frame: { type: "system", subtype: "status", status: "compacting" },
+      }),
+    ).toEqual([{ type: "activity", text: "Compacting context" }])
+    expect(
+      agentRuntime("claude").events({
+        run: run("claude"),
+        turn: "",
+        frame: { type: "system", subtype: "compact_boundary" },
+      }),
+    ).toEqual([{ type: "activity", text: "Context compacted" }])
+  })
+
   test("scopes Codex frames and normalizes requests, usage and completion", () => {
     const adapter = agentRuntime("codex")
     const runtime = run("codex")

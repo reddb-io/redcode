@@ -183,6 +183,38 @@ test("deterministic anchors preserve user wording and file paths within a fixed 
   expect(SessionCompaction.stripAnchors(`${summary}\n\n${anchors}`)).toBe(summary)
 })
 
+test("a second compaction keeps one reload notice for a compacted skill and the latest user request", () => {
+  const tool = SessionMessage.AssistantTool.make({
+    type: "tool",
+    id: "call_skill",
+    name: "skill",
+    state: {
+      status: "completed",
+      input: { name: "browser-review" },
+      content: [{ type: "text", text: "Full skill instructions" }],
+      metadata: { name: "browser-review" },
+    },
+    time: { created: DateTime.makeUnsafe(0) },
+  })
+  const assistant = SessionMessage.Assistant.make({
+    id: SessionMessage.ID.create(),
+    type: "assistant",
+    agent: Agent.ID.make("build"),
+    model: { providerID: Provider.ID.make("test"), id: Model.ID.make("summary-model") },
+    content: [tool],
+    time: { created: DateTime.makeUnsafe(0) },
+  })
+  const first = SessionCompaction.buildAnchors([assistant])
+  const next = SessionCompaction.buildAnchors(
+    [userRequest("Leave the draft open.")],
+    `${first}\n\n<active-work>Task current (pending)</active-work>`,
+  )
+  expect(next.match(/Reload skill with skill/g)).toHaveLength(1)
+  expect(next).toContain('{"name":"browser-review"}')
+  expect(next).toContain("Leave the draft open.")
+  expect(next).not.toContain("Full skill instructions")
+})
+
 it.effect("compaction describes tool media without embedding base64", () =>
   Effect.gen(function* () {
     const base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"
@@ -604,8 +636,23 @@ it.live("background compaction captures the branch and edits when the prepared s
   }),
 )
 
+it.effect("keeps an unanswered tool step when compacting a single exchange", () =>
+  Effect.gen(function* () {
+    const recent = yield* recentWithToolOutput(
+      Session.ID.make("ses_compact_unanswered_tool"),
+      [{ type: "text", text: "fresh tool result" }],
+      true,
+    )
+    expect(recent).toContain("fresh tool result")
+  }),
+)
+
 /** The recent text a manual compaction keeps when the latest exchange is one tool call with this output. */
-const recentWithToolOutput = (id: Session.ID, content: SessionMessage.ToolStateCompleted["content"]) =>
+const recentWithToolOutput = (
+  id: Session.ID,
+  content: SessionMessage.ToolStateCompleted["content"],
+  unanswered = false,
+) =>
   Effect.gen(function* () {
     const session = yield* insertSession(id)
     const user = (text: string) =>
@@ -620,6 +667,7 @@ const recentWithToolOutput = (id: Session.ID, content: SessionMessage.ToolStateC
       type: "assistant",
       agent: Agent.defaultID,
       model: { id: "summary-model", providerID: "test" },
+      ...(unanswered ? { finish: "tool-calls" } : {}),
       content: [
         {
           type: "tool",
@@ -631,7 +679,8 @@ const recentWithToolOutput = (id: Session.ID, content: SessionMessage.ToolStateC
       ],
       time: { created: 0, completed: 0 },
     })
-    expect(yield* compactManually(session, [user("Earlier question"), user("Read it"), assistant])).toEqual({
+    const messages = [...(unanswered ? [] : [user("Earlier question")]), user("Read it"), assistant]
+    expect(yield* compactManually(session, messages)).toEqual({
       status: "completed",
     })
     const store = yield* SessionStore.Service

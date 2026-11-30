@@ -19,6 +19,7 @@ import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
 import type { SessionError } from "@opencode/schema/session-error"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Redact } from "@opencode/util/redact"
+import { and, eq, sql } from "drizzle-orm"
 import { Context, Duration, Effect, Exit, Fiber, Layer, Result, Schema, Scope, Stream } from "effect"
 import { Bus } from "../bus.js"
 import { Agent } from "../agent.js"
@@ -26,6 +27,8 @@ import { HookRuntime } from "../hook.js"
 import { Config } from "../config.js"
 import { Git } from "../git.js"
 import { Database } from "../database/database.js"
+import { DesignStore } from "../design/store.js"
+import { MonitorTable } from "../monitor/sql.js"
 import { llmClient } from "../effect/app-node-platform.js"
 import { ModelLimit } from "../model-limit.js"
 import { Model } from "../model.js"
@@ -49,6 +52,7 @@ import { SessionProviderContext } from "./provider-context.js"
 import { SessionRepositoryStatus } from "./repository-status.js"
 import { SessionRunnerRetry } from "./runner/retry.js"
 import { SessionStore } from "./store.js"
+import { SessionTodoStore } from "./todo-store.js"
 import { toLLMMessages } from "./runner/to-llm-message.js"
 import { SessionToolOutputPrune } from "./tool-output-prune.js"
 import { contentFilterError, toSessionError } from "./to-session-error.js"
@@ -321,12 +325,33 @@ export function buildAnchors(messages: ReadonlyArray<SessionMessage.Info>, previ
         }),
   )
   const start = previous?.lastIndexOf(ANCHOR_OPEN) ?? -1
+  const end = previous?.lastIndexOf(ANCHOR_CLOSE) ?? -1
   const prior =
-    start >= 0 && previous?.trimEnd().endsWith(ANCHOR_CLOSE)
-      ? Redact.redact(
-          previous.slice(start + ANCHOR_OPEN.length, previous.trimEnd().length - ANCHOR_CLOSE.length).trim(),
-        )
-      : ""
+    previous && start >= 0 && end > start ? Redact.redact(previous.slice(start + ANCHOR_OPEN.length, end).trim()) : ""
+  const reloadPrefix = 'Reload skill with skill {"name":'
+  const skillsHeading = "Skill instructions left the active context. Reload before relying on them:"
+  const skills = new Set(prior.split("\n").filter((line) => line.startsWith(reloadPrefix)))
+  const handles = new Set<string>()
+  for (const message of messages) {
+    if (message.type !== "assistant") continue
+    for (const part of message.content) {
+      if (part.type !== "tool" || part.state.status !== "completed") continue
+      const metadata = part.state.metadata
+      if (!metadata) continue
+      if (part.name === "skill" && typeof metadata.name === "string" && metadata.name.length <= 128) {
+        const line = `${reloadPrefix}${JSON.stringify(Redact.redact(metadata.name))}}`
+        skills.delete(line)
+        skills.add(line)
+      }
+      const safeID = (value: unknown): value is string =>
+        typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value)
+      if ((part.name === "task" || part.name === "subagent") && safeID(metadata.sessionID))
+        handles.add(`Subagent session ${Redact.redact(metadata.sessionID)}`)
+      if (part.name === "design_preview" && safeID(metadata.designID) && safeID(metadata.revision))
+        handles.add(`Design ${Redact.redact(metadata.designID)}, revision ${Redact.redact(metadata.revision)}`)
+      if (safeID(metadata.monitorID)) handles.add(`Monitor ${Redact.redact(metadata.monitorID)}`)
+    }
+  }
   const sections = [
     users.length
       ? `User requests, newest first:\n${users
@@ -334,6 +359,10 @@ export function buildAnchors(messages: ReadonlyArray<SessionMessage.Info>, previ
           .toReversed()
           .map((text) => `- ${JSON.stringify(Array.from(text).slice(0, 600).join(""))}`)
           .join("\n")}`
+      : "",
+    skills.size ? `${skillsHeading}\n${[...skills].slice(-12).join("\n")}` : "",
+    handles.size
+      ? `Durable work references (check current status before acting):\n${[...handles].slice(-12).join("\n")}`
       : "",
     files.length
       ? `Files seen in tool calls:\n${[...new Set(files)]
@@ -347,7 +376,12 @@ export function buildAnchors(messages: ReadonlyArray<SessionMessage.Info>, previ
           .map((item) => `- ${item}`)
           .join("\n")}`
       : "",
-    prior ? `Earlier anchors:\n${prior}` : "",
+    prior
+      ? `Earlier anchors:\n${prior
+          .split("\n")
+          .filter((line) => line !== skillsHeading && !line.startsWith(reloadPrefix))
+          .join("\n")}`
+      : "",
   ].filter(Boolean)
   if (!sections.length) return ""
   const content = sections.join("\n\n")
@@ -396,6 +430,7 @@ const SUMMARY_RULES = `Rules:
 - Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers.
 - Carry forward only user questions or requests that remain unanswered or require further action. Do not repeat ones that newer history has answered or resolved. Preserve exact wording when carrying one forward.
 - Preserve consequential workflow state, including whether changes are uncommitted, committed, pushed, under review, or merged.
+- Record active tasks, blocked work, delegated sessions, relevant design revisions and pending waits with the durable IDs you have. Treat the latest user request and current runtime state as authoritative; recover missing details from session_history rather than assuming that old work is still active.
 - Never reproduce credentials, tokens, API keys, passwords, private keys, or connection strings, not even in part. Refer to one by what it is instead, such as "the GitHub token the user provided".
 - Do not mention the summary process or that context was compacted.`
 
@@ -491,6 +526,8 @@ export const layer = Layer.effect(
     const hooks = yield* HookRuntime.Service
     const guards = yield* SessionGuardLog.Service
     const store = yield* SessionStore.Service
+    const todos = yield* SessionTodoStore.Service
+    const designs = yield* DesignStore.Service
     const scope = yield* Scope.Scope
 
     const state = State.create<Settings, Editor>({
@@ -894,7 +931,7 @@ export const layer = Layer.effect(
           ),
         0,
       )
-      const checkpoint = yield* withRepositoryStatus(context, { ...screened, text })
+      const checkpoint = yield* withDurableState(context, { ...screened, text })
       if (
         trigger.reason !== "manual" &&
         !generated.hooked &&
@@ -1069,7 +1106,7 @@ export const layer = Layer.effect(
       }
 
       return yield* deliver(trigger, prepared, "", budget, send).pipe(
-        Effect.flatMap((result) => withRepositoryStatus(context, result)),
+        Effect.flatMap((result) => withDurableState(context, result)),
       )
     })
 
@@ -1358,17 +1395,46 @@ export const layer = Layer.effect(
         yield* bus.publish(SessionEvent.UsageRecorded, { sessionID, source: "compaction", ...usage })
       })
 
-    const withRepositoryStatus = Effect.fnUntraced(function* (context: SessionContext.Loaded, result: Result) {
+    const withDurableState = Effect.fnUntraced(function* (context: SessionContext.Loaded, result: Result) {
       const snapshot = yield* SessionRepositoryStatus.capture(git, context.session.location.directory)
       const children = yield* store.list({ parentID: context.session.id, archived: "exclude", limit: 20 })
       const lineage = children.length
         ? `<subagent-sessions>\nExisting child session IDs for follow-up. Check their current status before starting replacement work.\n${children.map((child) => child.id).join("\n")}\n</subagent-sessions>`
         : ""
-      if (!snapshot && !lineage) return result
-      const supplements = [snapshot ? `<repository-status>\n${snapshot}\n</repository-status>` : "", lineage]
+      const tasks = (yield* todos.get(context.session.id))
+        .filter((item) => item.id && ["in_progress", "blocked", "pending"].includes(item.status))
+        .slice(0, 12)
+        .map((item) => `Task ${item.id} (${item.status})`)
+      const reviews = (yield* designs.list(context.session.id).pipe(Effect.orElseSucceed(() => [])))
+        .filter((design) => !design.ended && design.revision)
+        .slice(0, 4)
+        .map(
+          (design) =>
+            `Design ${design.id}, revision ${design.revision} (${design.notes?.filter((note) => note.status === "open").length ?? 0} open notes)`,
+        )
+      const waits = (yield* db
+        .select({ id: MonitorTable.id })
+        .from(MonitorTable)
+        .where(
+          and(
+            eq(MonitorTable.session_id, context.session.id),
+            sql`json_extract(${MonitorTable.data}, '$.status') = 'running'`,
+          ),
+        )
+        .limit(8)
+        .all()
+        .pipe(Effect.orDie)).map(({ id }) => `Monitor ${id} (running at checkpoint)`)
+      const work =
+        tasks.length || reviews.length || waits.length
+          ? Redact.redact(
+              `<active-work>\nDurable records at compaction. Read current status before resuming any work.\n${[...tasks, ...reviews, ...waits].join("\n")}\n</active-work>`,
+            )
+          : ""
+      if (!snapshot && !lineage && !work) return result
+      const supplements = [snapshot ? `<repository-status>\n${snapshot}\n</repository-status>` : "", lineage, work]
       return {
         ...result,
-        text: [result.text, snapshot, lineage].filter(Boolean).join("\n\n"),
+        text: [result.text, snapshot, lineage, work].filter(Boolean).join("\n\n"),
         ...(result.providerContext
           ? {
               providerContext: SessionProviderContext.encode(result.providerContext.provenance, [
@@ -1480,12 +1546,14 @@ export const node = makeLocationNode({
     HookRuntime.node,
     Bus.node,
     Database.node,
+    DesignStore.node,
     llmClient,
     SessionModelRequest.node,
     modelLimitNode,
     Config.node,
     SessionGuardLog.node,
     SessionStore.node,
+    SessionTodoStore.node,
     IntelligenceSettings.node,
     Intelligence.node,
     SessionRunnerModel.node,
@@ -1616,6 +1684,14 @@ const recentStart = (
   // Everything fits. Keep only the latest exchange so there is an older part left to summarize.
   const latestUser = entries.findLastIndex((entry) => entry.message.type === "user")
   if (latestUser > 0) return { start: latestUser, allowance }
+  const latest = entries.at(-1)?.message
+  if (
+    entries.length > 1 &&
+    withinBudget < entries.length &&
+    latest?.type === "assistant" &&
+    latest.finish === "tool-calls"
+  )
+    return { start: entries.length - 1, allowance }
 
   // One exchange, nothing older. Summarize it all and keep nothing, unless a previous summary already
   // kept recent text, in which case keep everything and summarize only the summary before it.

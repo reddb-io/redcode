@@ -345,6 +345,24 @@ test("Codex reports its per-thread wait and reroute without rewriting the select
   }
 }, 15_000)
 
+test("Codex records each compaction once and settles a missing result when the turn ends", async () => {
+  await using tmp = await tmpdir("redcode-codex-compact-")
+  const service = await createHarnesses(path.join(tmp.path, "state"))
+  try {
+    await service.configure({ driver: "codex", executable: await executable(tmp.path, "codex") })
+    const run = await service.open({ driver: "codex", directory: AbsolutePath.make(tmp.path), model: "selected-model" })
+    for (const [id, status] of [["compact-success", "succeeded"], ["compact-without-result", "failed"]]) {
+      await service.prompt(run.id, { id, text: id, delivery: "queue" })
+      const items = () => service.read(run.id).events.flatMap((event) => event.tool?.id === id ? [event.tool] : [])
+      await until(() => items().some((item) => item.status === status))
+      expect(items()).toHaveLength(1)
+      expect(service.read(run.id).run).toMatchObject({ model: "selected-model", nativeID: run.nativeID })
+    }
+  } finally {
+    await service.dispose()
+  }
+}, 15_000)
+
 test("Claude Agent SDK streams instructions and preserves approvals and the native thread", async () => {
   await using tmp = await tmpdir("redcode-claude-sdk-")
   const service = await createHarnesses(path.join(tmp.path, "state"))
