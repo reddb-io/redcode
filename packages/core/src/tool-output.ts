@@ -67,20 +67,35 @@ const layer = Layer.effect(
       const content = result.content
       const text = content.flatMap((item) => (item.type === "text" ? [item.text] : [])).join("\n")
       const limits = state.get()
-      const lines = text.split("\n")
-      if (text.endsWith("\n")) lines.pop()
-      const totalBytes = Buffer.byteLength(text, "utf-8")
-      if (lines.length <= limits.maxLines && totalBytes <= limits.maxBytes)
+      const fitsBytes = text.length <= limits.maxBytes && Buffer.byteLength(text, "utf-8") <= limits.maxBytes
+      let lineCount = 0
+      let kept = 0
+      let previewEnd = 0
+      let used = 0
+      let start = 0
+      let maxLines = Math.trunc(limits.maxLines)
+      do {
+        const next = text.indexOf("\n", start)
+        const end = next === -1 ? text.length : next
+        lineCount++
+        if (kept < maxLines) {
+          const separator = kept > 0 ? 1 : 0
+          const available = limits.maxBytes - used - separator
+          const length = end - start
+          // UTF-8 is at least one byte per UTF-16 code unit, so a long line can fail without a slice.
+          const lineBytes =
+            !fitsBytes && length <= available ? Buffer.byteLength(text.slice(start, end), "utf-8") : length
+          if (!fitsBytes && lineBytes > available) maxLines = kept
+          else {
+            kept++
+            previewEnd = end
+            used += separator + lineBytes
+          }
+        }
+        start = end + 1
+      } while (start < text.length)
+      if (lineCount <= limits.maxLines && fitsBytes)
         return { ...result, metadata: { ...result.metadata, truncated: false } }
-
-      const kept: string[] = []
-      let bytes = 0
-      for (const line of lines.slice(0, limits.maxLines)) {
-        const size = Buffer.byteLength(line, "utf-8") + (kept.length > 0 ? 1 : 0)
-        if (bytes + size > limits.maxBytes) break
-        kept.push(line)
-        bytes += size
-      }
       const target = path.join(directory, Identifier.ascending("tool"))
       // A full disk or an unwritable data directory must not fail a tool call that already succeeded:
       // the bounded preview is still returned, only without a path to the full output.
@@ -91,12 +106,12 @@ const layer = Layer.effect(
           Effect.logWarning("Failed to save truncated tool output", { error }).pipe(Effect.as(undefined)),
         ),
       )
-      const shown = kept.length > 0 ? `lines 1-${kept.length}` : "0 lines"
+      const shown = kept > 0 ? `lines 1-${kept}` : "0 lines"
       const marker = file
-        ? `[showing ${shown} of ${lines.length}; full output saved to ${file}]`
-        : `[showing ${shown} of ${lines.length}; the full output could not be saved, so the rest is lost]`
+        ? `[showing ${shown} of ${lineCount}; full output saved to ${file}]`
+        : `[showing ${shown} of ${lineCount}; the full output could not be saved, so the rest is lost]`
       const bounded: Tool.Content[] = []
-      let remaining = kept.join("\n").length
+      let remaining = previewEnd
       let seenText = false
       let marked = false
       for (const item of content) {

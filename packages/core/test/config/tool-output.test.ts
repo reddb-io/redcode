@@ -47,20 +47,18 @@ describe("ConfigToolOutputPlugin.Plugin", () => {
           yield* Effect.die(new Error("Timed out waiting for tool output config reload"))
         }).pipe(
           Effect.provide(
+            Config.testLayer([
+              new Document({
+                type: "document",
+                info: new Info({ tool_output: new ConfigToolOutput.Info({ max_lines: 1 }) }),
+              }),
+            ]),
+          ),
+          Effect.provide(
             AppNodeBuilder.build(ToolOutput.node, [Global.node.replace(Global.layerWith({ data: tmp.path }))]),
           ),
         ),
       (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
-    ).pipe(
-      Effect.provide(PluginTestLayer),
-      Effect.provide(
-        Config.testLayer([
-          new Document({
-            type: "document",
-            info: new Info({ tool_output: new ConfigToolOutput.Info({ max_lines: 1 }) }),
-          }),
-        ]),
-      ),
-    ),
+    ).pipe(Effect.provide(PluginTestLayer)),
   )
 })

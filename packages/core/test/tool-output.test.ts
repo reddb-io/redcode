@@ -89,6 +89,28 @@ describe("ToolOutput", () => {
     ),
   )
 
+  it.live("counts CRLF and blank lines and fits a UTF-8 preview across text parts", () =>
+    withStore(
+      (output, fs) =>
+        Effect.gen(function* () {
+          const file = { type: "file" as const, uri: "file:///image.png", mime: "image/png" }
+          const result = yield* output.truncate({
+            content: [{ type: "text", text: "é\r\n" }, file, { type: "text", text: "🧪\nlast\n" }],
+          })
+          expect(result.content).toEqual([
+            { type: "text", text: "é\r\n" },
+            file,
+            { type: "text", text: "🧪" },
+            { type: "text", text: expect.stringMatching(/^\[showing lines 1-3 of 4; full output saved to /) },
+          ])
+          const outputPath = result.metadata?.outputPath
+          expect(typeof outputPath).toBe("string")
+          if (typeof outputPath === "string") expect(yield* fs.readFileString(outputPath)).toBe("é\r\n\n🧪\nlast\n")
+        }),
+      { maxLines: 10, maxBytes: 9 },
+    ),
+  )
+
   it.live("skips results that report a truncation state", () =>
     withStore((output) =>
       Effect.gen(function* () {
