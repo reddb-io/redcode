@@ -50,6 +50,22 @@ type Chunk = string | { raw: string }
 export const MAX_MARKDOWN_BYTES = 5 * 1024 * 1024
 const CONTENT_BYTES = MAX_MARKDOWN_BYTES - 64 * 1024
 
+const sliceBytes = (value: string, limit: number, size = Buffer.byteLength(value)) => {
+  if (size <= limit) return value
+  if (size === value.length) return value.slice(0, limit)
+  let end = 0
+  let bytes = 0
+  while (bytes < limit) {
+    const point = value.codePointAt(end)!
+    // An unpaired UTF-16 surrogate is encoded as the three-byte replacement character.
+    const width = point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4
+    if (bytes + width > limit) break
+    bytes += width
+    end += width === 4 ? 2 : 1
+  }
+  return value.slice(0, end)
+}
+
 export function convertHTMLToMarkdown(html: string) {
   const output: Chunk[] = []
   const stack: Frame[] = []
@@ -76,26 +92,14 @@ export function convertHTMLToMarkdown(html: string) {
   let fallbackOmittedDepth = 0
   let activeDetails: Frame["details"] | undefined
 
-  const sliceBytes = (value: string, bytes: number) => {
-    if (encoder.encode(value).byteLength <= bytes) return value
-    const characters = Array.from(value)
-    let low = 0
-    let high = characters.length
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2)
-      if (encoder.encode(characters.slice(0, middle).join("")).byteLength <= bytes) low = middle
-      else high = middle - 1
-    }
-    return characters.slice(0, low).join("")
-  }
   const append = (value: string, content = false) => {
     const limit = content ? CONTENT_BYTES : MAX_MARKDOWN_BYTES
     if (!value || outputBytes >= limit) return
-    const bytes = encoder.encode(value)
+    const bytes = encoder.encode(value).byteLength
     const remaining = limit - outputBytes
-    const next = bytes.byteLength <= remaining ? value : sliceBytes(value, remaining)
+    const next = bytes <= remaining ? value : sliceBytes(value, remaining, bytes)
     output.push(next)
-    outputBytes += bytes.byteLength <= remaining ? bytes.byteLength : encoder.encode(next).byteLength
+    outputBytes += bytes <= remaining ? bytes : encoder.encode(next).byteLength
     last = next.at(-1) ?? last
   }
   const appendRaw = (value: string) => {

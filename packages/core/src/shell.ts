@@ -22,7 +22,7 @@ import { SessionSchema } from "./session/schema.js"
 import { Config } from "./config.js"
 import { ToolOutput } from "./tool-output.js"
 import { ShellResult } from "./shell/result.js"
-import { writeOutput } from "./shell/output.js"
+import { readOutputRange, writeOutput } from "./shell/output.js"
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Shell.NotFoundError", {
   id: Shell.ID,
@@ -146,7 +146,7 @@ const layer = () =>
 
       const outputDir = path.join(global.data, DIRECTORY, location.project.id)
       const { mkdir, unlink } = yield* Effect.promise(() => import("fs/promises"))
-      const { createWriteStream, createReadStream } = yield* Effect.promise(() => import("fs"))
+      const { createWriteStream } = yield* Effect.promise(() => import("fs"))
       yield* Effect.promise(() => mkdir(outputDir, { recursive: true }))
 
       yield* Effect.addFinalizer(() =>
@@ -217,32 +217,13 @@ const layer = () =>
         return command.info
       })
 
-      const readRange = (file: string, start: number, length: number) =>
-        length <= 0
-          ? Effect.succeed(Buffer.alloc(0))
-          : Effect.promise(
-              () =>
-                new Promise<Buffer>((resolve) => {
-                  const buffer = Buffer.alloc(length)
-                  const stream = createReadStream(file, { start, end: start + length - 1 })
-                  let offset = 0
-                  stream.on("data", (chunk: string | Buffer) => {
-                    const bytes = Buffer.from(chunk)
-                    bytes.copy(buffer, offset)
-                    offset += bytes.length
-                  })
-                  stream.on("end", () => resolve(buffer.subarray(0, offset)))
-                  stream.on("error", () => resolve(buffer.subarray(0, 0)))
-                }),
-            )
-
       const output = Effect.fnUntraced(function* (id: Shell.ID, input?: Shell.OutputInput) {
         const command = yield* require(id)
         const cursor = input?.cursor ?? 0
         const limit = input?.limit ?? 65536
         if (cursor >= command.size) return { output: "", cursor: command.size, size: command.size, truncated: false }
         const start = Math.max(0, cursor)
-        const bytes = yield* readRange(command.file, start, Math.min(limit, command.size - start))
+        const bytes = yield* readOutputRange(command.file, start, Math.min(limit, command.size - start))
         return {
           output: bytes.toString("utf8"),
           cursor: start + bytes.length,
@@ -267,7 +248,7 @@ const layer = () =>
           const start = Math.max(0, command.size - maxBytes)
           // Read the byte before the window too, to tell whether the window starts on a line boundary.
           const before = Math.max(0, start - 1)
-          const window = yield* readRange(command.file, before, command.size - before)
+          const window = yield* readOutputRange(command.file, before, command.size - before)
           const page = window.subarray(charBoundary(window, start - before)).toString("utf8")
           const partial = start > 0 && window[0] !== 10
           const endsWithNewline = page.endsWith("\n")

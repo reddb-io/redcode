@@ -177,6 +177,27 @@ test("uncertain curation keeps the original model window", () => {
   ).toEqual([])
 })
 
+test("curation caps the newest older read-only blocks and keeps their original order", () => {
+  const reads = Array.from({ length: 17 }, (_, index) => tool(`msg_read_${index}`, "read", {}))
+  const edit = tool("msg_edit", "edit", {})
+  const rejected = [
+    tool("msg_long", "read", {}, { output: "é".repeat(1_200) }),
+    tool("msg_pending", "read", {}, { pending: true }),
+    { ...edit, content: [...reads[0]!.content, ...edit.content] },
+  ]
+  const old = [user("msg_old"), ...reads, ...rejected]
+  expect(SessionContextCuration.candidates(old)).toEqual([])
+  expect(
+    SessionContextCuration.candidates([
+      ...old,
+      user("msg_previous"),
+      tool("msg_protected", "read", {}),
+      user("msg_newest"),
+      tool("msg_current", "read", {}),
+    ]),
+  ).toEqual(reads.slice(-12))
+})
+
 test("learning remains a proposal tied to both evidence artifacts and rejects ineffective repair", () => {
   const before = evaluation()
   const after = evaluation({ id: "eval_after", candidateID: "msg_revised", decision: "accepted", created: 2 })

@@ -1,7 +1,25 @@
 import { expect, test } from "bun:test"
 import { Effect, Schedule, Stream } from "effect"
+import { appendFile } from "node:fs/promises"
+import path from "node:path"
 import { Writable } from "node:stream"
-import { writeOutput } from "../src/shell/output"
+import { readOutputRange, writeOutput } from "../src/shell/output"
+import { tmpdir } from "./fixture/tmpdir"
+
+test("reads through the current end of shell output and resumes when more bytes arrive", async () => {
+  await using dir = await tmpdir()
+  const file = path.join(dir.path, "output.log")
+  const initial = Buffer.from("run 🧪")
+  await Bun.write(file, initial)
+  const read = (cursor: number, length: number) => Effect.runPromise(readOutputRange(file, cursor, length))
+  const first = await read(4, 1024 * 1024)
+  expect(first.equals(initial.subarray(4))).toBe(true)
+  expect((await read(initial.length, 10)).length).toBe(0)
+  await appendFile(file, " concluído")
+  expect((await read(4 + first.length, 100)).toString("utf8")).toBe(" concluído")
+  expect((await read(0, 0)).length).toBe(0)
+  expect((await Effect.runPromise(readOutputRange(path.join(dir.path, "missing.log"), 0, 10))).length).toBe(0)
+})
 
 test("shell capture stops reading while the output file is backpressured", async () => {
   const first = Promise.withResolvers<void>()

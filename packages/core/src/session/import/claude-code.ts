@@ -20,6 +20,8 @@ const NAME = "Claude Code"
 export const OUTPUT_LIMIT = 64 * 1024
 /** How much of each end of a large transcript is read to list it without parsing the whole file. */
 const SAMPLE = 256 * 1024
+/** Small transcripts can be decoded in one pass with bounded text allocation. */
+const DIRECT_DECODE_LIMIT = 256 * 1024
 
 const Usage = Schema.Struct({
   input_tokens: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
@@ -165,9 +167,43 @@ export type Normalized = {
 
 /** Parse transcript text, one JSON record per line; unreadable lines are counted rather than fatal. */
 export function parse(text: string): Transcript {
-  const lines = text.split("\n").filter((line) => line.trim())
-  const records = lines.flatMap((line) => Option.toArray(decodeLine(line)))
-  return { records, invalid: lines.length - records.length }
+  const result = { records: [] as Entry[], invalid: 0 }
+  for (const line of text.split("\n")) appendLine(result, line)
+  return result
+}
+
+function appendLine(result: { records: Entry[]; invalid: number }, line: string, dropUnusedToolMetadata = false) {
+  if (!line.trim()) return
+  const record = decodeLine(line)
+  if (Option.isNone(record)) {
+    result.invalid++
+    return
+  }
+  const entry = record.value
+  // Only the subagent ID is used. Raw stdout and other tool metadata can be large.
+  result.records.push(
+    dropUnusedToolMetadata && entry.toolUseResult !== undefined
+      ? { ...entry, toolUseResult: Option.getOrUndefined(decodeAgentResult(entry.toolUseResult)) }
+      : entry,
+  )
+}
+
+/** Split the file at UTF-8 newline bytes before decoding individual records. */
+function read(file: string) {
+  return attempt(async (signal) => {
+    const bytes = Buffer.from(await Bun.file(file).arrayBuffer())
+    let start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0
+    if (bytes.length <= DIRECT_DECODE_LIMIT) return parse(bytes.toString("utf8", start))
+    const result = { records: [] as Entry[], invalid: 0 }
+    while (start < bytes.length) {
+      signal.throwIfAborted()
+      const newline = bytes.indexOf(0x0a, start)
+      const end = newline === -1 ? bytes.length : newline
+      appendLine(result, bytes.toString("utf8", start, end), true)
+      start = end + 1
+    }
+    return result
+  })
 }
 
 /** How Claude Code's tools correspond to Redcode's, for a model that continues an imported session. */
@@ -832,7 +868,7 @@ export function adapter(input: { readonly directories: ReadonlyArray<string> }):
       const dir = yield* store()
       const file = REF.test(ref) ? (yield* transcripts(dir)).find((item) => item.ref === ref) : undefined
       if (!file) return yield* new ImportSource.NotFoundError({ source: "claude-code", ref })
-      const main = parse(yield* attempt(() => Bun.file(file.path).text()))
+      const main = yield* read(file.path)
       const agents = yield* subagents(path.join(path.dirname(file.path), ref, "subagents"))
       const normalized = normalize({ sessionId: ref, main, agents })
       if (normalized.sessions[0]?.ref !== ref)
@@ -887,7 +923,7 @@ function subagents(dir: string) {
         const meta = existsSync(metaFile)
           ? Option.getOrUndefined(decodeMeta(yield* attempt(() => Bun.file(metaFile).text())))
           : undefined
-        const transcript = parse(yield* attempt(() => Bun.file(path.join(dir, name)).text()))
+        const transcript = yield* read(path.join(dir, name))
         return { id: base.slice("agent-".length), ...(meta ? { meta } : {}), transcript }
       }),
     )
@@ -984,7 +1020,7 @@ function truncate(value: string) {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text
 }
 
-function attempt<A>(run: () => Promise<A>) {
+function attempt<A>(run: (signal: AbortSignal) => Promise<A>) {
   return Effect.tryPromise({ try: run, catch: unreadable })
 }
 

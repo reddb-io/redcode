@@ -189,10 +189,19 @@ export const requestBudget = (usable: number, tail: number) =>
  */
 export const elideMiddle = (text: string, budget: number) => {
   if (Token.estimate(text) <= budget) return text
-  const points = Array.from(text)
-  const side = Math.min(Math.max(0, Math.floor(budget * 2)), Math.floor(points.length / 2))
-  const elided = Token.estimate(points.slice(side, points.length - side).join(""))
-  return `${points.slice(0, side).join("")}\n[middle elided: ${elided} tokens]\n${side > 0 ? points.slice(-side).join("") : ""}`
+  const side = Math.max(0, Math.floor(budget * 2))
+  let start = 0
+  let end = text.length
+  for (let kept = 0; kept < side && start < end; kept++) {
+    const next = start + (text.codePointAt(start)! > 0xffff ? 2 : 1)
+    if (next >= end) break
+    start = next
+    const high = text.charCodeAt(end - 2)
+    const low = text.charCodeAt(end - 1)
+    end -= high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff ? 2 : 1
+  }
+  const elided = Number.isNaN(side) ? 0 : Token.estimate(text.slice(start, end))
+  return [text.slice(0, start), `\n[middle elided: ${elided} tokens]\n`, text.slice(end)].join("")
 }
 
 /** Where the window in use came from, for the message a session that cannot be compacted ends with. */

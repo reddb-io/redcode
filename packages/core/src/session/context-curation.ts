@@ -11,20 +11,25 @@ const READ_ONLY = new Set(["read", "glob", "grep", "session_history"])
 
 /** Curate whole assistant blocks so tool calls and results can never be split. */
 export function candidates(messages: ReadonlyArray<SessionMessage.Info>) {
-  const requests = messages.flatMap((message, index) => (message.type === "user" ? [index] : []))
-  const boundary = requests.at(-2) ?? 0
-  return messages
-    .slice(0, boundary)
-    .filter((message) => {
-      if (message.type !== "assistant" || message.error || message.time.completed === undefined) return false
-      const tools = message.content.filter((part) => part.type === "tool")
-      return (
-        JSON.stringify(message).length <= 1_200 &&
-        tools.length > 0 &&
-        tools.every((tool) => READ_ONLY.has(tool.name) && tool.state.status === "completed")
-      )
-    })
-    .slice(-12)
+  const selected: SessionMessage.Assistant[] = []
+  let older = false
+  const latest = messages.findLastIndex((message) => message.type === "user")
+  history: for (let index = latest - 1; index >= 0 && selected.length < 12; index--) {
+    const message = messages[index]!
+    if (!older) {
+      older = message.type === "user"
+      continue
+    }
+    if (message.type !== "assistant" || message.error || message.time.completed === undefined) continue
+    let hasTool = false
+    for (const part of message.content) {
+      if (part.type !== "tool") continue
+      if (!READ_ONLY.has(part.name) || part.state.status !== "completed") continue history
+      hasTool = true
+    }
+    if (hasTool && JSON.stringify(message).length <= 1_200) selected.push(message)
+  }
+  return selected.reverse()
 }
 
 export function evaluation(

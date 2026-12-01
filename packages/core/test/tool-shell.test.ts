@@ -1500,6 +1500,40 @@ describe("ShellTool", () => {
       return content.text
     })
 
+  it.live("paginates the captured shell log using byte cursors", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => {
+        reset()
+        const first = "x".repeat(64 * 1024)
+        const last = "ação 🧪"
+        const size = Buffer.byteLength(first + last)
+        const file = path.join(tmp.path, "cursor.txt")
+        return Effect.gen(function* () {
+          yield* Effect.promise(() => Bun.write(file, first + last))
+          yield* withSession(tmp.path, () =>
+            Effect.gen(function* () {
+              const shell = yield* Shell.Service
+              const { id } = yield* shell.create({ command: catCommand(file) })
+              expect(yield* shell.wait(id)).toMatchObject({ status: "exited", exit: 0 })
+              const page = yield* shell.output(id)
+              expect(page).toEqual({ output: first, cursor: first.length, size, truncated: false })
+              const tail = yield* shell.output(id, { cursor: page.cursor, limit: 1024 * 1024 })
+              expect(tail).toEqual({ output: last, cursor: size, size, truncated: false })
+              expect(yield* shell.output(id, { cursor: tail.cursor })).toEqual({
+                output: "",
+                cursor: size,
+                size,
+                truncated: false,
+              })
+            }),
+          )
+        })
+      },
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]().then(() => undefined)),
+    ),
+  )
+
   it.live("drops a partial first line so truncation line numbers stay exact", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),

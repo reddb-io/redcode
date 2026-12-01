@@ -331,6 +331,50 @@ describe("ImportSource.directory", () => {
 })
 
 describe("SessionImport with Claude Code", () => {
+  test("reads UTF-8 JSONL for the main session and subagent with the same messages and warnings", async () => {
+    const store = path.join(root, "utf8-jsonl")
+    const subagent = {
+      ...agent,
+      meta: { agentType: "Explore", description: "Explore the repo" },
+      records: [
+        sub.user("s-u1", null, 6, "look"),
+        sub.assistant("s-a1", "s-u1", 7, {
+          id: "msg_s1",
+          block: { type: "text", text: "Revisão concluída 🧪" },
+          stop: "end_turn",
+        }),
+      ],
+    }
+    ClaudeCodeStore.write(store, { cwd: project, session: SESSION, records, agents: [subagent] })
+    const projectDirectory = path.join(store, "projects", project.replace(/[^A-Za-z0-9]/g, "-"))
+    const jsonl = (lines: ReadonlyArray<ClaudeCodeStore.Line>) =>
+      [" \t", "{invalid}", ...lines.map((line) => JSON.stringify(line))].join("\r\n")
+    const main = jsonl(
+      records.map((record) =>
+        "uuid" in record && record.uuid === "r3"
+          ? { ...record, toolUseResult: { agentId: "sub1", stdout: "Saída da ferramenta 🧪\n".repeat(20_000) } }
+          : record,
+      ),
+    )
+    const child = jsonl(subagent.records)
+    await Bun.write(path.join(projectDirectory, `${SESSION}.jsonl`), "\ufeff" + main)
+    await Bun.write(path.join(projectDirectory, SESSION, "subagents", "agent-sub1.jsonl"), "\ufeff" + child)
+
+    const imported = await Effect.runPromise(ClaudeCodeImport.adapter({ directories: [store] }).load(SESSION))
+    const expected = ClaudeCodeImport.normalize({
+      sessionId: SESSION,
+      main: ClaudeCodeImport.parse(main),
+      agents: [{ id: subagent.id, meta: subagent.meta, transcript: ClaudeCodeImport.parse(child) }],
+    })
+    expect(imported.sessions).toEqual(expected.sessions)
+    expect(imported.sessions).toHaveLength(2)
+    expect(imported.sessions[0]!.data.messages[2]).toMatchObject({
+      content: [{ type: "tool", name: "Agent", state: { metadata: { sessionID: imported.sessions[1]!.data.info.id } } }],
+    })
+    expect(imported.sessions[0]!.warnings).toContain("Skipped 1 unreadable line")
+    expect(imported.sessions[1]!.warnings).toContain("Skipped 1 unreadable line")
+  })
+
   it.effect("detects the store and lists sessions recorded in a directory from their headers", () =>
     Effect.gen(function* () {
       const imports = yield* SessionImport.Service

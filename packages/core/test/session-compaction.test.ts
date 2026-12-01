@@ -967,6 +967,10 @@ test("a text over its budget keeps a head and tail around an elision marker, wha
   expect(SessionCompaction.elideMiddle(text, 100)).toBe(
     `${"字".repeat(200)}\n[middle elided: 2850 tokens]\n${"😀".repeat(200)}`,
   )
+  expect(SessionCompaction.elideMiddle("😀".repeat(5), 2)).toBe("😀😀\n[middle elided: 1 tokens]\n😀😀")
+  expect(SessionCompaction.elideMiddle("\ud800abc\udc00", 0.5)).toBe("\ud800\n[middle elided: 1 tokens]\n\udc00")
+  expect(SessionCompaction.elideMiddle("abcdef", 0)).toBe("\n[middle elided: 2 tokens]\n")
+  expect(SessionCompaction.elideMiddle("abcdef", Number.NaN)).toBe("\n[middle elided: 0 tokens]\n")
 })
 
 test("the wrap-up reminder is due in the last 5% below the threshold", () => {

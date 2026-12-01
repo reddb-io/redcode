@@ -31,6 +31,42 @@ const failed = (index: number, error = "No changes to apply: oldString and newSt
     ],
   })
 
+test("compares mixed tool results and quotes the original result in a correction", () => {
+  const input = { path: "preview.png" }
+  const call = LLMEvent.toolCall({ id: "call_next", name: "read", input })
+  const content = [
+    { type: "text", text: "Image preview" },
+    { type: "file", uri: "data:image/png;base64,YQ==", mime: "image/png" },
+  ]
+  const settled = (index: number, result = content) =>
+    Schema.decodeUnknownSync(SessionMessage.Assistant)({
+      id: `msg_${index}`,
+      type: "assistant",
+      agent: "build",
+      model: { providerID: "test", id: "model" },
+      time: { created: index, completed: index },
+      content: [
+        {
+          type: "tool",
+          name: call.name,
+          id: `call_${index}`,
+          state: { status: "completed", input, content: result },
+          time: { created: index, completed: index },
+        },
+      ],
+    })
+  const history = [settled(5), settled(4), settled(3), settled(2), settled(1)]
+  expect(SessionLoopGuard.assess(history, call, LoopGuard.LIMITS)).toMatchObject({
+    type: "correct",
+    streak: 6,
+    message: expect.stringContaining(`result: ${JSON.stringify(content)}`),
+  })
+  const changed = [content[0]!, { type: "file", uri: "data:image/png;base64,Yg==", mime: "image/png" }]
+  expect(SessionLoopGuard.assess([settled(5, changed), ...history.slice(1)], call, LoopGuard.LIMITS)).toEqual({
+    type: "ok",
+  })
+})
+
 describe("V2 no-op edit recovery", () => {
   test("lets the first invalid edit reach the leaf's actionable error", () => {
     expect(SessionLoopGuard.assess([], next(0), LoopGuard.LIMITS)).toEqual({ type: "ok" })
