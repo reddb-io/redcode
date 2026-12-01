@@ -72,7 +72,7 @@ export function PanelTrigger(props: {
     <Tooltip
       value={
         <>
-          {language.t("common.closeTab")}
+          {language.t("common.closeTab")} · {props.tab.title}
           <Show when={closeKeybind().length > 0}>
             <Keybind keys={closeKeybind()} variant="neutral" />
           </Show>
@@ -103,11 +103,12 @@ export function PanelTrigger(props: {
         }}
         icon={<Icon name="xmark-small" />}
         aria-label={language.t("common.closeTab")}
+        aria-description={props.tab.title}
       />,
     )
 
   const compactClose = () =>
-    tooltip(<Tabs.CloseButton onClick={() => props.onClose(props.value)} aria-label={language.t("common.closeTab")} />)
+    tooltip(<Tabs.CloseButton onClick={() => props.onClose(props.value)} aria-label={language.t("common.closeTab")} aria-description={props.tab.title} />)
 
   // The close button `closable` asks for; a plain one by default.
   const close = () => {

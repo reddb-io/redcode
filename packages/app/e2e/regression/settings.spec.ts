@@ -245,7 +245,7 @@ test("Creator plugin wizard reviews, tests, activates, deactivates and removes i
   ])
 })
 
-test("Creator offers the published plugin in its conversation and installs only after confirmation", async ({ page }) => {
+test("Creator offers the published plugin in its conversation and installs only after confirmation", async ({ page }, testInfo) => {
   test.setTimeout(120_000)
   const sessionID = "ses_creator_plugin_0"
   const workspace = await mockWorkspace(page, {
@@ -289,6 +289,29 @@ test("Creator offers the published plugin in its conversation and installs only 
   })
 
   await expect(page.getByRole("button", {name: "Open Inspector", exact: true})).toBeVisible()
+  const inspectorTab = page.getByRole("tab", { name: "Inspector", exact: true })
+  const inspectorClose = inspectorTab.locator("..").getByRole("button", { name: "Close tab", exact: true })
+  const closeSlot = inspectorTab.locator("..").locator('[data-slot="tabs-trigger-close-button"]')
+  const tabStrip = inspectorTab.locator("xpath=ancestor::*[@role='tablist'][1]")
+  const tabBounds = await inspectorTab.boundingBox()
+  const closeBounds = await inspectorClose.boundingBox()
+  expect(tabBounds && closeBounds && closeBounds.x >= tabBounds.x &&
+    closeBounds.x + closeBounds.width <= tabBounds.x + tabBounds.width &&
+    closeBounds.y >= tabBounds.y && closeBounds.y + closeBounds.height <= tabBounds.y + tabBounds.height).toBe(true)
+  await page.mouse.move(0, 0)
+  await expect(closeSlot).toHaveCSS("opacity", "0.55")
+  await tabStrip.screenshot({ path: testInfo.outputPath("inspector-tabs.png") })
+  await inspectorClose.hover()
+  await expect(closeSlot).toHaveCSS("opacity", "1")
+  await tabStrip.screenshot({ path: testInfo.outputPath("inspector-tabs-hover.png") })
+  await inspectorClose.focus()
+  await page.mouse.move(0, 0)
+  await expect(closeSlot).toHaveCSS("opacity", "1")
+  await inspectorClose.press("Enter")
+  await expect(inspectorTab).toHaveCount(0)
+  await expect(page.getByRole("tab", { name: "Review", exact: true })).toBeVisible()
+  await page.getByRole("button", {name: "Open Inspector", exact: true}).click()
+  await expect(inspectorTab).toBeVisible()
   await page.getByRole("button", {name: "Open Creator components", exact: true}).click()
   await page.getByRole("tab", {name: "Server plugins", exact: true}).click()
   await expect(page.getByRole("tab", { name: "Server plugins", exact: true })).toHaveAttribute("aria-selected", "true")
