@@ -13,6 +13,7 @@ import { useLocal, type ModelSelection } from "@/providers/models/selection"
 import { useModels } from "@/providers/models/models"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { useLanguage } from "@/runtime/i18n/language"
+import { displayPriceFormat } from "@/runtime/i18n/numbers"
 import { useData } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
 import { formatServerError } from "@/runtime/server/errors"
@@ -43,7 +44,8 @@ const modelKey = (model: ModelItem) => `${model.provider.id}:${model.id}`
 /** The shared model wording (route details, offer prices) in the current language. */
 function useModelWords() {
   const language = useLanguage()
-  const amount = (value: number | undefined) => (value === undefined ? "?" : String(Number(value.toFixed(4))))
+  const price = createMemo(() => displayPriceFormat(language.intl()))
+  const amount = (value: number | undefined) => (value === undefined ? "?" : price()(value))
 
   return createMemo(
     (): ModelPresentation.Text => ({

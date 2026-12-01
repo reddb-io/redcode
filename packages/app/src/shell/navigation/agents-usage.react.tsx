@@ -14,6 +14,7 @@ import { Select } from "@reddb-io/design-system/base/Select"
 import { ToggleGroup } from "@reddb-io/design-system/base/ToggleGroup"
 import { CompositeChart } from "@reddb-io/design-system/data/CompositeChart"
 import { ErrorBoundary } from "@reddb-io/design-system/app/ErrorBoundary"
+import { displayPriceFormat } from "@/runtime/i18n/numbers"
 import type { SharedSource } from "@/runtime/react/source"
 import type { SharedLanguage } from "@/runtime/react/language"
 import type { SessionStatsInfo, Project } from "@opencode/client/promise"
@@ -46,8 +47,7 @@ export function AgentUsageView(props: { services: Services }) {
   const points = view.data?.series ?? []
   const tokens = (value: NonNullable<typeof view.data>["tokens"]) =>
     value.input + value.output + value.reasoning + value.cache.read + value.cache.write
-  const money = (value: number) =>
-    new Intl.NumberFormat(language.intl, { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format(value)
+  const money = displayPriceFormat(language.intl, "USD")
   const date = (value: string | number | Date) => new Date(value).toLocaleDateString(language.intl, { timeZone: "UTC" })
   const models = view.data?.models ?? []
   const coverage = view.data?.costCoverage

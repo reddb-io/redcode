@@ -1,5 +1,6 @@
 /** @jsxImportSource react */
 import type { KeyboardEvent, ReactNode } from "react"
+import { Button } from "@reddb-io/design-system/base/Button"
 import { DropdownMenu } from "@reddb-io/design-system/base/DropdownMenu"
 import { Tooltip } from "@reddb-io/design-system/base/Tooltip"
 import { sidebarRail, bottomNavigation, navItem } from "@reddb-io/design-system/app/recipes"
@@ -88,7 +89,6 @@ export function MobileNavigationDock(props: NavigationProps & { safeArea: boolea
               </>
             }
             items={[
-              { items: [{ id: "new", label: language.t("command.session.new"), onselect: navigation.go.newSession }] },
               {
                 items: [
                   { id: "settings", label: language.t("sidebar.settings"), onselect: navigation.go.settings },
@@ -168,6 +168,23 @@ export function NavigationRail(props: NavigationProps) {
       })}
       onKeyDown={onKeyDown}
     >
+      <Tooltip
+        label={language.t("command.sidebar.toggle")}
+        content={[language.t("command.sidebar.toggle"), ...(view.keybinds["sidebar.toggle"] ?? [])].join(" ")}
+        child={({ props: trigger }) => (
+          <Button
+            {...trigger}
+            size="sm"
+            variant="ghost"
+            className="my-1 shrink-0 self-center"
+            aria-expanded={view.opened}
+            aria-controls={NAVIGATION_PANEL_ID}
+            onClick={navigation.panel.toggle}
+          >
+            <Icon name={view.opened ? "layout-left-full" : "layout-left"} />
+          </Button>
+        )}
+      />
       <div className={rail.region({ class: rail.middle({ class: "overflow-x-hidden" }) })}>
         <ul className={rail.list()} style={{ gap: view.gap }}>
           <RailItem
@@ -180,27 +197,13 @@ export function NavigationRail(props: NavigationProps) {
             <Glyph name="home" />
           </RailItem>
           <RailItem
-            label={language.t("command.session.new")}
-            keybind={view.keybinds["tab.new"]}
-            onClick={navigation.go.newSession}
+            label={language.t("navigation.server")}
+            tooltip={view.serverName}
+            description={view.serverName}
+            current={view.route.servers}
+            onClick={navigation.go.servers}
           >
-            <Icon name="new-session" />
-          </RailItem>
-          <RailItem
-            label={language.t("navigation.search")}
-            keybind={view.keybinds["command.palette"]}
-            onClick={navigation.go.search}
-          >
-            <Icon name="magnifying-glass" />
-          </RailItem>
-          <RailItem
-            label={language.t("command.sidebar.toggle")}
-            keybind={view.keybinds["sidebar.toggle"]}
-            expanded={view.opened}
-            controls={NAVIGATION_PANEL_ID}
-            onClick={navigation.panel.toggle}
-          >
-            <Icon name={view.opened ? "layout-left-full" : "layout-left"} />
+            <Icon name="server" />
           </RailItem>
           <RailItem
             label={language.t("agents.title")}
@@ -227,21 +230,13 @@ export function NavigationRail(props: NavigationProps) {
           <RailItem
             label={language.t("sidebar.settings")}
             keybind={view.keybinds["settings.open"]}
-            current={view.route.settings}
+            current={view.route.settings && !view.route.servers}
             onClick={navigation.go.settings}
           >
             <Icon name="settings-gear" />
           </RailItem>
           <RailItem label={language.t("navigation.help")} onClick={navigation.go.help}>
             <Icon name="help" />
-          </RailItem>
-          <RailItem
-            label={language.t("navigation.server")}
-            tooltip={view.serverName}
-            description={view.serverName}
-            onClick={navigation.go.servers}
-          >
-            <Icon name="server" />
           </RailItem>
         </ul>
       </div>
@@ -255,8 +250,6 @@ function RailItem(props: {
   tooltip?: string
   keybind?: string[]
   current?: boolean
-  expanded?: boolean
-  controls?: string
   first?: boolean
   onClick: () => void
   children: ReactNode
@@ -274,14 +267,11 @@ function RailItem(props: {
             data-rail-item
             tabIndex={props.first ? 0 : -1}
             className={rail.item({
-              class:
-                "flex min-h-10 items-center justify-center gap-[2px] py-[2px]",
+              class: "flex min-h-10 items-center justify-center gap-[2px] py-[2px]",
             })}
             aria-label={props.label}
             aria-description={props.description}
             aria-pressed={props.current}
-            aria-expanded={props.expanded}
-            aria-controls={props.controls}
             onClick={props.onClick}
           >
             <span
@@ -291,9 +281,7 @@ function RailItem(props: {
             >
               {props.children}
             </span>
-            <span className={rail.label({ class: "leading-text-compact" })}>
-              {props.label}
-            </span>
+            <span className={rail.label({ class: "leading-text-compact" })}>{props.label}</span>
           </button>
         )}
       />

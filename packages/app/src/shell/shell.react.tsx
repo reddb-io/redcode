@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { sidebarLayout } from "@reddb-io/design-system/app/recipes"
 import { Button } from "@reddb-io/design-system/base/Button"
+import { Tooltip } from "@reddb-io/design-system/base/Tooltip"
 import { Icon } from "@/runtime/react/icon.react"
 import { SharedSlot } from "@/runtime/react/slot.react"
 import type { SharedMount } from "@/runtime/react/mount"
@@ -105,6 +106,29 @@ export function Shell(props: {
               </Button>
             </div>
           )}
+          <div className="flex shrink-0 items-center gap-1 px-2 pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-w-0 flex-1 justify-start max-md:min-h-11"
+              title={[view.language.t("command.session.new"), ...(view.keybinds["tab.new"] ?? [])].join(" ")}
+              onClick={navigation.go.newSession}
+            >
+              <Icon name="new-session" />
+              <span className="truncate">{view.language.t("command.session.new")}</span>
+            </Button>
+            {!view.mobile && (
+              <Tooltip
+                label={view.language.t("navigation.search")}
+                content={[view.language.t("navigation.search"), ...(view.keybinds["command.palette"] ?? [])].join(" ")}
+                child={({ props: trigger }) => (
+                  <Button {...trigger} variant="ghost" size="sm" onClick={navigation.go.search}>
+                    <Icon name="magnifying-glass" />
+                  </Button>
+                )}
+              />
+            )}
+          </div>
           {view.route.agents ? (
             <SharedSlot mount={props.slots.agents} />
           ) : (

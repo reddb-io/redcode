@@ -5,6 +5,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { errorMessage } from "@/shell/layout/helpers"
 import { showToast } from "@/shell/notifications/toast"
 import { useLanguage } from "@/runtime/i18n/language"
+import { displayNumberFormat } from "@/runtime/i18n/numbers"
 import { executionHistory, recordExecutions } from "./resource-history"
 
 const fallback = { getItem: () => null, setItem: () => {} }
@@ -57,7 +58,8 @@ export function ExecutionMemory(props: {
     setHistory(executionHistory(storage(), identity, now))
     last = bucket
   })
-  const bytes = (value: number) => language.t("agents.hosts.memoryValue", { value: (value / 1024 ** 3).toFixed(2) })
+  const number = createMemo(() => displayNumberFormat(language.intl()))
+  const bytes = (value: number) => language.t("agents.hosts.memoryValue", { value: number().format(value / 1024 ** 3) })
   const previous = createMemo(() => {
     const active = new Set((query.data?.entries ?? []).map((entry) => `${entry.kind}:${entry.id}`))
     return Object.entries(history()).filter(([key, points]) => !active.has(key) && points.length)

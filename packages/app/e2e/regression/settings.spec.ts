@@ -1737,8 +1737,8 @@ test("navigation spacing preserves the labelled rail and panel geometry across r
   await expect(settings.getByRole("switch", { name: "Navigation labels", exact: true })).toHaveCount(0)
   await expect(home).toHaveText("Home")
   expect((await rail.boundingBox())!.width).toBeLessThanOrEqual(80)
-  expect((await home.boundingBox())!.height).toBeLessThanOrEqual(38)
-  expect((await home.locator("svg").boundingBox())!.width).toBe(18)
+  expect((await home.boundingBox())!.height).toBe(40)
+  expect((await home.locator("svg").boundingBox())!.width).toBe(16)
   const aligned = async () => {
     const iconColumn = await rail.boundingBox()
     const sidebar = await page.getByRole("complementary", { name: "Projects and sessions", exact: true }).boundingBox()
@@ -1754,7 +1754,7 @@ test("navigation spacing preserves the labelled rail and panel geometry across r
   await expect.poll(aligned).toBe(true)
   await home.focus()
   await home.press("ArrowDown")
-  await expect(rail.getByRole("button", { name: "New session", exact: true })).toBeFocused()
+  await expect(server).toBeFocused()
   await expect(spacing).toHaveValue("12")
   await spacing.focus()
   await spacing.press("End")
@@ -1762,7 +1762,7 @@ test("navigation spacing preserves the labelled rail and panel geometry across r
   await expect
     .poll(async () => {
       const first = (await home.boundingBox())!
-      const next = (await rail.getByRole("button", { name: "New session", exact: true }).boundingBox())!
+      const next = (await server.boundingBox())!
       return next.y - first.y - first.height
     })
     .toBe(16)

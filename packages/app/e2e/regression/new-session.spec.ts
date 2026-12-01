@@ -263,12 +263,12 @@ test("new sessions retain the saved reasoning models across navigation and host 
   await expect.poll(() => reads.filter((id) => id === undefined).length, { timeout: APP_READY_TIMEOUT }).toBe(2)
   await expect(picker).toHaveText("Saved S2")
   await page
-    .getByRole("navigation", { name: "Navigation", exact: true })
+    .getByRole("complementary", { name: "Projects and sessions", exact: true })
     .getByRole("button", { name: "New session", exact: true })
     .click()
   await expect(picker).toHaveText("Next S2")
   await page
-    .getByRole("navigation", { name: "Navigation", exact: true })
+    .getByRole("complementary", { name: "Projects and sessions", exact: true })
     .getByRole("button", { name: "New session", exact: true })
     .click()
   await expect(picker).toHaveText("Next S2")

@@ -398,6 +398,7 @@ export function createNavigationController() {
       agents: () => layout.route().type === "agents",
       home: () => layout.route().type === "home",
       settings: () => layout.route().type === "settings",
+      servers: () => layout.route().type === "settings" && settings.view().tab === "servers",
     },
     go: {
       agents: showAgents,
@@ -415,7 +416,10 @@ export function createNavigationController() {
         closeDrawer()
         settings.open()
       },
-      servers: () => settings.open("servers"),
+      servers: () => {
+        closeDrawer()
+        settings.open("servers")
+      },
       help: () => platform.openExternal("https://github.com/reddb-io/redcode/issues/new"),
     },
     key: navigationProjectKey,

@@ -1393,7 +1393,7 @@ test("inspects only the selected mobile host and stops resource polling when det
   await row.click()
   const inspector = workspace.getByRole("region", { name: "Host details", exact: true })
   await expect(inspector).toBeFocused()
-  await expect(inspector.getByText("4.00 GiB / 8.00 GiB", { exact: true })).toBeVisible()
+  await expect(inspector.getByText("4 GiB / 8 GiB", { exact: true })).toBeVisible()
   await expect(inspector.getByText("25%", { exact: true })).toBeVisible()
   await expect(inspector.getByRole("meter", { name: "CPU usage", exact: true })).toHaveAttribute("aria-valuenow", "25")
   await expect(inspector.getByRole("meter", { name: "RAM available / limit", exact: true })).toHaveAttribute(
@@ -1413,13 +1413,13 @@ test("inspects only the selected mobile host and stops resource polling when det
   await refreshed
   expect(workers.requests.filter((request) => request.path.endsWith("/resources"))).toHaveLength(1)
   await row.click()
-  await expect(inspector.getByText("4.00 GiB / 8.00 GiB", { exact: true })).toBeVisible()
+  await expect(inspector.getByText("4 GiB / 8 GiB", { exact: true })).toBeVisible()
   const removed = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/workers")
   workers.setWorkers(fleet.filter((worker) => worker.worker.id !== "pi-a"))
   await page.clock.fastForward(5_000)
   await removed
   await expect(inspector.getByRole("alert")).toContainText("This host is no longer in the registry.")
-  await expect(inspector.getByText("4.00 GiB / 8.00 GiB", { exact: true })).toHaveCount(0)
+  await expect(inspector.getByText("4 GiB / 8 GiB", { exact: true })).toHaveCount(0)
   await expect(inspector.getByRole("heading", { name: /^pi-a/ })).toBeVisible()
 })
 
@@ -1715,7 +1715,7 @@ test("shows unknown initial CPU usage and hides stale resources after a failed r
   await host.getByRole("button", { name: "Resume live charts", exact: true }).click()
   await expect(host.getByText("Collecting CPU sample", { exact: true })).toBeVisible()
   await expect(host.getByRole("meter", { name: "CPU usage", exact: true })).toHaveCount(0)
-  await expect(host.getByText("6.00 GiB / 8.00 GiB", { exact: true })).toBeVisible()
+  await expect(host.getByText("6 GiB / 8 GiB", { exact: true })).toBeVisible()
   await expect(host.getByRole("meter", { name: "RAM available / limit", exact: true })).toHaveAttribute(
     "aria-valuenow",
     "75",
@@ -1764,7 +1764,7 @@ test("shows unknown initial CPU usage and hides stale resources after a failed r
   await page.clock.fastForward(5000)
   await failed
   await expect(host.getByText("Host resources are unavailable. Previous measurements are not live.")).toBeVisible()
-  await expect(host.getByText("6.00 GiB / 8.00 GiB", { exact: true })).toHaveCount(0)
+  await expect(host.getByText("6 GiB / 8 GiB", { exact: true })).toHaveCount(0)
   await expect(host.getByRole("meter")).toHaveCount(0)
   await page.screenshot({ path: test.info().outputPath("agents-hosts.png"), animations: "disabled" })
 })
@@ -1817,7 +1817,7 @@ test("keeps a bounded resource history in the memory view", async ({ page }) => 
   await host.getByRole("combobox", { name: "Keep history" }).selectOption("86400000")
   await page.reload()
   await expect(host.getByRole("combobox", { name: "Keep history" })).toHaveValue("86400000")
-  await expect(host.locator("data").filter({ hasText: "0.13 GiB" })).toBeVisible()
+  await expect(host.locator("data").filter({ hasText: "0.125 GiB" })).toBeVisible()
   await expect(host.getByText("Terminal · Test terminal · PID 42")).toBeVisible()
   await expect(host.getByText("Show recorded memory", { exact: true }).first()).toBeVisible()
 })
@@ -1883,7 +1883,7 @@ test("keeps host measurements available when the server does not support executi
   await page.goto("/agents?view=memory")
   const host = page.getByRole("article", { name: "Coordinator host", exact: true })
   await expect(host.getByText("Execution memory is unavailable.", { exact: false })).toBeVisible()
-  await expect(host.getByText("6.00 GiB / 8.00 GiB", { exact: true })).toBeVisible()
+  await expect(host.getByText("6 GiB / 8 GiB", { exact: true })).toBeVisible()
 })
 
 test("explains unconfirmed worker execution and recovers the saved assignment without loading its conversation", async ({

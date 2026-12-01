@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
-import { expectPath, holdRoute, NO_PROVIDER, project, REMOTE_SERVER, seed, sessionHref } from "../utils/app"
+import { expectPath, holdRoute, NO_PROVIDER, project, REMOTE_SERVER, seed, SERVER, sessionHref } from "../utils/app"
 import { mockForeignSessions } from "../utils/session-import"
 import { mockOpenCodeServer } from "../utils/mock-server"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
@@ -22,6 +22,7 @@ async function openHome(page: Page, input: Parameters<typeof mockStressTimeline>
 }
 
 test("opens memory monitoring directly from Home", async ({ page }) => {
+  const minute = Math.floor(Date.now() / 60_000) * 60_000
   await mockStressTimeline(page, {
     resources: () => ({
       sampledAt: Date.now(),
@@ -52,12 +53,28 @@ test("opens memory monitoring directly from Home", async ({ page }) => {
   await seed(page, {
     projects: { local: [{ worktree: fixture.directory, expanded: true }] },
     lastProject: { local: fixture.directory },
+    storage: {
+      "redcode.resource-history.v1": {
+        retention: 3_600_000,
+        hosts: {
+          [`${SERVER}:`]: [2.397765123, 2.3].map((process, index) => ({
+            x: minute - (2 - index) * 60_000,
+            cpu: null,
+            memory: null,
+            free: null,
+            process,
+          })),
+        },
+      },
+    },
   })
   await mockRemoteWorkers(page)
   await page.goto("/")
-  await expect(page.getByRole("region", { name: "Runtime" })).toContainText("2.25 GiB")
-  await expect(page.getByRole("region", { name: "Runtime" })).toContainText("Investigate memory")
-  await page.getByRole("button", { name: "Open memory", exact: true }).click()
+  const runtime = page.getByRole("region", { name: "Runtime", exact: true })
+  const server = runtime.getByRole("region", { name: "Server process", exact: true })
+  await expect(server.getByText("2.25 GiB", { exact: true })).toBeVisible()
+  await expect(server.getByText("-0.148 GiB", { exact: true })).toBeVisible()
+  await runtime.getByRole("button", { name: "Open memory", exact: true }).click()
   await expect(page.getByRole("heading", { name: "Memory", exact: true })).toBeVisible()
 })
 

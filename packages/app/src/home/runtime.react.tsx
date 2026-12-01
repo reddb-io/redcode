@@ -8,6 +8,7 @@ import { RadialProgress } from "@reddb-io/design-system/base/RadialProgress"
 import { CompositeChart } from "@reddb-io/design-system/data/CompositeChart"
 import { KpiCard } from "@reddb-io/design-system/data/KpiCard"
 import { Sparkline } from "@reddb-io/design-system/data/Sparkline"
+import { DISPLAY_FRACTION_DIGITS, displayNumberFormat } from "@/runtime/i18n/numbers"
 import type { SharedSource } from "@/runtime/react/source"
 import type { SharedLanguage } from "@/runtime/react/language"
 
@@ -80,11 +81,10 @@ type Snapshot = {
 export function HomeRuntimeView(props: { source: SharedSource<Snapshot>; open: () => void }) {
   const view = useSyncExternalStore(props.source.subscribe, props.source.getSnapshot)
   const language = view.language
+  const number = displayNumberFormat(language.intl)
+  const memory = (value: number) => language.t("agents.hosts.memoryValue", { value: number.format(value) })
   const bytes = (value: number | undefined) =>
-    value === undefined
-      ? language.t("agents.hosts.unknown")
-      : language.t("agents.hosts.memoryValue", { value: (value / 1024 ** 3).toFixed(2) })
-  const memory = (value: number) => language.t("agents.hosts.memoryValue", { value: value.toFixed(2) })
+    value === undefined ? language.t("agents.hosts.unknown") : memory(value / 1024 ** 3)
   const latency = (value: number | undefined) =>
     value === undefined
       ? language.t("agents.hosts.unknown")
@@ -130,7 +130,7 @@ export function HomeRuntimeView(props: { source: SharedSource<Snapshot>; open: (
           className={kpiClass}
           label={language.t("home.runtime.serverMemory")}
           value={bytes(view.serverBytes)}
-          delta={view.trend.length >= 3 ? view.growth : null}
+          delta={view.trend.length >= 3 ? Number(view.growth.toFixed(DISPLAY_FRACTION_DIGITS)) : null}
           deltaSuffix=" GiB"
           deltaLabel={language.t("home.runtime.recordedWindow")}
           polarity="neutral"

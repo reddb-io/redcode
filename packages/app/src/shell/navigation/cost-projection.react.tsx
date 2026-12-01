@@ -2,6 +2,7 @@
 import { ProjectionChart } from "@reddb-io/design-system/data/ProjectionChart"
 import type { SessionStatsInfo } from "@opencode/client/promise"
 import type { SharedLanguage } from "@/runtime/react/language"
+import { displayPriceFormat } from "@/runtime/i18n/numbers"
 
 export default function CostProjection(props: {
   points: NonNullable<SessionStatsInfo["series"]>
@@ -18,10 +19,7 @@ export default function CostProjection(props: {
   let total = 0
   const recorded = points.map((point) => ({ x: point.x, y: (total += point.y) }))
   const estimate = total + (total / props.days) * 7
-  const money = (value: number) =>
-    new Intl.NumberFormat(props.language.intl, { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format(
-      value,
-    )
+  const money = displayPriceFormat(props.language.intl, "USD")
   return (
     <ProjectionChart
       label={props.language.t("usage.projection.title")}

@@ -13,6 +13,7 @@ import { ErrorBoundary } from "@reddb-io/design-system/app/ErrorBoundary"
 import { CompositeChart } from "@reddb-io/design-system/data/CompositeChart"
 import { Sparkline } from "@reddb-io/design-system/data/Sparkline"
 import { createChartStream } from "@reddb-io/design-system/data/stream"
+import { displayNumberFormat } from "@/runtime/i18n/numbers"
 import type { SharedSource } from "@/runtime/react/source"
 import type { SharedLanguage } from "@/runtime/react/language"
 import { loadHistory, recordHistory, setHistoryRetention, type ResourcePoint, type Retention } from "./resource-history"
@@ -40,6 +41,7 @@ export function HostHistory(props: {
 }) {
   const view = useSyncExternalStore(props.source.subscribe, props.source.getSnapshot)
   const language = view.language
+  const number = displayNumberFormat(language.intl)
   const saved = useMemo(() => loadHistory(historyStorage(), view.identity), [view.identity])
   const [retention, setRetention] = useState<Retention>(saved.retention)
   const lastSaved = useRef<{ identity: string; minute: number } | undefined>(undefined)
@@ -97,7 +99,7 @@ export function HostHistory(props: {
   const bytes = (value: number | null) =>
     value === null
       ? language.t("agents.hosts.unknown")
-      : language.t("agents.hosts.memoryValue", { value: (value / 1024 ** 3).toFixed(2) })
+      : language.t("agents.hosts.memoryValue", { value: number.format(value / 1024 ** 3) })
   return (
     <ErrorBoundary
       title={language.t("usage.chartError")}
@@ -317,7 +319,7 @@ export function HostHistory(props: {
             formatX={(x) => new Date(x).toLocaleTimeString(language.intl)}
             primaryAxis={{
               label: language.t("agents.hosts.historyMemory"),
-              format: (value) => language.t("agents.hosts.memoryValue", { value: value.toFixed(2) }),
+              format: (value) => language.t("agents.hosts.memoryValue", { value: number.format(value) }),
             }}
             data={[
               {

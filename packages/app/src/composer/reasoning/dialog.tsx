@@ -1,9 +1,10 @@
 import type { IntelligenceStatus } from "@opencode/client"
 import { IntelligenceLabel } from "@opencode/util/intelligence-label"
-import { createResource } from "solid-js"
+import { createMemo, createResource } from "solid-js"
 import { useModels } from "@/providers/models/models"
 import type { ModelSelection } from "@/providers/models/selection"
 import { useLanguage } from "@/runtime/i18n/language"
+import { displayPriceFormat } from "@/runtime/i18n/numbers"
 import { sharedLanguage } from "@/runtime/react/language"
 import { sharedSource } from "@/runtime/react/source"
 import { ReactView } from "@/runtime/react/view"
@@ -59,6 +60,7 @@ export function createIntelligenceDialogServices(props: {
   onSetup: () => void
 }) {
   const language = useLanguage()
+  const money = createMemo(() => displayPriceFormat(language.intl(), "USD"))
   const server = useServerSDK()
   const models = useModels()
   const dialog = useNativeDialog()
@@ -128,7 +130,7 @@ export function createIntelligenceDialogServices(props: {
           : `${language.t("common.loading")}${language.t("common.loading.ellipsis")}`,
         evaluations: evaluations()?.map((evaluation) => {
           const cost = evaluation.usage.cost
-          const known = cost === undefined ? undefined : `$${cost.toFixed(5)}`
+          const known = cost === undefined ? undefined : money()(cost)
           return {
             operation: `${evaluation.operation} · ${evaluation.mode ?? "dual"} · ${evaluation.decision}`,
             created: new Date(evaluation.created).toLocaleTimeString(language.intl(), { timeStyle: "short" }),

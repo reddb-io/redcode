@@ -153,7 +153,7 @@ test("navigation replaces commands without retaining disposed owners", async ({ 
 
   for (const count of [3, 4]) {
     await page
-      .getByRole("navigation", { name: "Navigation", exact: true })
+      .getByRole("complementary", { name: "Projects and sessions", exact: true })
       .getByRole("button", { name: "New session", exact: true })
       .click()
     await expect(tabs).toHaveCount(count)

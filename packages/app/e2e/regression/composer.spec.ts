@@ -232,7 +232,7 @@ test("reasoning dialogs preserve keyboard selection, evaluation details and Sett
   await expect(status.getByText("Single (S2 only) · Default", { exact: true })).toBeVisible()
   await expect(status.getByText("response_quality · dual · needs_revision", { exact: true })).toBeVisible()
   await expect(
-    status.getByText("125 ms · 120 tokens · $0.00100 + unknown cost · Missing validation", { exact: true }),
+    status.getByText("125 ms · 120 tokens · $0.001 + unknown cost · Missing validation", { exact: true }),
   ).toBeVisible()
   await expect(editor).toHaveText("Preserve this draft")
   await status.getByRole("button", { name: "Configure reasoning roles", exact: true }).click()

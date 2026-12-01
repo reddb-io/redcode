@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/solid-query"
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
+import { displayNumberFormat } from "@/runtime/i18n/numbers"
 import { executionHistory, recordExecutions } from "./resource-history"
 
 type MemorySample = { pid: number; createdAt: number; type: string; residentBytes: number | null }[]
@@ -8,6 +9,7 @@ type MemorySample = { pid: number; createdAt: number; type: string; residentByte
 /** Electron measures the local client, which may not be on the selected server's machine. */
 export function DesktopMemory() {
   const language = useLanguage()
+  const number = createMemo(() => displayNumberFormat(language.intl()))
   const native = (window as Window & { electron?: { getMemorySample?: () => Promise<MemorySample> } }).electron
   const [history, setHistory] = createSignal<Record<string, [number, number][]>>({})
   let last = ""
@@ -74,7 +76,7 @@ export function DesktopMemory() {
                       {process.residentBytes === null
                         ? language.t("agents.hosts.unknown")
                         : language.t("agents.hosts.memoryValue", {
-                            value: (process.residentBytes / 1024 ** 3).toFixed(2),
+                            value: number().format(process.residentBytes / 1024 ** 3),
                           })}
                     </span>
                   </div>
@@ -86,7 +88,7 @@ export function DesktopMemory() {
                           {(point) => (
                             <li>
                               {new Date(point[0]).toLocaleString(language.intl())} ·{" "}
-                              {language.t("agents.hosts.memoryValue", { value: (point[1] / 1024 ** 3).toFixed(2) })}
+                              {language.t("agents.hosts.memoryValue", { value: number().format(point[1] / 1024 ** 3) })}
                             </li>
                           )}
                         </For>
