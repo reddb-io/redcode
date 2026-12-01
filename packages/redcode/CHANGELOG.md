@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.0
+
+### Minor Changes
+
+- Move new sessions and search into the sidebar, put Server above Agents on the rail, and cap displayed metric and price precision at three decimal places.
+
 ## 0.91.16
 
 ### Patch Changes
