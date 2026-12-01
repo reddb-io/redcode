@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.3
+
+### Patch Changes
+
+- Place the close button inside each closable workbench tab and emphasize it on hover and keyboard focus.
+
 ## 0.92.2
 
 ### Patch Changes
