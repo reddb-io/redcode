@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { Input } from "@reddb-io/design-system/base/Input"
 import { DropdownMenu } from "@reddb-io/design-system/base/DropdownMenu"
@@ -11,7 +11,8 @@ import { Icon } from "@/runtime/react/icon.react"
 import type { SharedLanguage } from "@/runtime/react/language"
 import { shouldOpenSessionInBackground } from "@/home/sessions/open"
 import { sessionLabel } from "@/session/title"
-import { getFilename } from "@opencode/util/path"
+import { getFilename, sameDirectory } from "@opencode/util/path"
+import { displayName } from "@opencode/ui/project-avatar-data"
 import { ProjectTile } from "@/shell/layout/project-tile.react"
 import type { NavigationController } from "./controller"
 import type { NavigationView } from "./view"
@@ -295,6 +296,7 @@ function ProjectNode(props: RowProps & { project: NavigationView["tree"]["projec
           })}
           aria-expanded={props.project.expanded}
           aria-controls={listID}
+          title={language.t("navigation.session.directory", { directory: props.project.project.worktree })}
           onClick={() => props.navigation.project.toggle(props.project.key)}
         >
           <Icon
@@ -461,12 +463,50 @@ function SessionRow(
   const current = props.view.current.session === id
   const state = props.view.sessions[id]
   const vcs = state.vcs
+  const label = sessionLabel(props.item.session)
+  const project = props.item.project
+  const directory = props.item.session.location.directory
   const branch = vcs?.branch.current ?? (vcs?.repository ? language.t("navigation.branch.detached") : undefined)
-  const worktree = vcs?.worktree
-    ? vcs.worktree.main
-      ? language.t("navigation.worktree.main")
-      : getFilename(vcs.worktree.directory)
-    : undefined
+  const linkedWorktree = vcs?.worktree && !vcs.worktree.main ? vcs.worktree.directory : undefined
+  const folder =
+    !linkedWorktree && (!project || !sameDirectory(directory, project.worktree))
+      ? project
+        ? getFilename(directory)
+        : directory
+      : undefined
+  const projectName =
+    !props.nested && !linkedWorktree ? getFilename(vcs?.repository?.name) || (project && displayName(project)) : undefined
+  const details = [
+    { key: "branch", text: branch, icon: "branch" as const },
+    { key: "worktree", text: getFilename(linkedWorktree), icon: "outline-worktree" as const },
+    { key: "project", text: projectName },
+    { key: "directory", text: folder },
+  ].filter((detail) => detail.text)
+  const rowClass = `min-w-0 flex-1 gap-2 pe-2 text-start text-foreground ${ROW_TYPE} ${details.length ? "h-10 min-h-10" : "h-7 min-h-7 max-md:min-h-10"} ${props.nested ? "ps-[calc(var(--reddb-spatial-inset-sm)+1.25rem)]" : ""}`
+  const [editor, setEditor] = useState<{ draft: string; saving: boolean }>()
+  const editorInput = useRef<HTMLInputElement>(null)
+  const restoreFocus = useRef(false)
+  const bindRow = useCallback((button: HTMLButtonElement | null) => {
+    if (!button || !restoreFocus.current) return
+    restoreFocus.current = false
+    button.focus({ preventScroll: true })
+  }, [])
+  const bindEditor = useCallback((input: HTMLInputElement | null) => {
+    editorInput.current = input
+    input?.focus({ preventScroll: true })
+    input?.select()
+  }, [])
+  const startRename = () => {
+    props.onMenu(undefined)
+    setEditor({ draft: label, saving: false })
+  }
+  const saveRename = async () => {
+    if (!editor || editor.saving) return
+    setEditor({ ...editor, saving: true })
+    const saved = await props.navigation.session.rename(props.item.session, editor.draft)
+    restoreFocus.current = saved && document.activeElement === editorInput.current
+    setEditor(saved ? undefined : { ...editor, saving: false })
+  }
   const since = state.status === "working" ? state.since : undefined
   const open = (event: MouseEvent) =>
     props.navigation.session.open(props.item.session, {
@@ -483,147 +523,183 @@ function SessionRow(
     <li
       className="group/row relative flex min-w-0 items-center"
       onContextMenu={(event) => {
+        if (editor) return
         event.preventDefault()
         props.onMenu(menuID)
       }}
     >
-      <button
-        type="button"
-        data-action="navigation-session"
-        data-session={id}
-        title={[
-          vcs?.repository && language.t("navigation.session.repository", { name: vcs.repository.name }),
-          branch && language.t("navigation.session.branch", { name: branch }),
-          vcs?.worktree && language.t("navigation.session.worktree", { directory: vcs.worktree.directory }),
-          language.t("navigation.session.directory", { directory: props.item.session.location.directory }),
-        ]
-          .filter(Boolean)
-          .join("\n")}
-        aria-current={current ? "page" : undefined}
-        className={quietControl({
-          selected: current,
-          focus: "inset",
-          class: navItem({ current }).root({
-            class: `h-auto min-h-10 min-w-0 flex-1 items-start gap-2 py-1 pe-2 text-start text-foreground ${ROW_TYPE} ${props.nested ? "ps-[calc(var(--reddb-spatial-inset-sm)+1.25rem)]" : ""}`,
-          }),
-        })}
-        onClick={open}
-        onAuxClick={(event) => {
-          if (event.button !== 1) return
-          event.preventDefault()
-          open(event)
-        }}
-      >
-        <span className="flex size-4 shrink-0 items-center justify-center">
-          {state.status ? (
-            <StatusMark status={state.status} language={language} />
-          ) : (
-            !props.nested && (
-              <ProjectTile
-                project={props.item.project ?? { worktree: props.item.session.location.directory }}
-                size="sm"
-              />
-            )
-          )}
-        </span>
-        <span dir="auto" className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-2">
-            <span
-              className={navItem().label({
-                class: `min-w-0 flex-1 ${current || sessionAwaitsUser(state.status) ? "font-medium" : ""}`,
-              })}
-            >
-              {sessionLabel(props.item.session)}
-            </span>
-            <span
-              className={`shrink-0 font-regular tabular-nums text-ink-muted group-hover/row:invisible group-focus-within/row:invisible ${props.menu === menuID ? "invisible" : ""}`}
-            >
-              {since ? (
-                <Elapsed since={since} language={language} />
+      {editor ? (
+        <div className={navItem({ current }).root({ class: rowClass })}>
+          <span className="size-4 shrink-0" aria-hidden="true" />
+          <Input
+            ref={bindEditor}
+            type="text"
+            size="sm"
+            aria-label={language.t("common.rename")}
+            dir="auto"
+            value={editor.draft}
+            readOnly={editor.saving}
+            className="h-6 min-w-0 flex-1 px-1 text-caption leading-text-compact"
+            onValueChange={(draft) => setEditor({ ...editor, draft })}
+            onKeyDown={(event) => {
+              event.stopPropagation()
+              if (editor.saving || event.nativeEvent.isComposing || event.keyCode === 229) return
+              if (event.key === "Enter") {
+                event.preventDefault()
+                void saveRename()
+                return
+              }
+              if (event.key !== "Escape") return
+              event.preventDefault()
+              restoreFocus.current = true
+              setEditor(undefined)
+            }}
+            onBlur={() => {
+              if (!editor.saving) setEditor(undefined)
+            }}
+          />
+        </div>
+      ) : (
+        <>
+          <button
+            ref={bindRow}
+            type="button"
+            data-action="navigation-session"
+            data-session={id}
+            title={[
+              vcs?.repository && language.t("navigation.session.repository", { name: vcs.repository.name }),
+              branch && language.t("navigation.session.branch", { name: branch }),
+              vcs?.worktree && language.t("navigation.session.worktree", { directory: vcs.worktree.directory }),
+              language.t("navigation.session.directory", { directory }),
+            ]
+              .filter(Boolean)
+              .join("\n")}
+            aria-current={current ? "page" : undefined}
+            className={quietControl({
+              selected: current,
+              focus: "inset",
+              class: navItem({ current }).root({ class: rowClass }),
+            })}
+            onClick={open}
+            onKeyDown={(event) => {
+              if (event.key !== "F2") return
+              event.preventDefault()
+              event.stopPropagation()
+              startRename()
+            }}
+            onAuxClick={(event) => {
+              if (event.button !== 1) return
+              event.preventDefault()
+              open(event)
+            }}
+          >
+            <span className="flex size-4 shrink-0 items-center justify-center">
+              {state.status ? (
+                <StatusMark status={state.status} language={language} />
               ) : (
-                formatAge(language, props.now - (props.item.session.time.updated ?? props.item.session.time.created))
+                !props.nested && (
+                  <ProjectTile
+                    project={props.item.project ?? { worktree: props.item.session.location.directory }}
+                    size="sm"
+                  />
+                )
               )}
             </span>
-          </span>
-          {(vcs?.repository || branch) && (
-            <span className="flex min-w-0 items-center gap-1.5 font-regular text-ink-muted">
-              {vcs?.repository && <span className="min-w-0 flex-1 truncate">{vcs.repository.name}</span>}
-              {branch && (
-                <span className="flex min-w-0 max-w-[55%] items-center gap-1">
-                  <Icon name="branch" size="small" className="size-3 shrink-0" />
-                  <span className="truncate">{branch}</span>
+            <span dir="auto" className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  className={navItem().label({
+                    class: `min-w-0 flex-1 ${current || sessionAwaitsUser(state.status) ? "font-medium" : ""}`,
+                  })}
+                >
+                  {sessionLabel(props.item.session)}
+                </span>
+                <span
+                  className={`shrink-0 font-regular tabular-nums text-ink-muted group-hover/row:invisible group-focus-within/row:invisible ${props.menu === menuID ? "invisible" : ""}`}
+                >
+                  {since ? (
+                    <Elapsed since={since} language={language} />
+                  ) : (
+                    formatAge(
+                      language,
+                      props.now - (props.item.session.time.updated ?? props.item.session.time.created),
+                    )
+                  )}
+                </span>
+              </span>
+              {details.length > 0 && (
+                <span className="flex min-w-0 items-center gap-2 font-regular text-ink-muted">
+                  {details.map((detail) => (
+                    <span key={detail.key} className="flex min-w-0 items-center gap-1">
+                      {detail.icon && <Icon name={detail.icon} size="small" className="size-3 shrink-0" />}
+                      <bdi className="min-w-0 truncate">{detail.text}</bdi>
+                    </span>
+                  ))}
                 </span>
               )}
             </span>
-          )}
-          <span className="flex min-w-0 items-center gap-1 font-regular text-ink-muted">
-            {worktree && (
-              <>
-                <Icon name="outline-worktree" size="small" className="size-3 shrink-0" />
-                <span className="max-w-[40%] shrink-0 truncate">{worktree}</span>
-                <span aria-hidden="true">·</span>
-              </>
-            )}
-            <span className="min-w-0 truncate" dir="auto">
-              {props.item.session.location.directory}
+          </button>
+          <div
+            className={`${ROW_ACTION} absolute inset-y-0 end-1 data-[menu=true]:opacity-100`}
+            data-menu={props.menu === menuID}
+          >
+            <span data-action="navigation-session-menu" className="inline-flex">
+              <DropdownMenu
+                triggerLabel={language.t("common.moreOptions")}
+                contentLabel={language.t("common.moreOptions")}
+                variant="ghost"
+                size="sm"
+                align="end"
+                trigger={<Icon name="outline-dots" />}
+                open={props.menu === menuID}
+                onOpenChange={(open) => props.onMenu(open ? menuID : undefined)}
+                items={[
+                  {
+                    id: "rename",
+                    label: language.t("common.rename"),
+                    onselect: startRename,
+                  },
+                  {
+                    id: "pin",
+                    label: language.t(state.pinned ? "navigation.session.unpin" : "navigation.session.pin"),
+                    onselect: () => props.navigation.session.togglePin(id),
+                  },
+                  {
+                    id: "read",
+                    label: language.t("navigation.session.markRead"),
+                    disabled: !state.unread,
+                    onselect: () => props.navigation.session.markRead(id),
+                  },
+                  {
+                    id: "background",
+                    label: language.t("navigation.session.openBackground"),
+                    onselect: () => props.navigation.session.open(props.item.session, { background: true }),
+                  },
+                  {
+                    id: "hide",
+                    label: language.t(state.hidden ? "navigation.session.unhide" : "navigation.session.hide"),
+                    onselect: () =>
+                      state.hidden ? props.navigation.session.unhide(id) : props.navigation.session.hide(id),
+                  },
+                  {
+                    id: "archive",
+                    label: language.t("navigation.session.archive"),
+                    onselect: () => void props.navigation.session.archive(id),
+                  },
+                  {
+                    id: "delete",
+                    label: language.t("navigation.session.delete"),
+                    onselect: () => {
+                      if (!window.confirm(language.t("navigation.session.deleteConfirm"))) return
+                      void props.navigation.session.remove(id)
+                    },
+                  },
+                ]}
+              />
             </span>
-          </span>
-        </span>
-      </button>
-      <div
-        className={`${ROW_ACTION} absolute inset-y-0 end-1 data-[menu=true]:opacity-100`}
-        data-menu={props.menu === menuID}
-      >
-        <span data-action="navigation-session-menu" className="inline-flex">
-          <DropdownMenu
-            triggerLabel={language.t("common.moreOptions")}
-            contentLabel={language.t("common.moreOptions")}
-            variant="ghost"
-            size="sm"
-            align="end"
-            trigger={<Icon name="outline-dots" />}
-            open={props.menu === menuID}
-            onOpenChange={(open) => props.onMenu(open ? menuID : undefined)}
-            items={[
-              {
-                id: "pin",
-                label: language.t(state.pinned ? "navigation.session.unpin" : "navigation.session.pin"),
-                onselect: () => props.navigation.session.togglePin(id),
-              },
-              {
-                id: "read",
-                label: language.t("navigation.session.markRead"),
-                disabled: !state.unread,
-                onselect: () => props.navigation.session.markRead(id),
-              },
-              {
-                id: "background",
-                label: language.t("navigation.session.openBackground"),
-                onselect: () => props.navigation.session.open(props.item.session, { background: true }),
-              },
-              {
-                id: "hide",
-                label: language.t(state.hidden ? "navigation.session.unhide" : "navigation.session.hide"),
-                onselect: () =>
-                  state.hidden ? props.navigation.session.unhide(id) : props.navigation.session.hide(id),
-              },
-              {
-                id: "archive",
-                label: language.t("navigation.session.archive"),
-                onselect: () => void props.navigation.session.archive(id),
-              },
-              {
-                id: "delete",
-                label: language.t("navigation.session.delete"),
-                onselect: () => {
-                  if (!window.confirm(language.t("navigation.session.deleteConfirm"))) return
-                  void props.navigation.session.remove(id)
-                },
-              },
-            ]}
-          />
-        </span>
-      </div>
+          </div>
+        </>
+      )}
     </li>
   )
 }

@@ -68,12 +68,13 @@ test("navigation shares location reads and keeps repository, branch and worktree
   const voice = sidebar.locator('[data-action="navigation-session"][data-session="ses_git_voice"]')
   const local = sidebar.locator('[data-action="navigation-session"][data-session="ses_no_git"]')
   const review = sidebar.locator('[data-action="navigation-session"][data-session="ses_git_detached"]')
-  await expect(mainRow.getByText("reddb-io/redcode", { exact: true })).toBeVisible()
+  await expect(mainRow.getByText("redcode", { exact: true })).toBeVisible()
   await expect(mainRow.getByText("main", { exact: true })).toBeVisible()
-  await expect(mainRow.getByText("Main", { exact: true })).toBeVisible()
+  await expect(mainRow).not.toContainText(main)
+  await expect(mainRow).toHaveAttribute("title", new RegExp(`Worktree: ${main}`))
   await expect(voice.getByText("voice-input", { exact: true })).toBeVisible()
   await expect(voice.getByText("voice", { exact: true })).toBeVisible()
-  await expect(voice.getByText(nested, { exact: true })).toBeVisible()
+  await expect(voice).not.toContainText(nested)
   await expect(voice).toHaveAttribute(
     "title",
     `Repository: reddb-io/redcode\nBranch: voice-input\nWorktree: ${checkout}\nDirectory: ${nested}`,
@@ -94,10 +95,67 @@ test("navigation shares location reads and keeps repository, branch and worktree
     },
   ])
   await expect(voice.getByText("voice-refined", { exact: true })).toBeVisible()
-  await expect(voice.getByText("reddb-io/redcode", { exact: true })).toBeVisible()
+  await expect(voice).toHaveAttribute("title", /Repository: reddb-io\/redcode/)
   await expect(voice.getByText("voice", { exact: true })).toBeVisible()
   await expect(mainRow.getByText("main", { exact: true })).toBeVisible()
   await sidebar.screenshot({ path: "../../tmp/navigation-git-context.png" })
+})
+
+test("shows the shared directory on the project and renames a session inline from the sidebar", async ({ page }) => {
+  const targetID = "ses_sidebar_rename"
+  const workspace = await mockWorkspace(page, {
+    name: "Sidebar rename",
+    sessions: [
+      { id: targetID, title: "Original title" },
+      { id: "ses_same_directory", title: "Same directory" },
+    ],
+    seed: { tabs: [] },
+    vcsInfo: () => ({ branch: {} }),
+  })
+  await page.goto("/")
+  const toggle = page.getByRole("navigation", { name: "Navigation", exact: true }).getByRole("button", {
+    name: "Toggle sidebar",
+    exact: true,
+  })
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
+  const sidebar = page.getByRole("complementary", { name: "Projects and sessions", exact: true })
+  await sidebar.getByRole("button", { name: "By project", exact: true }).click()
+  const projects = sidebar.locator('[data-section="projects"]')
+  const row = projects.locator(`[data-action="navigation-session"][data-session="${targetID}"]`)
+  await expect(projects.getByRole("button", { name: "Sidebar rename", exact: true })).toHaveAttribute(
+    "title",
+    `Directory: ${workspace.directory}`,
+  )
+  await expect(row.getByText("Original title", { exact: true })).toBeVisible()
+  await expect(projects.getByText("Same directory", { exact: true })).toBeVisible()
+  await expect(projects).not.toContainText(workspace.directory)
+
+  const homeURL = page.url()
+  await row.hover()
+  await row
+    .locator("..")
+    .locator('[data-action="navigation-session-menu"]')
+    .getByRole("button", { name: "More options", exact: true })
+    .click()
+  await page.getByRole("menuitem", { name: "Rename", exact: true }).click()
+  const editor = sidebar.getByRole("textbox", { name: "Rename", exact: true })
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveValue("Original title")
+  await editor.fill("Updated from sidebar")
+  const patch = page.waitForRequest(
+    (request) => request.method() === "PATCH" && new URL(request.url()).pathname === `/api/session/${targetID}`,
+  )
+  await editor.press("Enter")
+  expect((await patch).postDataJSON()).toEqual({ title: "Updated from sidebar" })
+  await expect(row.getByText("Updated from sidebar", { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(homeURL)
+
+  await row.press("F2")
+  await expect(editor).toBeFocused()
+  await editor.fill("Discarded title")
+  await editor.press("Escape")
+  await expect(row).toBeFocused()
+  await expect(row.getByText("Updated from sidebar", { exact: true })).toBeVisible()
 })
 
 test("navigation shares pins, filtering, keyboard focus and persisted panel width", async ({ page }, testInfo) => {
