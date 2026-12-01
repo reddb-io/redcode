@@ -1,0 +1,41 @@
+/* Keep the two buttons siblings for keyboard navigation, with one shared tab outline. */
+.session-review-v2-tabs-bar [data-slot="tabs-trigger-wrapper"]:has(> [data-slot="tabs-trigger-close-button"]) {
+  --panel-tab-close-size: 1.25rem;
+  --panel-tab-close-inset: 0.1875rem;
+
+  > [role="tab"] {
+    padding-inline-end: calc(var(--panel-tab-close-size) + 2 * var(--panel-tab-close-inset));
+  }
+
+  > [data-slot="tabs-trigger-close-button"] {
+    position: absolute;
+    inset-inline-end: var(--panel-tab-close-inset);
+    z-index: 1;
+    opacity: 0.55;
+
+    button {
+      inline-size: var(--panel-tab-close-size);
+      block-size: var(--panel-tab-close-size);
+      min-inline-size: 0;
+      min-block-size: 0;
+      padding: 0;
+      border-radius: 0.25rem;
+    }
+
+    button:is(:hover, :focus-visible) {
+      background-color: var(--surface-base-hover);
+      color: var(--text-strong);
+    }
+  }
+
+  &:is(:hover, :focus-within) > [data-slot="tabs-trigger-close-button"],
+  &:is(:hover, :focus-within) .hover-reveal {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    > [data-slot="tabs-trigger-close-button"] {
+      opacity: 1;
+    }
+  }
+}
