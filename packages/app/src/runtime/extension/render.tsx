@@ -30,13 +30,13 @@ export function Contribution(props: { extension: string; children: () => JSX.Ele
   )
 }
 
-export function ExtensionSlot<At extends keyof SlotMap>(props: { at: At; input: SlotMap[At] }) {
+export function ExtensionSlot<At extends keyof SlotMap>(props: { at: At; input: SlotMap[At]; extension?: string }) {
   const host = useExtensionHost()
 
   const items = createMemo(() =>
     host
       .items(Slot)
-      .filter((item) => item.value.at === props.at)
+      .filter((item) => item.value.at === props.at && (!props.extension || item.extension === props.extension))
       .toSorted((a, b) => (a.value.order ?? 0) - (b.value.order ?? 0)),
   )
 

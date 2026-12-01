@@ -31,6 +31,7 @@ it.live(
         ["POST", "/review", {}],
         ["POST", "", {}],
         ["POST", `${plugin}/test`, { expectedVersion: 1 }],
+        ["POST", `${plugin}/panel`, { expectedVersion: 1, action: 0 }],
         ["POST", `${plugin}/control`, { expectedVersion: 1, enabled: true }],
         ["DELETE", plugin, { expectedVersion: 1 }],
       ] as const) {

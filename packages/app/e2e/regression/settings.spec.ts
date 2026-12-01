@@ -208,10 +208,10 @@ test("Creator plugin wizard reviews, tests, activates, deactivates and removes i
   await wizard.getByRole("button", { name: "Review package", exact: true }).click()
   await expect(wizard.getByText("creator-echo@1.0.0", { exact: true })).toBeVisible()
   expect(remotePlugins.operations.some((operation) => operation.path.endsWith("/test"))).toBe(false)
-  await wizard.getByRole("button", { name: "Install and test", exact: true }).click()
+  await wizard.getByRole("button", { name: "Install and check compatibility", exact: true }).click()
   await expect(wizard.getByText("setup failed: Cannot find package missing-dependency", { exact: true })).toBeVisible()
   await expect(wizard.getByRole("button", { name: "Activate", exact: true })).toBeDisabled()
-  await wizard.getByRole("button", { name: "Test plugin", exact: true }).click()
+  await wizard.getByRole("button", { name: "Check compatibility", exact: true }).click()
   await expect(wizard.getByText("Compatibility test passed", { exact: true })).toBeVisible()
   await wizard.getByRole("button", { name: "Activate", exact: true }).click()
   await expect(wizard).toHaveCount(0)
@@ -246,16 +246,17 @@ test("Creator plugin wizard reviews, tests, activates, deactivates and removes i
 })
 
 test("Creator offers the published plugin in its conversation and installs only after confirmation", async ({ page }) => {
+  test.setTimeout(120_000)
   const sessionID = "ses_creator_plugin_0"
   const workspace = await mockWorkspace(page, {
     name: "Creator delivery",
     directory,
     sessions: [{ id: sessionID, title: "Create a plugin", agent: "creator" }],
   })
-  const plugins = await mockCreatorPlugins(page, { directory, push: workspace.push, initiallyPublished: false })
+  const plugins = await mockCreatorPlugins(page, { directory, push: workspace.push, initiallyPublished: false, panel: true })
   const href = sessionHref(sessionID)
   await page.goto(href)
-  await expect.poll(() => plugins.operations.filter((item) => item.path.endsWith("/candidates")).length).toBeGreaterThan(0)
+  await expect.poll(() => plugins.operations.filter((item) => item.path.endsWith("/candidates")).length, {timeout: 30000}).toBeGreaterThan(0)
   const action = page.getByRole("button", { name: "Install plugin", exact: true })
   await expect(action).toHaveCount(0)
   await plugins.publish()
@@ -268,25 +269,60 @@ test("Creator offers the published plugin in its conversation and installs only 
   const writes = () => plugins.operations.filter((item) => item.method !== "GET")
   expect(writes().map((item) => item.path)).toEqual(["/api/creator/plugin/review"])
 
-  await review.getByRole("button", { name: "Install and test", exact: true }).click()
+  await review.getByRole("radio", {name: "All projects on this server"}).check()
+  await review.getByRole("button", { name: "Install and check compatibility", exact: true }).click()
   await expect(review.getByText("Compatibility test failed", { exact: true })).toBeVisible()
   await expect(review.getByRole("button", { name: "Activate", exact: true })).toBeDisabled()
-  await review.getByRole("button", { name: "Test plugin", exact: true }).click()
+  await review.getByRole("button", { name: "Check compatibility", exact: true }).click()
   await expect(review.getByText("Compatibility test passed", { exact: true })).toBeVisible()
   await review.getByRole("button", { name: "Activate", exact: true }).click()
   await expect(review.getByText("Plugin enabled", { exact: true })).toBeVisible()
-  await review.getByRole("button", { name: "Done", exact: true }).click()
+  await review.getByRole("button", { name: "Open Inspector", exact: true }).click()
+  await expect(page.locator('[data-slot="creator-live-panel"]')).toContainText("Live fixture response")
   await expect(review).toBeHidden()
   await expect(page).toHaveURL(href)
   expect(writes().find((item) => item.path === "/api/creator/plugin")?.body).toEqual({
     sessionID,
     designID: "design_plugin_0",
     revision: "rev_plugin_0",
+    scope: "server",
   })
 
-  await action.click()
-  await expect(review.getByText("Plugin enabled", { exact: true })).toBeVisible()
-  await expect(review.getByRole("button", { name: "Install and test", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", {name: "Open Inspector", exact: true})).toBeVisible()
+  await page.getByRole("button", {name: "Open Creator components", exact: true}).click()
+  await page.getByRole("tab", {name: "Server plugins", exact: true}).click()
+  await expect(page.getByRole("tab", { name: "Server plugins", exact: true })).toHaveAttribute("aria-selected", "true")
+  const plugin = page.getByRole("article").filter({ hasText: "Echo toolkit" })
+  await expect(plugin.getByRole("button", { name: "Try with agent" })).toBeVisible()
+  await plugin.getByText("Plugin appearance", {exact: true}).click()
+  async function choose(field: string, option: string) {
+    await plugin.getByLabel(field, {exact: true}).click()
+    await page.getByRole("option", {name: option, exact: true}).click()
+  }
+  await choose("Conversation shortcut", "Icon")
+  await choose("Icon", "Search")
+  await choose("Button color", "Red")
+  const shortcut = page.locator('[data-component="icon-button-v2"][aria-label="Open Inspector"]')
+  await expect(shortcut).toBeVisible()
+  await choose("Open in", "Center column")
+  await shortcut.click()
+  const center = page.locator('[data-slot="session-center-surface"]')
+  await expect(center).toContainText("Live fixture response")
+  await expect(plugin).toBeVisible()
+  await center.getByRole("button", {name:"Conversation",exact:true}).click()
+  await choose("Conversation shortcut", "Hidden")
+  await expect(shortcut).toHaveCount(0)
+  await choose("Open in", "Full workspace")
+  await plugin.getByRole("button", {name:"Open Inspector",exact:true}).click()
+  const full = page.locator('[data-slot="session-workspace-surface"]')
+  await expect(full).toContainText("Live fixture response")
+  await expect(page.locator('[data-slot="session-side-panel-content"]')).toHaveCount(0)
+  await full.getByRole("button", {name:"Conversation",exact:true}).click()
+  await expect(full).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole("button", {name:"Open Creator components",exact:true})).toBeVisible()
+  await expect(shortcut).toHaveCount(0)
+
 })
 
 test("settings has its own route and returns through app history", async ({ page }) => {

@@ -42,6 +42,7 @@ it.live(
       const temporary = yield* tmpdirScoped()
       const locations = yield* LocationServiceMap.Service
       const ref = Location.Ref.make({ directory: AbsolutePath.make(temporary.path) })
+      const other = Location.Ref.make({ directory: AbsolutePath.make((yield* tmpdirScoped()).path) })
       const installed = yield* Effect.gen(function* () {
         const database = yield* Database.Service
         const location = yield* Location.Service
@@ -111,6 +112,7 @@ it.live(
         })
         const item = yield* installer.install(input)
         expect(yield* installer.install(input)).toEqual(item)
+        expect(yield* CreatorPlugins.Service.use((s) => s.list()).pipe(Effect.provide(locations.get(other)))).toEqual([])
         expect(item.enabled).toBe(false)
         expect((yield* tools.snapshot()).definitions.some((tool) => tool.name === "creator_echo")).toBe(false)
         expect((yield* installer.control(item.id, { expectedVersion: 1, enabled: true }).pipe(Effect.flip)).code).toBe(
@@ -150,11 +152,20 @@ it.live(
             call: { type: "tool-call", name: "creator_echo", id: "call_echo", input: { text: "It works" } },
           }),
         ).toMatchObject({ content: [{ type: "text", text: "It works" }] })
+        expect(yield* installer.panel(item.id, { expectedVersion: active.version, action: 0 })).toEqual({
+          text: "panel works",
+        })
+        expect(
+          (yield* installer.panel(item.id, { expectedVersion: active.version, action: 1 }).pipe(Effect.flip)).code,
+        ).toBe("invalid")
         const disabled = yield* installer.control(item.id, { expectedVersion: active.version, enabled: false })
         expect((yield* tools.snapshot()).definitions.some((tool) => tool.name === "creator_echo")).toBe(false)
         expect(
           (yield* plugins.list()).filter((plugin) => plugin.source.type === "builtin").map((plugin) => plugin.id),
         ).toEqual(builtins)
+        expect(
+          (yield* installer.panel(item.id, { expectedVersion: disabled.version, action: 0 }).pipe(Effect.flip)).code,
+        ).toBe("invalid")
         const enabledAgain = yield* installer.control(item.id, { expectedVersion: disabled.version, enabled: true })
         yield* installer.remove(item.id, { expectedVersion: enabledAgain.version })
         expect(yield* installer.list()).toEqual([])
@@ -170,6 +181,20 @@ it.live(
         expect(yield* installer.candidates()).toEqual([])
         expect((yield* installer.install(installed).pipe(Effect.flip)).code).toBe("not-found")
       }).pipe(Effect.provide(locations.get({ ...ref, workspaceID: Workspace.ID.make("wrk_other") })))
+      const global = yield* Effect.gen(function* () {
+        const installer = yield* CreatorPlugins.Service
+        const item = yield* installer.install({ ...installed, scope: "server" })
+        const checked = yield* installer.test(item.id, { expectedVersion: item.version })
+        return yield* installer.control(item.id, { expectedVersion: checked.version, enabled: true })
+      }).pipe(Effect.provide(locations.get(ref)))
+      yield* Effect.gen(function* () {
+        const installer = yield* CreatorPlugins.Service
+        expect(yield* installer.panel(global.id, { expectedVersion: global.version, action: 0 })).toEqual({
+          text: "panel works",
+        })
+        yield* installer.remove(global.id, { expectedVersion: global.version })
+      }).pipe(Effect.provide(locations.get(other)))
+      expect(yield* CreatorPlugins.Service.use((s) => s.list()).pipe(Effect.provide(locations.get(ref)))).toEqual([])
     }),
   60_000,
 )

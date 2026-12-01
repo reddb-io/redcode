@@ -23,6 +23,9 @@ export const CreatorPluginHandler = HttpApiBuilder.group(Api, "server.creatorPlu
     .handle("creator.plugin.install", (ctx) =>
       CreatorPlugins.Service.use((service) => response(errors(service.install(ctx.payload)))),
     )
+    .handle("creator.plugin.panel", (ctx) =>
+      CreatorPlugins.Service.use((service) => response(errors(service.panel(ctx.params.pluginID, ctx.payload)))),
+    )
     .handle("creator.plugin.test", (ctx) =>
       CreatorPlugins.Service.use((service) => response(errors(service.test(ctx.params.pluginID, ctx.payload)))),
     )

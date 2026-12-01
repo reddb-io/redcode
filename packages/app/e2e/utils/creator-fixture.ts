@@ -190,8 +190,12 @@ export async function mockCreatorPlugins(
     push: Awaited<ReturnType<typeof mockOpenCodeServer>>["push"]
     initial?: (typeof CreatorPlugin.Entry.Type)[]
     initiallyPublished?: boolean
+    panel?: boolean
   },
 ) {
+  const panel = input.panel
+    ? { title: "Inspector", actions: [{ label: "Overview", input: { view: "overview" } }] }
+    : undefined
   const candidates = Array.from({ length: 24 }, (_, index) => ({
     sessionID: Session.ID.make(`ses_creator_plugin_${index}`),
     designID: Design.ID.make(`design_plugin_${index}`),
@@ -228,6 +232,8 @@ export async function mockCreatorPlugins(
             packageName: "creator-echo",
             packageVersion: "1.0.0",
             files: ["package.json", "server.js"],
+            supportsServerScope: true,
+            panel,
             bytes: 612,
             dependencies: [],
           },
@@ -236,10 +242,12 @@ export async function mockCreatorPlugins(
     }
     if (url.pathname === "/api/creator/plugin") {
       if (request.method() === "GET") return route.fulfill({ json: { location, data: plugins } })
-      const source = Schema.decodeUnknownSync(CreatorPlugin.Source)(body)
+      const source = Schema.decodeUnknownSync(CreatorPlugin.Install)(body)
       const candidate = candidates.find((item) => item.designID === source.designID)!
       const item = {
         ...candidate,
+        panel,
+        scope: source.scope,
         id: CreatorPlugin.ID.make("cplugin_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
         packageName: "creator-echo",
         packageVersion: "1.0.0",
@@ -256,6 +264,8 @@ export async function mockCreatorPlugins(
     const expected = Schema.decodeUnknownSync(CreatorPlugin.Expected)(body)
     if (expected.expectedVersion !== item.version)
       return route.fulfill({ status: 409, json: { _tag: "ConflictError", message: "Refresh this installation" } })
+    if (url.pathname.endsWith("/panel") && item.enabled)
+      return route.fulfill({ json: { location, data: { greeting: "Live fixture response" } } })
     const next = url.pathname.endsWith("/test")
       ? {
           ...item,

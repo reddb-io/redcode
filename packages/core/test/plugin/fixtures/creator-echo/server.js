@@ -19,3 +19,7 @@ export default {
     )
   },
 }
+
+export async function readCreatorPanel(input) {
+  return { text: input.text }
+}

@@ -7,6 +7,7 @@ import type { Plugin as PluginDefinition } from "@opencode/plugin/effect/plugin"
 import { Context, type Effect, type Exit } from "effect"
 
 export interface Interface {
+  readonly panelReader?: (entry: string) => PanelReader | undefined
   readonly activate: (plugins: readonly Generation[], failures?: readonly Failure[]) => Effect.Effect<void>
   readonly list: () => Effect.Effect<Plugin.Info[]>
   readonly close: (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<void>
@@ -18,7 +19,9 @@ export interface Interface {
 
 export type Failure = Plugin.Info & { readonly state: Extract<Plugin.State, { readonly status: "failed" }> }
 
+export type PanelReader = (input: Readonly<Record<string, unknown>>, signal: AbortSignal) => Promise<unknown>
 export type Generation = PluginDefinition & {
+  readonly panelReader?: PanelReader
   readonly revision: string
   readonly source?: Plugin.Source
   readonly features?: Plugin.Features

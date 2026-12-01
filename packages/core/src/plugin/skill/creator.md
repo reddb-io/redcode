@@ -147,3 +147,24 @@ and is not proof that acceptance criteria passed. This installer does not fetch 
 or run package scripts. Do not confuse it with the isolated `creator_component` runtime, and
 do not silently activate packages through shared configuration. Other extension targets use
 their existing installation flows.
+
+
+### Ship a live workbench panel with a server plugin
+
+Use one published server-plugin package. In its package.json declare
+`"redcode":{"panel":{"title":"Inspector","actions":[{"label":"Overview","input":{"view":"overview"}}]}}`.
+From the same server entry export `async function readCreatorPanel(input, signal)`.
+Return a JSON object of metrics or records for the workbench to render. Actions are read-only
+views, including the first one which loads when opened. To inspect a list row, declare a second
+action with `row: { from: 0, list: "records", key: "id", parameter: "id" }`. Selecting a row sends
+its string ID with that action's fixed input. Verify that ID in the backend. Validate input, use the supplied signal
+for I/O, return at most 256 KiB and keep credentials out of results. Put mutations behind the
+existing agent permission flow. Keep server URLs and filesystem access on the server.
+The Creator installer offers project or server scope. After activation choose **Open Inspector**
+to open the live tab. Verify a real action before claiming the panel works.
+
+A panel may declare presentation defaults under `redcode.panel.presentation`. Use `shortcut`
+(text, icon, both or hidden), `icon` (grid-plus, search, folder, terminal or globe),
+`color` (neutral, accent, red, green or amber) and `placement` (right, center or workspace).
+Users can override these in Plugin appearance on this client. A hidden conversation shortcut
+still leaves the panel available in Creator components. Installation scope is independent.

@@ -85,7 +85,7 @@ export const layer = Layer.effect(
             .map(
               (plugin): Operation => ({
                 type: "add",
-                target: creator.directory(plugin.id),
+                target: creator.directory(plugin.id, plugin.scope),
                 options: {},
               }),
             ),

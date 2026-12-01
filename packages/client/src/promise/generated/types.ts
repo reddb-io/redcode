@@ -6068,6 +6068,21 @@ export type ServerCreatorPluginCreatorPluginListOutput = {
       pluginID?: string
       tools: Array<string>
     }
+    scope?: "project" | "server"
+    panel?: {
+      presentation?: {
+        shortcut?: "text" | "icon" | "both" | "hidden"
+        icon?: "grid-plus" | "search" | "folder" | "terminal" | "globe"
+        color?: "neutral" | "accent" | "red" | "green" | "amber"
+        placement?: "right" | "center" | "workspace"
+      }
+      title: string
+      actions: Array<{
+        label: string
+        input: { [x: string]: JsonValue }
+        row?: { from: number; list: string; key: string; parameter: string }
+      }>
+    }
     runtime: "disabled" | "pending" | "active" | "failed"
     error?: string
   }>
@@ -6108,16 +6123,52 @@ export type ServerCreatorPluginCreatorPluginReviewOutput = {
     packageName: string
     packageVersion: string
     files: Array<string>
-    bytes: number
+    bytes: number | "Infinity" | "-Infinity" | "NaN"
+    panel?: {
+      presentation?: {
+        shortcut?: "text" | "icon" | "both" | "hidden"
+        icon?: "grid-plus" | "search" | "folder" | "terminal" | "globe"
+        color?: "neutral" | "accent" | "red" | "green" | "amber"
+        placement?: "right" | "center" | "workspace"
+      }
+      title: string
+      actions: Array<{
+        label: string
+        input: { [x: string]: JsonValue }
+        row?: { from: number; list: string; key: string; parameter: string }
+      }>
+    }
+    supportsServerScope?: boolean
     dependencies: Array<string>
   }
 }
 
 export type ServerCreatorPluginCreatorPluginInstallInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
-  readonly sessionID: { readonly sessionID: string; readonly designID: string; readonly revision: string }["sessionID"]
-  readonly designID: { readonly sessionID: string; readonly designID: string; readonly revision: string }["designID"]
-  readonly revision: { readonly sessionID: string; readonly designID: string; readonly revision: string }["revision"]
+  readonly sessionID: {
+    readonly sessionID: string
+    readonly designID: string
+    readonly revision: string
+    readonly scope?: "project" | "server"
+  }["sessionID"]
+  readonly designID: {
+    readonly sessionID: string
+    readonly designID: string
+    readonly revision: string
+    readonly scope?: "project" | "server"
+  }["designID"]
+  readonly revision: {
+    readonly sessionID: string
+    readonly designID: string
+    readonly revision: string
+    readonly scope?: "project" | "server"
+  }["revision"]
+  readonly scope?: {
+    readonly sessionID: string
+    readonly designID: string
+    readonly revision: string
+    readonly scope?: "project" | "server"
+  }["scope"]
 }
 
 export type ServerCreatorPluginCreatorPluginInstallOutput = {
@@ -6142,8 +6193,45 @@ export type ServerCreatorPluginCreatorPluginInstallOutput = {
       pluginID?: string
       tools: Array<string>
     }
+    scope?: "project" | "server"
+    panel?: {
+      presentation?: {
+        shortcut?: "text" | "icon" | "both" | "hidden"
+        icon?: "grid-plus" | "search" | "folder" | "terminal" | "globe"
+        color?: "neutral" | "accent" | "red" | "green" | "amber"
+        placement?: "right" | "center" | "workspace"
+      }
+      title: string
+      actions: Array<{
+        label: string
+        input: { [x: string]: JsonValue }
+        row?: { from: number; list: string; key: string; parameter: string }
+      }>
+    }
   }
 }
+
+export type ServerCreatorPluginCreatorPluginPanelInput = {
+  readonly pluginID: { readonly pluginID: string }["pluginID"]
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly expectedVersion: {
+    readonly expectedVersion: number
+    readonly action: number
+    readonly selection?: string | undefined
+  }["expectedVersion"]
+  readonly action: {
+    readonly expectedVersion: number
+    readonly action: number
+    readonly selection?: string | undefined
+  }["action"]
+  readonly selection?: {
+    readonly expectedVersion: number
+    readonly action: number
+    readonly selection?: string | undefined
+  }["selection"]
+}
+
+export type ServerCreatorPluginCreatorPluginPanelOutput = { location: LocationPublicRef; data: JsonValue }
 
 export type ServerCreatorPluginCreatorPluginTestInput = {
   readonly pluginID: { readonly pluginID: string }["pluginID"]
@@ -6172,6 +6260,21 @@ export type ServerCreatorPluginCreatorPluginTestOutput = {
       message: string
       pluginID?: string
       tools: Array<string>
+    }
+    scope?: "project" | "server"
+    panel?: {
+      presentation?: {
+        shortcut?: "text" | "icon" | "both" | "hidden"
+        icon?: "grid-plus" | "search" | "folder" | "terminal" | "globe"
+        color?: "neutral" | "accent" | "red" | "green" | "amber"
+        placement?: "right" | "center" | "workspace"
+      }
+      title: string
+      actions: Array<{
+        label: string
+        input: { [x: string]: JsonValue }
+        row?: { from: number; list: string; key: string; parameter: string }
+      }>
     }
   }
 }
@@ -6204,6 +6307,21 @@ export type ServerCreatorPluginCreatorPluginControlOutput = {
       message: string
       pluginID?: string
       tools: Array<string>
+    }
+    scope?: "project" | "server"
+    panel?: {
+      presentation?: {
+        shortcut?: "text" | "icon" | "both" | "hidden"
+        icon?: "grid-plus" | "search" | "folder" | "terminal" | "globe"
+        color?: "neutral" | "accent" | "red" | "green" | "amber"
+        placement?: "right" | "center" | "workspace"
+      }
+      title: string
+      actions: Array<{
+        label: string
+        input: { [x: string]: JsonValue }
+        row?: { from: number; list: string; key: string; parameter: string }
+      }>
     }
   }
 }

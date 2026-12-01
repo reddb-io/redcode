@@ -2,7 +2,7 @@ export * as CreatorPlugins from "./plugin.js"
 
 import { CreatorPlugin } from "@opencode/schema/creator-plugin"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Context, Effect, Layer, Schema, Semaphore } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import { mkdir, realpath, rm } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -21,8 +21,27 @@ export class Error extends Schema.TaggedError<Error>()("CreatorPlugin.Error", {
 const Manifest = Schema.Struct({
   name: Schema.NonEmptyString,
   version: Schema.NonEmptyString,
+  redcode: Schema.optional(Schema.Struct({ panel: Schema.optional(CreatorPlugin.Panel) })),
   dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 })
+
+// Version 0.2 shipped a read-only backend and a disconnected HTML demo.
+function panelFor(item: { packageName: string; packageVersion: string; panel?: CreatorPlugin.Panel }): CreatorPlugin.Panel | undefined {
+  if (item.panel) return item.panel
+  if (item.packageName !== "creator-candinator-inspector" || item.packageVersion !== "0.2.0") return
+  return {
+    title: "Inspector",
+    actions: [
+      { label: "Overview", input: { port: 8787, view: "overview" } },
+      { label: "Recent conversations", input: { port: 8787, view: "recent", limit: 10 } },
+      {
+        label: "Conversation",
+        input: { port: 8787, view: "conversation", limit: 10 },
+        row: { from: 1, list: "conversations", key: "id", parameter: "id" },
+      },
+    ],
+  } satisfies CreatorPlugin.Panel
+}
 
 const make = Effect.gen(function* () {
   const designs = yield* DesignStore.Service
@@ -30,7 +49,7 @@ const make = Effect.gen(function* () {
   const runtime = yield* Plugin.Service
   const probe = yield* CreatorPluginProbe.Service
   const supervisor = yield* PluginSupervisor.Service
-  const lock = yield* Semaphore.make(1)
+  const lock = source.lock
   const read = Effect.fn("CreatorPlugins.read")(function* (id: CreatorPlugin.ID, version?: number) {
     const item = (yield* source.list()).find((item) => item.id === id)
     if (!item) return yield* new Error({ code: "not-found", message: "Creator plugin not found in this project" })
@@ -40,14 +59,15 @@ const make = Effect.gen(function* () {
   })
   const matches = (item: CreatorPlugin.Info, plugin: Plugin.Info) =>
     plugin.source.type === "local" &&
-    (plugin.source.path === source.directory(item.id) ||
-      plugin.source.path.startsWith(source.directory(item.id) + path.sep))
+    (plugin.source.path === source.directory(item.id, item.scope) ||
+      plugin.source.path.startsWith(source.directory(item.id, item.scope) + path.sep))
   const list = Effect.fn("CreatorPlugins.list")(function* () {
     const plugins = yield* runtime.list()
     return (yield* source.list()).map((item) => {
       const loaded = plugins.find((plugin) => matches(item, plugin))
       return {
         ...item,
+        panel: panelFor(item),
         runtime: loaded?.state.status ?? (item.enabled ? (supervisor.pending() ? "pending" : "failed") : "disabled"),
         ...(loaded?.state.status === "failed"
           ? { error: loaded.state.error }
@@ -131,6 +151,12 @@ const make = Effect.gen(function* () {
         capabilities: contract.capabilities,
         packageName: manifest.name,
         packageVersion: manifest.version,
+        supportsServerScope: true,
+        panel: panelFor({
+          packageName: manifest.name,
+          packageVersion: manifest.version,
+          panel: manifest.redcode?.panel,
+        }),
         files,
         bytes: sizes.reduce((sum, value) => sum + value, 0),
         dependencies: Object.entries(manifest.dependencies ?? {}).map(([name, version]) => `${name}@${version}`),
@@ -139,15 +165,23 @@ const make = Effect.gen(function* () {
     }
   })
   const review = (input: CreatorPlugin.Source) => prepare(input).pipe(Effect.map((result) => result.review))
-  const install = Effect.fn("CreatorPlugins.install")(function* (input: CreatorPlugin.Source) {
+  const install = Effect.fn("CreatorPlugins.install")(function* (input: CreatorPlugin.Install) {
     const duplicate = (yield* source.list()).find(
       (item) =>
         item.sessionID === input.sessionID && item.designID === input.designID && item.revision === input.revision,
     )
-    if (duplicate) return duplicate
+    if (duplicate) {
+      if ((duplicate.scope ?? "project") !== (input.scope ?? "project"))
+        return yield* new Error({
+          code: "conflict",
+          message:
+            "This revision is already installed at a different scope. Remove that installation before switching scope.",
+        })
+      return { ...duplicate, panel: panelFor(duplicate) }
+    }
     const prepared = yield* prepare(input)
     const id = CreatorPlugin.ID.make(`cplugin_${crypto.randomUUID()}`)
-    const directory = source.directory(id)
+    const directory = source.directory(id, input.scope)
     yield* Effect.gen(function* () {
       yield* Effect.tryPromise({
         try: () => mkdir(directory, { recursive: true }),
@@ -184,15 +218,28 @@ const make = Effect.gen(function* () {
       })
     }).pipe(
       Effect.onError(() =>
-        Effect.promise(() => removeSnapshot(source.root, directory)).pipe(
+        Effect.promise(() => removeSnapshot(source.root(input.scope), directory)).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Failed to clean incomplete Creator plugin installation", { directory, cause }),
           ),
         ),
       ),
     )
-    const { files: _files, bytes: _bytes, dependencies: _dependencies, ...metadata } = prepared.review
-    const item = { ...metadata, id, version: 1, enabled: false, created: Date.now() }
+    const {
+      files: _files,
+      bytes: _bytes,
+      dependencies: _dependencies,
+      supportsServerScope: _scope,
+      ...metadata
+    } = prepared.review
+    const item = {
+      ...metadata,
+      scope: input.scope ?? ("project" as const),
+      id,
+      version: 1,
+      enabled: false,
+      created: Date.now(),
+    }
     yield* source.set(item)
     return item
   }, lock.withPermits(1))
@@ -202,7 +249,7 @@ const make = Effect.gen(function* () {
   ) {
     const item = yield* read(id, input.expectedVersion)
     if (item.enabled) return yield* new Error({ code: "conflict", message: "Disable this plugin before testing it" })
-    const report = yield* probe.run(source.directory(id))
+    const report = yield* probe.run(source.directory(id, item.scope))
     const next = { ...item, report, version: item.version + 1 }
     yield* source.set(next)
     return next
@@ -255,12 +302,50 @@ const make = Effect.gen(function* () {
         message: "This package is still loaded by another configuration. Remove that reference before deleting it.",
       })
     yield* Effect.tryPromise({
-      try: () => removeSnapshot(source.root, source.directory(id)),
+      try: () => removeSnapshot(source.root(item.scope), source.directory(id, item.scope)),
       catch: (cause) => new Error({ code: "unavailable", message: `Cannot remove plugin files: ${String(cause)}` }),
     })
-    yield* source.remove(id)
+    yield* source.remove(item)
   }, lock.withPermits(1))
-  return { list, candidates, review, install, test, control, remove }
+  const panel = Effect.fn("CreatorPlugins.panel")(function* (
+    id: CreatorPlugin.ID,
+    input: { expectedVersion: number; action: number; selection?: string },
+  ) {
+    const item = yield* read(id, input.expectedVersion)
+    const action = panelFor(item)?.actions[input.action]
+    if (!item.enabled || !action)
+      return yield* new Error({ code: "invalid", message: "This panel action is unavailable" })
+    if (Boolean(action.row) !== Boolean(input.selection))
+      return yield* new Error({ code: "invalid", message: "Choose a row to open this action" })
+    const args =
+      action.row && input.selection ? { ...action.input, [action.row.parameter]: input.selection } : action.input
+    yield* runtime.awaitActivation
+    const file = path.join(source.directory(id, item.scope), item.entry)
+    const reader = runtime.panelReader?.(file)
+    if (!reader) return yield* new Error({ code: "unavailable", message: "The active plugin has no panel reader" })
+    const output = yield* Effect.tryPromise({
+      try: (signal) => reader(args, signal),
+      catch: () => new Error({ code: "unavailable", message: "The plugin panel request failed" }),
+    }).pipe(
+      Effect.timeout("15 seconds"),
+      Effect.catchTag("TimeoutError", () =>
+        Effect.fail(new Error({ code: "unavailable", message: "The plugin panel request timed out" })),
+      ),
+    )
+    // An activation may disappear while the panel waits for host I/O.
+    yield* read(id, input.expectedVersion)
+    if (runtime.panelReader?.(file) !== reader)
+      return yield* new Error({ code: "conflict", message: "The plugin changed while reading this panel" })
+    return yield* Effect.try({
+      try: () => {
+        const json = JSON.stringify(output)
+        if (!json || Buffer.byteLength(json) > 256 * 1024) throw new RangeError()
+        return Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(json)
+      },
+      catch: () => new Error({ code: "invalid", message: "Panel output must be JSON under 256 KiB" }),
+    })
+  })
+  return { list, candidates, review, install, test, control, remove, panel }
 })
 
 async function removeSnapshot(root: string, directory: string) {

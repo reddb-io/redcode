@@ -54,7 +54,7 @@ export const CreatorPluginGroup = HttpApiGroup.make("server.creatorPlugin")
   .add(
     HttpApiEndpoint.post("creator.plugin.install", "/api/creator/plugin", {
       query: LocationQuery,
-      payload: CreatorPlugin.Source,
+      payload: CreatorPlugin.Install,
       success: Location.response(CreatorPlugin.Info),
       error,
     })
@@ -63,6 +63,26 @@ export const CreatorPluginGroup = HttpApiGroup.make("server.creatorPlugin")
         OpenApi.annotations({
           identifier: "creator.plugin.install",
           summary: "Pin a disabled project plugin from an immutable published revision",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.post("creator.plugin.panel", "/api/creator/plugin/:pluginID/panel", {
+      params,
+      query: LocationQuery,
+      payload: Schema.Struct({
+        ...CreatorPlugin.Expected.fields,
+        action: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+        selection: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(128))),
+      }),
+      success: Location.response(Schema.Json),
+      error,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "creator.plugin.panel",
+          summary: "Read a declared panel action from the active plugin in this location",
         }),
       ),
   )

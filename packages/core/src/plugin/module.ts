@@ -131,9 +131,24 @@ const load = Effect.fn("PluginModule.load")(function* (
         }),
     ),
   )).default
+  const module = loaded.module
+  const reader =
+    typeof module === "object" && module !== null
+      ? "readCreatorPanel" in module
+        ? module.readCreatorPanel
+        : value.id === "creator.candinator-inspector" && "inspectCandinator" in module
+          ? module.inspectCandinator
+          : undefined
+      : undefined
   const plugin = "effect" in value ? value : PluginPromise.fromPromise(value)
   return {
     id: plugin.id,
+    ...(typeof reader === "function"
+      ? {
+          panelReader: (input: Readonly<Record<string, unknown>>, signal: AbortSignal) =>
+            Promise.resolve(reader(input, signal)),
+        }
+      : {}),
     features: {
       ...(entrypoints.tui ? { tui: true as const } : {}),
       ...(entrypoints.rpc ? { rpc: true as const } : {}),

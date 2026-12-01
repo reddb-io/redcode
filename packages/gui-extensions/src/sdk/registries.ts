@@ -581,6 +581,8 @@ export interface TitlebarItem {
 export interface SlotMap {
   /** Full-width strip under the window content, above toasts. */
   readonly "window.bottom": Record<string, never>
+  /** A plugin panel in the conversation column or across the session workspace. */
+  readonly "session.surface": { readonly session: MountedSession; readonly placement: "center" | "workspace" }
   /** The timeline title row. Cached timelines stay mounted while hidden; `active` is false then. */
   readonly "session.header": {
     /** The timeline's owning session screen; always present, also while the timeline is cached. */
@@ -616,6 +618,7 @@ export type Slot = {
   [At in keyof SlotMap]: {
     /** The slot; see `SlotMap`. */
     readonly at: At
+    readonly placement?: At extends "session.surface" ? (session: MountedSession) => "center" | "workspace" | undefined : never
     /** Slot contents render in ascending order. Defaults to 0. */
     readonly order?: number
     /**

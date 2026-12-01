@@ -2,6 +2,19 @@
   "name": "creator-echo",
   "version": "1.0.0",
   "type": "module",
+  "redcode": {
+    "panel": {
+      "title": "Echo",
+      "actions": [
+        {
+          "label": "Read",
+          "input": {
+            "text": "panel works"
+          }
+        }
+      ]
+    }
+  },
   "exports": {
     "./server": "./server.js"
   }

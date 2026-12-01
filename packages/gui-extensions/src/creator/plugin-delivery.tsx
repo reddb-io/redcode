@@ -1,13 +1,13 @@
-import { createMemo, For, onCleanup, Show, untrack } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { LocationRef } from "@opencode/client/promise"
 import { Button } from "@opencode/ui/button"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { createKeyed, createLatest, useExtension, type MountedSession, type ServerRef } from "../sdk"
-import { Installer, type PublishedPlugin } from "./plugins"
+import { Installer, OpenPlugin, type PublishedPlugin } from "./plugins"
 import type definition from "./index"
 
-export default function PluginDelivery(props: { session: MountedSession }) {
+export default function PluginDelivery(props: { session: MountedSession; openPlugins: () => void }) {
   const scope = createMemo(
     () => {
       const session = props.session
@@ -30,12 +30,12 @@ export default function PluginDelivery(props: { session: MountedSession }) {
   )
   return (
     <Show when={scope()} keyed>
-      {(input) => <Published {...input} />}
+      {(input) => <Published {...input} openPlugins={props.openPlugins} />}
     </Show>
   )
 }
 
-function Published(props: { server: ServerRef; location: LocationRef; sessionID: string }) {
+function Published(props: { server: ServerRef; location: LocationRef; sessionID: string; openPlugins: () => void }) {
   const ctx = useExtension<typeof definition>()
   const [state, setState] = createStore({ refresh: 0 })
   const sessions = () => props.server.data.session
@@ -88,33 +88,80 @@ function Published(props: { server: ServerRef; location: LocationRef; sessionID:
       ),
   )
   const items = () => (candidates.error ? undefined : candidates.latest)
+  const [inventory, refreshInventory] = createSignal(0)
+  const installed = createLatest(
+    () => items()?.length === 1 && { candidate: items()![0]!, refresh: inventory() },
+    async ({ candidate }, signal) => {
+      const result = await props.server.client["server.creatorPlugin"].creator.plugin.list(
+        { location: props.location },
+        { signal },
+      )
+      return result.data.find(
+        (item) =>
+          item.sessionID === candidate.sessionID &&
+          item.designID === candidate.designID &&
+          item.revision === candidate.revision &&
+          item.runtime === "active" &&
+          item.panel,
+      )
+    },
+  )
+  createKeyed(
+    () => items()?.length === 1 && props.server.data,
+    (data) => {
+      const refresh = () => refreshInventory((n) => n + 1)
+      onCleanup(data.on("creator.plugin.updated", refresh))
+      onCleanup(data.on("plugin.updated", refresh))
+    },
+  )
   let opened: ReturnType<typeof ctx.dialogs.open> | undefined
   onCleanup(() => opened?.close())
   const open = () => {
     const plugins = items()
     if (!plugins?.length) return
     opened = ctx.dialogs.open((dialog) => (
-      <DeliveryDialog plugins={plugins} server={props.server} location={props.location} close={dialog.close} />
+      <DeliveryDialog
+        plugins={plugins}
+        server={props.server}
+        location={props.location}
+        close={() => {
+          dialog.close()
+          refreshInventory((n) => n + 1)
+        }}
+        openPlugins={props.openPlugins}
+      />
     ))
   }
   return (
     <Show when={items()?.length}>
-      <Button
-        size="small"
-        variant="outline"
-        icon="grid-plus"
-        title={items()
-          ?.map((item) => item.name)
-          .join("\n")}
-        onClick={open}
+      <Show
+        when={
+          !installed.error && installed.latest && items()?.[0]?.revision === installed.latest.revision
+            ? installed.latest
+            : undefined
+        }
+        fallback={
+          <Button
+            size="small"
+            variant="outline"
+            icon="grid-plus"
+            title={items()
+              ?.map((item) => item.name)
+              .join("\n")}
+            onClick={open}
+          >
+            {ctx.t(items()?.length === 1 ? "plugins.delivery.open" : "plugins.delivery.title")}
+          </Button>
+        }
       >
-        {ctx.t(items()?.length === 1 ? "plugins.delivery.open" : "plugins.delivery.title")}
-      </Button>
+        {(item) => <OpenPlugin shortcut server={props.server} location={props.location} item={item()} />}
+      </Show>
     </Show>
   )
 }
 
 function DeliveryDialog(props: {
+  openPlugins: () => void
   plugins: readonly PublishedPlugin[]
   server: ServerRef
   location: LocationRef
@@ -155,7 +202,13 @@ function DeliveryDialog(props: {
           }
         >
           {(source) => (
-            <Installer source={source} server={props.server} location={props.location} close={props.close} />
+            <Installer
+              source={source}
+              server={props.server}
+              location={props.location}
+              close={props.close}
+              openPlugins={props.openPlugins}
+            />
           )}
         </Show>
       </DialogBody>

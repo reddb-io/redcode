@@ -13,6 +13,7 @@ import type { Location } from "@opencode/schema/location"
 import type { Provider } from "@opencode/schema/provider"
 import type { Integration } from "@opencode/schema/integration"
 import type { Agent } from "@opencode/schema/agent"
+import type { Schema } from "effect"
 import type { Plugin } from "@opencode/schema/plugin"
 import type { AbsolutePath } from "@opencode/schema/schema"
 import type { Project } from "@opencode/schema/project"
@@ -25,7 +26,6 @@ import type { Credential } from "@opencode/schema/credential"
 import type { ExecutionGraph } from "@opencode/schema/execution-graph"
 import type { Worktree } from "@opencode/schema/worktree"
 import type { Event } from "@opencode/schema/event"
-import type { Schema } from "effect"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
 import type { PromptInput } from "@opencode/schema/prompt-input"
 import type { AgentAttachment } from "@opencode/schema/prompt"
@@ -620,6 +620,27 @@ export type ServerCreatorPluginCreatorPluginListOutput = {
           readonly tools: ReadonlyArray<string>
         }
       | undefined
+    readonly scope?: "project" | "server" | undefined
+    readonly panel?:
+      | {
+          readonly presentation?:
+            | {
+                readonly shortcut?: "text" | "icon" | "both" | "hidden" | undefined
+                readonly icon?: "grid-plus" | "search" | "folder" | "terminal" | "globe" | undefined
+                readonly color?: "neutral" | "accent" | "red" | "green" | "amber" | undefined
+                readonly placement?: "right" | "center" | "workspace" | undefined
+              }
+            | undefined
+          readonly title: string
+          readonly actions: ReadonlyArray<{
+            readonly label: string
+            readonly input: { readonly [x: string]: Schema.Json }
+            readonly row?:
+              | { readonly from: number; readonly list: string; readonly key: string; readonly parameter: string }
+              | undefined
+          }>
+        }
+      | undefined
     readonly runtime: "disabled" | "pending" | "active" | "failed"
     readonly error?: string | undefined
   }>
@@ -665,6 +686,27 @@ export type ServerCreatorPluginCreatorPluginReviewOutput = {
     readonly packageVersion: string
     readonly files: ReadonlyArray<string>
     readonly bytes: number
+    readonly panel?:
+      | {
+          readonly presentation?:
+            | {
+                readonly shortcut?: "text" | "icon" | "both" | "hidden" | undefined
+                readonly icon?: "grid-plus" | "search" | "folder" | "terminal" | "globe" | undefined
+                readonly color?: "neutral" | "accent" | "red" | "green" | "amber" | undefined
+                readonly placement?: "right" | "center" | "workspace" | undefined
+              }
+            | undefined
+          readonly title: string
+          readonly actions: ReadonlyArray<{
+            readonly label: string
+            readonly input: { readonly [x: string]: Schema.Json }
+            readonly row?:
+              | { readonly from: number; readonly list: string; readonly key: string; readonly parameter: string }
+              | undefined
+          }>
+        }
+      | undefined
+    readonly supportsServerScope?: boolean | undefined
     readonly dependencies: ReadonlyArray<string>
   }
 }
@@ -677,6 +719,7 @@ export type ServerCreatorPluginCreatorPluginInstallInput = {
   readonly sessionID: Session.ID
   readonly designID: string & Brand.Brand<"Design.ID">
   readonly revision: string
+  readonly scope?: "project" | "server" | undefined
 }
 export type ServerCreatorPluginCreatorPluginInstallOutput = {
   readonly location: Location.PublicRef
@@ -702,11 +745,47 @@ export type ServerCreatorPluginCreatorPluginInstallOutput = {
           readonly tools: ReadonlyArray<string>
         }
       | undefined
+    readonly scope?: "project" | "server" | undefined
+    readonly panel?:
+      | {
+          readonly presentation?:
+            | {
+                readonly shortcut?: "text" | "icon" | "both" | "hidden" | undefined
+                readonly icon?: "grid-plus" | "search" | "folder" | "terminal" | "globe" | undefined
+                readonly color?: "neutral" | "accent" | "red" | "green" | "amber" | undefined
+                readonly placement?: "right" | "center" | "workspace" | undefined
+              }
+            | undefined
+          readonly title: string
+          readonly actions: ReadonlyArray<{
+            readonly label: string
+            readonly input: { readonly [x: string]: Schema.Json }
+            readonly row?:
+              | { readonly from: number; readonly list: string; readonly key: string; readonly parameter: string }
+              | undefined
+          }>
+        }
+      | undefined
   }
 }
 export type ServerCreatorPluginCreatorPluginInstallOperation<E = never> = (
   input: ServerCreatorPluginCreatorPluginInstallInput,
 ) => Effect.Effect<ServerCreatorPluginCreatorPluginInstallOutput, E>
+
+export type ServerCreatorPluginCreatorPluginPanelInput = {
+  readonly pluginID: string & Brand.Brand<"CreatorPlugin.ID">
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly expectedVersion: number
+  readonly action: number
+  readonly selection?: string | undefined
+}
+export type ServerCreatorPluginCreatorPluginPanelOutput = {
+  readonly location: Location.PublicRef
+  readonly data: Schema.Json
+}
+export type ServerCreatorPluginCreatorPluginPanelOperation<E = never> = (
+  input: ServerCreatorPluginCreatorPluginPanelInput,
+) => Effect.Effect<ServerCreatorPluginCreatorPluginPanelOutput, E>
 
 export type ServerCreatorPluginCreatorPluginTestInput = {
   readonly pluginID: string & Brand.Brand<"CreatorPlugin.ID">
@@ -735,6 +814,27 @@ export type ServerCreatorPluginCreatorPluginTestOutput = {
           readonly message: string
           readonly pluginID?: string | undefined
           readonly tools: ReadonlyArray<string>
+        }
+      | undefined
+    readonly scope?: "project" | "server" | undefined
+    readonly panel?:
+      | {
+          readonly presentation?:
+            | {
+                readonly shortcut?: "text" | "icon" | "both" | "hidden" | undefined
+                readonly icon?: "grid-plus" | "search" | "folder" | "terminal" | "globe" | undefined
+                readonly color?: "neutral" | "accent" | "red" | "green" | "amber" | undefined
+                readonly placement?: "right" | "center" | "workspace" | undefined
+              }
+            | undefined
+          readonly title: string
+          readonly actions: ReadonlyArray<{
+            readonly label: string
+            readonly input: { readonly [x: string]: Schema.Json }
+            readonly row?:
+              | { readonly from: number; readonly list: string; readonly key: string; readonly parameter: string }
+              | undefined
+          }>
         }
       | undefined
   }
@@ -773,6 +873,27 @@ export type ServerCreatorPluginCreatorPluginControlOutput = {
           readonly tools: ReadonlyArray<string>
         }
       | undefined
+    readonly scope?: "project" | "server" | undefined
+    readonly panel?:
+      | {
+          readonly presentation?:
+            | {
+                readonly shortcut?: "text" | "icon" | "both" | "hidden" | undefined
+                readonly icon?: "grid-plus" | "search" | "folder" | "terminal" | "globe" | undefined
+                readonly color?: "neutral" | "accent" | "red" | "green" | "amber" | undefined
+                readonly placement?: "right" | "center" | "workspace" | undefined
+              }
+            | undefined
+          readonly title: string
+          readonly actions: ReadonlyArray<{
+            readonly label: string
+            readonly input: { readonly [x: string]: Schema.Json }
+            readonly row?:
+              | { readonly from: number; readonly list: string; readonly key: string; readonly parameter: string }
+              | undefined
+          }>
+        }
+      | undefined
   }
 }
 export type ServerCreatorPluginCreatorPluginControlOperation<E = never> = (
@@ -796,6 +917,7 @@ export interface ServerCreatorPluginApi<E = never> {
       readonly candidates: ServerCreatorPluginCreatorPluginCandidatesOperation<E>
       readonly review: ServerCreatorPluginCreatorPluginReviewOperation<E>
       readonly install: ServerCreatorPluginCreatorPluginInstallOperation<E>
+      readonly panel: ServerCreatorPluginCreatorPluginPanelOperation<E>
       readonly test: ServerCreatorPluginCreatorPluginTestOperation<E>
       readonly control: ServerCreatorPluginCreatorPluginControlOperation<E>
       readonly remove: ServerCreatorPluginCreatorPluginRemoveOperation<E>

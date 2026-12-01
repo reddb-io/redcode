@@ -13,9 +13,84 @@ import { ReactView } from "@opencode/ui/react-view"
 import { CreatorInput } from "./input.react"
 import { createKeyed, createLatest, useExtension, type ServerRef, type SessionRef } from "../sdk"
 import type definition from "./index"
+import { colors, PresentationSettings, usePresentation } from "./presentation"
+import { Icon } from "@opencode/ui/icon"
+import { IconButton } from "@opencode/ui/icon-button"
+import { Tooltip } from "@opencode/ui/tooltip"
 import TryPlugin from "./try-plugin"
 
 type PluginInfo = ServerCreatorPluginCreatorPluginInstallOutput["data"]
+export function OpenPlugin(props: {
+  item: PluginInfo
+  server: ServerRef
+  location: LocationRef
+  close?: () => void
+  shortcut?: boolean
+}) {
+  const ctx = useExtension<typeof definition>()
+  const prefs = usePresentation(
+    () => props.server,
+    () => props.item,
+  ).value
+  const current = () => {
+    const session = ctx.sessions.current()
+    if (
+      session?.server.client === props.server.client &&
+      session.location?.directory === props.location.directory &&
+      session.location.workspaceID === props.location.workspaceID
+    )
+      return session
+  }
+  const label = () => ctx.t("plugins.panel.open", { title: props.item.panel?.title ?? props.item.name })
+  const open = () => {
+    const session = current()
+    const panel = props.item.panel
+    if (!session || !panel) return
+    const key = ctx.id + ":" + props.item.id + "/" + encodeURIComponent(panel.title)
+    const placement = prefs().placement
+    const surface = ctx.stores.foreground(session)
+    if (placement === "right" && !ctx.layout.narrow()) {
+      surface.set({})
+      ctx.layout.open(key, session)
+    } else {
+      if (ctx.layout.state(key, session) !== "closed") ctx.layout.close(key, session)
+      surface.set({
+        panel: { id: props.item.id, title: panel.title, placement: placement === "right" ? "center" : placement },
+      })
+    }
+    props.close?.()
+  }
+  const mode = () => (props.shortcut ? prefs().shortcut : "text")
+  const style = () => ({ color: props.shortcut ? colors[prefs().color] : undefined })
+  return (
+    <Show when={props.item.enabled && current() && props.item.panel && mode() !== "hidden"}>
+      <Show
+        when={mode() === "icon"}
+        fallback={
+          <Button
+            variant="outline"
+            size="small"
+            style={style()}
+            icon={mode() === "both" ? prefs().icon : undefined}
+            onClick={open}
+          >
+            {label()}
+          </Button>
+        }
+      >
+        <Tooltip value={label()}>
+          <IconButton
+            variant="ghost"
+            style={style()}
+            aria-label={label()}
+            onClick={open}
+            icon={<Icon name={prefs().icon} size="small" />}
+          />
+        </Tooltip>
+      </Show>
+    </Show>
+  )
+}
 export type PublishedPlugin = ServerCreatorPluginCreatorPluginCandidatesOutput["data"][number]
 
 export default function Plugins(props: { server?: ServerRef; location?: LocationRef; session?: SessionRef }) {
@@ -61,7 +136,14 @@ function Library(props: { server: ServerRef; location: LocationRef; session?: Se
   const api = () => props.server.client["server.creatorPlugin"].creator.plugin
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  const [state, setState] = createStore({ refresh: 0, search: "", pending: "", error: "", installing: false })
+  const [state, setState] = createStore({
+    refresh: 0,
+    search: "",
+    pending: "",
+    checking: false,
+    error: "",
+    installing: false,
+  })
   const refresh = () => setState("refresh", (value) => value + 1)
   const inventory = createLatest(
     () => state.refresh,
@@ -86,9 +168,9 @@ function Library(props: { server: ServerRef; location: LocationRef; session?: Se
       onCleanup(data.on("plugin.updated", update))
     },
   )
-  const perform = (id: string, task: (signal: AbortSignal) => Promise<unknown>) => {
+  const perform = (id: string, task: (signal: AbortSignal) => Promise<unknown>, checking = false) => {
     if (state.pending || controller.signal.aborted) return
-    setState({ pending: id, error: "" })
+    setState({ pending: id, checking, error: "" })
     void task(controller.signal)
       .then(() => {
         if (!controller.signal.aborted) refresh()
@@ -100,7 +182,7 @@ function Library(props: { server: ServerRef; location: LocationRef; session?: Se
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setState("pending", "")
+        if (!controller.signal.aborted) setState({ pending: "", checking: false })
       })
   }
   const remove = (item: PluginInfo) =>
@@ -195,15 +277,18 @@ function Library(props: { server: ServerRef; location: LocationRef; session?: Se
                   variant="ghost"
                   disabled={!!state.pending || item.enabled}
                   onClick={() =>
-                    perform(item.id, (signal) =>
-                      api().test(
-                        { pluginID: item.id, expectedVersion: item.version, location: props.location },
-                        { signal },
-                      ),
+                    perform(
+                      item.id,
+                      (signal) =>
+                        api().test(
+                          { pluginID: item.id, expectedVersion: item.version, location: props.location },
+                          { signal },
+                        ),
+                      true,
                     )
                   }
                 >
-                  {ctx.t(state.pending === item.id ? "plugins.working" : "plugins.test")}
+                  {ctx.t(state.pending === item.id && state.checking ? "plugins.working" : "plugins.test")}
                 </Button>
                 <Button
                   variant="outline"
@@ -227,6 +312,12 @@ function Library(props: { server: ServerRef; location: LocationRef; session?: Se
                 <Button variant="ghost" disabled={!!state.pending} onClick={() => remove(item)}>
                   {ctx.t("plugins.remove")}
                 </Button>
+                <Show when={item.runtime === "active"}>
+                  <OpenPlugin item={item} server={props.server} location={props.location} />
+                </Show>
+                <span class="text-11-regular text-ink-muted">
+                  {ctx.t(item.scope === "server" ? "plugins.scope.server" : "plugins.scope.project")}
+                </span>
                 <Show when={props.session && item.runtime === "active" && item.report?.tools.length}>
                   <Button
                     variant="ghost"
@@ -248,6 +339,9 @@ function Library(props: { server: ServerRef; location: LocationRef; session?: Se
                   </Button>
                 </Show>
               </div>
+              <Show when={item.panel}>
+                <PresentationSettings server={props.server} item={item} />
+              </Show>
               <p class="mt-1 truncate font-mono text-11-regular text-ink-muted" title={item.revision}>
                 {ctx.t("plugins.origin", { revision: item.revision, entry: item.entry })}
               </p>
@@ -256,9 +350,14 @@ function Library(props: { server: ServerRef; location: LocationRef; session?: Se
                   {item.error}
                 </p>
               </Show>
-              <Show when={item.report}>
+              <Show when={state.checking && state.pending === item.id}>
+                <p role="status" class="mt-2 text-12-regular text-ink-muted">
+                  {ctx.t("plugins.checking", { server: props.server.name })}
+                </p>
+              </Show>
+              <Show when={!(state.checking && state.pending === item.id) && item.report}>
                 {(report) => (
-                  <details class="mt-2 text-12-regular text-ink-muted">
+                  <details open={!report().passed} class="mt-2 text-12-regular text-ink-muted">
                     <summary class="cursor-pointer">
                       {ctx.t(report().passed ? "plugins.test.passed" : "plugins.test.failed")}
                     </summary>
@@ -278,6 +377,7 @@ function Library(props: { server: ServerRef; location: LocationRef; session?: Se
 }
 
 export function Installer(props: {
+  openPlugins?: () => void
   server: ServerRef
   location: LocationRef
   close: () => void
@@ -289,8 +389,10 @@ export function Installer(props: {
   onCleanup(() => controller.abort())
   const [state, setState] = createStore({
     selected: "",
+    scope: "project" as "project" | "server",
     refresh: 0,
     pending: false,
+    checking: false,
     error: "",
     review: undefined as ServerCreatorPluginCreatorPluginReviewOutput["data"] | undefined,
     installed: undefined as PluginInfo | undefined,
@@ -327,8 +429,9 @@ export function Installer(props: {
       onCleanup(
         data.on("session.execution.succeeded", (event) => {
           if (
-            event.location?.directory === props.location.directory &&
-            event.location.workspaceID === props.location.workspaceID
+            !event.location ||
+            (event.location.directory === props.location.directory &&
+              event.location.workspaceID === props.location.workspaceID)
           )
             setState("refresh", (value) => value + 1)
         }),
@@ -343,7 +446,7 @@ export function Installer(props: {
         if (!controller.signal.aborted) setState("error", message(error))
       })
       .finally(() => {
-        if (!controller.signal.aborted) setState("pending", false)
+        if (!controller.signal.aborted) setState({ pending: false, checking: false })
       })
   }
   const review = () =>
@@ -359,28 +462,32 @@ export function Installer(props: {
       if (!item) return
       const { sessionID, designID, revision } = item
       const result = await api().install(
-        { sessionID, designID, revision, location: props.location },
+        {
+          sessionID,
+          designID,
+          revision,
+          ...(state.scope === "server" ? { scope: state.scope } : {}),
+          location: props.location,
+        },
         { signal: controller.signal },
       )
       if (controller.signal.aborted) return
       setState("installed", result.data)
       if (!runTest || result.data.enabled) return
-      const tested = await api().test(
-        { pluginID: result.data.id, expectedVersion: result.data.version, location: props.location },
-        { signal: controller.signal },
-      )
-      if (!controller.signal.aborted) setState("installed", tested.data)
+      await check(result.data)
     })
-  const test = () =>
-    perform(async () => {
-      const item = installed()
-      if (!item) return
-      const result = await api().test(
-        { pluginID: item.id, expectedVersion: item.version, location: props.location },
-        { signal: controller.signal },
-      )
-      if (!controller.signal.aborted) setState("installed", result.data)
-    })
+  const check = async (item: PluginInfo) => {
+    setState("checking", true)
+    const result = await api().test(
+      { pluginID: item.id, expectedVersion: item.version, location: props.location },
+      { signal: controller.signal },
+    )
+    if (!controller.signal.aborted) setState("installed", result.data)
+  }
+  const test = () => {
+    const item = installed()
+    if (item) perform(() => check(item))
+  }
   const activate = () =>
     perform(async () => {
       const item = installed()
@@ -390,7 +497,7 @@ export function Installer(props: {
         { signal: controller.signal },
       )
       if (controller.signal.aborted) return
-      if (props.source) setState("installed", result.data)
+      if (props.source || result.data.panel) setState("installed", result.data)
       else props.close()
     })
   return (
@@ -467,11 +574,35 @@ export function Installer(props: {
           </div>
         )}
       </Show>
-      <Show when={installed()?.report}>
+      <Show when={reviewed()?.supportsServerScope && !installed()}>
+        <fieldset disabled={state.pending} class="flex flex-wrap gap-x-4 text-12-regular">
+          <legend class="text-ink-muted">{ctx.t("plugins.scope.choose")}</legend>
+          <For each={["project", "server"] as const}>
+            {(scope) => (
+              <label class="inline-flex items-center gap-1">
+                <input type="radio" checked={state.scope === scope} onChange={() => setState("scope", scope)} />
+                {ctx.t("plugins.scope." + scope)}
+              </label>
+            )}
+          </For>
+        </fieldset>
+      </Show>
+      <Show when={installed()?.panel && installed()}>
+        {(item) => <PresentationSettings server={props.server} item={item()} />}
+      </Show>
+      <Show when={state.checking}>
+        <p role="status" class="text-12-regular text-ink-muted">
+          {ctx.t("plugins.checking", { server: props.server.name })}
+        </p>
+      </Show>
+      <Show when={!state.checking && installed()?.report}>
         {(report) => (
           <div role="status" class="text-12-regular text-ink-muted">
             <p class="text-12-medium">{ctx.t(report().passed ? "plugins.test.passed" : "plugins.test.failed")}</p>
             <pre class="mt-1 whitespace-pre-wrap break-words font-mono text-11-regular">{report().message}</pre>
+            <Show when={report().tools.length}>
+              <p>{ctx.t("plugins.tools", { tools: report().tools.join(", ") })}</p>
+            </Show>
           </div>
         )}
       </Show>
@@ -484,6 +615,24 @@ export function Installer(props: {
         <Button variant="ghost" disabled={state.pending} onClick={() => props.close()}>
           {ctx.t(installed() ? "plugins.close" : "common.cancel")}
         </Button>
+        <Show when={installed()}>
+          {(item) => <OpenPlugin item={item()} server={props.server} location={props.location} close={props.close} />}
+        </Show>
+        <Show when={installed() && props.openPlugins}>
+          {(open) => (
+            <Button
+              variant="outline"
+              disabled={state.pending}
+              onClick={() => {
+                const openPanel = open()
+                props.close()
+                openPanel()
+              }}
+            >
+              {ctx.t("plugins.open.project")}
+            </Button>
+          )}
+        </Show>
         <Show when={!props.source && !reviewed()}>
           <Button variant="outline" disabled={!selected() || state.pending} onClick={review}>
             {ctx.t("plugins.review")}

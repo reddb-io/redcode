@@ -80,6 +80,8 @@ import type {
   ServerCreatorPluginCreatorPluginReviewOutput,
   ServerCreatorPluginCreatorPluginInstallInput,
   ServerCreatorPluginCreatorPluginInstallOutput,
+  ServerCreatorPluginCreatorPluginPanelInput,
+  ServerCreatorPluginCreatorPluginPanelOutput,
   ServerCreatorPluginCreatorPluginTestInput,
   ServerCreatorPluginCreatorPluginTestOutput,
   ServerCreatorPluginCreatorPluginControlInput,
@@ -1036,7 +1038,22 @@ const EndpointServerCreatorPluginCreatorPluginInstall =
     preserveEffect<ServerCreatorPluginCreatorPluginInstallOutput>()(
       raw["creator.plugin.install"]({
         query: { location: input["location"] },
-        payload: { sessionID: input["sessionID"], designID: input["designID"], revision: input["revision"] },
+        payload: {
+          sessionID: input["sessionID"],
+          designID: input["designID"],
+          revision: input["revision"],
+          scope: input["scope"],
+        },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerCreatorPluginCreatorPluginPanel =
+  (raw: RawClient["server.creatorPlugin"]) => (input: ServerCreatorPluginCreatorPluginPanelInput) =>
+    preserveEffect<ServerCreatorPluginCreatorPluginPanelOutput>()(
+      raw["creator.plugin.panel"]({
+        params: { pluginID: input["pluginID"] },
+        query: { location: input["location"] },
+        payload: { expectedVersion: input["expectedVersion"], action: input["action"], selection: input["selection"] },
       }).pipe(Effect.mapError(mapClientError)),
     )
 
@@ -1077,6 +1094,7 @@ const adaptGroupServerCreatorPlugin = (raw: RawClient["server.creatorPlugin"]) =
       candidates: EndpointServerCreatorPluginCreatorPluginCandidates(raw),
       review: EndpointServerCreatorPluginCreatorPluginReview(raw),
       install: EndpointServerCreatorPluginCreatorPluginInstall(raw),
+      panel: EndpointServerCreatorPluginCreatorPluginPanel(raw),
       test: EndpointServerCreatorPluginCreatorPluginTest(raw),
       control: EndpointServerCreatorPluginCreatorPluginControl(raw),
       remove: EndpointServerCreatorPluginCreatorPluginRemove(raw),

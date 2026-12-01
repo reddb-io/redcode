@@ -21,7 +21,7 @@ import type { SessionModel } from "@/session/model"
 import { SESSION_PANEL_WIDTH_MIN } from "@/session/session-panel-width"
 import { SessionPanelFrame } from "@/session/session-frame"
 import { useExtensionHost } from "@/runtime/extension/host"
-import { Contribution, ExtensionLinks } from "@/runtime/extension/render"
+import { Contribution, ExtensionLinks, ExtensionSlot } from "@/runtime/extension/render"
 import {
   createDockEntry,
   createPanelSidebar,
@@ -80,6 +80,18 @@ function SessionScreenContent(props: {
   const bottomMobileTabs = () => settings.general.mobileTitlebarPosition() === "bottom"
   const sidebar = createPanelSidebar()
   const workbench = createWorkbench(session.layout.tabKey)
+  const surface = createMemo(() => {
+    for (const item of host.items(Slot)) {
+      if (item.value.at !== "session.surface") continue
+      try {
+        const area = item.value.placement?.(props.view())
+        if (area) return { area, extension: item.extension }
+      } catch (error) {
+        queueMicrotask(() => host.fail(item.extension, error, "render"))
+      }
+    }
+  })
+  const foreground = () => surface()?.area
   const workspaceInput = {
     get session() {
       return props.view()
@@ -87,7 +99,7 @@ function SessionScreenContent(props: {
     screen: props.screen,
   }
   const workspace = createMemo(() => {
-    if (!isDesktop() || !session.identity.params.id) return
+    if (foreground() || !isDesktop() || !session.identity.params.id) return
     for (const item of host.items(Slot)) {
       if (item.value.at !== "session.workspace") continue
       const mode = item.value.layout(workspaceInput)
@@ -121,7 +133,7 @@ function SessionScreenContent(props: {
   const screen = createSessionScreenLayout(session, {
     wide: region.wide,
     sidebar: () => host.items(Slot).some((item) => item.value.at === "session.panel.sidebar"),
-    expanded: () => workbench.state().expanded,
+    expanded: () => !foreground() && workbench.state().expanded,
   })
 
   const timeline = createSessionTimelineInteraction(session)
@@ -408,7 +420,7 @@ function SessionScreenContent(props: {
   return (
     <>
       <div
-        class="flex-1 min-h-0 min-w-0 grid grid-rows-[minmax(0,1fr)] gap-2 px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]"
+        class="relative flex-1 min-h-0 min-w-0 grid grid-rows-[minmax(0,1fr)] gap-2 px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]"
         style={{ "grid-template-columns": splitWorkspace() ? "min(36%, 460px) minmax(0, 1fr)" : "minmax(0, 1fr)" }}
       >
         <div
@@ -417,8 +429,8 @@ function SessionScreenContent(props: {
           classList={{
             "hidden": workspaceOpen() && !splitWorkspace(),
           }}
-          inert={workspaceOpen() && !splitWorkspace()}
-          aria-hidden={workspaceOpen() && !splitWorkspace()}
+          inert={(workspaceOpen() && !splitWorkspace()) || foreground() === "workspace"}
+          aria-hidden={(workspaceOpen() && !splitWorkspace()) || foreground() === "workspace"}
         >
           <div
             classList={{
@@ -429,7 +441,7 @@ function SessionScreenContent(props: {
               // Full width: the conversation gives the column its width and the gap beside it.
               "-me-2 invisible": screen.expanded() && !workspaceOpen(),
             }}
-            inert={(screen.expanded() && !workspaceOpen()) || undefined}
+            inert={(screen.expanded() && !workspaceOpen()) || foreground() === "center" || undefined}
             data-slot="session-chat-panel"
             data-width-animating={store.sideWidthMotion}
             data-scrollbar-hidden={store.timelineScrollbarHidden || store.sideWidthMotion}
@@ -482,8 +494,17 @@ function SessionScreenContent(props: {
             </Show>
           </div>
 
+          <Show when={foreground() === "center"}>
+            <section
+              data-slot="session-center-surface"
+              class="absolute inset-y-0 start-0 z-20 min-w-0 overflow-hidden rounded-lg bg-elevation-base-surface"
+              style={{ width: isDesktop() ? screen.panel.width() ?? "100%" : "100%" }}
+            >
+              <ExtensionSlot at="session.surface" extension={surface()?.extension} input={{ get session() { return props.view() }, placement: "center" }} />
+            </section>
+          </Show>
           <Show
-            when={sidePresence.present() || store.sideColumnPresent || store.sideDockCached || store.sidePanelCached}
+            when={foreground() !== "workspace" && (sidePresence.present() || store.sideColumnPresent || store.sideDockCached || store.sidePanelCached)}
           >
             <div
               ref={(element) => setElements("side", element)}
@@ -533,7 +554,12 @@ function SessionScreenContent(props: {
           )}
         </Show>
 
-        <Show when={isDesktop() && (bottomDockPresence.present() || store.bottomDockCached)}>
+        <Show when={foreground() === "workspace"}>
+          <section data-slot="session-workspace-surface" class="absolute inset-0 z-30 min-w-0 overflow-hidden rounded-lg bg-elevation-base-surface">
+            <ExtensionSlot at="session.surface" extension={surface()?.extension} input={{ get session() { return props.view() }, placement: "workspace" }} />
+          </section>
+        </Show>
+        <Show when={foreground() !== "workspace" && isDesktop() && (bottomDockPresence.present() || store.bottomDockCached)}>
           <div
             ref={(element) => setElements("bottomDock", element)}
             data-slot="terminal-panel-presence"

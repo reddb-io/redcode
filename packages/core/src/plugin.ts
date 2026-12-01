@@ -267,6 +267,19 @@ const layer = Layer.effect(
     return Service.of({
       activate,
       close,
+      panelReader: (entry) => {
+        for (const slot of active.values()) {
+          const plugin = slot.activation?.plugin
+          if (
+            !slot.error &&
+            !slot.activation?.failure &&
+            plugin === slot.plugin &&
+            plugin.source?.type === "local" &&
+            plugin.source.path === entry
+          )
+            return plugin.panelReader
+        }
+      },
       awaitActivation: ready.await,
       hold,
       list,
@@ -309,9 +322,12 @@ function slotInfo(slot: Slot): Plugin.Info {
   }
 }
 
-export const node: LayerNode.Provider<Service, SqlError | PersistentPty.UnavailableError, typeof Node.tags.values.location> =
-  Node.makeLocationNode({
-    service: Service,
-    layer,
-    deps: [PluginHost.requirements],
-  })
+export const node: LayerNode.Provider<
+  Service,
+  SqlError | PersistentPty.UnavailableError,
+  typeof Node.tags.values.location
+> = Node.makeLocationNode({
+  service: Service,
+  layer,
+  deps: [PluginHost.requirements],
+})
