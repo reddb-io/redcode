@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.2
+
+### Patch Changes
+
+- Keep the session filter, search button and new-session plus on one compact row in the sidebar.
+
 ## 0.92.1
 
 ### Patch Changes
