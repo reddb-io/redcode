@@ -189,6 +189,7 @@ export async function mockCreatorPlugins(
     server?: string
     push: Awaited<ReturnType<typeof mockOpenCodeServer>>["push"]
     initial?: (typeof CreatorPlugin.Entry.Type)[]
+    initiallyPublished?: boolean
   },
 ) {
   const candidates = Array.from({ length: 24 }, (_, index) => ({
@@ -200,6 +201,7 @@ export async function mockCreatorPlugins(
     capabilities: ["tool.register"],
   }))
   let plugins: (typeof CreatorPlugin.Entry.Type)[] = input.initial ?? []
+  let published = input.initiallyPublished !== false
   let failTest = true
   const operations: { method: string; path: string; directory: string | null; body?: Schema.Json }[] = []
   await page.route(`${input.server ?? SERVER}/api/creator/plugin**`, async (route) => {
@@ -214,7 +216,8 @@ export async function mockCreatorPlugins(
         json: { _tag: "InvalidRequestError", message: "Wrong plugin project scope" },
       })
     const location = { directory }
-    if (url.pathname.endsWith("/candidates")) return route.fulfill({ json: { location, data: candidates } })
+    if (url.pathname.endsWith("/candidates"))
+      return route.fulfill({ json: { location, data: published ? candidates : [] } })
     if (url.pathname.endsWith("/review")) {
       const source = Schema.decodeUnknownSync(CreatorPlugin.Source)(body)
       return route.fulfill({
@@ -293,5 +296,21 @@ export async function mockCreatorPlugins(
       },
     ])
   })
-  return { operations }
+  return {
+    operations,
+    publish: async () => {
+      published = true
+      const sessionID = candidates[0].sessionID
+      await input.push([
+        {
+          id: "evt_creator_plugin_published",
+          type: "session.execution.succeeded",
+          created: Date.now(),
+          durable: { aggregateID: sessionID, seq: 1, version: 1 },
+          location: { directory: input.directory },
+          data: { sessionID },
+        },
+      ])
+    },
+  }
 }

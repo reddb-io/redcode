@@ -1,6 +1,7 @@
 import { createMemo, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import type {
+  ServerCreatorPluginCreatorPluginCandidatesOutput,
   ServerCreatorPluginCreatorPluginInstallOutput,
   ServerCreatorPluginCreatorPluginReviewOutput,
 } from "@opencode/client/promise"
@@ -15,6 +16,7 @@ import type definition from "./index"
 import TryPlugin from "./try-plugin"
 
 type PluginInfo = ServerCreatorPluginCreatorPluginInstallOutput["data"]
+export type PublishedPlugin = ServerCreatorPluginCreatorPluginCandidatesOutput["data"][number]
 
 export default function Plugins(props: { server?: ServerRef; location?: LocationRef; session?: SessionRef }) {
   const ctx = useExtension<typeof definition>()
@@ -275,7 +277,12 @@ function Library(props: { server: ServerRef; location: LocationRef; session?: Se
   )
 }
 
-function Installer(props: { server: ServerRef; location: LocationRef; close: () => void }) {
+export function Installer(props: {
+  server: ServerRef
+  location: LocationRef
+  close: () => void
+  source?: PublishedPlugin
+}) {
   const ctx = useExtension<typeof definition>()
   const api = () => props.server.client["server.creatorPlugin"].creator.plugin
   const controller = new AbortController()
@@ -289,12 +296,33 @@ function Installer(props: { server: ServerRef; location: LocationRef; close: () 
     installed: undefined as PluginInfo | undefined,
   })
   const candidates = createLatest(
-    () => state.refresh,
+    () => (props.source ? undefined : state.refresh),
     (_, signal) => api().candidates({ location: props.location }, { signal }),
   )
+  const direct = createLatest(
+    () => props.source && { source: props.source, refresh: state.refresh },
+    async ({ source }, signal) => {
+      const request = { sessionID: source.sessionID, designID: source.designID, revision: source.revision }
+      const [review, inventory] = await Promise.all([
+        api().review({ ...request, location: props.location }, { signal }),
+        api().list({ location: props.location }, { signal }),
+      ])
+      return {
+        review: review.data,
+        installed: inventory.data.find(
+          (item) =>
+            item.sessionID === request.sessionID &&
+            item.designID === request.designID &&
+            item.revision === request.revision,
+        ),
+      }
+    },
+  )
+  const reviewed = () => (props.source ? direct.latest?.review : state.review)
+  const installed = () => state.installed ?? direct.latest?.installed
   // A completed generation can publish a package while this installer is already open.
   createKeyed(
-    () => props.server.data,
+    () => (props.source ? undefined : props.server.data),
     (data) =>
       onCleanup(
         data.on("session.execution.succeeded", (event) => {
@@ -327,12 +355,16 @@ function Installer(props: { server: ServerRef; location: LocationRef; close: () 
     })
   const install = (runTest = false) =>
     perform(async () => {
-      const item = state.review
+      const item = reviewed()
       if (!item) return
-      const result = await api().install({ ...item, location: props.location }, { signal: controller.signal })
+      const { sessionID, designID, revision } = item
+      const result = await api().install(
+        { sessionID, designID, revision, location: props.location },
+        { signal: controller.signal },
+      )
       if (controller.signal.aborted) return
       setState("installed", result.data)
-      if (!runTest) return
+      if (!runTest || result.data.enabled) return
       const tested = await api().test(
         { pluginID: result.data.id, expectedVersion: result.data.version, location: props.location },
         { signal: controller.signal },
@@ -341,7 +373,7 @@ function Installer(props: { server: ServerRef; location: LocationRef; close: () 
     })
   const test = () =>
     perform(async () => {
-      const item = state.installed
+      const item = installed()
       if (!item) return
       const result = await api().test(
         { pluginID: item.id, expectedVersion: item.version, location: props.location },
@@ -351,13 +383,15 @@ function Installer(props: { server: ServerRef; location: LocationRef; close: () 
     })
   const activate = () =>
     perform(async () => {
-      const item = state.installed
-      if (!item?.report?.passed) return
-      await api().control(
+      const item = installed()
+      if (!item?.report?.passed || item.enabled) return
+      const result = await api().control(
         { pluginID: item.id, expectedVersion: item.version, enabled: true, location: props.location },
         { signal: controller.signal },
       )
-      if (!controller.signal.aborted) props.close()
+      if (controller.signal.aborted) return
+      if (props.source) setState("installed", result.data)
+      else props.close()
     })
   return (
     <div
@@ -365,9 +399,17 @@ function Installer(props: { server: ServerRef; location: LocationRef; close: () 
       class="space-y-3 rounded-md border border-elevation-base-border bg-elevation-raised-surface p-3"
     >
       <p class="text-13-medium text-foreground">
-        {ctx.t(state.installed ? "plugins.step.test" : state.review ? "plugins.step.review" : "plugins.step.choose")}
+        {ctx.t(
+          installed()?.enabled
+            ? "plugins.delivery.enabled"
+            : installed()
+              ? "plugins.step.test"
+              : props.source || reviewed()
+                ? "plugins.step.review"
+                : "plugins.step.choose",
+        )}
       </p>
-      <Show when={!state.review}>
+      <Show when={!props.source && !reviewed()}>
         <PublishedSource
           label={ctx.t("plugins.source")}
           options={(candidates.latest?.data ?? []).map((item) => ({
@@ -390,7 +432,17 @@ function Installer(props: { server: ServerRef; location: LocationRef; close: () 
           {ctx.t("plugins.sources.refresh")}
         </Button>
       </Show>
-      <Show when={state.review}>
+      <Show when={props.source && direct.loading}>
+        <p role="status" class="text-12-regular text-ink-muted">
+          {ctx.t("plugins.delivery.loading")}
+        </p>
+      </Show>
+      <Show when={props.source && direct.error}>
+        <Button variant="outline" onClick={() => setState("refresh", (value) => value + 1)}>
+          {ctx.t("plugins.review")}
+        </Button>
+      </Show>
+      <Show when={reviewed()}>
         {(item) => (
           <div class="space-y-1 text-12-regular text-ink-muted">
             <p class="font-mono text-foreground">
@@ -415,7 +467,7 @@ function Installer(props: { server: ServerRef; location: LocationRef; close: () 
           </div>
         )}
       </Show>
-      <Show when={state.installed?.report}>
+      <Show when={installed()?.report}>
         {(report) => (
           <div role="status" class="text-12-regular text-ink-muted">
             <p class="text-12-medium">{ctx.t(report().passed ? "plugins.test.passed" : "plugins.test.failed")}</p>
@@ -423,21 +475,21 @@ function Installer(props: { server: ServerRef; location: LocationRef; close: () 
           </div>
         )}
       </Show>
-      <Show when={state.error || candidates.error}>
+      <Show when={state.error || direct.error || candidates.error}>
         <p role="alert" class="break-words text-12-regular text-text-danger-base">
-          {state.error || message(candidates.error)}
+          {state.error || message(direct.error ?? candidates.error)}
         </p>
       </Show>
       <div class="flex flex-wrap items-center justify-end gap-2">
         <Button variant="ghost" disabled={state.pending} onClick={() => props.close()}>
-          {ctx.t(state.installed ? "plugins.close" : "common.cancel")}
+          {ctx.t(installed() ? "plugins.close" : "common.cancel")}
         </Button>
-        <Show when={!state.review}>
+        <Show when={!props.source && !reviewed()}>
           <Button variant="outline" disabled={!selected() || state.pending} onClick={review}>
             {ctx.t("plugins.review")}
           </Button>
         </Show>
-        <Show when={state.review && !state.installed}>
+        <Show when={reviewed() && !installed()}>
           <Button variant="ghost" disabled={state.pending} onClick={() => install()}>
             {ctx.t("plugins.install.disabled")}
           </Button>
@@ -445,11 +497,11 @@ function Installer(props: { server: ServerRef; location: LocationRef; close: () 
             {ctx.t(state.pending ? "plugins.working" : "plugins.install.test")}
           </Button>
         </Show>
-        <Show when={state.installed}>
-          <Button variant="outline" disabled={state.pending || state.installed?.enabled} onClick={test}>
+        <Show when={installed() && !installed()?.enabled}>
+          <Button variant="outline" disabled={state.pending} onClick={test}>
             {ctx.t(state.pending ? "plugins.working" : "plugins.test")}
           </Button>
-          <Button variant="submit" disabled={state.pending || !state.installed?.report?.passed} onClick={activate}>
+          <Button variant="submit" disabled={state.pending || !installed()?.report?.passed} onClick={activate}>
             {ctx.t("plugins.activate")}
           </Button>
         </Show>
