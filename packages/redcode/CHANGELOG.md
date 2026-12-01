@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.91.15
+
+### Patch Changes
+
+- Review, install, test and activate a published Creator server plugin directly from its conversation on Desktop and Web.
+
 ## 0.91.14
 
 ### Patch Changes
