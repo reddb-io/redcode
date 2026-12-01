@@ -95,6 +95,36 @@ export function createHomeSessionIndex(
   return { sessions, loading: () => load.isPending }
 }
 
+export function useSessionRename() {
+  const language = useLanguage()
+  const queryClient = useQueryClient()
+
+  return async (conn: ServerConnection.Any, ctx: ServerCtx, session: SessionInfo, title: string) => {
+    const next = title.trim()
+    if (!next || next === sessionLabel(session)) return true
+
+    return ctx.sdk.api.session
+      .update({ sessionID: session.id, title: next })
+      .then(() => {
+        ctx.data.session.remember({ ...(ctx.data.session.get(session.id) ?? session), title: next })
+        // Rename advances time.updated server-side; re-sync the canonical record for ordering.
+        ctx.data.session.invalidate(session.id)
+        void ctx.data.session.sync(session.id).catch(() => {})
+        queryClient.setQueryData<SessionInfo[]>(["home-sessions", conn], (current) =>
+          current?.map((item) => (item.id === session.id ? { ...item, title: next } : item)),
+        )
+        return true
+      })
+      .catch((cause) => {
+        showToast({
+          title: language.t("common.requestFailed"),
+          description: errorMessage(cause, language.t("common.requestFailed")),
+        })
+        return false
+      })
+  }
+}
+
 export function createHomeSessionsController(home: HomeController) {
   const layout = useLayout()
   const tabs = useTabs()
@@ -103,6 +133,7 @@ export function createHomeSessionsController(home: HomeController) {
   const language = useLanguage()
   const platform = usePlatform()
   const queryClient = useQueryClient()
+  const renameSession = useSessionRename()
   const projectDirectories = createMemo(() => {
     const selected = home.selection.value().directory
     if (!selected) return
@@ -253,34 +284,7 @@ export function createHomeSessionsController(home: HomeController) {
   const rename = async (server: ServerConnection.Key, session: SessionInfo, title: string) => {
     const conn = home.server.list().find((item) => ServerConnection.key(item) === server)
     const ctx = conn ? home.server.context(conn) : undefined
-
-    if (!conn || !ctx) return false
-    const next = title.trim()
-
-    if (!next || next === sessionLabel(session)) return true
-
-    return ctx.sdk.api.session
-      .update({ sessionID: session.id, title: next })
-      .then(() => {
-        ctx.data.session.remember({ ...(ctx.data.session.get(session.id) ?? session), title: next })
-        // Rename advances time.updated server-side; re-sync the canonical
-        // record so date grouping and ordering do not go stale.
-        ctx.data.session.invalidate(session.id)
-        void ctx.data.session.sync(session.id).catch(() => {})
-        queryClient.setQueryData<SessionInfo[]>(["home-sessions", conn], (current) =>
-          current?.map((item) => (item.id === session.id ? { ...item, title: next } : item)),
-        )
-
-        return true
-      })
-      .catch((cause) => {
-        showToast({
-          title: language.t("common.requestFailed"),
-          description: errorMessage(cause, language.t("common.requestFailed")),
-        })
-
-        return false
-      })
+    return conn && ctx ? renameSession(conn, ctx, session, title) : false
   }
 
   const exportSession = async (server: ServerConnection.Key, session: SessionInfo) => {

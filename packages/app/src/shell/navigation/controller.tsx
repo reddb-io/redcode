@@ -8,7 +8,7 @@ import { observeShared } from "@/runtime/react/source"
 import { useNavigate } from "@solidjs/router"
 import { addProjects } from "@/home/projects/add"
 import { useProjectActions } from "@/home/projects/actions"
-import { createHomeSessionIndex } from "@/home/sessions/controller"
+import { createHomeSessionIndex, useSessionRename } from "@/home/sessions/controller"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
@@ -69,6 +69,7 @@ export function createNavigationController() {
   }
   const ctx = useServerCtx(conn)
   const index = createHomeSessionIndex(conn, ctx)
+  const renameSession = useSessionRename()
   const pinned = createMemo(() =>
     layout.navigation.pinned
       .list()
@@ -351,6 +352,11 @@ export function createNavigationController() {
     },
     session: {
       open: openSession,
+      rename: async (session: SessionInfo, title: string) => {
+        const server = conn()
+        const context = ctx()
+        return server && context ? renameSession(server, context, session, title) : false
+      },
       status,
       /** When this client first saw the session's current execution running. */
       since: (sessionID: string) => state().since[sessionID] as number | undefined,
