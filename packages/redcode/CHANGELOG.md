@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.91.13
+
+### Patch Changes
+
+- Keep shared paths in project tooltips and let users rename sessions inline from the sidebar menu or with F2.
+
 ## 0.91.12
 
 ### Patch Changes
