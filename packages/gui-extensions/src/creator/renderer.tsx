@@ -1,4 +1,4 @@
-import { lazy, onCleanup, Suspense } from "solid-js"
+import { lazy, onCleanup, Show, Suspense } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
@@ -21,6 +21,7 @@ const setup: Setup<typeof definition> = (ctx) => {
   const Components = lazy(() => import("./components"))
   const Studio = lazy(() => import("./studio"))
   const Plugins = lazy(() => import("./plugins"))
+  const PluginDelivery = lazy(() => import("./plugin-delivery"))
   onCleanup(onIdle(() => void Components.preload()))
   onCleanup(onIdle(() => void Plugins.preload()))
   onCleanup(onIdle(() => void Studio.preload()))
@@ -45,6 +46,17 @@ const setup: Setup<typeof definition> = (ctx) => {
     },
     closable: "compact",
   }
+  ctx.add(Slot, {
+    at: "session.header",
+    order: 15,
+    render: (input) => (
+      <Show when={input.active}>
+        <Suspense>
+          <PluginDelivery session={input.session} />
+        </Suspense>
+      </Show>
+    ),
+  })
   ctx.add(Slot, {
     at: "session.header",
     order: 16,

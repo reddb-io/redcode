@@ -1,6 +1,7 @@
 import {
   createContext,
   createEffect,
+  createMemo,
   createRoot,
   createSignal,
   getOwner,
@@ -157,6 +158,7 @@ function init() {
         const [closing, setClosingSignal] = createSignal(false)
         const [backdropDismiss, setBackdropDismiss] = createSignal(true)
         const [native, setNative] = createSignal(false)
+        const modal = createMemo(() => !native() && stack().findLast((item) => !exiting().has(item.id))?.id === id)
         createEffect(() => {
           focus.native = native()
         })
@@ -164,7 +166,7 @@ function init() {
 
         return (
           <Kobalte
-            modal={!native() && stack().findLast((item) => !exiting().has(item.id))?.id === id}
+            modal={modal()}
             open={!closing()}
             onOpenChange={(open: boolean) => {
               if (!open) dismiss(id)

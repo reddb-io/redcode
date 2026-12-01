@@ -245,6 +245,50 @@ test("Creator plugin wizard reviews, tests, activates, deactivates and removes i
   ])
 })
 
+test("Creator offers the published plugin in its conversation and installs only after confirmation", async ({ page }) => {
+  const sessionID = "ses_creator_plugin_0"
+  const workspace = await mockWorkspace(page, {
+    name: "Creator delivery",
+    directory,
+    sessions: [{ id: sessionID, title: "Create a plugin", agent: "creator" }],
+  })
+  const plugins = await mockCreatorPlugins(page, { directory, push: workspace.push, initiallyPublished: false })
+  const href = sessionHref(sessionID)
+  await page.goto(href)
+  await expect.poll(() => plugins.operations.filter((item) => item.path.endsWith("/candidates")).length).toBeGreaterThan(0)
+  const action = page.getByRole("button", { name: "Install plugin", exact: true })
+  await expect(action).toHaveCount(0)
+  await plugins.publish()
+
+  await action.click()
+  const review = page.getByRole("dialog", { name: "Echo toolkit", exact: true })
+  await expect(review.getByText("creator-echo@1.0.0", { exact: true })).toBeVisible()
+  await expect(review.getByText(/server\.js · revision rev_plugin_0/)).toBeVisible()
+  await expect(review).toContainText(directory)
+  const writes = () => plugins.operations.filter((item) => item.method !== "GET")
+  expect(writes().map((item) => item.path)).toEqual(["/api/creator/plugin/review"])
+
+  await review.getByRole("button", { name: "Install and test", exact: true }).click()
+  await expect(review.getByText("Compatibility test failed", { exact: true })).toBeVisible()
+  await expect(review.getByRole("button", { name: "Activate", exact: true })).toBeDisabled()
+  await review.getByRole("button", { name: "Test plugin", exact: true }).click()
+  await expect(review.getByText("Compatibility test passed", { exact: true })).toBeVisible()
+  await review.getByRole("button", { name: "Activate", exact: true }).click()
+  await expect(review.getByText("Plugin enabled", { exact: true })).toBeVisible()
+  await review.getByRole("button", { name: "Done", exact: true }).click()
+  await expect(review).toBeHidden()
+  await expect(page).toHaveURL(href)
+  expect(writes().find((item) => item.path === "/api/creator/plugin")?.body).toEqual({
+    sessionID,
+    designID: "design_plugin_0",
+    revision: "rev_plugin_0",
+  })
+
+  await action.click()
+  await expect(review.getByText("Plugin enabled", { exact: true })).toBeVisible()
+  await expect(review.getByRole("button", { name: "Install and test", exact: true })).toHaveCount(0)
+})
+
 test("settings has its own route and returns through app history", async ({ page }) => {
   const { settings } = await open(page, { seed: { settings: { general: { showNavigation: true } } } })
   const home = page.getByRole("button", { name: "Home", exact: true })
