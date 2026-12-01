@@ -1,5 +1,13 @@
 # @reddb-io/redcode
 
+## 0.92.1
+
+### Patch Changes
+
+- Open live Creator plugin panels beside Browser and choose project or server scope when installing a package. Connect the Candinator Inspector 0.2.0 panel to its installed reader.
+
+  Plugin authors can set shortcut and placement defaults. Users can customize the button, color, icon and opening area for each installed panel.
+
 ## 0.92.0
 
 ### Minor Changes
