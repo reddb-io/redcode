@@ -45,6 +45,42 @@ export function Shell(props: {
     return () => window.removeEventListener("keydown", escape)
   }, [navigation, view.mobile, view.opened])
   const label = view.language.t(view.route.agents ? "agents.title" : "sidebar.nav.projectsAndSessions")
+  const sessionActions = (
+    <>
+      <Tooltip
+        label={view.language.t("navigation.search")}
+        content={[view.language.t("navigation.search"), ...(view.keybinds["command.palette"] ?? [])].join(" ")}
+        child={({ props: trigger }) => (
+          <Button
+            {...trigger}
+            variant="ghost"
+            size="sm"
+            className="size-6 shrink-0 p-0 max-md:size-11"
+            aria-label={view.language.t("navigation.search")}
+            onClick={navigation.go.search}
+          >
+            <Icon name="magnifying-glass" size="small" />
+          </Button>
+        )}
+      />
+      <Tooltip
+        label={view.language.t("command.session.new")}
+        content={[view.language.t("command.session.new"), ...(view.keybinds["tab.new"] ?? [])].join(" ")}
+        child={({ props: trigger }) => (
+          <Button
+            {...trigger}
+            variant="ghost"
+            size="sm"
+            className="size-6 shrink-0 p-0 max-md:size-11"
+            aria-label={view.language.t("command.session.new")}
+            onClick={navigation.go.newSession}
+          >
+            <Icon name="plus" size="small" />
+          </Button>
+        )}
+      />
+    </>
+  )
   return (
     <div
       className="relative bg-v2-background-bg-deep flex-1 min-h-0 min-w-0 flex flex-col select-none [&_input]:select-text [&_textarea]:select-text [&_[contenteditable]]:select-text"
@@ -106,33 +142,13 @@ export function Shell(props: {
               </Button>
             </div>
           )}
-          <div className="flex shrink-0 items-center gap-1 px-2 pt-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              className="min-w-0 flex-1 justify-start max-md:min-h-11"
-              title={[view.language.t("command.session.new"), ...(view.keybinds["tab.new"] ?? [])].join(" ")}
-              onClick={navigation.go.newSession}
-            >
-              <Icon name="new-session" />
-              <span className="truncate">{view.language.t("command.session.new")}</span>
-            </Button>
-            {!view.mobile && (
-              <Tooltip
-                label={view.language.t("navigation.search")}
-                content={[view.language.t("navigation.search"), ...(view.keybinds["command.palette"] ?? [])].join(" ")}
-                child={({ props: trigger }) => (
-                  <Button {...trigger} variant="ghost" size="sm" onClick={navigation.go.search}>
-                    <Icon name="magnifying-glass" />
-                  </Button>
-                )}
-              />
-            )}
-          </div>
           {view.route.agents ? (
-            <SharedSlot mount={props.slots.agents} />
+            <>
+              <div className="flex shrink-0 items-center justify-end gap-1 px-2 pt-2">{sessionActions}</div>
+              <SharedSlot mount={props.slots.agents} />
+            </>
           ) : (
-            <NavigationSidemenu view={view} navigation={navigation} />
+            <NavigationSidemenu view={view} navigation={navigation}>{sessionActions}</NavigationSidemenu>
           )}
           {!view.mobile && view.opened && (
             <PanelResize width={view.width} navigation={navigation} label={label} onResizing={setResizing} />

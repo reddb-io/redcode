@@ -220,6 +220,20 @@ test("navigation shares pins, filtering, keyboard focus and persisted panel widt
 
   const resize = sidebar.getByRole("separator")
   await resize.focus()
+  await resize.press("Home")
+  await expect(resize).toHaveAttribute("aria-valuenow", "220")
+  const search = sidebar.getByRole("button", { name: "Search", exact: true })
+  const add = sidebar.getByRole("button", { name: "New session", exact: true })
+  await expect(search).toHaveText("")
+  await expect(add).toHaveText("")
+  await expect.poll(async () => {
+    const [input, lens, plus] = await Promise.all([filter.boundingBox(), search.boundingBox(), add.boundingBox()])
+    if (!input || !lens || !plus) return false
+    const mid = input.y + input.height / 2
+    return input.width > 100 && input.x + input.width <= lens.x && lens.x + lens.width <= plus.x &&
+      Math.abs(lens.y + lens.height / 2 - mid) <= 1 && Math.abs(plus.y + plus.height / 2 - mid) <= 1
+  }).toBe(true)
+  await sidebar.locator('[data-slot="session-search-actions"]').screenshot({ path: testInfo.outputPath("compact-session-menu.png") })
   await resize.press("End")
   await expect(resize).toHaveAttribute("aria-valuenow", "420")
   await page.reload()

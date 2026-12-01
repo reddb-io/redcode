@@ -35,7 +35,7 @@ const ROW_ACTION =
 type NavigationProps = { view: NavigationView; navigation: NavigationController }
 type RowProps = NavigationProps & { now: number; menu: string | undefined; onMenu: (id: string | undefined) => void }
 
-export function NavigationSidemenu(props: NavigationProps) {
+export function NavigationSidemenu(props: NavigationProps & { children: ReactNode }) {
   const view = props.view
   const language = view.language
   const [menu, setMenu] = useState<string>()
@@ -65,10 +65,9 @@ export function NavigationSidemenu(props: NavigationProps) {
       aria-label={language.t("sidebar.nav.projectsAndSessions")}
       className={nav.root({ class: "h-full min-h-0 border-0 bg-transparent shadow-none" })}
     >
-      <div className="flex shrink-0 items-center gap-1 px-2 pb-2 pt-2">
+      <div data-slot="session-search-actions" className="flex shrink-0 items-center gap-1 px-2 py-2">
         <label className="relative flex min-w-0 flex-1 items-center">
           <span className="sr-only">{language.t("navigation.filter.placeholder")}</span>
-          <Icon name="magnifying-glass" size="small" className="pointer-events-none absolute start-2 text-ink-muted" />
           <Input
             ref={filter}
             data-action="navigation-filter"
@@ -78,7 +77,7 @@ export function NavigationSidemenu(props: NavigationProps) {
             size="sm"
             value={view.query}
             placeholder={language.t("navigation.filter.placeholder")}
-            className="ps-7 pe-7 bg-transparent md:text-caption [&::-webkit-search-cancel-button]:hidden"
+            className="w-full min-w-0 pe-6 bg-transparent md:text-caption [&::-webkit-search-cancel-button]:hidden"
             onValueChange={props.navigation.filter.set}
             onKeyDown={(event) => {
               if (event.key !== "Escape" || !view.query) return
@@ -104,6 +103,7 @@ export function NavigationSidemenu(props: NavigationProps) {
             </button>
           )}
         </label>
+        {props.children}
       </div>
       <div
         role="group"
