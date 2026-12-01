@@ -108,7 +108,7 @@ export function Shell(props: {
           )}
           <div className="flex shrink-0 items-center gap-1 px-2 pt-2">
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
               className="min-w-0 flex-1 justify-start max-md:min-h-11"
               title={[view.language.t("command.session.new"), ...(view.keybinds["tab.new"] ?? [])].join(" ")}
