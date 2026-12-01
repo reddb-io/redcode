@@ -1,5 +1,12 @@
 # @reddb-io/redcode
 
+## 0.91.12
+
+### Patch Changes
+
+- Reduce CPU and memory when preparing progress checks by formatting only the recent tool calls included in the summary and clipping evidence at Unicode boundaries.
+- Reduce CPU and memory during subagent result reviews by formatting only the recent tool calls included in their evidence.
+
 ## 0.91.11
 
 ### Patch Changes
