@@ -1,5 +1,16 @@
 # @reddb-io/redcode
 
+## 0.91.16
+
+### Patch Changes
+
+- Reduce CPU and memory when experimental context curation selects older read-only messages by stopping once its candidate window is full.
+- Reduce memory and CPU use when converting large web pages to Markdown by clipping text directly at UTF-8 boundaries.
+- Reduce backend memory and CPU use before tool calls by converting recent results to text only when the repetition detector needs to compare them.
+- Lower memory usage when importing large Claude Code sessions and subagents by decoding JSONL one line at a time and releasing unused raw tool logs.
+- Reduce memory and CPU when reading shell output by filling one page buffer directly from the captured log file.
+- Reduce backend memory when compacting oversized context by finding excerpt boundaries without materializing all Unicode characters.
+
 ## 0.91.15
 
 ### Patch Changes
