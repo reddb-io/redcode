@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.91.14
+
+### Patch Changes
+
+- Reduce memory and CPU when preparing previews of large tool results by scanning line boundaries without building an array of every line.
+
 ## 0.91.13
 
 ### Patch Changes
