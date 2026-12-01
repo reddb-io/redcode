@@ -716,30 +716,54 @@ export function remember(memory: Memory, step: number, verdict: Verdict): Memory
 const tokens = (count: number) =>
   count >= 1000 ? `~${Math.round(count / 1000)}k tokens` : `${count} token${count === 1 ? "" : "s"}`
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
-const clip = (text: string, size = 400) => ([...text].length > size ? `${[...text].slice(0, size).join("")}…` : text)
-const tail = (text: string, size = 400) => ([...text].length > size ? `…${[...text].slice(-size).join("")}` : text)
+const clip = (text: string, size = 400) => {
+  if (text.length <= size) return text
+  let end = 0
+  for (let kept = 0; kept < size && end < text.length; kept++) {
+    end += text.codePointAt(end)! > 0xffff ? 2 : 1
+  }
+  return end < text.length ? `${text.slice(0, end)}…` : text
+}
 
-/** A bounded view of settled tool calls for the progress checkpoint. */
-export function digest(parts: ReadonlyArray<Part>, input: { readonly directory?: string } = {}) {
-  const calls = parts.flatMap((part) => {
-    if (part.type !== "tool" || !part.tool || !settled(part)) return []
+const tail = (text: string, size = 400) => {
+  if (text.length <= size) return text
+  let start = text.length
+  for (let kept = 0; kept < size && start > 0; kept++) {
+    const low = text.charCodeAt(--start)
+    const high = text.charCodeAt(start - 1)
+    if (low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff) start--
+  }
+  return start > 0 ? `…${text.slice(start)}` : text
+}
+
+/** A bounded view of settled tool calls for progress and result reviews. */
+export function digest(parts: ReadonlyArray<Part>, input: { readonly directory?: string; readonly calls?: number } = {}) {
+  const limit = Math.max(1, input.calls ?? DIGEST_CALLS)
+  const maxCalls = Number.isNaN(limit) ? Infinity : Math.floor(limit)
+  const recent: Array<{ tool: string; state: Part["state"] }> = []
+  let total = 0
+  for (let index = parts.length - 1; index >= 0; index--) {
+    const part = parts[index]
+    if (!part?.tool || !settled(part)) continue
+    total++
+    if (recent.length < maxCalls) recent.push({ tool: part.tool, state: part.state })
+  }
+  const calls = recent.reverse().map((part) => {
     const command = SessionTaskFacts.command(part.state?.input, 200)
     const files = command ? [] : SessionTaskFacts.paths(part.tool, part.state?.input, input.directory)
     const exit = part.state?.metadata?.["exit"]
-    const output = part.state?.status === "error" ? part.state.error : part.state?.output
-    return [
-      {
-        tool: part.tool,
-        status: part.state?.status,
-        ...(command ? { command } : {}),
-        ...(files.length ? { files } : {}),
-        ...(!command && !files.length ? { input: clip(JSON.stringify(part.state?.input) ?? "", 200) } : {}),
-        ...(typeof exit === "number" ? { exit } : {}),
-        ...(output?.trim() ? { output: tail(output.trim()) } : {}),
-      },
-    ]
+    const output = (part.state?.status === "error" ? part.state.error : part.state?.output)?.trim()
+    return {
+      tool: part.tool,
+      status: part.state?.status,
+      ...(command ? { command } : {}),
+      ...(files.length ? { files } : {}),
+      ...(!command && !files.length ? { input: clip(JSON.stringify(part.state?.input) ?? "", 200) } : {}),
+      ...(typeof exit === "number" ? { exit } : {}),
+      ...(output ? { output: tail(output) } : {}),
+    }
   })
-  return { total: calls.length, omitted: Math.max(0, calls.length - DIGEST_CALLS), calls: calls.slice(-DIGEST_CALLS) }
+  return { total, omitted: Math.max(0, total - limit), calls }
 }
 
 /** The call a repeat is made of, as a person would recognize it. */

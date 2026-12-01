@@ -681,6 +681,27 @@ describe("SessionStopLoss wording", () => {
 })
 
 describe("SessionStopLoss.evaluation", () => {
+  test("keeps the latest settled calls in order and clips their evidence at Unicode boundaries", () => {
+    const older = Array.from({ length: 20 }, (_, index) => `tool_${index}`)
+    const outputTail = "🧪" + "界".repeat(398) + "\ud800"
+    const inputHead = '{"value":"' + "x".repeat(189) + "🤖"
+    const exact = "😀".repeat(400)
+    const digest = SessionStopLoss.digest([
+      ...older.map((tool) => call(tool, {}, "older")),
+      { type: "text", text: "Still working" },
+      call("review", { value: "x".repeat(189) + "🤖" + "z".repeat(40) }, "  prefix" + outputTail + "  ", "error"),
+      call("check", {}, exact),
+      call("pending", {}, "partial", "running"),
+    ])
+    expect(digest.total).toBe(22)
+    expect(digest.omitted).toBe(6)
+    expect(digest.calls.map((item) => item.tool)).toEqual([...older.slice(6), "review", "check"])
+    expect(digest.calls.slice(-2)).toEqual([
+      { tool: "review", status: "error", input: inputHead + "…", output: "…" + outputTail },
+      { tool: "check", status: "completed", input: "{}", output: exact },
+    ])
+  })
+
   test("asks session_progress about the request and a bounded digest of the trajectory", () => {
     const steps = probes(20)
     const input = SessionStopLoss.evaluation({

@@ -2,7 +2,7 @@ export * as IntelligenceSubagentReview from "./subagent-review.js"
 
 import type { Intelligence } from "@opencode/schema/intelligence"
 import type { SubagentReview } from "@opencode/schema/subagent-review"
-import type { SessionStopLoss } from "../session/stop-loss.js"
+import { SessionStopLoss } from "../session/stop-loss.js"
 import { SessionTaskFacts } from "../session/task-facts.js"
 import { Wildcard } from "../util/wildcard.js"
 import { IntelligenceEvaluation } from "./evaluation.js"
@@ -408,27 +408,7 @@ export function digest(
   parts: ReadonlyArray<Part>,
   input: { readonly directory?: string; readonly calls?: number } = {},
 ) {
-  const calls = parts.flatMap((part) => {
-    if (part.type !== "tool" || !part.tool || !part.state) return []
-    if (part.state.status !== "completed" && part.state.status !== "error") return []
-    const command = SessionTaskFacts.command(part.state.input, 200)
-    const files = command ? [] : SessionTaskFacts.paths(part.tool, part.state.input, input.directory)
-    const exit = part.state.metadata?.exit
-    const output = part.state.status === "error" ? part.state.error : part.state.output
-    return [
-      {
-        tool: part.tool,
-        status: part.state.status,
-        ...(command ? { command } : {}),
-        ...(files.length ? { files } : {}),
-        ...(!command && !files.length ? { input: clip(JSON.stringify(part.state.input) ?? "") } : {}),
-        ...(typeof exit === "number" ? { exit } : {}),
-        ...(output?.trim() ? { output: tail(output.trim()) } : {}),
-      },
-    ]
-  })
-  const limit = Math.max(1, input.calls ?? DIGEST_CALLS)
-  return { total: calls.length, omitted: Math.max(0, calls.length - limit), calls: calls.slice(-limit) }
+  return SessionStopLoss.digest(parts, { directory: input.directory, calls: input.calls ?? DIGEST_CALLS })
 }
 
 /** What S1 is asked about a result, against the brief and the digest of the subagent's tool calls. */
@@ -626,9 +606,6 @@ function unavailableReason(evaluation: Pick<Intelligence.Evaluation, "issues"> |
 
 /** Chunked evaluations prefix issue ids with the chunk index. */
 const bare = (issue: string) => issue.replace(/^\d+:/, "")
-
-const clip = (text: string, size = 200) => ([...text].length > size ? `${[...text].slice(0, size).join("")}…` : text)
-const tail = (text: string, size = 400) => ([...text].length > size ? `…${[...text].slice(-size).join("")}` : text)
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "word" })
 

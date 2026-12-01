@@ -155,6 +155,33 @@ describe("IntelligenceSubagentReview brief", () => {
 })
 
 describe("IntelligenceSubagentReview result", () => {
+  test("keeps the most recent settled calls and the original Unicode excerpts in review evidence", () => {
+    const builds = Array.from({ length: 42 }, (_, index) => shell(`test --shard=${index}`, 0))
+    const tail = "🧪" + "界".repeat(399)
+    const failed = {
+      type: "tool",
+      tool: "review_build",
+      state: { status: "error", input: { id: "compile" }, error: "  ignored" + tail + "  " },
+    }
+    const parts = [...builds, failed, { type: "tool", tool: "progress", state: { status: "running" } }]
+    const summary = IntelligenceSubagentReview.digest(parts)
+    expect(summary).toMatchObject({ total: 43, omitted: 3 })
+    expect(summary.calls).toHaveLength(40)
+    expect(summary.calls[0]).toMatchObject({ command: "test --shard=3", exit: 0 })
+    expect(summary.calls.at(-2)).toMatchObject({ command: "test --shard=41" })
+    expect(summary.calls.at(-1)).toEqual({
+      tool: "review_build",
+      status: "error",
+      input: '{"id":"compile"}',
+      output: "…" + tail,
+    })
+    expect(IntelligenceSubagentReview.digest(parts, { calls: 0 })).toEqual({
+      total: 43,
+      omitted: 42,
+      calls: summary.calls.slice(-1),
+    })
+  })
+
   test("finds changes outside the scope, relative or absolute", () => {
     const parts = [edit("/repo/src/a.ts"), edit("/repo/docs/b.md"), edit("/elsewhere/c.ts")]
     expect(IntelligenceSubagentReview.outOfScope(parts, ["src/**"], "/repo")).toEqual([
