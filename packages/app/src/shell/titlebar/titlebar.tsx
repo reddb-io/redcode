@@ -470,9 +470,11 @@ export function Titlebar() {
       minHeight: minHeight(),
       windowsControlsWidth: windowsControlsWidth(),
       showNavigation: settings.general.showNavigation(),
+      sidebarOpen: layout.navigation.opened(),
       canBack: !!backPath(history),
       canForward: !!forwardPath(history),
       keybinds: {
+        sidebar: command.keybindParts("sidebar.toggle"),
         back: command.keybindParts("common.goBack"),
         forward: command.keybindParts("common.goForward"),
       },
@@ -595,5 +597,5 @@ export function Titlebar() {
       </>
     )),
   }
-  return <ReactView component={TitlebarView} props={{ source, slots, back, forward }} />
+  return <ReactView component={TitlebarView} props={{ source, slots, back, forward, toggleSidebar: () => command.trigger("sidebar.toggle") }} />
 }

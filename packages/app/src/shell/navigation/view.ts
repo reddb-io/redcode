@@ -34,7 +34,7 @@ export function navigationView(
       servers: navigation.route.servers(),
     },
     keybinds: Object.fromEntries(
-      ["home.toggle", "tab.new", "command.palette", "sidebar.toggle", "agents.open", "settings.open"].map((id) => [
+      ["home.toggle", "tab.new", "command.palette", "agents.open", "settings.open"].map((id) => [
         id,
         command.keybindParts(id),
       ]),

@@ -60,8 +60,7 @@ test("navigation shares location reads and keeps repository, branch and worktree
           },
   })
   await page.goto("/")
-  const rail = page.getByRole("navigation", { name: "Navigation", exact: true })
-  const toggle = rail.getByRole("button", { name: "Toggle sidebar", exact: true })
+  const toggle = page.locator('[data-slot="titlebar-v2"]').getByRole("button", { name: "Toggle sidebar", exact: true })
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
   const sidebar = page.getByRole("complementary", { name: "Projects and sessions", exact: true })
   const mainRow = sidebar.locator('[data-action="navigation-session"][data-session="ses_git_main"]')
@@ -113,7 +112,7 @@ test("shows the shared directory on the project and renames a session inline fro
     vcsInfo: () => ({ branch: {} }),
   })
   await page.goto("/")
-  const toggle = page.getByRole("navigation", { name: "Navigation", exact: true }).getByRole("button", {
+  const toggle = page.locator('[data-slot="titlebar-v2"]').getByRole("button", {
     name: "Toggle sidebar",
     exact: true,
   })
@@ -183,7 +182,8 @@ test("navigation shares pins, filtering, keyboard focus and persisted panel widt
   await page.keyboard.press("Home")
   await expect(home).toBeFocused()
 
-  const toggle = rail.getByRole("button", { name: "Toggle sidebar", exact: true })
+  const toggle = page.locator('[data-slot="titlebar-v2"]').getByRole("button", { name: "Toggle sidebar", exact: true })
+  await expect(rail.getByRole("button", { name: "Toggle sidebar", exact: true })).toHaveCount(0)
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
   const sidebar = page.getByRole("complementary", { name: "Projects and sessions", exact: true })
   await expect(sidebar.getByRole("button", { name: "New session", exact: true })).toBeInViewport()

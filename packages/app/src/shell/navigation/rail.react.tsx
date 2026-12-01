@@ -1,6 +1,5 @@
 /** @jsxImportSource react */
 import type { KeyboardEvent, ReactNode } from "react"
-import { Button } from "@reddb-io/design-system/base/Button"
 import { DropdownMenu } from "@reddb-io/design-system/base/DropdownMenu"
 import { Tooltip } from "@reddb-io/design-system/base/Tooltip"
 import { sidebarRail, bottomNavigation, navItem } from "@reddb-io/design-system/app/recipes"
@@ -168,23 +167,6 @@ export function NavigationRail(props: NavigationProps) {
       })}
       onKeyDown={onKeyDown}
     >
-      <Tooltip
-        label={language.t("command.sidebar.toggle")}
-        content={[language.t("command.sidebar.toggle"), ...(view.keybinds["sidebar.toggle"] ?? [])].join(" ")}
-        child={({ props: trigger }) => (
-          <Button
-            {...trigger}
-            size="sm"
-            variant="ghost"
-            className="my-1 shrink-0 self-center"
-            aria-expanded={view.opened}
-            aria-controls={NAVIGATION_PANEL_ID}
-            onClick={navigation.panel.toggle}
-          >
-            <Icon name={view.opened ? "layout-left-full" : "layout-left"} />
-          </Button>
-        )}
-      />
       <div className={rail.region({ class: rail.middle({ class: "overflow-x-hidden" }) })}>
         <ul className={rail.list()} style={{ gap: view.gap }}>
           <RailItem

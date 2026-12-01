@@ -9,6 +9,7 @@ import type { SharedSource } from "@/runtime/react/source"
 import { SharedSlot } from "@/runtime/react/slot.react"
 import { Icon } from "@/runtime/react/icon.react"
 import { TitlebarItems } from "@/runtime/extension/titlebar-items.react"
+import { NAVIGATION_PANEL_ID } from "@/shell/navigation/model"
 
 type TitlebarSnapshot = {
   language: SharedLanguage
@@ -23,9 +24,10 @@ type TitlebarSnapshot = {
   minHeight: string | undefined
   windowsControlsWidth: string
   showNavigation: boolean
+  sidebarOpen: boolean
   canBack: boolean
   canForward: boolean
-  keybinds: { back: string[]; forward: string[] }
+  keybinds: { sidebar: string[]; back: string[]; forward: string[] }
   channel: string | undefined
   debug: TitlebarItem | undefined
   items: TitlebarItem[]
@@ -42,6 +44,7 @@ export function TitlebarView(props: {
   slots: Record<"platformMenu" | "right" | "mobileTabs" | "desktopTabs", SharedMount>
   back: () => void
   forward: () => void
+  toggleSidebar: () => void
 }) {
   const view = useSyncExternalStore(props.source.subscribe, props.source.getSnapshot)
   const language = view.language
@@ -84,9 +87,20 @@ export function TitlebarView(props: {
       >
         {!view.mobile && <ChannelIndicator view={view} />}
         {view.platformMenu && <SharedSlot mount={props.slots.platformMenu} />}
+        {!view.mobile && (
+          <TitlebarButton
+            action="titlebar-sidebar"
+            label={language.t("command.sidebar.toggle")}
+            keys={view.keybinds.sidebar}
+            icon={view.sidebarOpen ? "layout-left-full" : "layout-left"}
+            expanded={view.sidebarOpen}
+            controls={NAVIGATION_PANEL_ID}
+            onClick={props.toggleSidebar}
+          />
+        )}
         {!view.mobile && view.showNavigation && (
           <div data-slot="titlebar-history" className="flex shrink-0 items-center gap-0.5 [app-region:no-drag]">
-            <HistoryButton
+            <TitlebarButton
               action="titlebar-back"
               label={language.t("common.goBack")}
               keys={view.keybinds.back}
@@ -94,7 +108,7 @@ export function TitlebarView(props: {
               disabled={!view.canBack}
               onClick={props.back}
             />
-            <HistoryButton
+            <TitlebarButton
               action="titlebar-forward"
               label={language.t("common.goForward")}
               keys={view.keybinds.forward}
@@ -115,12 +129,14 @@ export function TitlebarView(props: {
   )
 }
 
-function HistoryButton(props: {
+function TitlebarButton(props: {
   action: string
   label: string
   keys: string[]
   icon: string
-  disabled: boolean
+  disabled?: boolean
+  expanded?: boolean
+  controls?: string
   onClick: () => void
 }) {
   return (
@@ -134,10 +150,12 @@ function HistoryButton(props: {
           data-action={props.action}
           variant="ghost"
           size="sm"
-          className="size-7 min-h-7 shrink-0 p-0 text-ink-muted"
+          className="size-7 min-h-7 shrink-0 p-0 text-ink-muted [app-region:no-drag]"
           disabled={props.disabled}
           onClick={props.onClick}
           aria-label={props.label}
+          aria-expanded={props.expanded}
+          aria-controls={props.controls}
         >
           <Icon name={props.icon} />
         </Button>

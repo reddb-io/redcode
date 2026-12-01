@@ -8,6 +8,8 @@
 
   Plugin authors can set shortcut and placement defaults. Users can customize the button, color, icon and opening area for each installed panel.
 
+- Move the desktop sidebar toggle to the title bar, immediately before the back and forward buttons.
+
 ## 0.92.0
 
 ### Minor Changes
