@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.6
+
+### Patch Changes
+
+- Handle Windows drive-letter casing when discovering project instructions and report ACP startup failures to the editor before prompt delivery.
+
 ## 0.92.5
 
 ### Patch Changes
