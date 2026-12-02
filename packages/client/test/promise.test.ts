@@ -9,6 +9,8 @@ test("exposes every standard HTTP API group", () => {
     "automation",
     "location",
     "agent",
+    "server.creatorComponent",
+    "server.creatorPlugin",
     "plugin",
     "session",
     "message",
@@ -50,7 +52,16 @@ test("exposes every standard HTTP API group", () => {
     "worktreeLifecycle",
   ])
   expect(Object.keys(client.debug)).toEqual(["rg", "todos", "guards", "location"])
-  expect(Object.keys(client.automation)).toEqual(["list", "create", "createConditional", "control", "run", "history", "remove"])
+  expect(Object.keys(client.automation)).toEqual([
+    "mcpEvents",
+    "list",
+    "create",
+    "createConditional",
+    "control",
+    "run",
+    "history",
+    "remove",
+  ])
   expect(Object.keys(client.debug.location)).toEqual(["list", "evict"])
   expect(Object.keys(client.message)).toEqual(["list"])
   expect(Object.keys(client.integration)).toEqual([
@@ -75,7 +86,7 @@ test("exposes every standard HTTP API group", () => {
   expect(Object.keys(client.experimental)).toEqual(["persistentPty", "media"])
   expect(client.experimental.persistentPty.read).toBeFunction()
   expect(Object.keys(client.shell)).toEqual(["list", "create", "get", "output", "remove"])
-  expect(Object.keys(client.project)).toEqual(["list", "update"])
+  expect(Object.keys(client.project)).toEqual(["list", "update", "remove"])
   expect(Object.keys(client.worktree)).toEqual(["list", "create", "remove", "refresh"])
 })
 
@@ -970,6 +981,65 @@ test("event.subscribe accepts a fragmented SSE event below the size limit", asyn
   })
 
   await expect(client.event.subscribe()[Symbol.asyncIterator]().next()).resolves.toEqual({ done: false, value: event })
+})
+
+test.each([1, 2, 3, 7, 23, 1024])(
+  "event.subscribe keeps mixed SSE boundaries and UTF-8 across %i-byte reads",
+  async (width) => {
+    const bytes = new TextEncoder().encode(
+      ': heartbeat\r\n\r\nid: café\r\nevent: updated\nretry: 7\rdata: {"type":"first",\r\ndata: "text":"🙂"}\n\rid: last\rdata: {"type":"second"}',
+    )
+    let activity = 0
+    const metadata: unknown[] = []
+    const client = OpenCode.make({
+      baseUrl: "http://localhost:3000",
+      fetch: async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              for (let offset = 0; offset < bytes.length; offset += width) {
+                controller.enqueue(bytes.subarray(offset, offset + width))
+                controller.enqueue(new Uint8Array())
+              }
+              controller.close()
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    })
+    const events = []
+    for await (const value of client.event.subscribe({
+      onActivity: () => activity++,
+      onSseEvent: (value) => metadata.push(value),
+    }))
+      events.push(value)
+    expect(events).toEqual([{ type: "first", text: "🙂" }, { type: "second" }])
+    expect(metadata).toEqual([{ id: "café", event: "updated", retry: 7 }, { id: "last" }])
+    expect(activity).toBe(2 * Math.ceil(bytes.length / width))
+  },
+)
+
+test("event.subscribe counts buffered fragments and an unresolved CR toward the size limit", async () => {
+  const part = new Uint8Array(64 * 1024).fill(120)
+  const client = OpenCode.make({
+    baseUrl: "http://localhost:3000",
+    fetch: async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            for (let i = 0; i < 255; i++) controller.enqueue(part)
+            controller.enqueue(part.subarray(1))
+            controller.enqueue(Uint8Array.of(13))
+            controller.enqueue(Uint8Array.of(10))
+            controller.close()
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  })
+  await expect(client.event.subscribe()[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+    reason: "SseEventTooLarge",
+  })
 })
 
 test("event.subscribe rejects an SSE event above the size limit", async () => {

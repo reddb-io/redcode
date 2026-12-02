@@ -771,7 +771,8 @@ export function make(options: ClientOptions) {
       if (response.body === null) throw new ClientError("MalformedResponse")
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
-      let buffer = ""
+      let pending = ""
+      let carry = ""
       try {
         while (true) {
           let next
@@ -781,17 +782,19 @@ export function make(options: ClientOptions) {
             throw new ClientError("Transport", { cause })
           }
           if (!next.done) requestOptions?.onActivity?.()
-          buffer += decoder.decode(next.value, { stream: !next.done })
-          if (buffer.length > maxSseEventBytes) throw new ClientError("SseEventTooLarge")
-          const trailingCarriageReturn = !next.done && buffer.endsWith("\r")
-          if (trailingCarriageReturn) buffer = buffer.slice(0, -1)
-          buffer = buffer.replaceAll("\r\n", "\n").replaceAll("\r", "\n")
-          if (trailingCarriageReturn) buffer += "\r"
-          if (next.done && buffer !== "") buffer += "\n\n"
-          let boundary = buffer.indexOf("\n\n")
+          let chunk = carry + decoder.decode(next.value, { stream: !next.done })
+          if (pending.length + chunk.length > maxSseEventBytes) throw new ClientError("SseEventTooLarge")
+          // Only the last LF and an unresolved CR can form a delimiter with the next chunk.
+          carry = !next.done && chunk.endsWith("\r") ? "\r" : ""
+          if (carry) chunk = chunk.slice(0, -1)
+          if (chunk.includes("\r")) chunk = chunk.replaceAll("\r\n", "\n").replaceAll("\r", "\n")
+          if (next.done && (pending || chunk)) chunk += "\n\n"
+          let start = 0
+          let boundary = chunk.indexOf("\n\n")
           while (boundary >= 0) {
-            const block = buffer.slice(0, boundary)
-            buffer = buffer.slice(boundary + 2)
+            const block = pending + chunk.slice(start, boundary)
+            pending = ""
+            start = boundary + 2
             const lines = block.split("\n")
             const data = lines
               .flatMap((line) => (line.startsWith("data:") ? [line.slice(5).trimStart()] : []))
@@ -814,9 +817,17 @@ export function make(options: ClientOptions) {
                 throw new ClientError("MalformedResponse", { cause })
               }
             }
-            boundary = buffer.indexOf("\n\n")
+            boundary = chunk.indexOf("\n\n", start)
           }
           if (next.done) return
+          if (start < chunk.length) {
+            if (chunk.endsWith("\n")) {
+              pending += chunk.slice(start, -1)
+              carry = "\n" + carry
+            } else {
+              pending += chunk.slice(start)
+            }
+          }
         }
       } finally {
         try {
