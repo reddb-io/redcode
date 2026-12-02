@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.5
+
+### Patch Changes
+
+- Expose nested agent sessions, tool calls, and approval requests to editors that advertise ACP v1 subagent support.
+
 ## 0.92.4
 
 ### Patch Changes
