@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { CreateElicitationResponse } from "@agentclientprotocol/sdk"
+import type { CreateElicitationResponse } from "@agentclientprotocol/sdk/unstable"
 import { ACPElicitation } from "../../src/acp/elicitation"
 import {
   delivered,
@@ -42,7 +42,7 @@ const questions = (sessionID: string, id = "frm_question") =>
     },
   })
 
-const capable = { childSessionUpdates: false, formElicitation: true, compaction: false }
+const capable = { childRouting: "parent" as const, formElicitation: true, compaction: false }
 
 const form = (
   fields: ACPElicitation.AskedForm["fields"],

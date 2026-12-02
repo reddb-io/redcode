@@ -10,7 +10,7 @@ import {
   type RequestPermissionResponse,
   type SessionNotification,
   type Stream,
-} from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
 import { Context, Deferred, Effect } from "effect"
 
 export const Responded = Context.Reference<Effect.Effect<void>>("@opencode/cli/acp/Connection/Responded", {

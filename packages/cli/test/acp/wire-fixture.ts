@@ -16,7 +16,8 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionNotification,
-} from "@agentclientprotocol/sdk"
+  type ClientCapabilities,
+} from "@agentclientprotocol/sdk/unstable"
 import { OpenCode } from "@opencode/client/effect"
 import type { OpenCodeEventEncoded } from "@opencode/protocol/groups/event"
 import type { Agent } from "@opencode/schema/agent"
@@ -163,6 +164,7 @@ type Catalog = {
 }
 
 export type InitializeOptions = {
+  readonly subagents?: ClientCapabilities["subagents"]
   readonly childSessionUpdates?: boolean
   readonly terminalAuth?: boolean
   readonly elicitation?: boolean
@@ -504,6 +506,7 @@ export async function startWire(options: WireOptions = {}) {
     request("initialize", {
       protocolVersion: 1,
       clientCapabilities: {
+        ...(capabilities.subagents !== undefined ? { subagents: capabilities.subagents } : {}),
         ...(capabilities.elicitation ? { elicitation: { form: {} } } : {}),
         ...(capabilities.compaction !== undefined ? { session: { compaction: capabilities.compaction } } : {}),
         _meta: {

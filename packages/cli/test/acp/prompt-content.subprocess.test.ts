@@ -1,4 +1,4 @@
-import type { PromptResponse } from "@agentclientprotocol/sdk"
+import type { PromptResponse } from "@agentclientprotocol/sdk/unstable"
 import { describe, expect, test } from "bun:test"
 import path from "node:path"
 import { pathToFileURL } from "node:url"

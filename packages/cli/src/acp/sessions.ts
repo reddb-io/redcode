@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
-import type { McpServer, SessionConfigOption } from "@agentclientprotocol/sdk"
+import type { McpServer, SessionConfigOption } from "@agentclientprotocol/sdk/unstable"
 import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client/effect"
 import { Mcp } from "@opencode/schema/mcp"
 import type { Session } from "@opencode/schema/session"
@@ -7,18 +7,23 @@ import { Cause, Deferred, Effect, Exit, Queue, Ref, Scope, Stream } from "effect
 import type { ACPCatalog, Catalog } from "./catalog"
 import { ACPClient } from "./client"
 import { availableCommands, configOptions, type Change, type Selection } from "./config-option"
+import type { ACPChild } from "./child"
 import { ACPConnection } from "./connection"
 import { ACPError } from "./error"
 
 export type SupportedMcpServer = Exclude<McpServer, { readonly type: "acp" | "sse" }>
 
 export type Attached = {
+  readonly children: Map<string, ACPChild.Session>
+  readonly backgroundChildren: Set<string>
+  readonly activeChildren: Set<string>
   readonly id: Session.ID
   readonly cwd: string
   readonly selection: Ref.Ref<Selection>
 }
 
 export interface Interface {
+  readonly isChild: (id: string) => boolean
   readonly attach: (
     session: Session.Info,
     cwd: string,
@@ -121,12 +126,16 @@ export const make = Effect.fnUntraced(function* (input: {
     })
 
   return {
+    isChild: (id: string) => [...sessions.values()].some((entry) => entry.attached.children.has(id)),
     attach: Effect.fn("cli.acp.sessions.attach")(function* (session, cwd, mcpServers) {
       yield* Deferred.await(connected)
       const current = yield* input.catalog.get(cwd)
       const entry: Entry = {
         attached: {
           id: session.id,
+          children: new Map(),
+          backgroundChildren: new Set(),
+          activeChildren: new Set(),
           cwd,
           selection: yield* Ref.make<Selection>({ model: session.model, modeID: session.agent }),
         },

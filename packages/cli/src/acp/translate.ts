@@ -1,4 +1,5 @@
-import type { PromptResponse, SessionUpdate } from "@agentclientprotocol/sdk"
+import type { ChildRouting } from "./capabilities"
+import type { PromptResponse, SessionUpdate } from "@agentclientprotocol/sdk/unstable"
 import type { OpenCodeEvent } from "@opencode/client/effect"
 import type { Session } from "@opencode/schema/session"
 import type { SessionError } from "@opencode/schema/session-error"
@@ -26,7 +27,7 @@ export type TurnContext = {
   readonly sessionID: Session.ID
   readonly cwd: string
   readonly start: TurnStart
-  readonly childUpdates: boolean
+  readonly childRouting: ChildRouting
   readonly compaction: boolean
 }
 
@@ -52,6 +53,8 @@ export type TurnState = {
   readonly children: ReadonlyMap<string, ACPChild.Session>
   readonly openChildren: ReadonlySet<string>
   readonly asks: ReadonlySet<string>
+  readonly childAsks: ReadonlyMap<string, string>
+  readonly directedMessages: ReadonlyMap<string, SessionUpdate>
   readonly finish?: SessionMessage.Assistant["finish"]
   readonly usage?: { readonly turn: TokenUsage.Info; readonly last: TokenUsage.Info }
   readonly stepError?: SessionError.Error
@@ -63,7 +66,12 @@ type FormEvent = Extract<OpenCodeEvent, { type: "form.created" }>
 type CreatedEvent = Extract<OpenCodeEvent, { type: "session.created" }>
 
 export type Output =
-  | { readonly _tag: "SessionUpdate"; readonly update: SessionUpdate; readonly diff?: DiffSource }
+  | {
+      readonly _tag: "SessionUpdate"
+      readonly sessionID?: string
+      readonly update: SessionUpdate
+      readonly diff?: DiffSource
+    }
   | { readonly _tag: "ChildUpdate"; readonly update: ACPChild.Update; readonly diff?: DiffSource }
   | {
       readonly _tag: "PermissionAsk"
@@ -88,6 +96,8 @@ export const initial: TurnState = {
   children: new Map(),
   openChildren: new Set(),
   asks: new Set(),
+  childAsks: new Map(),
+  directedMessages: new Map(),
 }
 
 export function fold(state: TurnState, event: OpenCodeEvent, ctx: TurnContext): Folded {
@@ -98,18 +108,12 @@ export function fold(state: TurnState, event: OpenCodeEvent, ctx: TurnContext): 
 
   if (event.type === "permission.asked" && (event.data.sessionID === ctx.sessionID || child)) {
     const tool = event.data.source?.id
-      ? state.tools.get(toolKey(event.data.sessionID, event.data.source.id))
+      ? state.tools.get(scopedKey(event.data.sessionID, event.data.source.id))
       : undefined
-    return {
-      state: { ...state, asks: new Set(state.asks).add(event.data.id) },
-      outputs: [{ _tag: "PermissionAsk", event, tool, child }],
-    }
+    return asked(state, ctx, event.data.id, child, { _tag: "PermissionAsk", event, tool, child })
   }
   if (event.type === "form.created" && (event.data.form.sessionID === ctx.sessionID || child)) {
-    return {
-      state: { ...state, asks: new Set(state.asks).add(event.data.form.id) },
-      outputs: [{ _tag: "FormAsk", form: event.data.form, child }],
-    }
+    return asked(state, ctx, event.data.form.id, child, { _tag: "FormAsk", form: event.data.form, child })
   }
   const settledID =
     event.type === "permission.replied"
@@ -120,13 +124,92 @@ export function fold(state: TurnState, event: OpenCodeEvent, ctx: TurnContext): 
   if (settledID && state.asks.has(settledID)) {
     const asks = new Set(state.asks)
     asks.delete(settledID)
-    return { state: { ...state, asks }, outputs: [{ _tag: "AskSettled", id: settledID }] }
+    const owner = state.childAsks.get(settledID)
+    const childAsks = owner ? without(state.childAsks, settledID) : state.childAsks
+    const outputs: Output[] = [{ _tag: "AskSettled", id: settledID }]
+    if (child && owner === child.id && state.openChildren.has(owner) && ![...childAsks.values()].includes(owner))
+      outputs.push(...childStatus(ctx, child, { type: "status", status: "running" }))
+    return { state: { ...state, asks, childAsks }, outputs }
   }
   if (!sessionID || (sessionID !== ctx.sessionID && !child)) return { state, outputs: [] }
+  if (
+    ctx.childRouting === "standard" &&
+    (event.type === "session.inbox.enqueued" ||
+      event.type === "session.inbox.cancelled" ||
+      event.type === "session.inbox.delivered")
+  ) {
+    const message = directedMessage(state, event, child)
+    if (message) return message
+  }
   if (event.type === "session.inbox.delivered" && event.data.inboxID === ctx.start.id)
     return { state: { ...state, started: true }, outputs: [] }
   if (!state.started) return { state, outputs: [] }
   return child ? childEvent(state, event, ctx, child) : rootEvent(state, event, ctx)
+}
+
+// The runtime can cancel a queued delegation. Only publish messages actually delivered.
+function directedMessage(
+  state: TurnState,
+  event: Extract<
+    OpenCodeEvent,
+    {
+      type: "session.inbox.enqueued" | "session.inbox.cancelled" | "session.inbox.delivered"
+    }
+  >,
+  child: ACPChild.Session | undefined,
+): Folded | undefined {
+  const { sessionID, inboxID } = event.data
+  const key = scopedKey(sessionID, inboxID)
+  if (event.type === "session.inbox.enqueued") {
+    const item = event.data.item
+    if (item.type !== "user" && item.type !== "synthetic") return
+    const meta = item.payload.metadata
+    let sender: string | undefined
+    if (child && item.type === "user" && meta?.source === "subagent-delegation" && meta.parentID === child.parentID)
+      sender = child.parentID
+    if (
+      item.type === "synthetic" &&
+      meta?.source === "subagent" &&
+      typeof meta.childID === "string" &&
+      state.children.get(meta.childID)?.parentID === sessionID
+    )
+      sender = meta.childID
+    if (!sender) return
+    const update: SessionUpdate = {
+      sessionUpdate: "session_message",
+      messageId: inboxID,
+      senderSessionId: sender,
+      recipientSessionId: sessionID,
+      content: [{ type: "text", text: item.payload.text }],
+    }
+    return { state: { ...state, directedMessages: new Map(state.directedMessages).set(key, update) }, outputs: [] }
+  }
+  const update = state.directedMessages.get(key)
+  if (!update) return
+  return {
+    state: { ...state, directedMessages: without(state.directedMessages, key) },
+    outputs: event.type === "session.inbox.delivered" ? [{ _tag: "SessionUpdate", sessionID, update }] : [],
+  }
+}
+
+function asked(
+  state: TurnState,
+  ctx: TurnContext,
+  id: string,
+  child: ACPChild.Session | undefined,
+  ask: Output,
+): Folded {
+  const asks = new Set(state.asks).add(id)
+  if (!child || ctx.childRouting !== "standard" || !state.openChildren.has(child.id))
+    return { state: { ...state, asks }, outputs: [ask] }
+  const waiting = [...state.childAsks.values()].includes(child.id)
+  const childAsks = new Map(state.childAsks).set(id, child.id)
+  const blocked: Output = {
+    _tag: "SessionUpdate",
+    sessionID: child.parentID,
+    update: { sessionUpdate: "subagent_update", sessionId: child.id, state: { state: "requires_action" } },
+  }
+  return { state: { ...state, asks, childAsks }, outputs: waiting ? [ask] : [blocked, ask] }
 }
 
 export function fromTrackedChild(state: TurnState, event: OpenCodeEvent) {
@@ -199,10 +282,17 @@ export function reasoningMessageID(messageID: string, ordinal: number) {
 
 function childCreated(state: TurnState, event: CreatedEvent, ctx: TurnContext): Folded {
   const parentID = event.data.parentID
-  if (!parentID) return { state, outputs: [] }
+  if (!parentID || event.data.sessionID === ctx.sessionID || state.children.has(event.data.sessionID))
+    return { state, outputs: [] }
   const parent = parentID === ctx.sessionID ? undefined : state.children.get(parentID)
   if (!parent && parentID !== ctx.sessionID) return { state, outputs: [] }
-  const child = { id: event.data.sessionID, parentID, depth: parent ? parent.depth + 1 : 1, title: event.data.title }
+  const child = {
+    id: event.data.sessionID,
+    parentID,
+    depth: parent ? parent.depth + 1 : 1,
+    title: event.data.title,
+    ...(ctx.childRouting === "standard" ? { cwd: event.data.location.directory } : {}),
+  }
   return {
     state: {
       ...state,
@@ -237,7 +327,10 @@ function rootEvent(state: TurnState, event: OpenCodeEvent, ctx: TurnContext): Fo
 function childEvent(state: TurnState, event: OpenCodeEvent, ctx: TurnContext, child: ACPChild.Session): Folded {
   switch (event.type) {
     case "session.execution.started":
-      return { state, outputs: childStatus(ctx, child, { type: "status", status: "running" }) }
+      return {
+        state: { ...state, openChildren: new Set(state.openChildren).add(child.id) },
+        outputs: childStatus(ctx, child, { type: "status", status: "running" }),
+      }
     case "session.execution.succeeded":
       return childEnded(state, ctx, child, { type: "status", status: "completed" })
     case "session.execution.interrupted":
@@ -256,6 +349,7 @@ function sessionEvent(
   child: ACPChild.Session | undefined,
 ): Folded {
   const sessionID = child?.id ?? ctx.sessionID
+  const cwd = child?.cwd ?? ctx.cwd
   const send = (update: SessionUpdate) => route(ctx, child, update)
   switch (event.type) {
     case "session.step.started":
@@ -316,7 +410,7 @@ function sessionEvent(
         state: {
           ...state,
           tools: new Map(state.tools).set(
-            toolKey(event.data.sessionID, event.data.id),
+            scopedKey(event.data.sessionID, event.data.id),
             newTool(event.data.sessionID, event.data.id, event.data.name),
           ),
         },
@@ -326,12 +420,12 @@ function sessionEvent(
             toolCallId: event.data.id,
             toolName: event.data.name,
             state: { input: {} },
-            cwd: ctx.cwd,
+            cwd,
           }),
         }),
       }
     case "session.tool.called": {
-      const key = toolKey(event.data.sessionID, event.data.id)
+      const key = scopedKey(event.data.sessionID, event.data.id)
       const tool = {
         ...(state.tools.get(key) ?? newTool(event.data.sessionID, event.data.id)),
         input: event.data.input,
@@ -344,13 +438,13 @@ function sessionEvent(
             toolCallId: event.data.id,
             toolName: tool.name,
             state: { input: tool.input },
-            cwd: ctx.cwd,
+            cwd,
           }),
         }),
       }
     }
     case "session.tool.progress": {
-      const key = toolKey(event.data.sessionID, event.data.id)
+      const key = scopedKey(event.data.sessionID, event.data.id)
       const current = state.tools.get(key)
       if (!current) return { state, outputs: [] }
       return {
@@ -361,13 +455,13 @@ function sessionEvent(
             toolCallId: event.data.id,
             toolName: current.name,
             state: { input: current.input },
-            cwd: ctx.cwd,
+            cwd,
           }),
         }),
       }
     }
     case "session.tool.success": {
-      const key = toolKey(event.data.sessionID, event.data.id)
+      const key = scopedKey(event.data.sessionID, event.data.id)
       const tool = state.tools.get(key) ?? newTool(event.data.sessionID, event.data.id)
       return {
         state: { ...state, tools: without(state.tools, key) },
@@ -379,7 +473,7 @@ function sessionEvent(
             input: tool.input,
             metadata: event.data.metadata,
             content: event.data.content,
-            cwd: ctx.cwd,
+            cwd,
           }),
         }).map((output) => ({
           ...output,
@@ -388,7 +482,7 @@ function sessionEvent(
       }
     }
     case "session.tool.failed": {
-      const key = toolKey(event.data.sessionID, event.data.id)
+      const key = scopedKey(event.data.sessionID, event.data.id)
       const tool = state.tools.get(key) ?? newTool(event.data.sessionID, event.data.id)
       return {
         state: { ...state, tools: without(state.tools, key) },
@@ -401,7 +495,7 @@ function sessionEvent(
             metadata: event.data.metadata ?? tool.metadata,
             content: event.data.content ?? [],
             error: event.data.error.message,
-            cwd: ctx.cwd,
+            cwd,
           }),
         }),
       }
@@ -417,20 +511,26 @@ function newTool(sessionID: string, id: string, name = "tool"): Tool {
 
 function route(ctx: TurnContext, child: ACPChild.Session | undefined, update: SessionUpdate): Output[] {
   if (!child) return [{ _tag: "SessionUpdate", update }]
+  if (ctx.childRouting === "standard") return [{ _tag: "SessionUpdate", sessionID: child.id, update }]
   const projected = ACPChild.project(update, child)
-  if (ctx.childUpdates) return childStatus(ctx, child, { type: "update", update: projected })
+  if (ctx.childRouting === "extension") return childStatus(ctx, child, { type: "update", update: projected })
   return [{ _tag: "SessionUpdate", update: projected }]
 }
 
 function childStatus(ctx: TurnContext, child: ACPChild.Session, event: ACPChild.Event): Output[] {
-  if (!ctx.childUpdates) return []
+  if (ctx.childRouting === "standard" && event.type === "status")
+    return [{ _tag: "SessionUpdate", sessionID: child.parentID, update: ACPChild.statusUpdate(child, event) }]
+  if (ctx.childRouting !== "extension") return []
   return [{ _tag: "ChildUpdate", update: ACPChild.update(ctx.sessionID, child, event) }]
 }
 
 function childEnded(state: TurnState, ctx: TurnContext, child: ACPChild.Session, status: ACPChild.Event): Folded {
   const openChildren = new Set(state.openChildren)
   openChildren.delete(child.id)
-  return { state: { ...state, openChildren }, outputs: childStatus(ctx, child, status) }
+  const childAsks = state.childAsks.size
+    ? new Map([...state.childAsks].filter(([, id]) => id !== child.id))
+    : state.childAsks
+  return { state: { ...state, openChildren, childAsks }, outputs: childStatus(ctx, child, status) }
 }
 
 function recordStep(state: TurnState, tokens: TokenUsage.Info): TurnState {
@@ -463,7 +563,7 @@ function sessionIDFromEvent(event: OpenCodeEvent) {
   return undefined
 }
 
-function toolKey(sessionID: string, id: string) {
+function scopedKey(sessionID: string, id: string) {
   return `${sessionID}:${id}`
 }
 

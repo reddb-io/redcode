@@ -8,7 +8,7 @@ import {
   type AgentRequestMethod,
   type JsonRpcId,
   type Stream,
-} from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
 import type { OpenCodeClient } from "@opencode/client/effect"
 import { Cause, Deferred, Effect, Ref, type Scope } from "effect"
 import { ACPCapabilities } from "./capabilities"
@@ -28,6 +28,7 @@ export const connect = Effect.fnUntraced(function* (client: OpenCodeClient, stre
   const catalog = yield* ACPCatalog.make(client)
   // Requests can dispatch before the service below is built.
   const ready = yield* Deferred.make<{
+    readonly sessions: ACPSessions.Interface
     readonly service: ACPService.Interface
     readonly connection: ACPConnection.Interface
   }>()
@@ -39,6 +40,19 @@ export const connect = Effect.fnUntraced(function* (client: OpenCodeClient, stre
       const handler = Effect.fn(name)(
         function* (ctx: HandlerContext<Params>) {
           const connected = yield* Deferred.await(ready)
+          if (
+            ctx.requestId !== undefined &&
+            typeof ctx.params === "object" &&
+            ctx.params &&
+            "sessionId" in ctx.params &&
+            typeof ctx.params.sessionId === "string" &&
+            connected.sessions.isChild(ctx.params.sessionId)
+          ) {
+            return yield* new ACPError.InvalidRequestError({
+              field: "sessionId",
+              message: "This subagent is controlled by its parent session",
+            })
+          }
           if (ctx.requestId === undefined) return yield* call(connected.service, ctx)
           return yield* call(connected.service, ctx).pipe(
             Effect.provideService(ACPConnection.Responded, connected.connection.responded(ctx.requestId)),
@@ -55,6 +69,7 @@ export const connect = Effect.fnUntraced(function* (client: OpenCodeClient, stre
       )
       return (ctx: HandlerContext<Params>) => run(handler(ctx))
     }
+  // The full v1 entrypoint also registers session/fork for existing clients.
   const app = agent({ name: "redcode" })
   const request = <Method extends AgentRequestMethod>(
     method: Method,
@@ -123,6 +138,7 @@ export const connect = Effect.fnUntraced(function* (client: OpenCodeClient, stre
   const capabilities = yield* Ref.make(ACPCapabilities.parse(undefined))
   const turn = yield* ACPTurn.make({ client, connection, sessions, catalog, capabilities })
   yield* Deferred.succeed(ready, {
+    sessions,
     service: ACPService.make({ client, connection, catalog, sessions, capabilities, turn }),
     connection,
   })

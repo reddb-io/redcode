@@ -1,4 +1,4 @@
-import type { SessionUpdate } from "@agentclientprotocol/sdk"
+import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable"
 
 export const UpdateMethod = "opencode/session/child_update"
 
@@ -7,6 +7,7 @@ export type Session = {
   readonly parentID: string
   readonly depth: number
   readonly title?: string
+  readonly cwd?: string
 }
 
 export type Event =
@@ -23,6 +24,7 @@ export type Update = {
   readonly parentSessionId: string
   readonly depth: number
   readonly title?: string
+  readonly cwd?: string
 } & Event
 
 export function update(rootSessionID: string, child: Session, event: Event): Update {
@@ -33,6 +35,29 @@ export function update(rootSessionID: string, child: Session, event: Event): Upd
     depth: child.depth,
     ...(child.title ? { title: child.title } : {}),
     ...event,
+  }
+}
+
+export function statusUpdate(child: Session, event: Extract<Event, { type: "status" }>): SessionUpdate {
+  const association = { sessionUpdate: "subagent_update" as const, sessionId: child.id }
+  switch (event.status) {
+    case "created":
+      return { ...association, title: child.title, cwd: child.cwd }
+    case "running":
+      return { ...association, state: { state: "running" } }
+    case "completed":
+      return { ...association, state: { state: "idle", stopReason: "end_turn" } }
+    case "interrupted":
+      return { ...association, state: { state: "idle", stopReason: "cancelled" } }
+    case "failed":
+      return {
+        ...association,
+        state: {
+          state: "idle",
+          stopReason: "error",
+          ...(event.error ? { error: { code: -32000, message: event.error.message } } : {}),
+        },
+      }
   }
 }
 

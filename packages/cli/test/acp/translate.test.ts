@@ -29,7 +29,7 @@ const ctx: ACPTranslate.TurnContext = {
   sessionID: root,
   cwd: "/workspace",
   start: { type: "input", id: SessionMessage.ID.make("msg_input") },
-  childUpdates: false,
+  childRouting: "parent",
   compaction: false,
 }
 const decodeEvent = Schema.decodeUnknownSync(OpenCodeEvent)
@@ -342,7 +342,7 @@ const rows: Row[] = [
   },
   {
     name: "routes child work to the extension when the client supports it",
-    ctx: { childUpdates: true },
+    ctx: { childRouting: "extension" },
     events: live(
       childCreated("ses_child", root, "Explore"),
       durableEvent("session.execution.started", { sessionID: "ses_child" }),
@@ -515,7 +515,7 @@ const rows: Row[] = [
   },
   {
     name: "sends a child's compaction as standard updates through the extension",
-    ctx: { compaction: true, childUpdates: true },
+    ctx: { compaction: true, childRouting: "extension" },
     events: live(
       childCreated("ses_child", root, "Explore"),
       compaction.started("ses_child"),
@@ -605,7 +605,7 @@ function translate(row: Row) {
   const context = { ...ctx, ...row.ctx }
   if (row.messages) {
     const capabilities = {
-      childSessionUpdates: context.childUpdates,
+      childRouting: context.childRouting,
       formElicitation: false,
       compaction: context.compaction,
     }

@@ -370,7 +370,12 @@ export const Plugin = {
       // One repair round a call, in the same child, and one review after it: the parent reads
       // whatever that second review says. A repair that cannot be admitted keeps the first verdict.
       const second = yield* sessions
-        .prompt({ sessionID: input.childID, text: IntelligenceSubagentReview.repair(verdict), resume: false })
+        .prompt({
+          sessionID: input.childID,
+          text: IntelligenceSubagentReview.repair(verdict),
+          metadata: { source: "subagent-delegation", parentID: input.parentID },
+          resume: false,
+        })
         .pipe(
           Effect.andThen(sessions.resume(input.childID)),
           Effect.andThen(settled(input.childID, input.from)),
@@ -687,6 +692,7 @@ export const Plugin = {
                   const admitted = yield* sessions
                     .prompt({
                       sessionID: child.id,
+                      metadata: { source: "subagent-delegation", parentID: context.sessionID },
                       ...(admittedTask.binding ? { id: SessionMessage.ID.make(admittedTask.binding.promptID) } : {}),
                       text:
                         existing === undefined

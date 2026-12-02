@@ -1,4 +1,4 @@
-import type { SessionUpdate } from "@agentclientprotocol/sdk"
+import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable"
 import type { OpenCodeClient } from "@opencode/client/effect"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { Effect, Option, Stream } from "effect"

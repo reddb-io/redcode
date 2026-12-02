@@ -1,4 +1,5 @@
-import type { SessionUpdate } from "@agentclientprotocol/sdk"
+import type { ChildRouting } from "./capabilities"
+import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable"
 import type { OpenCodeEvent } from "@opencode/client/effect"
 import type { SessionError } from "@opencode/schema/session-error"
 import { SessionMessage } from "@opencode/schema/session-message"
@@ -37,10 +38,10 @@ const Cancelled = new Set(["aborted", "compaction.interrupted"])
 
 // Without child updates, a child's standard update would read as the parent's own.
 export function usesStandardUpdates(
-  ctx: { readonly compaction: boolean; readonly childUpdates: boolean },
+  ctx: { readonly compaction: boolean; readonly childRouting: ChildRouting },
   child: boolean,
 ) {
-  return ctx.compaction && (!child || ctx.childUpdates)
+  return ctx.compaction && (!child || ctx.childRouting !== "parent")
 }
 
 export function apply(event: LifecycleEvent, tracked: Tracked, standardUpdates: boolean) {

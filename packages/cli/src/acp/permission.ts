@@ -1,4 +1,4 @@
-import type { PermissionOption, SessionUpdate } from "@agentclientprotocol/sdk"
+import type { PermissionOption, SessionUpdate } from "@agentclientprotocol/sdk/unstable"
 import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client/effect"
 import { FileDiff } from "@opencode/schema/file-diff"
 import type { Permission } from "@opencode/schema/permission"

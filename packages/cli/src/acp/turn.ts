@@ -1,4 +1,4 @@
-import type { CancelNotification, PromptRequest, PromptResponse, RequestError } from "@agentclientprotocol/sdk"
+import type { CancelNotification, PromptRequest, PromptResponse, RequestError } from "@agentclientprotocol/sdk/unstable"
 import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client/effect"
 import { TokenUsage } from "@opencode/schema/token-usage"
 import {
@@ -51,6 +51,7 @@ type Subscription = {
 type Turn = {
   readonly ctx: ACPTranslate.TurnContext
   readonly state: Ref.Ref<ACPTranslate.TurnState>
+  readonly attached: Attached
   readonly subscription: Subscription
   readonly cancelled: Deferred.Deferred<void>
   readonly background: boolean
@@ -67,7 +68,11 @@ export const make = Effect.fnUntraced(function* (input: {
   const drainTimeout = yield* CancelDrainTimeout
   const turns = yield* FiberMap.make<string, PromptResponse, ACPError.Failure>()
 
-  const open = Effect.fnUntraced(function* (ctx: ACPTranslate.TurnContext, state: Ref.Ref<ACPTranslate.TurnState>) {
+  const open = Effect.fnUntraced(function* (
+    attached: Attached,
+    ctx: ACPTranslate.TurnContext,
+    state: Ref.Ref<ACPTranslate.TurnState>,
+  ) {
     // Parented to the service scope; the session scope may already be closed.
     const subscriptionScope = yield* Scope.fork(scope)
     const subscription: Subscription = {
@@ -86,7 +91,14 @@ export const make = Effect.fnUntraced(function* (input: {
       Effect.forever,
       Effect.forkIn(subscriptionScope),
     )
-    return { ctx, state, subscription, cancelled: yield* Deferred.make<void>(), background: false } satisfies Turn
+    return {
+      attached,
+      ctx,
+      state,
+      subscription,
+      cancelled: yield* Deferred.make<void>(),
+      background: false,
+    } satisfies Turn
   })
 
   const take = (subscription: Subscription) =>
@@ -131,12 +143,24 @@ export const make = Effect.fnUntraced(function* (input: {
       )
     })
 
+  function address(turn: Turn, child: ACPChild.Session | undefined) {
+    return child && turn.ctx.childRouting === "standard"
+      ? { clientSessionID: child.id, child: undefined }
+      : { clientSessionID: turn.ctx.sessionID, child }
+  }
+
   const interpret = (turn: Turn, output: ACPTranslate.Output) => {
     switch (output._tag) {
       case "SessionUpdate":
-        if (turn.background) return Effect.void
-        return ACPPermission.withCompletedDiffs(output.update, output.diff, turn.ctx.cwd).pipe(
-          Effect.flatMap((update) => input.connection.sessionUpdate({ sessionId: turn.ctx.sessionID, update })),
+        if (turn.background && !output.sessionID) return Effect.void
+        return ACPPermission.withCompletedDiffs(
+          output.update,
+          output.diff,
+          (output.sessionID && turn.attached.children.get(output.sessionID)?.cwd) || turn.ctx.cwd,
+        ).pipe(
+          Effect.flatMap((update) =>
+            input.connection.sessionUpdate({ sessionId: output.sessionID ?? turn.ctx.sessionID, update }),
+          ),
         )
       case "ChildUpdate":
         return Effect.gen(function* () {
@@ -155,10 +179,9 @@ export const make = Effect.fnUntraced(function* (input: {
           connection: input.connection,
           event: output.event,
           sessionID: output.event.data.sessionID,
-          clientSessionID: turn.ctx.sessionID,
-          cwd: turn.ctx.cwd,
+          ...address(turn, output.child),
+          cwd: output.child?.cwd ?? turn.ctx.cwd,
           tool: output.tool,
-          child: output.child,
         }
         return queueAsk(turn, output.event.data.id, ACPPermission.ask(permission), "reject", (decision) =>
           ACPPermission.respond(permission, decision),
@@ -174,9 +197,10 @@ export const make = Effect.fnUntraced(function* (input: {
             connection: input.connection,
             form: output.form,
             requestedSchema,
-            clientSessionID: turn.ctx.sessionID,
-            child: output.child,
-            toolCallSent: !turn.background && (!output.child || !turn.ctx.childUpdates),
+            ...address(turn, output.child),
+            toolCallSent: output.child
+              ? turn.ctx.childRouting === "standard" || (!turn.background && turn.ctx.childRouting === "parent")
+              : !turn.background,
           }
           yield* queueAsk(turn, output.form.id, ACPElicitation.ask(elicitation), "cancel", (outcome) =>
             ACPElicitation.respond(elicitation, outcome),
@@ -198,6 +222,21 @@ export const make = Effect.fnUntraced(function* (input: {
         turn.background && !ACPTranslate.fromTrackedChild(current, event)
           ? { state: current, outputs: [] }
           : ACPTranslate.fold(current, event, turn.ctx)
+      if (
+        turn.ctx.childRouting === "standard" &&
+        current.openChildren !== next.state.openChildren &&
+        "sessionID" in event.data &&
+        typeof event.data.sessionID === "string"
+      ) {
+        const id = event.data.sessionID
+        const child = next.state.children.get(id)
+        if (event.type === "session.created" && child) {
+          turn.attached.children.set(id, child)
+          if (turn.background) turn.attached.backgroundChildren.add(id)
+        }
+        if (next.state.openChildren.has(id)) turn.attached.activeChildren.add(id)
+        else turn.attached.activeChildren.delete(id)
+      }
       return [next, next.state]
     })
     yield* Effect.forEach(folded.outputs, (output) => interpret(turn, output), { discard: true })
@@ -300,12 +339,27 @@ export const make = Effect.fnUntraced(function* (input: {
     const state = yield* Ref.get(turn.state)
     if (state.openChildren.size === 0) return yield* close
     // Children outlive a cancelled turn, so their asks still reach the client.
+    const owned = new Set(state.openChildren)
+    const children = new Map([...state.children].filter(([id]) => owned.has(id)))
+    if (turn.ctx.childRouting === "standard") {
+      for (const id of owned) attached.backgroundChildren.add(id)
+    }
+    const backgroundState = yield* Ref.make(turn.ctx.childRouting === "standard" ? { ...state, children } : state)
+    const releaseChildren = Effect.gen(function* () {
+      if (turn.ctx.childRouting !== "standard") return
+      for (const id of (yield* Ref.get(backgroundState)).children.keys()) attached.backgroundChildren.delete(id)
+    })
     const background = followChildren({
       ...turn,
-      state: yield* Ref.make(state),
+      state: backgroundState,
       cancelled: yield* Deferred.make<void>(),
       background: true,
-    }).pipe(Effect.ignore, Effect.ensuring(close), Effect.withSpan("cli.acp.turn.background"))
+    }).pipe(
+      Effect.ignore,
+      Effect.ensuring(releaseChildren),
+      Effect.ensuring(close),
+      Effect.withSpan("cli.acp.turn.background"),
+    )
     yield* input.sessions.fork(attached, background).pipe(Effect.catchTag("ACPSessionNotFoundError", () => close))
   })
 
@@ -364,14 +418,18 @@ export const make = Effect.fnUntraced(function* (input: {
     const attached = yield* input.sessions.require(params.sessionId)
     const prompt = yield* ACPPrompt.prepare(yield* input.catalog.get(attached.cwd), params.prompt)
     const capabilities = yield* Ref.get(input.capabilities)
-    const state = yield* Ref.make(ACPTranslate.initial)
+    const state = yield* Ref.make<ACPTranslate.TurnState>({
+      ...ACPTranslate.initial,
+      children: new Map([...attached.children].filter(([id]) => !attached.backgroundChildren.has(id))),
+    })
     const exit = yield* Effect.acquireUseRelease(
       open(
+        attached,
         {
           sessionID: attached.id,
           cwd: attached.cwd,
           start: prompt.start,
-          childUpdates: capabilities.childSessionUpdates,
+          childRouting: capabilities.childRouting,
           compaction: capabilities.compaction,
         },
         state,
@@ -406,12 +464,17 @@ export const make = Effect.fnUntraced(function* (input: {
       yield* FiberMap.remove(turns, params.sessionId)
     }),
     close: Effect.fn("cli.acp.turn.close")(function* (sessionID) {
-      if (FiberMap.hasUnsafe(turns, sessionID)) return yield* FiberMap.remove(turns, sessionID)
-      yield* ACPClient.decodeSessionID(sessionID).pipe(
-        Effect.flatMap((id) => input.client.session.interrupt({ sessionID: id })),
-        Effect.catchTag(["ACPInvalidRequestError", "SessionNotFoundError"], () => Effect.void),
-        Effect.catch(ACPClient.classify),
-      )
+      const interruptSession = (id: string) =>
+        ACPClient.decodeSessionID(id).pipe(
+          Effect.flatMap((id) => input.client.session.interrupt({ sessionID: id })),
+          Effect.catchTag(["ACPInvalidRequestError", "SessionNotFoundError"], () => Effect.void),
+          Effect.catch(ACPClient.classify),
+        )
+      if (FiberMap.hasUnsafe(turns, sessionID)) yield* FiberMap.remove(turns, sessionID)
+      else yield* interruptSession(sessionID)
+      const attached = yield* input.sessions.require(sessionID).pipe(Effect.option)
+      if (Option.isSome(attached))
+        yield* Effect.forEach([...attached.value.activeChildren], interruptSession, { discard: true })
     }),
   } satisfies Interface
 })

@@ -1,4 +1,4 @@
-import type { ContentBlock } from "@agentclientprotocol/sdk"
+import type { ContentBlock } from "@agentclientprotocol/sdk/unstable"
 import type { Command } from "@opencode/schema/command"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Effect } from "effect"

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { SessionNotification } from "@agentclientprotocol/sdk"
+import type { SessionNotification } from "@agentclientprotocol/sdk/unstable"
 import { ACPElicitation } from "../../src/acp/elicitation"
 import {
   childCreated,
@@ -7,6 +7,9 @@ import {
   durableEvent,
   ephemeralEvent,
   permissionAsked,
+  failed,
+  interrupted,
+  rpcError,
   startSession,
   stepEnded,
   succeeded,
@@ -62,6 +65,53 @@ test.each([
 })
 
 describe("acp turn events over the wire", () => {
+  test.each([false, true])("negotiates native child sessions with legacy capability %s", async (legacy) => {
+    const child = "ses_child"
+    const nested = "ses_nested"
+    await using acp = await startSession({
+      capabilities: { subagents: {}, childSessionUpdates: legacy },
+      onPrompt: ({ sessionID, id }) =>
+        turn(
+          sessionID,
+          id,
+          childCreated(child, sessionID, "Explore"),
+          childCreated(nested, child, "Inspect"),
+          durableEvent("session.execution.started", { sessionID: nested }),
+          toolStarted(nested, "read_1", "read"),
+          permissionAsked(nested, "perm_read", { source: { type: "tool", messageID: "msg_tool", id: "read_1" } }),
+          succeeded(child),
+        ),
+      permission: () => ({ outcome: { outcome: "selected", optionId: "once" } }),
+    })
+    expect((await acp.prompt(acp.sessionId, "Explore")).stopReason).toBe("end_turn")
+    acp.server.send(textDelta(nested, "msg_done", "Done"), succeeded(nested))
+    await acp.until(
+      () =>
+        turnUpdates(acp.updates).at(-1)?.update.sessionUpdate === "subagent_update" &&
+        turnUpdates(acp.updates).length >= 8,
+      "background child finished",
+    )
+    expect(turnUpdates(acp.updates)).toMatchObject([
+      {
+        sessionId: acp.sessionId,
+        update: { sessionUpdate: "subagent_update", sessionId: child, title: "Explore", cwd: "/workspace" },
+      },
+      { sessionId: child, update: { sessionUpdate: "subagent_update", sessionId: nested, title: "Inspect" } },
+      {
+        sessionId: child,
+        update: { sessionUpdate: "subagent_update", sessionId: nested, state: { state: "running" } },
+      },
+      { sessionId: nested, update: { sessionUpdate: "tool_call", toolCallId: "read_1", title: "read" } },
+      { sessionId: child, update: { sessionId: nested, state: { state: "requires_action" } } },
+      { sessionId: acp.sessionId, update: { sessionId: child, state: { state: "idle", stopReason: "end_turn" } } },
+      { sessionId: nested, update: { sessionUpdate: "agent_message_chunk", content: { text: "Done" } } },
+      { sessionId: child, update: { sessionId: nested, state: { state: "idle", stopReason: "end_turn" } } },
+    ])
+    expect(acp.permissions).toMatchObject([{ sessionId: nested, toolCall: { toolCallId: "read_1" } }])
+    expect(acp.server.replies).toEqual([{ sessionID: nested, requestID: "perm_read", decision: "once" }])
+    expect(acp.childUpdates).toEqual([])
+  })
+
   test.each([
     {
       childSessionUpdates: false,
@@ -108,7 +158,7 @@ describe("acp turn events over the wire", () => {
     "shows nested and background child work and routes its permissions (child capability: $childSessionUpdates)",
     async (row) => {
       await using acp = await startSession({
-        capabilities: { childSessionUpdates: row.childSessionUpdates },
+        capabilities: { subagents: null, childSessionUpdates: row.childSessionUpdates },
         onPrompt: ({ sessionID, id }) =>
           acp.server.prompts.length > 1
             ? turn(sessionID, id)
@@ -176,6 +226,117 @@ describe("acp turn events over the wire", () => {
       ])
     },
   )
+
+  test("reuses an announced child in a later prompt and keeps its requests under parent control", async () => {
+    const child = "ses_reused"
+    await using acp = await startSession({
+      capabilities: { subagents: {}, elicitation: true },
+      onPrompt: ({ sessionID, id, text }) =>
+        turn(
+          sessionID,
+          id,
+          ...(text === "first"
+            ? [childCreated(child, sessionID, "Worker"), interrupted(child)]
+            : [
+                durableEvent("session.execution.started", { sessionID: child }),
+                toolStarted(child, "ask_1", "question"),
+                ephemeralEvent("form.created", {
+                  form: {
+                    id: "frm_child",
+                    sessionID: child,
+                    title: "Choose",
+                    metadata: { kind: "question", tool: { id: "ask_1" } },
+                    fields: [{ key: "choice", title: "Choice", type: "string" }],
+                  },
+                }),
+                failed(child, { type: "test.failure", message: "Failed to finish" }),
+              ]),
+        ),
+    })
+    await acp.prompt(acp.sessionId, "first")
+    expect((await rpcError(acp.request("session/delete", { sessionId: child }))).code).toBe(-32602)
+    expect((await rpcError(acp.request("session/close", { sessionId: child }))).code).toBe(-32602)
+    await acp.notify("session/cancel", { sessionId: child })
+    expect(acp.server.interrupts).toEqual([])
+    await acp.prompt(acp.sessionId, "second")
+    const updates = acp.updates
+      .map((event) => event.update)
+      .filter((update) => update.sessionUpdate === "subagent_update")
+    expect(updates).toMatchObject([
+      { sessionId: child, title: "Worker" },
+      { sessionId: child, state: { state: "idle", stopReason: "cancelled" } },
+      { sessionId: child, state: { state: "running" } },
+      { sessionId: child, state: { state: "requires_action" } },
+      { sessionId: child, state: { state: "idle", stopReason: "error", error: { message: "Failed to finish" } } },
+    ])
+    expect(acp.elicitations).toMatchObject([{ sessionId: child, message: "Choose", toolCallId: "ask_1" }])
+  })
+
+  test("delivers the recorded delegation and result under their recipient, once each", async () => {
+    const child = "ses_child"
+    await using acp = await startSession({
+      capabilities: { subagents: {} },
+      onPrompt: ({ sessionID, id }) => {
+        const instruction = {
+          type: "user" as const,
+          delivery: "steer" as const,
+          payload: {
+            text: "Inspect",
+            metadata: { source: "subagent-delegation", parentID: sessionID },
+          },
+        }
+        return turn(
+          sessionID,
+          id,
+          childCreated(child, sessionID, "Inspect"),
+          durableEvent("session.inbox.enqueued", { sessionID: child, inboxID: "msg_cancelled", item: instruction }),
+          durableEvent("session.inbox.cancelled", { sessionID: child, inboxID: "msg_cancelled" }),
+          durableEvent("session.inbox.enqueued", { sessionID: child, inboxID: "msg_task", item: instruction }),
+          delivered(child, "msg_task"),
+          delivered(child, "msg_task"),
+          durableEvent("session.inbox.enqueued", {
+            sessionID,
+            inboxID: "msg_result",
+            item: {
+              type: "synthetic",
+              delivery: "steer",
+              payload: { text: "Found it", metadata: { source: "subagent", childID: child } },
+            },
+          }),
+          delivered(sessionID, "msg_result"),
+          succeeded(child),
+        )
+      },
+    })
+    await acp.prompt(acp.sessionId, "delegate")
+    expect(acp.updates.filter((e) => e.update.sessionUpdate === "session_message")).toMatchObject([
+      {
+        sessionId: child,
+        update: { messageId: "msg_task", senderSessionId: acp.sessionId, content: [{ text: "Inspect" }] },
+      },
+      {
+        sessionId: acp.sessionId,
+        update: { messageId: "msg_result", senderSessionId: child, content: [{ text: "Found it" }] },
+      },
+    ])
+  })
+
+  test("closing the parent interrupts an active native child after the foreground response", async () => {
+    const child = "ses_background"
+    await using acp = await startSession({
+      capabilities: { subagents: {} },
+      onPrompt: ({ sessionID, id }) =>
+        turn(
+          sessionID,
+          id,
+          childCreated(child, sessionID, "Background"),
+          durableEvent("session.execution.started", { sessionID: child }),
+        ),
+    })
+    await acp.prompt(acp.sessionId, "start")
+    await acp.request("session/close", { sessionId: acp.sessionId })
+    expect(acp.server.interrupts).toEqual([acp.sessionId, child])
+  })
 
   test("cancels unsupported session forms so execution can continue", async () => {
     await using acp = await startSession({

@@ -32,7 +32,7 @@ import type {
   SetSessionConfigOptionResponse,
   SetSessionModeRequest,
   SetSessionModeResponse,
-} from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
 import { OPENCODE_VERSION } from "../version"
 import { ACPCapabilities, type Capabilities } from "./capabilities"
 import type { ACPCatalog } from "./catalog"
@@ -94,9 +94,36 @@ export function make(input: {
     yield* input.sessions.select(attached, change)
   })
 
+  const checkRoot = (parentID: string | undefined | null) =>
+    parentID
+      ? Effect.flatMap(Ref.get(input.capabilities), (caps) =>
+          caps.childRouting === "standard"
+            ? Effect.fail(
+                new ACPError.InvalidRequestError({
+                  field: "sessionId",
+                  message: "This subagent is controlled by its parent session",
+                }),
+              )
+            : Effect.void,
+        )
+      : Effect.void
+
+  // Close and delete are idempotent even when the stored session no longer exists.
+  const checkStoredRoot = Effect.fnUntraced(function* (sessionId: string) {
+    if ((yield* Ref.get(input.capabilities)).childRouting !== "standard") return
+    const sessionID = yield* ACPClient.decodeSessionID(sessionId).pipe(Effect.option)
+    if (sessionID._tag === "None") return
+    const session = yield* input.client.session.get({ sessionID: sessionID.value }).pipe(
+      Effect.catchTag("SessionNotFoundError", () => Effect.succeed(undefined)),
+      Effect.catch(ACPClient.classify),
+    )
+    yield* checkRoot(session?.parentID)
+  })
+
   const getSession = Effect.fnUntraced(function* (sessionId: string, cwd: string) {
     const sessionID = yield* ACPClient.decodeSessionID(sessionId)
     const session = yield* input.client.session.get({ sessionID }).pipe(Effect.catch(ACPClient.classify))
+    yield* checkRoot(session.parentID)
     if (FSUtil.resolve(cwd) !== FSUtil.resolve(session.location.directory))
       return yield* new ACPError.SessionDirectoryMismatchError({ sessionId, cwd })
     return session
@@ -168,6 +195,7 @@ export function make(input: {
           ...(params.cwd !== undefined && params.cwd !== null
             ? { directory: yield* ACPDirectories.parseCwd(params.cwd) }
             : {}),
+          ...((yield* Ref.get(input.capabilities)).childRouting === "standard" ? { parentID: null } : {}),
           order: "desc",
           limit: 100,
           ...(params.cursor ? { cursor: Schema.decodeSync(SessionsCursor)(params.cursor) } : {}),
@@ -191,6 +219,7 @@ export function make(input: {
       }
     }),
     deleteSession: Effect.fnUntraced(function* (params) {
+      yield* checkStoredRoot(params.sessionId)
       yield* input.turn.cancel({ sessionId: params.sessionId })
       yield* ACPClient.decodeSessionID(params.sessionId).pipe(
         Effect.flatMap((sessionID) => input.client.session.remove({ sessionID })),
@@ -209,6 +238,7 @@ export function make(input: {
       return { configOptions: attachment.configOptions }
     }),
     closeSession: Effect.fnUntraced(function* (params) {
+      yield* checkStoredRoot(params.sessionId)
       yield* input.turn.close(params.sessionId)
       yield* input.sessions.detach(params.sessionId)
       return {}

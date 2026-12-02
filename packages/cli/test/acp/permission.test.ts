@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test"
-import type { AnyRequest, CreateElicitationResponse, RequestPermissionResponse } from "@agentclientprotocol/sdk"
+import type {
+  AnyRequest,
+  CreateElicitationResponse,
+  RequestPermissionResponse,
+} from "@agentclientprotocol/sdk/unstable"
 import type { OpenCodeEventEncoded } from "@opencode/protocol/groups/event"
 import fs from "node:fs/promises"
 import path from "node:path"

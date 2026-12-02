@@ -1,10 +1,24 @@
 import { describe, expect, test } from "bun:test"
-import type { McpServer } from "@agentclientprotocol/sdk"
+import type { McpServer } from "@agentclientprotocol/sdk/unstable"
 import { Schema } from "effect"
 import { currentValue } from "./select-options"
 import { makeSession, rpcError, secondModel, startWire, type Wire } from "./wire-fixture"
 
 describe("acp session lifecycle over the wire", () => {
+  test("a native client reconnects through the parent of a stored child", async () => {
+    await using acp = await startWire()
+    const child = "ses_stored_child"
+    acp.server.sessions.set(child, { ...makeSession(child), parentID: "ses_parent" })
+    await acp.initialize({ subagents: {} })
+    const params = { sessionId: child, cwd: "/workspace", mcpServers: [] }
+    for (const method of ["session/load", "session/resume", "session/fork"] as const)
+      expect((await rpcError(acp.request(method, params))).code).toBe(-32602)
+    for (const method of ["session/close", "session/delete"] as const)
+      expect((await rpcError(acp.request(method, { sessionId: child }))).code).toBe(-32602)
+    expect(acp.server.interrupts).toEqual([])
+    expect(acp.server.sessions.has(child)).toBe(true)
+  })
+
   test("initialize advertises capabilities, negotiates the version, and offers terminal auth only when asked", async () => {
     await using acp = await startWire()
 

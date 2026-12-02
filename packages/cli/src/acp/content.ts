@@ -1,4 +1,4 @@
-import type { ContentBlock, ContentChunk, ResourceLink } from "@agentclientprotocol/sdk"
+import type { ContentBlock, ContentChunk, ResourceLink } from "@agentclientprotocol/sdk/unstable"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Result } from "effect"
