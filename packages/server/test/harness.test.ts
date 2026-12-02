@@ -291,6 +291,7 @@ test("Codex shares one initialized app-server while isolating native threads", a
     expect(processes).toHaveLength(2)
     expect(new Set(processes.map((item) => item.child_pid)).size).toBe(1)
 
+    expect(service.activityCounts()).toEqual({ connected: 2, running: 0 })
     const memory = service.memoryOwners()
     expect(memory.filter((item) => item.shared)).toHaveLength(1)
     expect(new Set(memory.map((item) => item.rootPID)).size).toBe(1)
@@ -304,6 +305,7 @@ test("Codex shares one initialized app-server while isolating native threads", a
     await service.answer(second.id, { request: request.id, allow: true, answers: {} })
     await until(() => service.read(second.id).run.state === "ready")
     expect(service.read(first.id).run.state).toBe("running")
+    expect(service.activityCounts()).toEqual({ connected: 2, running: 1 })
 
     await service.interrupt(first.id)
     await until(() => service.read(first.id).run.state === "interrupted")
@@ -670,6 +672,13 @@ test("native parent receives a durable external result and retries failed delive
   })
   try {
     await service.configure({ driver: "codex", executable: await executable(tmp.path, "codex") })
+    await service.configure({ driver: "claude", executable: await executable(tmp.path, "claude") })
+    const signal = AbortSignal.timeout(12_000)
+    const empty = await service.delegationActivity("ses_parent", undefined, signal)
+    const admission = service.delegationActivity("ses_parent", empty.cursor, signal)
+    const pending = await service.delegateFromSession("ses_parent", tmp.path, {
+      requestID: "retry", driver: "claude", task: "permission",
+    })
     const first = await service.delegateFromSession("ses_parent", tmp.path, {
       requestID: "first",
       driver: "codex",
@@ -681,7 +690,17 @@ test("native parent receives a durable external result and retries failed delive
     expect(delivered[0].result).toContain("fixture response")
     expect(service.sessionDelegationStatus("ses_parent", "first").childID).toBe(first.childID)
     expect(() => service.sessionDelegationStatus("ses_other", "first")).toThrow("not found")
-    await service.delegateFromSession("ses_parent", tmp.path, { requestID: "retry", driver: "codex", task: "review" })
+    await until(() => service.sessionDelegationStatus("ses_parent", "retry").status === "waiting")
+    expect((await admission).children[0]?.taskID).toBe("retry")
+    const waiting = await service.delegationActivity("ses_parent", undefined, signal)
+    expect(waiting.children).toMatchObject([{ taskID: "retry", driver: "claude", requests: [{ kind: "permission" }] }])
+    expect((await service.delegationActivity("ses_other", undefined, signal)).children).toEqual([])
+    const cleared = service.delegationActivity("ses_parent", waiting.cursor, signal)
+    expect(service.read(first.childID).requests).toHaveLength(0)
+    const request = service.read(pending.childID).requests[0]!
+    expect(request.kind).toBe("permission")
+    await service.answer(pending.childID, { request: request.id, allow: true, answers: {} })
+    expect((await cleared).children.flatMap((child) => child.requests)).toEqual([])
     await until(() => service.sessionDelegationStatus("ses_parent", "retry").status === "completed")
   } finally {
     await service.dispose()

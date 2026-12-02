@@ -547,6 +547,8 @@ import type {
   WorkerLeaseRenewOutput,
   WorkerLeaseReleaseInput,
   WorkerLeaseReleaseOutput,
+  HarnessDelegationActivityInput,
+  HarnessDelegationActivityOutput,
   HarnessReconcileInput,
   HarnessReconcileOutput,
   HarnessInstallInput,
@@ -3407,6 +3409,15 @@ const adaptGroupWorkerLease = (raw: RawClient["server.workerLease"]) => ({
   release: EndpointWorkerLeaseRelease(raw),
 })
 
+const EndpointHarnessDelegationActivity =
+  (raw: RawClient["server.harness"]) => (input: HarnessDelegationActivityInput) =>
+    preserveEffect<HarnessDelegationActivityOutput>()(
+      raw["harness.delegationActivity"]({
+        params: { sessionID: input["sessionID"] },
+        query: { cursor: input["cursor"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointHarnessReconcile = (raw: RawClient["server.harness"]) => (input: HarnessReconcileInput) =>
   preserveEffect<HarnessReconcileOutput>()(
     raw["harness.reconcile"]({ params: { runID: input["runID"] } }).pipe(Effect.mapError(mapClientError)),
@@ -3550,6 +3561,7 @@ const EndpointHarnessClose = (raw: RawClient["server.harness"]) => (input: Harne
   )
 
 const adaptGroupHarness = (raw: RawClient["server.harness"]) => ({
+  delegationActivity: EndpointHarnessDelegationActivity(raw),
   reconcile: EndpointHarnessReconcile(raw),
   install: EndpointHarnessInstall(raw),
   cancelLogin: EndpointHarnessCancelLogin(raw),

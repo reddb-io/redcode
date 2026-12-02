@@ -48,6 +48,29 @@ const assistant = (content: SessionMessageAssistant["content"]): SessionMessageA
 const user = (text: string) => ({ id: `user-${text}`, type: "user", text, time: { created: 0 } }) as SessionMessageInfo
 
 describe("sessionOutputs", () => {
+  test("replays two delegates including a pending permission, a delivered sibling and an older server receipt", () => {
+    const codex = { driver: "codex", taskID: "a", childID: "harness-A", status: "running" }
+    const claude = { driver: "claude", taskID: "b", childID: "harness-B", status: "completed" }
+    const launch = assistant([
+      completed("external_delegate", { action: "delegate", driver: "codex", task: "Review API" }, { delegation: codex }),
+      completed("external_delegate", { action: "delegate", driver: "claude", task: "Review CLI" }, {}, JSON.stringify(claude)),
+    ])
+    const waiting = assistant([completed("external_delegate", { action: "status", taskID: "a" }, { delegation: { ...codex, status: "waiting" } })])
+    const receipt = (task: typeof codex): SessionMessageInfo => ({
+      id: "msg_" + task.taskID, type: "synthetic", time: { created: 11 },
+      metadata: { source: "external-delegation", taskID: task.taskID },
+      text: "<delegated_task_result>\n" + JSON.stringify(task) + "\n</delegated_task_result>",
+    })
+    const history = [launch, waiting, receipt(claude)]
+    expect(sessionOutputs(history).subagents).toEqual([
+      { title: "Codex · Review API", taskID: "a", sessionID: undefined, status: "waiting" },
+      { title: "Claude · Review CLI", taskID: "b", sessionID: undefined, status: "done", delivered: true },
+    ])
+    const arrived = receipt({ ...codex, status: "failed" })
+    expect(sessionOutputs([...history, arrived, arrived, waiting]).subagents[0]).toMatchObject({
+      title: "Codex · Review API", status: "failed", delivered: true,
+    })
+  })
   test("is empty for a session without tools", () => {
     const outputs = sessionOutputs([user("hi"), assistant([{ type: "text", text: "hello" }])])
     expect(outputs).toEqual({ files: [], designs: [], subagents: [], web: [], filesRead: 0 })

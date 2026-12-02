@@ -252,6 +252,19 @@ export const Detail = Schema.Struct({
   todos: optional(Schema.Array(Todo)),
 }).annotate({ identifier: "Harness.Detail" })
 export interface Detail extends Schema.Schema.Type<typeof Detail> {}
+/** Live state for the external children of one Redcode conversation. */
+export const DelegationActivity = Schema.Struct({
+  cursor: Schema.String,
+  children: Schema.Array(Schema.Struct({
+    taskID: Schema.String,
+    runID: Schema.String,
+    driver: Driver,
+    state: State,
+    wait: Run.fields.wait,
+    requests: Schema.Array(Schema.Struct({ id: Schema.String, kind: Request.fields.kind, title: Schema.String })),
+  })),
+}).annotate({ identifier: "Harness.DelegationActivity" })
+export interface DelegationActivity extends Schema.Schema.Type<typeof DelegationActivity> {}
 export const Snapshot = Schema.Struct({ providers: Schema.Array(Provider), runs: Schema.Array(Run) }).annotate({
   identifier: "Harness.Snapshot",
 })
