@@ -52,6 +52,7 @@ export function createHarnessDelegation(
     driver TEXT NOT NULL, phase TEXT NOT NULL, error TEXT, finished_cursor INTEGER,
     notified INTEGER NOT NULL DEFAULT 0
   )`)
+  db.exec("CREATE INDEX IF NOT EXISTS harness_delegation_parent_phase ON harness_delegation(parent,phase)")
   // An interrupted admission may have launched a process. Never retry it automatically.
   db.query("UPDATE harness_delegation SET phase='unknown' WHERE phase='starting'").run()
   const find = (id: string) => db.query<Row, [string]>("SELECT * FROM harness_delegation WHERE id=?").get(id)

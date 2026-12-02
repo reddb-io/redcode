@@ -8,7 +8,9 @@ const suite = process.env.REDCODE_PACKAGED_TEST
 export default defineConfig({
   testDir: "./packaged",
   testMatch:
-    suite === "handoff"
+    suite === "delegation"
+      ? "**/delegation.spec.ts"
+      : suite === "handoff"
       ? "**/design-handoff.spec.ts"
       : suite === "browser-profile"
         ? "**/browser-profile.spec.ts"
