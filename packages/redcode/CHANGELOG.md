@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.4
+
+### Patch Changes
+
+- Reduce peak memory and CPU use when the desktop and web clients receive large, fragmented session events.
+
 ## 0.92.3
 
 ### Patch Changes
