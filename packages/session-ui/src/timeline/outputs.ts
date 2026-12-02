@@ -1,8 +1,9 @@
 import type { SessionMessageAssistantTool, SessionMessageInfo } from "@opencode/client/promise"
+import { delegationActivity, delegationReceipt, nativeDelegationState, type DelegationState } from "@opencode/util/delegation-activity"
 import { currentToolFailed, currentToolInput, currentToolMetadata, currentToolOutput } from "../message/current-tool-state"
 import { editedFiles, stepKind, toolPaths, type FileChange } from "./turn"
 
-export type SubagentStatus = "running" | "done" | "failed"
+export type SubagentStatus = DelegationState
 
 /** One subagent the session started, by its child session when the call recorded one. */
 export type SubagentOutput = {
@@ -13,6 +14,9 @@ export type SubagentOutput = {
   /** The call's description, the subagent's task in a few words. */
   title: string
   status: SubagentStatus
+  taskID?: string
+  waitLabel?: string
+  delivered?: boolean
 }
 
 /** A web page the session fetched, or a search it ran with how many results came back. */
@@ -39,25 +43,29 @@ export type SessionOutputs = {
  * page, search or design collapse into one entry that keeps the latest status.
  */
 export function sessionOutputs(messages: readonly SessionMessageInfo[]): SessionOutputs {
-  const tools = messages.flatMap((message) =>
-    message.type === "assistant"
-      ? message.content.filter((content): content is SessionMessageAssistantTool => content.type === "tool")
-      : [],
-  )
+  const tools: SessionMessageAssistantTool[] = []
   const subagents = new Map<string, SubagentOutput>()
   const web = new Map<string, WebSource>()
   const designs = new Map<string, DesignOutput>()
   const read = new Set<string>()
 
-  tools.forEach((tool) => {
+  const addTool = (tool: SessionMessageAssistantTool) => {
     const input = currentToolInput(tool)
     const kind = stepKind(tool.name)
+    const observed = delegationActivity(tool.name, input, tool.state.status, currentToolMetadata(tool), () => currentToolOutput(tool))
+    if (observed) {
+      const key = observed.taskID ? `external:${observed.taskID}` : `tool:${tool.id}`
+      const previous = subagents.get(key)
+      const title = typeof input.task === "string" ? observed.title : previous?.title ?? observed.title
+      subagents.set(key, previous?.delivered ? { ...previous, title } : { title, status: observed.status, sessionID: observed.sessionID, taskID: observed.taskID })
+      return
+    }
 
     if (kind === "agent") {
       const entry = subagent(tool, input)
       const key = entry.sessionID ?? `tool:${tool.id}`
       const previous = subagents.get(key)
-      subagents.set(key, previous ? { ...previous, status: entry.status, agent: previous.agent ?? entry.agent } : entry)
+      subagents.set(key, previous ? { ...entry, title: previous.title, agent: previous.agent ?? entry.agent } : entry)
       return
     }
 
@@ -89,7 +97,22 @@ export function sessionOutputs(messages: readonly SessionMessageInfo[]): Session
       designs.delete(id)
       designs.set(id, { id, title })
     }
-  })
+  }
+  for (const message of messages) {
+    if (message.type === "assistant") {
+      for (const part of message.content) {
+        if (part.type !== "tool") continue
+        tools.push(part)
+        addTool(part)
+      }
+    } else if (message.type === "synthetic") {
+      const receipt = delegationReceipt(message.metadata, message.text)
+      if (!receipt) continue
+      const previous = subagents.get(receipt.key)
+      subagents.set(receipt.key, { ...previous, title: previous?.title ?? receipt.title, status: receipt.status,
+        sessionID: receipt.sessionID, delivered: true })
+    }
+  }
 
   return {
     files: editedFiles(tools),
@@ -121,16 +144,7 @@ function subagent(tool: SessionMessageAssistantTool, input: Record<string, unkno
   )
   const title = typeof input.description === "string" && input.description ? input.description : (agent ?? "")
 
-  return { sessionID, agent, title, status: subagentStatus(tool, metadata) }
-}
-
-function subagentStatus(tool: SessionMessageAssistantTool, metadata: Record<string, unknown>): SubagentStatus {
-  if (tool.state.status === "streaming" || tool.state.status === "running") return "running"
-  if (tool.state.status === "error") return "failed"
-  // A subagent moved to the background completes its call while the child keeps working.
-  if (metadata.status === "running") return "running"
-  if (metadata.status === "error" || metadata.status === "failed") return "failed"
-  return "done"
+  return { sessionID, agent, title, status: nativeDelegationState(tool.state.status, metadata) }
 }
 
 // A search's result list is a markdown heading per result, `## [title](url)`; older providers listed bare URLs.

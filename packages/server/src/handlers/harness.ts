@@ -9,7 +9,7 @@ import { Harnesses } from "../harness"
 export const HarnessHandler = HttpApiBuilder.group(Api, "server.harness", (handlers) =>
   Effect.gen(function* () {
     const harness = yield* Harnesses.Service
-    const call = <A>(run: () => A | Promise<A>) =>
+    const call = <A>(run: (signal: AbortSignal) => A | Promise<A>) =>
       Effect.gen(function* () {
         const principal = yield* ServerAccess.Current
         if (principal && principal.access.ownerRole !== "admin")
@@ -17,12 +17,14 @@ export const HarnessHandler = HttpApiBuilder.group(Api, "server.harness", (handl
             new ConsoleForbiddenError({ message: "Infrastructure administration is required for host harnesses" }),
           )
         return yield* Effect.tryPromise({
-          try: async () => run(),
+          try: async (signal) => run(signal),
           catch: (error) =>
             new InvalidRequestError({ message: error instanceof Error ? error.message : "Harness operation failed" }),
         })
       })
     return handlers
+      .handle("harness.delegationActivity", (ctx) =>
+        call((signal) => harness.delegationActivity(ctx.params.sessionID, ctx.query.cursor, signal)))
       .handle("harness.list", () => call(() => harness.listWithManaged()))
       .handle("harness.reconcile", (ctx) => call(() => harness.reconcile(ctx.params.runID)))
       .handle("harness.install", (ctx) => call(() => harness.install(ctx.params.driver)))

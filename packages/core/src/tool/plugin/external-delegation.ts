@@ -1,6 +1,7 @@
 export * as ExternalDelegationTool from "./external-delegation.js"
 
 import { ToolFailure } from "@opencode/ai"
+import { delegationSnapshot } from "@opencode/util/delegation-activity"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { Effect, Schema } from "effect"
 import { createHash } from "node:crypto"
@@ -24,7 +25,7 @@ export const Plugin = {
         editor.add({
           name: "external_delegate",
           description:
-            "Delegate work to a configured Codex or Claude harness on this host and checkout, or inspect or cancel a task previously delegated by this session. A completed background task reports its result back to this session. For a native Redcode subagent use subagent; do not create a separate user conversation for delegated work.",
+            "Use subagent for native Redcode workers. Use external_delegate when the task calls for the configured Codex or Claude executor on this host and checkout. Honor the selected executor; report an unavailable target. Include the objective, scope, completion check and evidence to return in task. Independent delegates can start in the same turn. Results arrive automatically; use status for diagnosis and cancel for work no longer needed.",
           input: Input,
           output: Schema.String,
           options: { codemode: false },
@@ -59,7 +60,8 @@ export const Plugin = {
                     new ToolFailure({ message: error instanceof Error ? error.message : "Delegation failed" }),
                 })
                 const text = JSON.stringify(result)
-                return { output: text, content: text }
+                const delegation = delegationSnapshot(result)
+                return { output: text, content: text, ...(delegation && { metadata: { delegation } }) }
               }
               if (!input.taskID) return yield* new ToolFailure({ message: "Provide taskID" })
               if (input.action === "cancel")
@@ -82,7 +84,8 @@ export const Plugin = {
                   new ToolFailure({ message: error instanceof Error ? error.message : "Delegation request failed" }),
               })
               const text = JSON.stringify(result)
-              return { output: text, content: text }
+              const delegation = delegationSnapshot(result)
+              return { output: text, content: text, ...(delegation && { metadata: { delegation } }) }
             }),
         }),
       )

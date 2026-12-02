@@ -545,6 +545,8 @@ import type {
   WorkerLeaseRenewOutput,
   WorkerLeaseReleaseInput,
   WorkerLeaseReleaseOutput,
+  HarnessDelegationActivityInput,
+  HarnessDelegationActivityOutput,
   HarnessReconcileInput,
   HarnessReconcileOutput,
   HarnessInstallInput,
@@ -4600,6 +4602,18 @@ export function make(options: ClientOptions) {
         ),
     },
     harness: {
+      delegationActivity: (input: HarnessDelegationActivityInput, requestOptions?: RequestOptions) =>
+        request<HarnessDelegationActivityOutput>(
+          {
+            method: "GET",
+            path: `/api/harness/sessions/${encodeURIComponent(input.sessionID)}/activity`,
+            query: { cursor: input["cursor"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
       reconcile: (input: HarnessReconcileInput, requestOptions?: RequestOptions) =>
         request<HarnessReconcileOutput>(
           {

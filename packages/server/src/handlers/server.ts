@@ -38,6 +38,7 @@ const capabilities = ServerCapabilities.Info.make({
     [ServerCapabilities.Feature.sessionObservation]: ServerCapabilities.Version.make(1),
     [ServerCapabilities.Feature.workerLease]: ServerCapabilities.Version.make(1),
     [ServerCapabilities.Feature.memoryCaptures]: ServerCapabilities.Version.make(1),
+    [ServerCapabilities.Feature.delegationActivity]: ServerCapabilities.Version.make(1),
     [ServerCapabilities.Feature.computerUseHarnessBinding]: ServerCapabilities.Version.make(1),
     [ServerCapabilities.Feature.automationOverview]: ServerCapabilities.Version.make(1),
   },

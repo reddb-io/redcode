@@ -70,6 +70,7 @@ export async function packagedFlow() {
   let app: ElectronApplication | undefined
   return {
     directory,
+    registration,
     async launch() {
       app = await _electron.launch({
         executablePath: process.env.REDCODE_QUIT_DESKTOP!,
@@ -110,7 +111,8 @@ export async function packagedFlow() {
         signal: AbortSignal.timeout(20_000),
       })
       if (!response.ok) throw new Error(`${route} returned ${response.status}: ${await response.text()}`)
-      return response.json()
+      const text = await response.text()
+      return text ? JSON.parse(text) : undefined
     },
     async quit() {
       if (!app) return

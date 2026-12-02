@@ -5,18 +5,22 @@ import { useI18n } from "@opencode/ui/context/i18n"
 import { DiffChanges } from "@opencode/ui/diff-changes"
 import { Icon } from "@opencode/ui/icon"
 import { getDirectory, getFilename } from "@opencode/util/path"
+import { terminal } from "@opencode/util/delegation-activity"
 import { For, Show, createMemo, createSignal, type JSX } from "solid-js"
 import { useData } from "../context"
 import { sessionOutputCounts, type SessionOutputs, type SubagentStatus } from "./outputs"
 
 const visibleRows = 5
 
-const statusTone = { running: "info", done: "success", failed: "danger" } as const
+const statusTone = { running: "info", done: "success", failed: "danger", waiting: "warning", interrupted: "warning", unknown: "neutral" } as const
 
 const statusLabel = {
   running: "ui.sessionOutputs.running",
   done: "ui.sessionOutputs.done",
   failed: "ui.sessionOutputs.failed",
+  waiting: "ui.sessionOutputs.waiting",
+  interrupted: "ui.sessionOutputs.interrupted",
+  unknown: "ui.sessionOutputs.unknown",
 } as const
 
 /**
@@ -40,9 +44,7 @@ export function SessionOutputsCard(props: {
   const subagents = createMemo(() =>
     props.outputs.subagents.map((item) => {
       const live = item.sessionID ? props.liveStatus?.(item.sessionID) : undefined
-      // A live child outranks its call, and an idle one ends a call that only reported starting in the background;
-      // the call keeps its own verdict otherwise.
-      if (live === "running" || (live && item.status === "running")) return { ...item, status: live }
+      if (live && !item.delivered && !terminal(item.status)) return { ...item, status: live }
       return item
     }),
   )
@@ -166,6 +168,8 @@ export function SessionOutputsCard(props: {
             items={subagents()}
             row={(item) => (
               <Row
+                taskID={item.taskID}
+                waitLabel={item.waitLabel}
                 onClick={
                   item.sessionID && props.onOpenSession
                     ? () => props.onOpenSession?.(item.sessionID as string)
@@ -187,6 +191,11 @@ export function SessionOutputsCard(props: {
                 </span>
                 <Show when={item.agent}>
                   <span class="max-w-[6rem] shrink-0 truncate text-caption text-ink-muted">{item.agent}</span>
+                </Show>
+                <Show when={!item.waitLabel && (item.delivered || item.status !== "running")}>
+                  <span class="shrink-0 text-caption text-ink-muted">
+                    {i18n.t(statusLabel[item.status])}{item.delivered && ` · ${i18n.t("ui.sessionOutputs.delivered")}`}
+                  </span>
                 </Show>
               </Row>
             )}
@@ -285,6 +294,8 @@ function Group<T>(props: { title: string; count: string; items: T[]; row: (item:
 }
 
 function Row(props: {
+  taskID?: string
+  waitLabel?: string
   icon?: "photo" | "edit" | "plus-small" | "globe" | "magnifying-glass" | "file-tree"
   lead?: JSX.Element
   title?: string
@@ -297,17 +308,23 @@ function Row(props: {
         {(icon) => <Icon name={icon()} size="small" class="shrink-0 text-ink-muted" />}
       </Show>
       {props.children}
+      <Show when={props.waitLabel}>{(label) =>
+        <span class="basis-full ps-6 text-caption leading-tight text-ink-muted break-words" title={label()}>
+          {label()}
+        </span>
+      }</Show>
     </>
   )
-  const layout = "flex h-7 w-full min-w-0 items-center gap-2 px-3 text-start"
+  const layout = () => "flex w-full min-w-0 items-center gap-x-2 px-3 text-start " + (props.waitLabel ? "flex-wrap gap-y-0.5 py-1" : "h-7")
 
   return (
-    <Show when={props.onClick} fallback={<div class={layout} title={props.title}>{content()}</div>}>
+    <Show when={props.onClick} fallback={<div data-task-id={props.taskID} class={layout()} title={props.title}>{content()}</div>}>
       {(onClick) => (
         <button
           type="button"
           title={props.title}
-          class={quietControl({ ink: "foreground", focus: "inset", class: layout })}
+          data-task-id={props.taskID}
+          class={quietControl({ ink: "foreground", focus: "inset", class: layout() })}
           onClick={() => onClick()()}
         >
           {content()}

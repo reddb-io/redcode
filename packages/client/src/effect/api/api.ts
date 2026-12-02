@@ -8214,6 +8214,12 @@ export interface WorkerLeaseApi<E = never> {
   readonly release: WorkerLeaseReleaseOperation<E>
 }
 
+export type HarnessDelegationActivityInput = { readonly sessionID: string; readonly cursor?: string }
+export type HarnessDelegationActivityOutput = Harness.DelegationActivity
+export type HarnessDelegationActivityOperation<E = never> = (
+  input: HarnessDelegationActivityInput,
+) => Effect.Effect<HarnessDelegationActivityOutput, E>
+
 export type HarnessReconcileInput = { readonly runID: string }
 export type HarnessReconcileOutput = Harness.Run
 export type HarnessReconcileOperation<E = never> = (
@@ -8343,6 +8349,7 @@ export type HarnessCloseOutput = void
 export type HarnessCloseOperation<E = never> = (input: HarnessCloseInput) => Effect.Effect<HarnessCloseOutput, E>
 
 export interface HarnessApi<E = never> {
+  readonly delegationActivity: HarnessDelegationActivityOperation<E>
   readonly reconcile: HarnessReconcileOperation<E>
   readonly install: HarnessInstallOperation<E>
   readonly cancelLogin: HarnessCancelLoginOperation<E>
