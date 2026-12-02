@@ -33424,6 +33424,97 @@
         }
       }
     },
+    "/api/harness/sessions/{sessionID}/activity": {
+      "get": {
+        "tags": ["harness"],
+        "operationId": "harness.delegationActivity",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Harness.DelegationActivity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Harness.DelegationActivity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ConsoleForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConsoleForbiddenErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConsoleForbiddenErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/harness/runs/{runID}/reconcile": {
       "post": {
         "tags": ["harness"],
@@ -44059,6 +44150,75 @@
           }
         },
         "required": ["id", "kind", "title", "detail", "questions"],
+        "additionalProperties": false
+      },
+      "Harness.DelegationActivity": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskID": {
+                  "type": "string"
+                },
+                "runID": {
+                  "type": "string"
+                },
+                "driver": {
+                  "$ref": "#/components/schemas/Harness.Driver"
+                },
+                "state": {
+                  "$ref": "#/components/schemas/Harness.State"
+                },
+                "wait": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["startup", "resume", "model", "mcp", "approval", "verification"]
+                    },
+                    "since": {
+                      "type": "integer"
+                    },
+                    "operation": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "since"],
+                  "additionalProperties": false
+                },
+                "requests": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": ["permission", "plan", "question", "unsupported"]
+                      },
+                      "title": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["id", "kind", "title"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["taskID", "runID", "driver", "state", "requests"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["cursor", "children"],
         "additionalProperties": false
       },
       "Harness.Run": {

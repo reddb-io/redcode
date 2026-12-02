@@ -3310,6 +3310,22 @@ export type HarnessLogin = {
   detail?: string
 }
 
+export type HarnessDelegationActivity = {
+  cursor: string
+  children: Array<{
+    taskID: string
+    runID: string
+    driver: HarnessDriver
+    state: HarnessState
+    wait?: {
+      kind: "startup" | "resume" | "model" | "mcp" | "approval" | "verification"
+      since: number
+      operation?: string
+    }
+    requests: Array<{ id: string; kind: "permission" | "plan" | "question" | "unsupported"; title: string }>
+  }>
+}
+
 export type HarnessEvent = {
   cursor: number
   kind: "input" | "text" | "reasoning" | "activity" | "tool" | "error"
@@ -14054,6 +14070,13 @@ export type WorkerLeaseReleaseInput = {
 }
 
 export type WorkerLeaseReleaseOutput = void
+
+export type HarnessDelegationActivityInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly cursor?: { readonly cursor?: string }["cursor"]
+}
+
+export type HarnessDelegationActivityOutput = HarnessDelegationActivity
 
 export type HarnessReconcileInput = { readonly runID: { readonly runID: string }["runID"] }
 

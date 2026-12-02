@@ -28,7 +28,7 @@ const singleFlag = process.argv.includes("--single")
 const baselineFlag = process.argv.includes("--baseline")
 const requestedTarget = process.argv.find((arg) => arg.startsWith("--target="))?.slice("--target=".length)
 const skipInstall = process.argv.includes("--skip-install")
-const skipWebUi = process.argv.includes("--skip-web-ui")
+const skipWebUi = process.argv.includes("--skip-web-ui") && process.env.REDCODE_PACKAGED_TEST !== "browser-profile"
 // Console is a separate portable UI; regenerate it from the shared DS for every binary.
 await $`bun run build:console`.cwd(path.resolve(dir, "../server"))
 const solidPlugin = createSolidTransformPlugin()

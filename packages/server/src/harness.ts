@@ -27,6 +27,7 @@ import { SessionMessage } from "@opencode/core/session/message"
 import { SessionStore } from "@opencode/core/session/store"
 import { SubagentCompletion } from "@opencode/core/session/subagent-completion"
 import { ExternalDelegation } from "@opencode/core/external-delegation"
+import { delegationSnapshot } from "@opencode/util/delegation-activity"
 import { Location } from "@opencode/schema/location"
 import { harnessCapabilities } from "./agent-runtime/adapter"
 import { CodexRuntimeProtocol } from "./agent-runtime/adapters/codex"
@@ -99,6 +100,7 @@ function relative(directory: string, text: string) {
 }
 type Pending = { request: Harness.Request; frame: Frame }
 type Live = {
+  id: string
   release: () => Promise<void>
   wire: Wire
   turn: string
@@ -232,8 +234,23 @@ export async function createHarnesses(
   const logins = new Map<string, Harness.Login>()
   const computerUseTickets = new Map<string, { runID: string; hostID: string; expiresAt: number }>()
   const loginWires = new Map<string, { id: string; close: () => Promise<void> }>()
-  const write = (run: Harness.Run) =>
+  // Only notify a host client watching this particular parent. Coalesce synchronous adapter changes.
+  const watchers = new Map<string, Set<() => void>>()
+  const dirtyChildren = new Set<string>()
+  const activityChanged = (child: string) => {
+    if (!watchers.size || dirtyChildren.has(child) || lifetime.closed) return
+    dirtyChildren.add(child)
+    queueMicrotask(() => {
+      dirtyChildren.delete(child)
+      if (!watchers.size || lifetime.closed) return
+      const row = db.query<{ parent: string }, [string]>("SELECT parent FROM harness_delegation WHERE child=?").get(child)
+      if (row) watchers.get(row.parent)?.forEach((listener) => listener())
+    })
+  }
+  const write = (run: Harness.Run) => {
     db.query("INSERT OR REPLACE INTO run VALUES (?,?)").run(run.id, JSON.stringify(run))
+    activityChanged(run.id)
+  }
   const read = (id: string) => {
     const row = db.query<{ data: string }, [string]>("SELECT data FROM run WHERE id=?").get(id)
     if (!row) throw new Error("Harness run not found")
@@ -257,6 +274,12 @@ export async function createHarnesses(
   const wait = (connection: Live, kind: NonNullable<Harness.Run["wait"]>["kind"], operation?: string, since = Date.now()) => {
     if (connection.wait?.kind === kind && connection.wait.operation === operation) return
     connection.wait = { kind, since, operation }
+    activityChanged(connection.id)
+  }
+  const clearWait = (connection: Live) => {
+    if (!connection.wait) return
+    delete connection.wait
+    activityChanged(connection.id)
   }
   const event = (id: string, kind: Harness.Event["kind"], text: string) => {
     if (text) db.query("INSERT INTO event(run,kind,text) VALUES (?,?,?)").run(id, kind, text.slice(0, 64_000))
@@ -633,7 +656,7 @@ export async function createHarnesses(
           const next = pending.entries().next().value
           if (next) wait(connection, "mcp", next[0], next[1])
           else if (connection.wait?.kind === "mcp") {
-            connection.wait = undefined
+            clearWait(connection)
             if (run.state === "running") wait(connection, "model")
           }
           return
@@ -652,12 +675,12 @@ export async function createHarnesses(
           runtimeEvent.type === "error"
         ) {
           if ((runtimeEvent.type === "text" || runtimeEvent.type === "reasoning") && !connection.pending.size)
-            connection.wait = undefined
+            clearWait(connection)
           event(id, runtimeEvent.type, runtimeEvent.text)
           return
         }
         if (runtimeEvent.type === "tool") {
-          if (!connection.pending.size) connection.wait = undefined
+          if (!connection.pending.size) clearWait(connection)
           if (runtimeEvent.name === "compact") {
             if (db.query("SELECT 1 FROM event WHERE run=? AND call=?").get(id, runtimeEvent.id)) return
             const compactions = (connection.compactions ??= new Set())
@@ -769,7 +792,7 @@ export async function createHarnesses(
         )
         connection.turn = ""
         connection.input = undefined
-        connection.wait = undefined
+        clearWait(connection)
         connection.pending.clear()
         update(id, {
           ...(runtimeEvent.nativeID ? { nativeID: runtimeEvent.nativeID } : {}),
@@ -866,6 +889,7 @@ export async function createHarnesses(
     const connection = handle.wire
     if (connection.pid) recordPID(connection.pid)
     live.set(run.id, {
+      id: run.id,
       release: handle.release,
       wire: connection,
       turn: "",
@@ -916,7 +940,7 @@ export async function createHarnesses(
         attached.openingMcp = undefined
         for (const value of frames) frame(run.id, value)
       }
-      if (attached?.wait?.kind === "startup" || attached?.wait?.kind === "resume") attached.wait = undefined
+      if (attached?.wait?.kind === "startup" || attached?.wait?.kind === "resume") clearWait(attached)
       return update(run.id, { state: "ready" })
     } catch (error) {
       update(run.id, { state: "failed", detail: error instanceof Error ? error.message : String(error) })
@@ -982,7 +1006,7 @@ export async function createHarnesses(
         ...(next.images ? { images: Schema.decodeUnknownSync(StoredImages)(next.images) } : {}),
       })
     } catch (error) {
-      connection.wait = undefined
+      clearWait(connection)
       update(id, { state: "unknown", detail: String(error) })
     } finally {
       connection.sending = false
@@ -1045,7 +1069,46 @@ export async function createHarnesses(
     transitioning.set(id, opening)
     return opening
   }
+  const activitySnapshot = (parent: string): Harness.DelegationActivity => {
+    const rows = db.query<{ id: string; child: string; driver: Harness.Driver }, [string]>(
+      "SELECT id,child,driver FROM harness_delegation WHERE parent=? AND driver IN ('codex','claude') AND phase IN ('starting','admitted') ORDER BY id",
+    ).all(parent)
+    const children = rows.flatMap((row) => {
+      const run = db.query<{ data: string }, [string]>("SELECT data FROM run WHERE id=?").get(row.child)
+      if (!run) return []
+      const { state } = Schema.decodeUnknownSync(Schema.fromJsonString(Harness.Run))(run.data)
+      return [{ taskID: row.id, runID: row.child, driver: row.driver, state, wait: live.get(row.child)?.wait,
+        requests: requests(row.child).map(({ id, kind, title }) => ({ id, kind, title })) }]
+    })
+    return { children, cursor: createHash("sha256").update(JSON.stringify(children)).digest("hex") }
+  }
   const service = {
+    async delegationActivity(sessionID: string, cursor: string | undefined, signal: AbortSignal) {
+      signal.throwIfAborted()
+      const parent = "session:" + sessionID
+      const snapshot = activitySnapshot(parent)
+      if (cursor !== snapshot.cursor || lifetime.closed) return snapshot
+      return new Promise<Harness.DelegationActivity>((resolve, reject) => {
+        const listeners = watchers.get(parent) ?? new Set<() => void>()
+        const cleanup = () => {
+          clearTimeout(timer)
+          signal.removeEventListener("abort", abort)
+          listeners.delete(change)
+          if (!listeners.size) watchers.delete(parent)
+        }
+        const abort = () => { cleanup(); reject(signal.reason) }
+        const change = () => {
+          const next = activitySnapshot(parent)
+          if (next.cursor === cursor && !lifetime.closed) return
+          cleanup()
+          resolve(next)
+        }
+        const timer = setTimeout(() => { cleanup(); resolve(snapshot) }, 20_000)
+        signal.addEventListener("abort", abort, { once: true })
+        listeners.add(change)
+        watchers.set(parent, listeners)
+      })
+    },
     memoryOwners() {
       const seen = new Set<number>()
       const active = [...live.entries()].flatMap(([id, connection]) => {
@@ -1542,6 +1605,7 @@ export async function createHarnesses(
         abandonTools(id)
       })
       lifetime.closed = true
+      watchers.forEach((listeners) => listeners.forEach((listener) => listener()))
       if (recoveryTimer) clearTimeout(recoveryTimer)
       const stopping = delegation.stop()
       const logins = [...loginWires.values()]
@@ -1751,13 +1815,14 @@ const layer = (options: { sessionDelegation: boolean }) =>
               const id = Session.ID.make(sessionID)
               const session = await Effect.runPromise(sessions.get(id))
               const active = await Effect.runPromise(sessions.active)
+              const delegation = delegationSnapshot(JSON.parse(result))
               await Effect.runPromise(
                 sessions.synthetic({
                   sessionID: id,
                   id: SessionMessage.ID.make(`msg_external_${createHash("sha256").update(requestID).digest("hex")}`),
                   description: "Delegated task result",
                   text: `<delegated_task_result>\n${result}\n</delegated_task_result>`,
-                  metadata: { source: "external-delegation", taskID: requestID },
+                  metadata: { source: "external-delegation", taskID: requestID, ...(delegation && { delegation }) },
                   ...(session.outcome === "interrupted" && !active.has(id) ? { resume: false } : {}),
                 }),
               )
@@ -1942,9 +2007,10 @@ const layer = (options: { sessionDelegation: boolean }) =>
         gateway.set({
           delegate: async (sessionID, directory, request) => {
             const session = await Effect.runPromise(sessions.get(Session.ID.make(sessionID)))
-            if ((await realpath(session.location.directory)) !== (await realpath(directory)))
+            const checkout = await realpath(session.location.directory)
+            if (checkout !== (await realpath(directory)))
               throw new Error("The session location changed; retry from its current checkout")
-            return service.delegateFromSession(sessionID, directory, request)
+            return service.delegateFromSession(sessionID, checkout, request)
           },
           status: service.sessionDelegationStatus,
           cancel: service.cancelSessionDelegation,
