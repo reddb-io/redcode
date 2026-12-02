@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline"
-import { appendFileSync } from "node:fs"
+import { appendFileSync, existsSync } from "node:fs"
 
 const [driver, capture, ...args] = process.argv.slice(2)
 // A forked Claude session gets a new native identity.
@@ -12,6 +12,16 @@ if (args.includes("status")) {
   // A probe that inherits the launching Claude Code session's variables would report that session's state.
   console.log(JSON.stringify({ loggedIn: !process.env.CLAUDECODE, authMethod: "claude.ai", subscriptionType: "max" }))
   process.exit(0)
+}
+// The graphical test opens the same parent in both clients before allowing either fixture to ask.
+async function permissionGate(text: string) {
+  if (text !== "gated permission") return text
+  const deadline = Date.now() + 120_000
+  while (!existsSync(capture + ".allow")) {
+    if (Date.now() >= deadline) throw new Error("Timed out waiting for the test permission gate")
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  return "permission"
 }
 const send = (value: object) => console.log(JSON.stringify(value))
 const state = {
@@ -211,7 +221,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       state.turn = `turn-${value.id}`
       send({ id: value.id, result: { turn: { id: state.turn } } })
       send({ method: "turn/started", params: { threadId: state.thread, turn: { id: state.turn } } })
-      const text = value.params.input.find((item: { type: string }) => item.type === "text")?.text ?? ""
+      const text = await permissionGate(value.params.input.find((item: { type: string }) => item.type === "text")?.text ?? "")
       if (text === "compact-success" || text === "compact-without-result") {
         const item = { type: "contextCompaction", id: text }
         const params = { threadId: state.thread, turnId: state.turn, item }
@@ -461,10 +471,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       state.prompt = value.uuid
       send({ type: "system", subtype: "init", session_id: claudeSession })
-      const text =
+      const text = await permissionGate(
         typeof value.message.content === "string"
           ? value.message.content
           : (value.message.content.find((item: { type: string }) => item.type === "text")?.text ?? "")
+      )
       state.claudeActive = text === "hold" || text === "permission"
       if (text.startsWith("delegate:")) {
         send({

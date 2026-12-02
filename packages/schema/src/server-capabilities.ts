@@ -12,6 +12,7 @@ export const Feature = {
   sessionObservation: "session.observation",
   workerLease: "worker.lease",
   memoryCaptures: "diagnostics.memory-captures",
+  delegationActivity: "harness.delegation-activity",
   computerUseHarnessBinding: "harness.computer-use-binding",
   automationOverview: "automation.overview",
 } as const

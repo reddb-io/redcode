@@ -5,18 +5,22 @@ import { useI18n } from "@opencode/ui/context/i18n"
 import { DiffChanges } from "@opencode/ui/diff-changes"
 import { Icon } from "@opencode/ui/icon"
 import { getDirectory, getFilename } from "@opencode/util/path"
+import { terminal } from "@opencode/util/delegation-activity"
 import { For, Show, createMemo, createSignal, type JSX } from "solid-js"
 import { useData } from "../context"
 import { sessionOutputCounts, type SessionOutputs, type SubagentStatus } from "./outputs"
 
 const visibleRows = 5
 
-const statusTone = { running: "info", done: "success", failed: "danger" } as const
+const statusTone = { running: "info", done: "success", failed: "danger", waiting: "warning", interrupted: "warning", unknown: "neutral" } as const
 
 const statusLabel = {
   running: "ui.sessionOutputs.running",
   done: "ui.sessionOutputs.done",
   failed: "ui.sessionOutputs.failed",
+  waiting: "ui.sessionOutputs.waiting",
+  interrupted: "ui.sessionOutputs.interrupted",
+  unknown: "ui.sessionOutputs.unknown",
 } as const
 
 /**
@@ -40,9 +44,7 @@ export function SessionOutputsCard(props: {
   const subagents = createMemo(() =>
     props.outputs.subagents.map((item) => {
       const live = item.sessionID ? props.liveStatus?.(item.sessionID) : undefined
-      // A live child outranks its call, and an idle one ends a call that only reported starting in the background;
-      // the call keeps its own verdict otherwise.
-      if (live === "running" || (live && item.status === "running")) return { ...item, status: live }
+      if (live && !item.delivered && !terminal(item.status)) return { ...item, status: live }
       return item
     }),
   )
@@ -187,6 +189,11 @@ export function SessionOutputsCard(props: {
                 </span>
                 <Show when={item.agent}>
                   <span class="max-w-[6rem] shrink-0 truncate text-caption text-ink-muted">{item.agent}</span>
+                </Show>
+                <Show when={item.delivered || item.status !== "running"}>
+                  <span class="max-w-[55%] truncate text-caption text-ink-muted" title={item.waitLabel}>
+                    {item.waitLabel ?? i18n.t(statusLabel[item.status])}{item.delivered && ` · ${i18n.t("ui.sessionOutputs.delivered")}`}
+                  </span>
                 </Show>
               </Row>
             )}
