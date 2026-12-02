@@ -47,6 +47,7 @@ type RetryStatus = {
 
 export type TurnState = {
   readonly started: boolean
+  readonly admission?: "queued" | "starting"
   readonly tools: ReadonlyMap<string, Tool>
   readonly retries: ReadonlyMap<string, RetryStatus>
   readonly compactions: ACPCompaction.Tracked
@@ -143,6 +144,23 @@ export function fold(state: TurnState, event: OpenCodeEvent, ctx: TurnContext): 
   }
   if (event.type === "session.inbox.delivered" && event.data.inboxID === ctx.start.id)
     return { state: { ...state, started: true }, outputs: [] }
+  // Preparing instructions can fail before the runner delivers the input.
+  // Attribute that failure only to a new root execution after our own enqueue.
+  if (!state.started && sessionID === ctx.sessionID) {
+    if (event.type === "session.inbox.enqueued" && event.data.inboxID === ctx.start.id)
+      return { state: { ...state, admission: "queued" }, outputs: [] }
+    if (event.type === "session.execution.started" && state.admission === "queued")
+      return { state: { ...state, admission: "starting" }, outputs: [] }
+    if (state.admission === "starting") {
+      if (event.type === "session.execution.failed") return rootEvent(state, event, ctx)
+      if (
+        event.type === "session.inbox.delivered" ||
+        event.type === "session.execution.succeeded" ||
+        event.type === "session.execution.interrupted"
+      )
+        return { state: { ...state, admission: "queued" }, outputs: [] }
+    }
+  }
   if (!state.started) return { state, outputs: [] }
   return child ? childEvent(state, event, ctx, child) : rootEvent(state, event, ctx)
 }

@@ -77,6 +77,19 @@ type Row = {
 
 const rows: Row[] = [
   {
+    name: "reports a new execution's startup failure before the queued prompt is delivered",
+    events: [
+      durableEvent("session.inbox.enqueued", {
+        sessionID: root,
+        inboxID: "msg_input",
+        item: { type: "user", payload: { text: "teste" }, delivery: "steer" },
+      }),
+      durableEvent("session.execution.started", { sessionID: root }),
+      failed(root, { type: "session.error", message: "Instruction initialization blocked" }),
+    ],
+    expected: { terminal: "failed", failure: "ACPServiceFailureError" },
+  },
+  {
     name: "ignores a session's events until its own input is delivered",
     events: [textDelta(root, "msg_early", "early"), delivered(root, "msg_other_input"), succeeded(root)],
     expected: { updates: [], terminal: undefined },

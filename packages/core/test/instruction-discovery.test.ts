@@ -396,7 +396,10 @@ describe("ConfigInstructionPlugin.Plugin", () => {
         const global = path.join(tmp.path, "global")
         const home = path.join(tmp.path, "home")
         const project = path.join(tmp.path, "scratch", "repo")
-        const directory = path.join(project, "packages", "core")
+        // VS Code on Windows may send a lower-case drive even when the project's drive is upper-case.
+        const editorProject = project.replace(/^[A-Za-z](?=:)/, (drive) => drive.toLowerCase())
+        const projectRoot = project.replace(/^[A-Za-z](?=:)/, (drive) => drive.toUpperCase())
+        const directory = path.join(editorProject, "packages", "core")
         return Effect.gen(function* () {
           yield* Effect.promise(() => fs.mkdir(directory, { recursive: true }))
           yield* start()
@@ -404,7 +407,7 @@ describe("ConfigInstructionPlugin.Plugin", () => {
           expect(yield* watcher.subscriptions()).toEqual([
             { path: path.join(global, "AGENTS.md"), type: "file" },
             { path: path.join(home, ".claude", "CLAUDE.md"), type: "file" },
-            ...[directory, path.join(project, "packages"), project].flatMap((folder) =>
+            ...[directory, path.join(editorProject, "packages"), editorProject].flatMap((folder) =>
               ["AGENTS.md", "CLAUDE.md", "CONTEXT.md"].map((name) => ({ path: path.join(folder, name), type: "file" as const })),
             ),
           ])
@@ -418,7 +421,7 @@ describe("ConfigInstructionPlugin.Plugin", () => {
                 Location.Service.of(
                   location(
                     { directory: AbsolutePath.make(directory) },
-                    { projectDirectory: AbsolutePath.make(project) },
+                    { projectDirectory: AbsolutePath.make(projectRoot) },
                   ),
                 ),
               ),
