@@ -138,6 +138,7 @@ const suites = {
     "test/shell-polling.test.ts",
     "test/v1-migration.test.ts",
     "test/tool-subagent.test.ts",
+    "test/task-external.test.ts",
     "test/tool-edit.test.ts",
     "test/git.test.ts",
     "test/snapshot.test.ts",

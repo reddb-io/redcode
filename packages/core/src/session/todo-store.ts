@@ -186,6 +186,14 @@ const make = Effect.gen(function* () {
           (source ? content : undefined)
         const externalInputs = item.externalInputs ?? before?.externalInputs
         if (
+          status === "completed" &&
+          item.externalInputs &&
+          SessionTaskFacts.hash(item.externalInputs) !== SessionTaskFacts.hash(before?.externalInputs)
+        )
+          return yield* new SessionTodo.Error({
+            message: "Set the external deliveries and integration command on the open task before accepting it",
+          })
+        if (
           externalInputs &&
           (!externalInputs.command.trim() ||
             new Set(externalInputs.requestIDs).size !== externalInputs.requestIDs.length)

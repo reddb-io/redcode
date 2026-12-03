@@ -53010,6 +53010,9 @@
       "Todo": {
         "type": "object",
         "properties": {
+          "externalInputs": {
+            "$ref": "#/components/schemas/Todo.ExternalInputs"
+          },
           "id": {
             "type": "string"
           },
@@ -53361,6 +53364,56 @@
         "required": ["callID", "messageID", "explanation", "tool", "hash", "observed"],
         "additionalProperties": false
       },
+      "Todo.ExternalInputs": {
+        "type": "object",
+        "properties": {
+          "requestIDs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "minItems": 1,
+            "maxItems": 32
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exact integration test command to run in the parent session's checkout after all deliveries"
+          }
+        },
+        "required": ["requestIDs", "command"],
+        "additionalProperties": false,
+        "description": "Link the taskIDs returned by external_delegate to this integration task and choose a joint verification command. Omit on subsequent updates to preserve the binding."
+      },
+      "Todo.ExternalReport": {
+        "type": "object",
+        "properties": {
+          "requestID": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "completed", "failed", "interrupted", "empty"]
+          },
+          "driver": {
+            "type": "string",
+            "enum": ["codex", "claude"]
+          },
+          "childID": {
+            "type": "string"
+          },
+          "messageID": {
+            "type": "string"
+          },
+          "excerpt": {
+            "type": "string"
+          }
+        },
+        "required": ["requestID", "status"],
+        "additionalProperties": false
+      },
       "Todo.Graph": {
         "type": "object",
         "properties": {
@@ -53641,6 +53694,41 @@
               }
             },
             "required": ["binding", "contractCurrent", "issues"],
+            "additionalProperties": false
+          },
+          "external": {
+            "type": "object",
+            "properties": {
+              "reports": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Todo.ExternalReport"
+                }
+              },
+              "issue": {
+                "type": "string"
+              },
+              "check": {
+                "type": "object",
+                "properties": {
+                  "callID": {
+                    "type": "string"
+                  },
+                  "messageID": {
+                    "type": "string"
+                  },
+                  "passed": {
+                    "type": "boolean"
+                  },
+                  "excerpt": {
+                    "type": "string"
+                  }
+                },
+                "required": ["callID", "messageID", "passed"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["reports"],
             "additionalProperties": false
           },
           "overlaps": {

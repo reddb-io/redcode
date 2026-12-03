@@ -348,3 +348,25 @@ invent S1 execution or an upstream provider for an external harness. Unavailable
 statistics, reasoning/cache breakdowns and costs remain `null`. Prompt counts reflect admitted host
 inputs. No raw protocol frames or text events are forwarded. Numeric records survive host restart and
 are acknowledged only after copying into the reporter's durable outbox.
+
+
+### Verify a combined Codex and Claude delivery
+
+When external agents work on the two sides of an interface, use their returned delegation
+`taskID` values as `externalInputs.requestIDs` on the parent integration todo. Choose the
+foreground check that exercises both sides in the parent checkout, for example:
+
+```json
+{
+  "id": "todo_integrate",
+  "externalInputs": {
+    "requestIDs": ["<Codex delegation taskID>", "<Claude delegation taskID>"],
+    "command": "bun test test/api-desktop-contract.test.ts"
+  }
+}
+```
+
+`task_reconcile` shows each delivery's executor, run and parent message reference, a short
+excerpt, and the joint check's result. Run the declared command after both reports arrive.
+Cite its successful parent tool call when completing the todo. A missing or empty report,
+an interrupted child, a check from a different checkout, and a failed rerun keep it open.

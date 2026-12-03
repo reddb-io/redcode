@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import path from "node:path"
 import fs from "node:fs/promises"
 import { $ } from "bun"
@@ -760,3 +761,47 @@ for (const location of ["source", "target"]) {
     30_000,
   )
 }
+
+it.live("binds external deliveries to a persisted todo and rejects an unrelated passing parent check", () =>
+  Effect.gen(function* () {
+    const state = yield* fixture()
+    const todos = yield* SessionTodoStore.Service
+    const id = state.parent.id
+    const command = "git rev-parse --verify HEAD"
+    const binding = { requestIDs: ["api-contract", "desktop-contract"], command }
+    yield* todos.write({ sessionID: id, todos: [{ id: "todo_joint", externalInputs: binding }] })
+    expect((yield* todos.get(id)).find((task) => task.id === "todo_joint")?.externalInputs).toEqual(binding)
+    const url = "/api/session/" + id + "/todo/todo_joint/reconciliation"
+    const read = () =>
+      Effect.promise(async () => {
+        const response = await state.request(url)
+        expect(response.status).toBe(200)
+        return Schema.decodeUnknownSync(Schema.Struct({ data: SessionTodo.Reconciliation }))(await response.json()).data
+      })
+    expect((yield* read()).external?.reports.map((item) => item.status)).toEqual(["pending", "pending"])
+    for (const [seq, requestID] of binding.requestIDs.entries()) {
+      const driver = seq === 0 ? "codex" : "claude"
+      const snapshot = { driver, childID: driver + "-run", taskID: requestID, status: "completed" }
+      const message = Schema.decodeUnknownSync(SessionMessage.Synthetic)({
+        id: "msg_external_" + createHash("sha256").update(requestID).digest("hex"),
+        time: { created: Date.now() - 10 },
+        type: "synthetic",
+        metadata: { source: "external-delegation", taskID: requestID, delegation: snapshot },
+        text:
+          "<delegated_task_result>" +
+          JSON.stringify({ ...snapshot, events: [{ kind: "text", text: "Unit checks passed" }] }) +
+          "</delegated_task_result>",
+      })
+      yield* saveMessage(id, message, 100 + seq)
+    }
+    const isolated = yield* check(id, state.target, 102, "unused", ["git", "status", "--short"])
+    const refusal = yield* todos
+      .write({ sessionID: id, todos: [{ id: "todo_joint", status: "completed", evidence: isolated }] })
+      .pipe(Effect.flip)
+    expect(refusal.message).toContain("declared integration command")
+    const joint = yield* check(id, state.target, 103, "unused", command.split(" "))
+    expect((yield* read()).external?.check).toMatchObject({ callID: joint.callID, passed: true })
+    yield* todos.write({ sessionID: id, todos: [{ id: "todo_joint", status: "completed", evidence: joint }] })
+    expect((yield* read()).acceptance).toBe("accepted")
+  }),
+)
