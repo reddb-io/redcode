@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { expectPath, holdRoute, NO_PROVIDER, project, REMOTE_SERVER, seed, SERVER, sessionHref } from "../utils/app"
 import { mockForeignSessions } from "../utils/session-import"
-import { mockNativeUsage } from "../utils/agent-operation-fixture"
+import { mockDashboardDrilldown, mockNativeUsage } from "../utils/agent-operation-fixture"
 import { mockOpenCodeServer } from "../utils/mock-server"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { mockRemoteServer } from "../utils/workspace"
@@ -74,6 +74,42 @@ test("Home filters historical session activity without changing live runtime", a
   await expect
     .poll(() => ["from", "to"].map((key) => Number(usage.requests.at(-1)?.searchParams.get(key))))
     .toEqual(bounds)
+})
+
+test("Home opens the matching child from live project and historical model filters", async ({ page }) => {
+  const mock = await mockDashboardDrilldown(page)
+  await seed(page, { projects: { local: [{ worktree: fixture.directory, expanded: true }] } })
+  await page.goto("/")
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: /^Projects:/ })
+    .click()
+  await page
+    .getByRole("dialog", { name: "Projects", exact: true })
+    .getByRole("button", { name: fixture.project.name, exact: true })
+    .click()
+  const dashboard = page.getByRole("region", { name: "Session activity" })
+  await dashboard.getByRole("button", { name: /^Running now\s*1$/ }).click()
+  const running = page.getByRole("region", { name: "Running now", exact: true })
+  await expect(running).toContainText(fixture.expected.childTitle)
+  await expect(running).not.toContainText("Other project")
+  await dashboard.getByRole("button", { name: /^Needs me\s*1$/ }).click()
+  const needsMe = page.getByRole("region", { name: "Needs me", exact: true })
+  await expect(needsMe).toContainText(fixture.expected.childTitle)
+  await mock.settle()
+  await expect(needsMe).toContainText("No conversations match this filter.")
+  await needsMe.getByRole("button", { name: "Clear filter" }).click()
+  await expect(row(page, fixture.expected.sourceTitle)).toBeVisible()
+  await dashboard.getByRole("button", { name: "Show breakdown" }).click()
+  await dashboard.getByRole("button", { name: "opencode/native-test", exact: true }).click()
+  const matches = page.getByRole("region", { name: "Responses from opencode/native-test" })
+  await expect(matches).toContainText(fixture.expected.childTitle)
+  const query = mock.modelRequests.at(-1)!.searchParams
+  const summary = mock.usage.requests.at(-1)!.searchParams
+  for (const key of ["from", "to", "project"]) expect(query.get(key)).toBe(summary.get(key))
+  expect([query.get("providerID"), query.get("modelID")]).toEqual(["opencode", "native-test"])
+  await row(page, fixture.expected.childTitle).click()
+  await expectPath(page, sessionHref(fixture.childID))
 })
 
 test("opens memory monitoring directly from Home", async ({ page }) => {
