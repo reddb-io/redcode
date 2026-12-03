@@ -104,6 +104,7 @@ type Live = {
   release: () => Promise<void>
   wire: Wire
   turn: string
+  threadEffort?: string
   pending: Map<string, Pending>
   sending: boolean
   wait?: Harness.Run["wait"]
@@ -932,9 +933,12 @@ export async function createHarnesses(
       await handle.initialize(() =>
         adapter.initialize({ appVersion: app.version, directory: canonical, run, wire: connection, computerUse }),
       )
-      const opened = await adapter.open({ appVersion: app.version, directory: canonical, run, wire: connection, computerUse })
+      const { threadEffort, ...opened } = await adapter.open({
+        appVersion: app.version, directory: canonical, run, wire: connection, computerUse,
+      })
       if (opened.nativeID || opened.effectiveModel) update(run.id, opened)
       const attached = live.get(run.id)
+      if (attached) attached.threadEffort = threadEffort
       if (attached?.openingMcp) {
         const frames = attached.openingMcp
         attached.openingMcp = undefined
@@ -973,6 +977,7 @@ export async function createHarnesses(
     const result = await agentRuntime(run.driver).prompt({
       prompt,
       run,
+      threadEffort: connection.threadEffort,
       steer,
       turn: connection.turn,
       wire: connection.wire,

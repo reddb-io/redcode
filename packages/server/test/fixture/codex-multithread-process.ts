@@ -38,13 +38,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id: value.id, result: { data: [], nextCursor: null } })
     continue
   }
-  if (value.method === "thread/start") {
-    const thread = `thread-${++threads.count}`
-    send({ id: value.id, result: { thread: { id: thread }, model: value.params.model, modelProvider: managedProvider } })
-    continue
-  }
-  if (value.method === "thread/resume") {
-    send({ id: value.id, result: { thread: { id: value.params.threadId }, model: value.params.model, modelProvider: managedProvider } })
+  if (value.method === "thread/start" || value.method === "thread/resume") {
+    const id = value.method === "thread/start" ? `thread-${++threads.count}` : value.params.threadId
+    send({
+      id: value.id,
+      result: {
+        thread: { id }, model: value.params.model, modelProvider: managedProvider,
+        reasoningEffort: value.params.config?.model_reasoning_effort ?? "low",
+      },
+    })
     continue
   }
   if (value.method === "turn/start") {

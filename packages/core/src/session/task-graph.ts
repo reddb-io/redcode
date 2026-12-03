@@ -60,6 +60,7 @@ export function fingerprint(task: SessionTodo.Info, tasks: ReadonlyArray<Session
   return SessionTaskFacts.hash({
     content: task.content,
     criterion: task.criterion,
+    externalInputs: task.externalInputs,
     source: task.source,
     phase: task.phase ?? "build",
     parentID: task.parentID,
@@ -74,6 +75,7 @@ export function proof(task: SessionTodo.Info) {
   return SessionTaskFacts.hash({
     content: task.content,
     criterion: task.criterion,
+    externalInputs: task.externalInputs,
     source: task.source,
     evidence: task.evidence,
     inputs: task.inputs,

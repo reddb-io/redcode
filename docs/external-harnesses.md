@@ -184,11 +184,12 @@ Code's own modes. In plan mode, Claude's proposed plan appears as an approval re
 lets Claude start the work, and the run then records that it left plan mode. **Full access** runs every
 action without asking, so choose it only for a checkout you trust.
 
-A Codex harness takes the same reasoning effort, applied from its first turn, and three permission
-modes. **Ask before leaving the workspace sandbox**, the default, lets Codex work inside the checkout and
+A Codex harness applies the selected reasoning effort when it opens or resumes the native thread
+and when it starts a turn. Leaving effort unset uses the profile effort reported by Codex for that thread.
+**Ask before leaving the workspace sandbox**, the default permission mode, lets Codex work inside the checkout and
 asks before anything outside it. **Auto** lets Codex's own reviewer approve or deny those requests
-instead of asking you. **Full access** turns the sandbox and approvals off. Codex has no plan mode, and
-its sandbox already accepts edits, so it rejects the other two modes.
+instead of asking you. **Plan before making changes** selects Codex's plan collaboration mode and
+keeps the workspace sandbox. **Full access** turns the sandbox and approvals off.
 
 Claude's tool activity, including its subagents', names the command, file or query each call acts on. On
 a subscription, the run also shows a notice when Claude is close to a usage limit, and an error with the
@@ -348,3 +349,39 @@ invent S1 execution or an upstream provider for an external harness. Unavailable
 statistics, reasoning/cache breakdowns and costs remain `null`. Prompt counts reflect admitted host
 inputs. No raw protocol frames or text events are forwarded. Numeric records survive host restart and
 are acknowledged only after copying into the reporter's durable outbox.
+
+
+### Verify a combined Codex and Claude delivery
+
+When external agents work on the two sides of an interface, use their returned delegation
+`taskID` values as `externalInputs.requestIDs` on the parent integration todo. Choose the
+foreground check that exercises both sides in the parent checkout, for example:
+
+```json
+{
+  "id": "todo_integrate",
+  "externalInputs": {
+    "requestIDs": ["<Codex delegation taskID>", "<Claude delegation taskID>"],
+    "command": "bun test test/api-desktop-contract.test.ts"
+  }
+}
+```
+
+`task_reconcile` shows each delivery's executor, run and parent message reference, a short
+excerpt, and the joint check's result. Run the declared command after both reports arrive.
+Cite its successful parent tool call when completing the todo. A missing or empty report,
+an interrupted child, a check from a different checkout, and a failed rerun keep it open.
+
+To retry cancelled work, start a new delegation and replace the cancelled ID in the open
+todo's `externalInputs.requestIDs`. Keep the IDs of any other contributors. Reusing a
+harness `requestID` retrieves the original attempt. Cancellation freezes its result for the
+parent before the host signals the child. If the signal fails, the child may still be
+running and the error includes its ID. Late output cannot satisfy the replacement's
+delivery, including after a server restart. Verify the new delivery with a fresh parent check.
+
+Long reports from native Redcode subagents show their beginning and end in the parent
+conversation. The omission marker includes the child session and, for new replies, its exact
+message ID. Open the child to read it, or pass those IDs to `session_history` and follow
+`nextOffset` to page through the original. This applies to foreground, background and
+recovered results. The child keeps its complete answer. For tracked tasks, `task_reconcile`
+shows the same excerpt along with the original byte count and hash.

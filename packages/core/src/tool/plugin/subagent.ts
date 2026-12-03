@@ -344,7 +344,7 @@ export const Plugin = {
       readonly childID: SessionSchema.ID
       readonly from: SessionMessage.ID
       readonly prompt: string
-      readonly text: string
+      readonly reply: SubagentCompletion.Reply
     }) {
       const child = yield* sessions.get(input.childID)
       const brief = SubagentReview.read(child.metadata)
@@ -352,11 +352,11 @@ export const Plugin = {
       const stop = stopped(first.checkpoints)
       if (stop) {
         yield* record(input.childID, { result: stop.result, checkpoints: first.checkpoints })
-        return `${input.text}\n\n${stop.block}`
+        return { ...input.reply, text: `${input.reply.text}\n\n${stop.block}` }
       }
       if (!SubagentReview.supervised(brief)) {
         yield* record(input.childID, { checkpoints: first.checkpoints })
-        return input.text
+        return input.reply
       }
       const subject = { parentID: input.parentID, child, brief, prompt: input.prompt }
       const verdict = yield* judge({ ...subject, run: first, repaired: false })
@@ -365,7 +365,7 @@ export const Plugin = {
           result: IntelligenceSubagentReview.recorded(verdict, Date.now()),
           checkpoints: first.checkpoints,
         })
-        return `${input.text}\n\n${IntelligenceSubagentReview.reviewBlock(verdict)}`
+        return { ...input.reply, text: `${input.reply.text}\n\n${IntelligenceSubagentReview.reviewBlock(verdict)}` }
       }
       // One repair round a call, in the same child, and one review after it: the parent reads
       // whatever that second review says. A repair that cannot be admitted keeps the first verdict.
@@ -386,19 +386,19 @@ export const Plugin = {
           result: IntelligenceSubagentReview.recorded(verdict, Date.now()),
           checkpoints: first.checkpoints,
         })
-        return `${input.text}\n\n${IntelligenceSubagentReview.reviewBlock(verdict)}`
+        return { ...input.reply, text: `${input.reply.text}\n\n${IntelligenceSubagentReview.reviewBlock(verdict)}` }
       }
       const stopRepair = stopped(second.checkpoints)
       if (stopRepair) {
         yield* record(input.childID, { result: stopRepair.result, checkpoints: second.checkpoints })
-        return `${second.text}\n\n${stopRepair.block}`
+        return { text: `${second.text}\n\n${stopRepair.block}`, messageID: second.replyID }
       }
       const revised = yield* judge({ ...subject, run: second, repaired: true })
       yield* record(input.childID, {
         result: IntelligenceSubagentReview.recorded(revised, Date.now()),
         checkpoints: second.checkpoints,
       })
-      return `${second.text}\n\n${IntelligenceSubagentReview.reviewBlock(revised)}`
+      return { text: `${second.text}\n\n${IntelligenceSubagentReview.reviewBlock(revised)}`, messageID: second.replyID }
     })
 
     yield* ctx.tool
@@ -716,13 +716,13 @@ export const Plugin = {
                     agent: agent.name,
                     description: input.description,
                   }
-                  yield* subagents.start(recovery, (text) =>
+                  yield* subagents.start(recovery, (reply) =>
                     reviewResult({
                       parentID: parent.id,
                       childID: child.id,
                       from: admitted.id,
                       prompt: input.prompt,
-                      text,
+                      reply,
                     }),
                   )
 
@@ -749,7 +749,7 @@ export const Plugin = {
                   // Failure surfaces keep the sessionID visible so the model can continue the child.
                   if (result?.info.status === "error")
                     return yield* new ToolFailure({
-                      message: `Subagent failed (sessionID: ${child.id}): ${result.info.error ?? "unknown error"}`,
+                      message: `Subagent failed (sessionID: ${child.id}): ${SubagentCompletion.parentReport(child.id, { text: result.info.error ?? "unknown error" })}`,
                     })
                   if (result?.info.status === "cancelled")
                     return yield* new ToolFailure({ message: `Subagent cancelled (sessionID: ${child.id})` })

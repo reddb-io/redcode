@@ -85,6 +85,13 @@ describe("agent runtime registry", () => {
     expect(agentRuntime("codex").launchArgs(run("codex"))).toEqual(["app-server"])
   })
 
+  test("local Codex refuses to resume a different native thread", async () => {
+    const runtime = run("codex")
+    const wire = { request: async () => ({ thread: { id: "other-thread" } }) } as unknown as Wire
+    await expect(agentRuntime("codex").open({ appVersion: "test", directory: runtime.directory, run: runtime, wire }))
+      .rejects.toThrow("different thread identity")
+  })
+
   test("managed Codex refuses a different thread, model or provider on resume", async () => {
     const runtime = { ...run("codex"), providerInstanceID: `codex-chatgpt-${"a".repeat(64)}` }
     const original = { thread: { id: runtime.nativeID }, model: runtime.model, modelProvider: "openai_token_sharing" }

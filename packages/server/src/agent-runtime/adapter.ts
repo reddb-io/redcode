@@ -28,6 +28,7 @@ export type AgentRuntimeOpen = {
 export type AgentRuntimePrompt = {
   prompt: { id: string; text: string; images?: readonly Harness.Image[] }
   run: Harness.Run
+  threadEffort?: string
   steer: boolean
   turn: string
   wire: Wire
@@ -54,7 +55,7 @@ export type AgentRuntimeAdapter = {
   initialize(input: AgentRuntimeOpen): Promise<void>
   interrupt(input: { run: Harness.Run; turn: string; wire: Wire }): Promise<void>
   launchArgs(run: Harness.Run): string[]
-  open(input: AgentRuntimeOpen): Promise<{ nativeID?: string; effectiveModel?: string }>
+  open(input: AgentRuntimeOpen): Promise<{ nativeID?: string; effectiveModel?: string; threadEffort?: string }>
   prompt(input: AgentRuntimePrompt): Promise<{ turn?: string }>
 }
 

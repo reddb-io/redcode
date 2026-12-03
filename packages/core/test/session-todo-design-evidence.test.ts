@@ -30,7 +30,14 @@ const it = testEffect(
     Location.node.replace(tempLocationLayer),
     SessionTaskFacts.node.replace(
       Layer.mock(SessionTaskFacts.Service, {
-        load: () => Effect.sync(() => ({ requests, results: SessionTaskFacts.project(history) })),
+        load: (sessionID) =>
+          Effect.sync(() => ({
+            sessionID,
+            directory: undefined,
+            deliveries: new Map(),
+            requests,
+            results: SessionTaskFacts.project(history),
+          })),
       }),
     ),
     Intelligence.node.replace(

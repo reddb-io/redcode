@@ -13,6 +13,7 @@ import { SessionSchema } from "./schema.js"
 import { SessionTaskFacts } from "./task-facts.js"
 import { SessionTaskAssignments } from "./task-assignments.js"
 import { SessionTaskGraph } from "./task-graph.js"
+import { SessionTaskExternal } from "./task-external.js"
 import { SessionTaskIntegration } from "./task-integration.js"
 import {
   quotes,
@@ -183,6 +184,23 @@ const make = Effect.gen(function* () {
           // With no request to attach at all, the requirement still says what the task must show.
           (requirement && !before?.source && (paraphrased || !source) ? requirement : undefined) ||
           (source ? content : undefined)
+        const externalInputs = item.externalInputs ?? before?.externalInputs
+        if (
+          status === "completed" &&
+          item.externalInputs &&
+          SessionTaskFacts.hash(item.externalInputs) !== SessionTaskFacts.hash(before?.externalInputs)
+        )
+          return yield* new SessionTodo.Error({
+            message: "Set the external deliveries and integration command on the open task before accepting it",
+          })
+        if (
+          externalInputs &&
+          (!externalInputs.command.trim() ||
+            new Set(externalInputs.requestIDs).size !== externalInputs.requestIDs.length)
+        )
+          return yield* new SessionTodo.Error({
+            message: "External integration needs a command and distinct delegation request IDs",
+          })
         const dependencies = item.dependencies ?? before?.dependencies
         const parentID = item.parentID ?? before?.parentID
         // Evidence is a claim only when it cites a result; an explanation on its own asks for the
@@ -195,6 +213,7 @@ const make = Effect.gen(function* () {
           !claim &&
           content === before.content &&
           criterion === before.criterion &&
+          SessionTaskFacts.hash(externalInputs) === SessionTaskFacts.hash(before.externalInputs) &&
           SessionTaskFacts.hash(dependencies) === SessionTaskFacts.hash(before.dependencies)
             ? before.evidence
             : undefined
@@ -279,6 +298,7 @@ const make = Effect.gen(function* () {
           priority,
           ...(source ? { source } : {}),
           ...(criterion ? { criterion } : {}),
+          ...(externalInputs ? { externalInputs } : {}),
           ...(dependencies !== undefined ? { dependencies } : {}),
           ...(parentID !== undefined ? { parentID } : {}),
           ...(before?.integration ? { integration: before.integration } : {}),
@@ -409,6 +429,7 @@ const make = Effect.gen(function* () {
         before.reason === task.reason &&
         SessionTaskFacts.hash(before.dependencies) === SessionTaskFacts.hash(task.dependencies) &&
         before.parentID === task.parentID &&
+        SessionTaskFacts.hash(before.externalInputs) === SessionTaskFacts.hash(task.externalInputs) &&
         SessionTaskFacts.hash(before.inputs) === SessionTaskFacts.hash(inputs) &&
         SessionTaskFacts.hash(before.source) === SessionTaskFacts.hash(task.source) &&
         SessionTaskFacts.hash(before.criterion) === SessionTaskFacts.hash(task.criterion) &&
@@ -642,6 +663,7 @@ const make = Effect.gen(function* () {
         .filter((task) => task.status === "completed")
         .map(
           (task) =>
+            SessionTaskExternal.completionError(task, fresh) ??
             SessionTaskAssignments.completionError(delegated, task, fresh.results) ??
             SessionTaskIntegration.completionError(task, result, delegated, fresh.results),
         )
@@ -726,6 +748,7 @@ const make = Effect.gen(function* () {
                       scopeChange: task.scopeChange,
                       closedAt: task.closedAt,
                       dependencies: task.dependencies,
+                      externalInputs: task.externalInputs,
                       parentID: task.parentID,
                       inputs: task.inputs,
                       integration: task.integration,
@@ -751,6 +774,7 @@ const make = Effect.gen(function* () {
                         scopeChange: task.scopeChange,
                         closedAt: task.closedAt,
                         dependencies: task.dependencies,
+                        externalInputs: task.externalInputs,
                         parentID: task.parentID,
                         inputs: task.inputs,
                         integration: task.integration,
@@ -969,6 +993,7 @@ const make = Effect.gen(function* () {
       if (task.status !== "completed") return false
       if (
         SessionTaskGraph.stale(current, task) ||
+        SessionTaskExternal.completionError(task, observed) ||
         SessionTaskAssignments.completionError(delegated, task, observed.results) ||
         SessionTaskIntegration.completionError(task, current, delegated, observed.results)
       )

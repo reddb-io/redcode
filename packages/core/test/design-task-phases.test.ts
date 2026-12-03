@@ -27,8 +27,11 @@ const it = testEffect(
     Location.node.replace(tempLocationLayer),
     SessionTaskFacts.node.replace(
       Layer.mock(SessionTaskFacts.Service, {
-        load: () =>
+        load: (sessionID) =>
           Effect.succeed({
+            sessionID,
+            directory: undefined,
+            deliveries: new Map(),
             requests: [{ id: "msg_profile", text: "Design and implement a profile", created: 1 }],
             results: [],
           }),

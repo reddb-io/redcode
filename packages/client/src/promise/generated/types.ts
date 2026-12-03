@@ -442,6 +442,8 @@ export type ExecutionGraphEdge = {
   relation: "delegates" | "starts" | "executes" | "runs" | "owns"
 }
 
+export type TodoExternalInputs = { requestIDs: Array<string>; command: string }
+
 export type TodoSource = {
   type: "request" | "plan"
   id: string
@@ -518,6 +520,15 @@ export type SubagentReviewCompletion = {
   status: "completed" | "error" | "cancelled"
   at: number
   error?: string
+}
+
+export type TodoExternalReport = {
+  requestID: string
+  status: "pending" | "completed" | "failed" | "interrupted" | "empty"
+  driver?: "codex" | "claude"
+  childID?: string
+  messageID?: string
+  excerpt?: string
 }
 
 export type WorktreeIntegrationCandidate = {
@@ -1285,10 +1296,6 @@ export type WorkerResources = { cpu: number; memoryBytes: number; maxCpuUtilizat
 
 export type HarnessDriver = "claude" | "codex"
 
-export type HarnessEffort = "low" | "medium" | "high" | "xhigh" | "max"
-
-export type HarnessPermissionMode = "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions"
-
 export type HarnessState =
   | "starting"
   | "ready"
@@ -1298,6 +1305,10 @@ export type HarnessState =
   | "failed"
   | "unknown"
   | "closed"
+
+export type HarnessEffort = "low" | "medium" | "high" | "xhigh" | "max"
+
+export type HarnessPermissionMode = "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions"
 
 export type HarnessComputerUseBinding = { hostID: string; capabilityID: string; server?: string }
 
@@ -3661,6 +3672,7 @@ export type ExecutionGraphInfo = {
 }
 
 export type Todo = {
+  externalInputs?: TodoExternalInputs
   id?: string
   revision?: number
   reason?: string
@@ -4601,6 +4613,11 @@ export type TodoReconciliation = {
   context?: TaskContextInfo
   inputs: Array<TodoReconciliationInput>
   integration?: { binding: TodoIntegration; contractCurrent: boolean; issues: Array<string> }
+  external?: {
+    reports: Array<TodoExternalReport>
+    issue?: string
+    check?: { callID: string; messageID: string; passed: boolean; excerpt?: string }
+  }
   overlaps: Array<{ path: string; taskIDs: Array<string> }>
 }
 

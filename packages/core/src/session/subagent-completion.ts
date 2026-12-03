@@ -8,6 +8,27 @@ import type { Session } from "../session.js"
 import type { SessionMessage } from "./message.js"
 
 export const NO_TEXT = "Subagent completed without a text response."
+export const REPORT_LIMIT = 4_000
+
+export type Reply = { text: string; messageID?: SessionMessage.ID }
+
+/** Only the copy sent to the parent is abbreviated. The child message remains readable in pages. */
+export function parentReport(childID: SessionSchema.ID, reply: Reply) {
+  if (reply.text.length <= REPORT_LIMIT) return reply.text
+  const reference = JSON.stringify({ sessionID: childID, messageID: reply.messageID })
+  const source =
+    reference.length <= REPORT_LIMIT / 2
+      ? `Read the child with session_history ${reference}.`
+      : "Open the referenced child session to read its messages."
+  const marker = `\n\n[Middle omitted from ${Buffer.byteLength(reply.text)} bytes. ${source}]\n\n`
+  const side = Math.floor((REPORT_LIMIT - marker.length) / 2)
+  let head = side
+  let tail = reply.text.length - side
+  // Keep UTF-16 surrogate pairs intact at both cuts.
+  if ((reply.text.charCodeAt(head) & 0xfc00) === 0xdc00) head--
+  if ((reply.text.charCodeAt(tail) & 0xfc00) === 0xdc00) tail++
+  return reply.text.slice(0, head) + marker + reply.text.slice(tail)
+}
 
 export function text(message: SessionMessage.Info | undefined) {
   if (message?.type !== "assistant") return NO_TEXT
@@ -42,7 +63,7 @@ export const deliver = Effect.fnUntraced(function* (
     sessionID: recovery.parentSessionID,
     ...(input.resume === false ? { resume: false } : {}),
     description: recovery.description,
-    text: `<subagent sessionID="${recovery.childSessionID}" state="${input.status}" description="${recovery.description}">\n${text}\n</subagent>`,
+    text: `<subagent sessionID="${recovery.childSessionID}" state="${input.status}" description="${recovery.description}">\n${parentReport(recovery.childSessionID, { text })}\n</subagent>`,
     metadata: { source: "subagent", childID: recovery.childSessionID, agent: recovery.agent, state: input.status },
   })
   if (input.notificationID) yield* jobs.completeBackground(input.notificationID)

@@ -101,7 +101,34 @@ export const PlanTask = Schema.Struct({
 }).annotate({ identifier: "Todo.PlanTask" })
 export type PlanTask = typeof PlanTask.Type
 
+/** A parent-selected foreground check over a set of external delegation receipts. */
+export const ExternalInputs = Schema.Struct({
+  requestIDs: Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(32),
+  ),
+  command: Schema.String.check(Schema.isMinLength(1)).annotate({
+    description: "Exact integration test command to run in the parent session's checkout after all deliveries",
+  }),
+}).annotate({ identifier: "Todo.ExternalInputs" })
+
+export const ExternalReport = Schema.Struct({
+  requestID: Schema.String,
+  status: Schema.Literals(["pending", "completed", "failed", "interrupted", "empty"]),
+  driver: optional(Schema.Literals(["codex", "claude"])),
+  childID: optional(Schema.String),
+  messageID: optional(Schema.String),
+  excerpt: optional(Schema.String),
+}).annotate({ identifier: "Todo.ExternalReport" })
+export interface ExternalReport extends Schema.Schema.Type<typeof ExternalReport> {}
+
 const tracking = {
+  externalInputs: optional(
+    ExternalInputs.annotate({
+      description:
+        "Link the taskIDs returned by external_delegate to this integration task and choose a joint verification command. Omit on subsequent updates to preserve the binding.",
+    }),
+  ),
   id: optional(Schema.String),
   revision: optional(
     PositiveInt.annotate({
@@ -413,6 +440,20 @@ export const Reconciliation = Schema.Struct({
   inputs: Schema.Array(ReconciliationInput),
   integration: optional(
     Schema.Struct({ binding: Integration, contractCurrent: Schema.Boolean, issues: Schema.Array(Schema.String) }),
+  ),
+  external: optional(
+    Schema.Struct({
+      reports: Schema.Array(ExternalReport),
+      issue: optional(Schema.String),
+      check: optional(
+        Schema.Struct({
+          callID: Schema.String,
+          messageID: Schema.String,
+          passed: Schema.Boolean,
+          excerpt: optional(Schema.String),
+        }),
+      ),
+    }),
   ),
   overlaps: Schema.Array(Schema.Struct({ path: Schema.String, taskIDs: Schema.Array(Schema.String) })),
 }).annotate({ identifier: "Todo.Reconciliation" })

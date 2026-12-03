@@ -31,7 +31,7 @@ async function executable(root: string, driver: Harness.Driver, modelsError = fa
   return file
 }
 
-testEffect(PluginTestLayer).live("managed Codex resumes after a hard restart with the original account, model and thread", () =>
+testEffect(PluginTestLayer).live("managed Codex resumes after a hard restart with the original account, model, effort and thread", () =>
   Effect.gen(function* () {
     const credentials = yield* Credential.Service
     yield* Effect.promise(async () => {
@@ -73,7 +73,9 @@ testEffect(PluginTestLayer).live("managed Codex resumes after a hard restart wit
         const account = (await service.listWithManaged()).providers.find((provider) => provider.account?.method === "chatgpt-token-sharing")!
         expect(account.label).toBe("ChatGPT · Primary")
         expect((await service.probeInstance(account.id!)).models?.map(({ id }) => id)).toEqual([model])
-        const run = await service.open({ driver: "codex", providerInstanceID: account.id, directory: AbsolutePath.make(tmp.path), model })
+        const run = await service.open({
+          driver: "codex", providerInstanceID: account.id, directory: AbsolutePath.make(tmp.path), model, effort: "high",
+        })
         await save("secondary", 1, "Secondary")
         await service.prompt(run.id, { id: "before", text: "before restart", delivery: "queue" })
         await waitForRun(() => service.read(run.id).events.some((event) => event.text.includes("thread-1:before restart")))
@@ -111,10 +113,23 @@ testEffect(PluginTestLayer).live("managed Codex resumes after a hard restart wit
         await Effect.runPromise(credentials.update(original.id, { value: value("primary", 1, 0) }))
         await service.prompt(run.id, { id: "after", text: "after restart", delivery: "queue" })
         await waitForRun(() => service.read(run.id).events.some((event) => event.text.includes("thread-1:after restart")))
-        expect(service.read(run.id).run).toMatchObject({ nativeID: run.nativeID, model, providerInstanceID: account.id })
+        expect(service.read(run.id).run).toMatchObject({ nativeID: run.nativeID, model, effort: "high", providerInstanceID: account.id })
         expect(refreshes).toBe(1)
         const resumedFrames = (await capture()).trim().split("\n").map((line) => JSON.parse(line))
-        expect(resumedFrames.find((frame) => frame.method === "thread/resume").params).toMatchObject({ threadId: run.nativeID, model })
+        const starts = resumedFrames.filter((frame) => frame.method === "thread/start")
+        expect(starts).toHaveLength(2)
+        expect(starts[0].params.config.model_reasoning_effort).toBe("high")
+        expect(starts[1].params.config).not.toHaveProperty("model_reasoning_effort")
+        expect(resumedFrames.find((frame) => frame.method === "thread/resume").params).toMatchObject({
+          threadId: run.nativeID, model, config: { model_reasoning_effort: "high" },
+        })
+        const turns = resumedFrames.filter((frame) => frame.method === "turn/start" && frame.params.threadId === run.nativeID)
+        expect(turns.map((frame) => frame.params.effort)).toEqual(["high", "high"])
+        const inherited = resumedFrames.find((frame) => frame.method === "turn/start" && frame.params.threadId === busy.nativeID)
+        expect(inherited.params).toMatchObject({
+          effort: "low", collaborationMode: { settings: { reasoning_effort: "low" } },
+        })
+        expect(service.read(busy.id).run.effort).toBeUndefined()
         expect(resumedFrames.filter((frame) => frame.method === "turn/start").every((frame) => frame.params.model === model)).toBeTrue()
         expect(resumedFrames.filter((frame) => frame.method === "turn/start" && frame.params.input[0].text === "hold")).toHaveLength(1)
         expect(await capture()).toContain(hash(jwt("primary", 2)))
@@ -660,6 +675,55 @@ for (const parentDriver of ["codex", "claude"] as const) {
   }, 30_000)
 }
 
+for (const driver of ["codex", "claude"] as const)
+  test(`${driver} keeps a cancelled attempt interrupted when its success races the interrupt and delivery resumes after restart`, async () => {
+    await using tmp = await tmpdir("redcode-cancel-retry-")
+    const directory = path.join(tmp.path, "state")
+    const parent = "ses_cancel_retry"
+    const app = App.make({ name: "redcode" })
+    const second = { requestID: "attempt-2", driver, task: "review" }
+    const first = await createHarnesses(directory, app, {
+      deliver: async () => { throw new Error("Parent offline") },
+    })
+    let cancelled: string
+    let replacement: string
+    try {
+      await first.configure({ driver, executable: await executable(tmp.path, driver) })
+      const child = await first.delegateFromSession(parent, tmp.path, {
+        requestID: "attempt-1", driver, task: "finish on interrupt",
+      })
+      cancelled = child.childID
+      await until(() => first.sessionDelegationStatus(parent, "attempt-1").status === "running")
+      const stopped = await first.cancelSessionDelegation(parent, "attempt-1")
+      expect(stopped.status).toBe("interrupted")
+      expect(first.read(cancelled).events.some((event) => event.text === "fixture response")).toBe(true)
+      replacement = (await first.delegateFromSession(parent, tmp.path, second)).childID
+      expect(replacement).not.toBe(cancelled)
+      await until(() => first.sessionDelegationStatus(parent, second.requestID).status === "completed")
+    } finally {
+      await first.dispose()
+    }
+    const deliveries: Array<{ session: string; id: string; result: string }> = []
+    const restarted = await createHarnesses(directory, app, {
+      deliver: async (session, id, result) => { deliveries.push({ session, id, result }) },
+    })
+    try {
+      await until(() => deliveries.length === 2)
+      const outcomes = deliveries.map((entry) => ({ session: entry.session, id: entry.id, ...JSON.parse(entry.result) }))
+      expect(outcomes).toMatchObject([
+        { session: parent, id: "attempt-1", taskID: "attempt-1", childID: cancelled, status: "interrupted" },
+        { session: parent, id: second.requestID, taskID: second.requestID, childID: replacement, status: "completed" },
+      ])
+      expect(deliveries[0]!.result).not.toContain("fixture response")
+      expect(deliveries[1]!.result).toContain("fixture response")
+      expect((await restarted.delegateFromSession(parent, tmp.path, second)).childID).toBe(replacement)
+      expect((await restarted.cancelSessionDelegation(parent, second.requestID)).status).toBe("completed")
+      expect(restarted.list().runs).toHaveLength(2)
+    } finally {
+      await restarted.dispose()
+    }
+  }, 30_000)
+
 test("native parent receives a durable external result and retries failed delivery after restart", async () => {
   await using tmp = await tmpdir("redcode-native-delegation-")
   const directory = path.join(tmp.path, "state")
@@ -751,6 +815,58 @@ for (const driver of ["codex", "claude"] as const)
       await service.dispose()
     }
   }, 30_000)
+
+test("a native child returning after restart cannot settle its replacement when the cancel acknowledgment was lost", async () => {
+  await using tmp = await tmpdir("redcode-native-late-result-")
+  const directory = path.join(tmp.path, "state")
+  const app = App.make({ name: "redcode" })
+  const late = Promise.withResolvers<{ status: "completed"; text: string }>()
+  const retry = Promise.withResolvers<{ status: "completed"; text: string }>()
+  const recovered: string[] = []
+  const started: string[] = []
+  const native = {
+    deliver: async () => {},
+    start: async (_parent: string, child: string) => { started.push(child) },
+    run: (child: string) => child === started[0] ? late.promise : retry.promise,
+    recover: (child: string) => {
+      recovered.push(child)
+      return retry.promise
+    },
+    interrupt: async () => { throw new Error("acknowledgment lost") },
+  }
+  const start = () => createHarnesses(directory, app, native)
+  const first = await start()
+  let parent: string
+  let original: string
+  let replacement: string
+  try {
+    await first.configure({ driver: "codex", executable: await executable(tmp.path, "codex") })
+    parent = (await first.open({ driver: "codex", directory: AbsolutePath.make(tmp.path) })).id
+    await first.prompt(parent, { id: "parent-hold", text: "hold", delivery: "queue" })
+    original = (await first.delegate(parent, { requestID: "old", driver: "redcode", task: "review" })).childID
+    await expect(first.cancelDelegation(parent, "old")).rejects.toThrow(/was withdrawn.*acknowledgment lost/)
+    expect(first.delegationStatus(parent, "old").status).toBe("interrupted")
+    replacement = (await first.delegate(parent, { requestID: "new", driver: "redcode", task: "review" })).childID
+    expect(replacement).not.toBe(original)
+  } finally {
+    await first.dispose()
+  }
+  const second = await start()
+  try {
+    second.recoverDelegations()
+    expect(recovered).toEqual([replacement])
+    expect(started).toEqual([original, replacement])
+    late.resolve({ status: "completed", text: "obsolete success" })
+    await late.promise
+    expect(second.delegationStatus(parent, "old")).toMatchObject({ childID: original, status: "interrupted", events: [] })
+    expect(second.delegationStatus(parent, "new")).toMatchObject({ childID: replacement, status: "running" })
+    retry.resolve({ status: "completed", text: "current success" })
+    await until(() => second.delegationStatus(parent, "new").status === "completed")
+    expect(second.delegationStatus(parent, "new").events).toEqual([expect.objectContaining({ text: "current success" })])
+  } finally {
+    await second.dispose()
+  }
+}, 30_000)
 
 test("a native child reconnects after host shutdown without replaying admission", async () => {
   await using tmp = await tmpdir("redcode-native-child-restart-")
@@ -1570,7 +1686,7 @@ test("Codex takes the run's effort, asks for its plan tool and maps its permissi
       const start = (await frames()).findLast((frame) => frame.method === "thread/start")
       expect(start.params).toMatchObject(expected)
       // Codex leaves its plan tool off unless the thread asks for it.
-      expect(start.params.config).toMatchObject({ "tools.update_plan.enabled": true })
+      expect(start.params.config).toMatchObject({ "tools.update_plan.enabled": true, model_reasoning_effort: "high" })
       if (!permissionMode) expect(start.params.approvalsReviewer).toBeUndefined()
       const turn = (await frames()).findLast((frame) => frame.method === "turn/start").params
       expect(turn.effort).toBe("high")
@@ -1581,6 +1697,13 @@ test("Codex takes the run's effort, asks for its plan tool and maps its permissi
         settings: { model: "fixture-model", reasoning_effort: "high" },
       })
     }
+    // Older app-servers can omit reasoningEffort when loading a thread.
+    const implicit = await service.open({ driver: "codex", directory: AbsolutePath.make(tmp.path) })
+    await service.prompt(implicit.id, { id: "implicit", text: "hello", delivery: "queue" })
+    await until(() => service.read(implicit.id).run.state === "ready")
+    const turn = (await frames()).findLast((frame) => frame.method === "turn/start").params
+    expect(turn).not.toHaveProperty("effort")
+    expect(turn.collaborationMode.settings).not.toHaveProperty("reasoning_effort")
   } finally {
     await service.dispose()
   }

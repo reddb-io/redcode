@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { delegationActivity, delegationReceipt, liveChildState } from "../src/delegation-activity"
+import { delegationActivity, delegationReceipt, liveChildState } from "../src/delegation-activity.js"
 
 test("a sibling's approval does not change the outcome of the completed child", () => {
   expect(liveChildState(true, true)).toBe("waiting")

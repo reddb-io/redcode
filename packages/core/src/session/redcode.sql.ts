@@ -70,6 +70,7 @@ export const TodoTable = sqliteTable(
         | "parentID"
         | "inputs"
         | "integration"
+        | "externalInputs"
         | "integrationApplication"
       >
     >(),

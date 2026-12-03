@@ -1537,6 +1537,7 @@ export type SessionExecutionGraphOperation<E = never> = (
 
 export type SessionTodoListInput = { readonly sessionID: Session.ID }
 export type SessionTodoListOutput = ReadonlyArray<{
+  readonly externalInputs?: { readonly requestIDs: ReadonlyArray<string>; readonly command: string } | undefined
   readonly id?: string | undefined
   readonly revision?: number | undefined
   readonly reason?: string | undefined
@@ -1622,6 +1623,7 @@ export type SessionTodoGraphInput = { readonly sessionID: Session.ID }
 export type SessionTodoGraphOutput = {
   readonly sessionID: Session.ID
   readonly tasks: ReadonlyArray<{
+    readonly externalInputs?: { readonly requestIDs: ReadonlyArray<string>; readonly command: string } | undefined
     readonly id?: string | undefined
     readonly revision?: number | undefined
     readonly reason?: string | undefined
@@ -1755,6 +1757,7 @@ export type SessionTodoReconcileInput = {
 export type SessionTodoReconcileOutput = {
   readonly sessionID: Session.ID
   readonly task: {
+    readonly externalInputs?: { readonly requestIDs: ReadonlyArray<string>; readonly command: string } | undefined
     readonly id?: string | undefined
     readonly revision?: number | undefined
     readonly reason?: string | undefined
@@ -1860,6 +1863,7 @@ export type SessionTodoReconcileOutput = {
     | undefined
   readonly inputs: ReadonlyArray<{
     readonly task: {
+      readonly externalInputs?: { readonly requestIDs: ReadonlyArray<string>; readonly command: string } | undefined
       readonly id?: string | undefined
       readonly revision?: number | undefined
       readonly reason?: string | undefined
@@ -2029,6 +2033,27 @@ export type SessionTodoReconcileOutput = {
         readonly issues: ReadonlyArray<string>
       }
     | undefined
+  readonly external?:
+    | {
+        readonly reports: ReadonlyArray<{
+          readonly requestID: string
+          readonly status: "pending" | "completed" | "failed" | "interrupted" | "empty"
+          readonly driver?: "codex" | "claude" | undefined
+          readonly childID?: string | undefined
+          readonly messageID?: string | undefined
+          readonly excerpt?: string | undefined
+        }>
+        readonly issue?: string | undefined
+        readonly check?:
+          | {
+              readonly callID: string
+              readonly messageID: string
+              readonly passed: boolean
+              readonly excerpt?: string | undefined
+            }
+          | undefined
+      }
+    | undefined
   readonly overlaps: ReadonlyArray<{ readonly path: string; readonly taskIDs: ReadonlyArray<string> }>
 }
 export type SessionTodoReconcileOperation<E = never> = (
@@ -2044,6 +2069,7 @@ export type SessionTodoPrepareIntegrationInput = {
 }
 export type SessionTodoPrepareIntegrationOutput = {
   readonly task: {
+    readonly externalInputs?: { readonly requestIDs: ReadonlyArray<string>; readonly command: string } | undefined
     readonly id?: string | undefined
     readonly revision?: number | undefined
     readonly reason?: string | undefined

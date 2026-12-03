@@ -71,7 +71,7 @@ export const delegationTools: Array<{ name: string; description: string; inputSc
   {
     name: "redcode_delegate_task",
     description:
-      "Delegate a task to Redcode or a configured Codex or Claude harness in this checkout. This creates a child task, not a user-requested conversation. Supply a stable requestID when retrying. The result is delivered back when the parent is ready.",
+      "Delegate a task to Redcode or a configured Codex or Claude harness in this checkout. This creates a child task, not a user-requested conversation. Reuse a requestID to replay an admission. Give a replacement after cancellation a new requestID. The result is delivered back when the parent is ready.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
