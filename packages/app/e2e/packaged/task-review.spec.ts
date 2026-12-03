@@ -7,7 +7,7 @@ test("inspects a cancelled attempt and the accepted parent test in packaged Elec
   try {
     const { page } = await fixture.launch()
     const data = await seedTaskReview(fixture)
-    const report = await fixture.request<{ data: { acceptance: string; acceptedCommand?: string } }>(
+    const report = await fixture.requestJson<{ data: { acceptance: string; acceptedCommand?: string } }>(
       "/api/session/" + data.sessionID + "/todo/" + data.taskID + "/reconciliation",
     )
     expect(report.data).toMatchObject({ acceptance: "accepted", acceptedCommand: data.command })
