@@ -5,6 +5,7 @@ import { delegationAnswer, reportedFindings, type ReportedFindings } from "@open
 import { DateTime, Option, Schema } from "effect"
 import { createHash } from "node:crypto"
 import path from "node:path"
+import { stripVTControlCharacters } from "node:util"
 import type { SessionMessage } from "./message.js"
 import { SessionTodoEvidence } from "./todo-evidence.js"
 import type { SessionTaskFacts } from "./task-facts.js"
@@ -60,7 +61,8 @@ const checkOutput = Schema.decodeUnknownOption(
 )
 
 function parentCheck(result: SessionTaskFacts.Result, passed: boolean) {
-  const excerpt = Option.getOrUndefined(checkOutput(result.summary))?.output?.at(-1)?.text.slice(-1200)
+  const output = Option.getOrUndefined(checkOutput(result.summary))?.output?.at(-1)?.text
+  const excerpt = output && stripVTControlCharacters(output).slice(-1200)
   return {
     callID: result.callID,
     messageID: result.messageID,

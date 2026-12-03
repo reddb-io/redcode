@@ -32,6 +32,8 @@ test("inspects a cancelled attempt and the accepted parent test in packaged Elec
     await expect(proof.getByText("Accepted", { exact: true })).toBeVisible()
     await expect(proof).toContainText(data.callID + " · " + data.messageID)
     await expect(proof).toContainText("exit 0")
+    await expect(proof).toContainText("replacement response contract")
+    await expect(proof).not.toContainText(String.fromCharCode(27))
     await expect(proof).toContainText(data.explanation)
     await info.attach("cancelled-response-and-parent-test", {
       body: await review.screenshot(),
