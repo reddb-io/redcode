@@ -202,6 +202,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         }),
       )
       .handle(
+        "session.modelSessions",
+        (ctx) => SessionStats.modelSessions(ctx.query),
+      )
+      .handle(
         "session.usage.backfill",
         Effect.fn(function* () {
           const usage = yield* SessionUsageMirror.Service

@@ -30,6 +30,23 @@ type Editor = { id: string; draft: string; busy: boolean }
 export function HomeSessionsNativeView(props: { services: Services }) {
   const services = props.services
   const view = useSyncExternalStore(services.snapshot.subscribe, services.snapshot.getSnapshot)
+  const list = useRef<HTMLElement>(null)
+  const filter = view.filter
+  const filterLabel =
+    filter === "running"
+      ? view.language.t("home.activity.running")
+      : filter === "attention"
+        ? view.language.t("home.activity.needsMe")
+        : filter
+          ? view.language.t("home.activity.modelSessions", {
+              model: `${filter.providerID}/${filter.id}${filter.variant ? ` · ${filter.variant}` : ""}`,
+            })
+          : undefined
+  useLayoutEffect(() => {
+    if (!filterLabel) return
+    list.current?.focus({ preventScroll: true })
+    list.current?.scrollIntoView({ block: "start" })
+  }, [filterLabel])
   const [menu, setMenu] = useState<string>()
   const [editor, setEditor] = useState<Editor>()
   const formats = useMemo(
@@ -50,14 +67,18 @@ export function HomeSessionsNativeView(props: { services: Services }) {
   return (
     <section
       data-component="home-sessions"
+      ref={list}
+      tabIndex={-1}
       className="flex min-h-0 min-w-0 flex-1 flex-col [--home-sticky:64px] md:[--home-sticky:80px]"
-      aria-label={view.language.t("sidebar.project.recentSessions")}
+      aria-label={filterLabel ?? view.language.t("sidebar.project.recentSessions")}
     >
       <div className="sticky top-0 z-30 flex shrink-0 items-center gap-2 bg-v2-background-bg-base pb-3 pt-3 md:pb-4 md:pt-6">
         <HomeSearch view={view} services={services} />
-        <Button variant="ghost" aria-pressed={view.archived} onClick={services.toggleArchived}>
-          {view.language.t(view.archived ? "home.sessions.active" : "home.sessions.archived")}
-        </Button>
+        {!filterLabel && (
+          <Button variant="ghost" aria-pressed={view.archived} onClick={services.toggleArchived}>
+            {view.language.t(view.archived ? "home.sessions.active" : "home.sessions.archived")}
+          </Button>
+        )}
         {view.groups.length > 0 && view.canCreateSession && (
           <Button
             data-action="home-new-session"
@@ -72,6 +93,27 @@ export function HomeSessionsNativeView(props: { services: Services }) {
         )}
       </div>
       <div className="min-h-[calc(100cqh-var(--home-sticky))]">
+        {filterLabel && (
+          <div className="flex flex-wrap items-center gap-2 py-1">
+            <h2 className="m-0 text-caption font-medium">{filterLabel}</h2>
+            <Button size="sm" variant="ghost" onClick={services.clearFilter}>
+              {view.language.t("home.activity.clearFilter")}
+            </Button>
+          </div>
+        )}
+        {view.failed && (
+          <div role="status" className="flex items-center gap-2 text-caption">
+            {view.language.t("home.activity.sessionsUnavailable")}
+            <Button size="sm" variant="ghost" onClick={services.retry}>
+              {view.language.t("common.retry")}
+            </Button>
+          </div>
+        )}
+        {view.incomplete && (
+          <p role="status" className="text-caption text-ink-muted">
+            {view.language.t("home.activity.partialAttention")}
+          </p>
+        )}
         {view.loading ? (
           <div role="status" aria-label={view.language.t("common.loading")} className="flex flex-col gap-3 pt-3">
             {[64, 48, 72, 40, 56, 44].map((width, index) => (
@@ -106,6 +148,11 @@ export function HomeSessionsNativeView(props: { services: Services }) {
               </div>
             ))}
           </div>
+        ) : filterLabel ? (
+          !view.failed &&
+          !view.incomplete && (
+            <p className="mt-3 text-caption text-ink-muted">{view.language.t("home.activity.noSessions")}</p>
+          )
         ) : (
           <div className="flex min-h-[min(100%,24rem)] flex-col items-center justify-center gap-3 px-6 py-12 text-center">
             <h2 className="m-0 text-body font-medium text-foreground">{view.language.t("home.sessions.empty")}</h2>
@@ -119,6 +166,11 @@ export function HomeSessionsNativeView(props: { services: Services }) {
               </Button>
             )}
           </div>
+        )}
+        {view.hasMore && (
+          <Button size="sm" variant="ghost" disabled={view.loadingMore} onClick={services.next}>
+            {view.language.t("home.activity.more")}
+          </Button>
         )}
       </div>
     </section>

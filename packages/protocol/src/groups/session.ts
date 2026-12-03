@@ -301,6 +301,20 @@ const makeSessionGroupPart1 = <I extends HttpApiMiddleware.AnyId, S, FormI exten
       ),
     )
     .add(
+      HttpApiEndpoint.get("session.modelSessions", "/api/experimental/session/stats/model-sessions", {
+        query: Schema.Struct({
+          from: Schema.NumberFromString,
+          to: Schema.NumberFromString,
+          project: Project.ID.pipe(Schema.optional),
+          providerID: Schema.String,
+          modelID: Schema.String,
+          variant: Schema.String.pipe(Schema.optional),
+          before: Session.ID.pipe(Schema.optional),
+        }),
+        success: Schema.Struct({ data: Schema.Array(PublicSessionInfo), next: Session.ID.pipe(Schema.optional) }),
+      }).annotateMerge(OpenApi.annotations({ identifier: "experimental.session.modelSessions", summary: "List conversations with matching assistant steps in the reporting period" })),
+    )
+    .add(
       HttpApiEndpoint.post("session.usage.backfill", "/api/experimental/session/usage/backfill", {
         success: Schema.Struct({ data: UsageMirror.Backfill }),
         error: ServiceUnavailableError,

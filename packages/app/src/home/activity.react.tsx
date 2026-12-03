@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { useState, useSyncExternalStore } from "react"
-import type { SessionStatsInfo } from "@opencode/client/promise"
+import type { ModelRef, SessionStatsInfo } from "@opencode/client/promise"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { ErrorBoundary } from "@reddb-io/design-system/app/ErrorBoundary"
 import { CompositeChart } from "@reddb-io/design-system/data/CompositeChart"
@@ -17,11 +17,15 @@ type Snapshot = {
   connected: boolean
   error: boolean
   fetching: boolean
+  filter: "running" | "attention" | ModelRef | undefined
+  running: number | undefined
+  attention: number | undefined
 }
 
 export function HomeActivityView(props: {
   source: SharedSource<Snapshot>
   select: (period: DashboardPeriod | null) => void
+  drill: (filter: "running" | "attention" | ModelRef) => void
   retry: () => void
 }) {
   const view = useSyncExternalStore(props.source.subscribe, props.source.getSnapshot)
@@ -58,6 +62,24 @@ export function HomeActivityView(props: {
             onValueChange={props.select}
           />
         </div>
+      </div>
+      <div
+        className="my-1 flex flex-wrap items-center gap-1 border-b border-muted pb-1"
+        role="group"
+        aria-label={language.t("home.runtime.live")}
+      >
+        {(["running", "attention"] as const).map((kind) => (
+          <Button
+            key={kind}
+            size="sm"
+            variant="ghost"
+            aria-pressed={view.filter === kind}
+            onClick={() => props.drill(kind)}
+          >
+            {language.t(kind === "running" ? "home.activity.running" : "home.activity.needsMe")}
+            <span className="tabular-nums text-ink-muted">{view[kind] === undefined ? "—" : number(view[kind])}</span>
+          </Button>
+        ))}
       </div>
       {!view.connected || view.error ? (
         <div role="status" className="mt-1 flex flex-wrap items-center gap-2 text-caption text-ink-muted">
@@ -159,7 +181,13 @@ export function HomeActivityView(props: {
                         return (
                           <tr key={name}>
                             <th scope="row" className="truncate text-start font-normal" title={name}>
-                              {name}
+                              <button
+                                type="button"
+                                className="block max-w-full truncate rounded-sm text-start hover:underline focus-visible:underline"
+                                onClick={() => props.drill(model)}
+                              >
+                                {name}
+                              </button>
                             </th>
                             <td className="w-12 text-end tabular-nums">{number(steps)}</td>
                           </tr>

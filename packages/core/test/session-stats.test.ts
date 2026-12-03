@@ -224,6 +224,17 @@ describe("SessionStats", () => {
       expect(stats.series?.reduce((sum, point) => sum + point.steps, 0)).toBe(stats.steps)
       expect(stats.streak).toBe(2)
       expect(stats.models.map((model) => String(model.model.id))).toEqual(["large", "sonnet", "fork-new"])
+      const scope = { from: Date.UTC(2026, 0, 1), to: Date.UTC(2026, 1, 1), project: projectID, providerID: "anthropic" }
+      const matching = (modelID: string, change: Partial<Parameters<typeof SessionStats.modelSessions>[0]> = {}) =>
+        SessionStats.modelSessions({ ...scope, modelID, ...change }).pipe(Effect.map(page => page.data.map(row => row.id)))
+      expect(yield* matching("large")).toEqual([childID])
+      expect(yield* matching("sonnet")).toEqual([sessionID])
+      expect(yield* matching("fork-new")).toEqual([forkID])
+      expect(yield* matching("large", { project: otherProjectID })).toEqual([])
+      expect(yield* matching("large", { providerID: "other" })).toEqual([])
+      expect(yield* matching("large", { variant: "other" })).toEqual([])
+      expect(yield* matching("large", { to: Date.UTC(2026, 0, 3, 10) })).toEqual([])
+      expect(yield* matching("large", { before: childID })).toEqual([])
       expect(stats.tools.mode).toBe("detail")
       if (stats.tools.mode !== "detail") throw new Error("Expected detailed tool statistics")
       expect(stats.tools.usage).toMatchObject([

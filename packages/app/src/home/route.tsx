@@ -13,18 +13,20 @@ import { HomeSessions } from "./sessions/region"
 import { useNavigate } from "@solidjs/router"
 import { HomeRuntime } from "./runtime"
 import { HomeActivity } from "./activity"
+import { createHomeDrilldown } from "./drilldown"
 
 export function Home() {
   const navigate = useNavigate()
   const home = createHomeController()
   const projects = createHomeProjectsController(home)
-  const sessions = createHomeSessionsController(home)
+  const dashboard = createHomeDrilldown(home)
+  const sessions = createHomeSessionsController(home, dashboard)
   const search = createHomeSessionSearchController(home, sessions)
   const scroll = createHomeScrollController(sessions.data.groups)
 
   const source = sharedSource(() => sharedLanguage(projects.copy.language))
   const projectView = sharedMount(() => <HomeProjects projects={projects} dropdown />)
-  const activityView = sharedMount(() => <HomeActivity home={home} />)
+  const activityView = sharedMount(() => <HomeActivity dashboard={dashboard} />)
   const runtimeView = sharedMount(() => <HomeRuntime home={home} open={() => navigate("/agents?view=memory")} />)
   const sessionView = sharedMount(() => <HomeSessions sessions={sessions} search={search} scroll={scroll} />)
   return (

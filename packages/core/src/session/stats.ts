@@ -1,7 +1,7 @@
 export * as SessionStats from "./stats.js"
 
 import { DateTime, Effect, Option, Schema } from "effect"
-import { and, eq, gte, inArray, lt, sql } from "drizzle-orm"
+import { and, desc, eq, getTableColumns, gte, inArray, lt, sql } from "drizzle-orm"
 import { Model } from "@opencode/schema/model"
 import { Money } from "@opencode/schema/money"
 import { Project } from "@opencode/schema/project"
@@ -14,6 +14,39 @@ import { Database } from "../database/database.js"
 import { EventTable } from "../event/sql.js"
 import { IntelligenceEvaluationTable } from "../intelligence/sql.js"
 import { SessionMessageTable, SessionTable } from "./sql.js"
+import type { Session } from "@opencode/schema/session"
+import { fromRow } from "./info.js"
+
+/** Drill into the same assistant steps counted by the dashboard. The cursor is a session ID, so
+ * several matching turns (or a later change of the session's configured model) cannot duplicate a row. */
+export const modelSessions = Effect.fn("SessionStats.modelSessions")(function* (input: {
+  from: number
+  to: number
+  project?: Project.ID
+  providerID: string
+  modelID: string
+  variant?: string
+  before?: Session.ID
+}) {
+  const db = (yield* Database.Service).db
+  const pageSize = 50
+  const rows = yield* db.select(getTableColumns(SessionTable)).from(SessionMessageTable)
+    .innerJoin(SessionTable, eq(SessionTable.id, SessionMessageTable.session_id))
+    .where(and(
+      eq(SessionMessageTable.type, "assistant"),
+      gte(SessionMessageTable.time_created, input.from),
+      lt(SessionMessageTable.time_created, input.to),
+      sql`(${SessionTable.fork_session_id} IS NULL OR ${SessionMessageTable.time_created} >= ${SessionTable.time_created})`,
+      sql`json_extract(${SessionMessageTable.data}, '$.model.providerID') = ${input.providerID}`,
+      sql`json_extract(${SessionMessageTable.data}, '$.model.id') = ${input.modelID}`,
+      sql`nullif(json_extract(${SessionMessageTable.data}, '$.model.variant'), '') IS ${input.variant ?? null}`,
+      input.project ? eq(SessionTable.project_id, input.project) : undefined,
+      input.before ? lt(SessionTable.id, input.before) : undefined,
+    ))
+    .groupBy(SessionTable.id).orderBy(desc(SessionTable.id)).limit(pageSize + 1).pipe(Effect.orDie)
+  const data = rows.slice(0, pageSize).map(row => fromRow(row))
+  return { data, next: rows.length > pageSize ? data.at(-1)!.id : undefined }
+})
 
 type Input = {
   readonly from?: number

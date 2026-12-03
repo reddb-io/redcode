@@ -14,6 +14,7 @@ export function HomeSessions(props: {
       {(server) => (
         <HomeSessionsView
           language={props.sessions.copy.language}
+          dashboard={props.sessions.data.dashboard}
           groups={props.sessions.data.groups()}
           loading={props.sessions.data.loading()}
           archived={props.sessions.data.archived()}

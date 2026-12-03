@@ -6571,6 +6571,74 @@ export type SessionStatsInput = {
 
 export type SessionStatsOutput = { data: SessionStatsInfo }["data"]
 
+export type SessionModelSessionsInput = {
+  readonly from: {
+    readonly from: number
+    readonly to: number
+    readonly project?: string | undefined
+    readonly providerID: string
+    readonly modelID: string
+    readonly variant?: string | undefined
+    readonly before?: string | undefined
+  }["from"]
+  readonly to: {
+    readonly from: number
+    readonly to: number
+    readonly project?: string | undefined
+    readonly providerID: string
+    readonly modelID: string
+    readonly variant?: string | undefined
+    readonly before?: string | undefined
+  }["to"]
+  readonly project?: {
+    readonly from: number
+    readonly to: number
+    readonly project?: string | undefined
+    readonly providerID: string
+    readonly modelID: string
+    readonly variant?: string | undefined
+    readonly before?: string | undefined
+  }["project"]
+  readonly providerID: {
+    readonly from: number
+    readonly to: number
+    readonly project?: string | undefined
+    readonly providerID: string
+    readonly modelID: string
+    readonly variant?: string | undefined
+    readonly before?: string | undefined
+  }["providerID"]
+  readonly modelID: {
+    readonly from: number
+    readonly to: number
+    readonly project?: string | undefined
+    readonly providerID: string
+    readonly modelID: string
+    readonly variant?: string | undefined
+    readonly before?: string | undefined
+  }["modelID"]
+  readonly variant?: {
+    readonly from: number
+    readonly to: number
+    readonly project?: string | undefined
+    readonly providerID: string
+    readonly modelID: string
+    readonly variant?: string | undefined
+    readonly before?: string | undefined
+  }["variant"]
+  readonly before?: {
+    readonly from: number
+    readonly to: number
+    readonly project?: string | undefined
+    readonly providerID: string
+    readonly modelID: string
+    readonly variant?: string | undefined
+    readonly before?: string | undefined
+  }["before"]
+}
+
+export type SessionModelSessionsOutput = { data: Array<SessionInfo1>; next?: string | null }
+
 export type SessionUsageBackfillOutput = { data: UsageMirrorBackfill }["data"]
 
 export type SessionCreateInput = {

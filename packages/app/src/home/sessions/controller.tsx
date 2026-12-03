@@ -41,6 +41,7 @@ import { showToast } from "@/shell/notifications/toast"
 import { archiveHomeSession } from "./archive"
 import { groupByDay } from "@/shell/navigation/model"
 import type { HomeController } from "../model"
+import type { HomeDrilldown } from "../drilldown"
 import { buildHomeSessionRecords, homeProjectForSession, homeSessionLocation, type HomeSessionRecord } from "./records"
 
 export type { HomeSessionRecord } from "./records"
@@ -125,7 +126,7 @@ export function useSessionRename() {
   }
 }
 
-export function createHomeSessionsController(home: HomeController) {
+export function createHomeSessionsController(home: HomeController, dashboard: HomeDrilldown) {
   const layout = useLayout()
   const tabs = useTabs()
   const command = useCommand()
@@ -202,7 +203,13 @@ export function createHomeSessionsController(home: HomeController) {
     }),
   )
 
-  const records = createMemo(() => allRecords().slice(0, HOME_SESSION_LIMIT))
+  const searchRecords = createMemo(() => dashboard.filter() ? buildHomeSessionRecords({
+    sessions: dashboard.sessions,
+    projectDirectories: () => undefined,
+    projects: home.project.list,
+    resolveProject: (session) => home.server.focusedContext()?.projects.forSession(session),
+  }) : allRecords())
+  const records = createMemo(() => dashboard.filter() ? searchRecords() : allRecords().slice(0, HOME_SESSION_LIMIT))
   const groups = createMemo(() => groupSessions(records(), language))
   const prefetched = new Set<string>()
 
@@ -366,10 +373,11 @@ export function createHomeSessionsController(home: HomeController) {
     data: {
       records,
       groups,
-      loading: index.loading,
+      loading: () => dashboard.filter() ? dashboard.pending() : index.loading(),
+      dashboard,
       archived,
       toggleArchived: () => setArchived((value) => !value),
-      searchRecords: allRecords,
+      searchRecords,
     },
     platform: {
       desktop: platform.platform === "desktop",
@@ -383,6 +391,7 @@ export function createHomeSessionsController(home: HomeController) {
       server: () => home.selection.value().server,
       canCreate: () => !!home.project.newSession(),
       lookup: async (sessionID: string) => {
+        if (dashboard.filter()) return searchRecords().find(record => record.session.id === sessionID)
         const ctx = home.server.focusedContext()
 
         if (!ctx) return

@@ -17,11 +17,13 @@ import {
 } from "./controller"
 import { HomeSessionStatus } from "./status"
 import { HomeSessionsNativeView } from "./view.react"
+import type { HomeDrilldown } from "../drilldown"
 import "./view.css"
 
 const decodeOrigin = Schema.decodeUnknownOption(SessionOrigin.Info)
 
 export type HomeSessionsViewProps = {
+  dashboard: HomeDrilldown
   language: ReturnType<typeof useLanguage>
   groups: HomeSessionGroup[]
   loading: boolean
@@ -123,6 +125,11 @@ export function createHomeSessionsViewServices(props: HomeSessionsViewProps) {
         opacity: header(group.id),
       })),
       loading: props.loading,
+      filter: props.dashboard.filter(),
+      failed: !!props.dashboard.filter() && props.dashboard.error(),
+      incomplete: props.dashboard.partial(),
+      hasMore: props.dashboard.more(),
+      loadingMore: props.dashboard.loadingMore(),
       archived: props.archived,
       desktop: props.desktop,
       showProjectName: props.showProjectName,
@@ -138,6 +145,9 @@ export function createHomeSessionsViewServices(props: HomeSessionsViewProps) {
     })),
     create: () => props.onCreateSession(),
     toggleArchived: props.onToggleArchived,
+    clearFilter: () => props.dashboard.select(undefined),
+    next: props.dashboard.next,
+    retry: props.dashboard.retry,
     archive: props.onArchiveSession,
     open: (session: SessionInfo, options?: OpenSessionOptions) => props.onOpenSession(session, options),
     rename: (session: SessionInfo, title: string) => props.onRenameSession(props.server, session, title),

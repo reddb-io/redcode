@@ -1104,6 +1104,23 @@ export type SessionStatsOutput = {
 }
 export type SessionStatsOperation<E = never> = (input?: SessionStatsInput) => Effect.Effect<SessionStatsOutput, E>
 
+export type SessionModelSessionsInput = {
+  readonly from: number
+  readonly to: number
+  readonly project?: Project.ID | undefined
+  readonly providerID: string
+  readonly modelID: string
+  readonly variant?: string | undefined
+  readonly before?: Session.ID | undefined
+}
+export type SessionModelSessionsOutput = {
+  readonly data: ReadonlyArray<Session.Info>
+  readonly next?: Session.ID | undefined
+}
+export type SessionModelSessionsOperation<E = never> = (
+  input: SessionModelSessionsInput,
+) => Effect.Effect<SessionModelSessionsOutput, E>
+
 export type SessionUsageBackfillOutput = {
   readonly sidecar: string
   readonly mirrored: number
@@ -6259,6 +6276,7 @@ export interface SessionApi<E = never> {
   }
   readonly list: SessionListOperation<E>
   readonly stats: SessionStatsOperation<E>
+  readonly modelSessions: SessionModelSessionsOperation<E>
   readonly usage: { readonly backfill: SessionUsageBackfillOperation<E> }
   readonly create: SessionCreateOperation<E>
   readonly import: SessionImportOperation<E>
