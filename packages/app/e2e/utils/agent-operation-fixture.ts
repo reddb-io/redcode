@@ -434,7 +434,11 @@ export async function mockNativeUsage(page: Page, options: { historyFor?: (url: 
     ]
     const date = new Date(Number(url.searchParams.get("to"))).toISOString().slice(0, 10)
     const data = Schema.decodeUnknownSync(SessionStats.Info)({
-      range: { from: Number(url.searchParams.get("from")), to: Number(url.searchParams.get("to")), scopeDirectory: url.searchParams.get("scopeDirectory") ?? undefined },
+      range: {
+        from: Number(url.searchParams.get("from")),
+        to: Number(url.searchParams.get("to")),
+        ...(url.searchParams.has("scopeDirectory") ? { scopeDirectory: url.searchParams.get("scopeDirectory")! } : {}),
+      },
       sessions: 1,
       subagents: 0,
       prompts: 1,
