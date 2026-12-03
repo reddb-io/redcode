@@ -39084,6 +39084,16 @@
           "session": {
             "$ref": "#/components/schemas/Session.Info"
           },
+          "checkout": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "permissions": {
             "type": "array",
             "items": {

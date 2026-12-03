@@ -5,10 +5,12 @@ import { Form } from "./form.js"
 import { Permission } from "./permission.js"
 import { Session } from "./session.js"
 import { Location } from "./location.js"
+import { AbsolutePath } from "./schema.js"
 
 /** Requests still owned by a live Session, without loading its transcript or booting a Location. */
 export const Entry = Schema.Struct({
   session: Session.Info,
+  checkout: Schema.optional(AbsolutePath),
   permissions: Schema.Array(Permission.Request),
   forms: Schema.Array(Form.Info),
 }).annotate({ identifier: "Attention.Entry" })

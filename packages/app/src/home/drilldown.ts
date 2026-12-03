@@ -21,7 +21,8 @@ export function createHomeDrilldown(home: HomeController) {
   const roots = createMemo(() => {
     const selected = home.project.selected()
     if (!selected?.id || selected.id === "global") return []
-    return [...new Set([selected.worktree, ...(selected.sandboxes ?? [])])]
+    const canonical = context()?.sync.data.project.find((item) => item.id === selected.id)?.worktree
+    return [...new Set([canonical ?? selected.worktree, ...(selected.sandboxes ?? [])])]
   })
   const [choice, setChoice] = createSignal<{ server: string | undefined; project: string | undefined; root: string }>()
   const worktree = createMemo(() => {
@@ -146,8 +147,15 @@ export function createHomeDrilldown(home: HomeController) {
   const inProject = (session: SessionInfo) =>
     (!project() || session.projectID === project()) &&
     (!folder() || sameDirectory(folder()!, session.location.directory))
-  const matches = (session: SessionInfo) =>
-    inProject(session) && (!worktree() || owningWorktree(session.location.directory, roots()) === worktree())
+  const pendingCheckouts = createMemo(
+    () => new Map(attention.data?.data.map((entry) => [entry.session.id, entry.checkout])),
+  )
+  const owner = (session: SessionInfo) => {
+    const checkout = pendingCheckouts().get(session.id)
+    // Git resolves aliases such as Windows 8.3 paths on the host. Older servers only supply the session directory.
+    return owningWorktree(session.location.directory, roots()) ?? (checkout ? roots().find((root) => sameDirectory(root, checkout)) : undefined)
+  }
+  const matches = (session: SessionInfo) => inProject(session) && (!worktree() || owner(session) === worktree())
   const running = createMemo(() => {
     const known = new Map(headers.data?.map((session) => [session.id, session]))
     return ids().flatMap((id) => {
@@ -163,7 +171,7 @@ export function createHomeDrilldown(home: HomeController) {
   const pendingByTree = createMemo(() => {
     const counts = new Map<string, number>()
     for (const session of needsMe()) {
-      const root = owningWorktree(session.location.directory, roots())
+      const root = owner(session)
       if (root) counts.set(root, (counts.get(root) ?? 0) + 1)
     }
     return counts

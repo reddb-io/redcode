@@ -12,7 +12,7 @@ import { formatServerError } from "@/runtime/server/errors"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { intelligenceSettingsKey } from "./intelligence"
 import { createRefreshQueue } from "./global-sync/queue"
-import { directoryKey, updateProjectInfo } from "./global-sync/utils"
+import { directoryKey, normalizeProjectInfo, updateProjectInfo } from "./global-sync/utils"
 import { PathKey } from "@/workspaces/path-key"
 import type { ServerScope } from "@/runtime/server/scope"
 import { persisted } from "@/runtime/persistence/storage"
@@ -271,6 +271,27 @@ export function createServerSyncContextInner(serverSDK: ServerSDK, data: Data) {
 
   const projectApi = {
     update: applyProjectUpdate,
+    async resolveDirectories(directories: string[]) {
+      const ids = await Promise.all(
+        directories.map(async (directory) => {
+          const location = await serverSDK.api.location.get({ location: { directory } }).catch(() => undefined)
+          if (!location) return
+          children.child(directory, { bootstrap: false })[1]("project", location.project.id)
+          return location.project.id
+        }),
+      )
+      const missing = new Set(ids.filter((id) => id && !globalStore.project.some((project) => project.id === id)))
+      if (!missing.size) return
+
+      // A folder first opened after bootstrap can belong to a project absent from the local catalog.
+      const projects = await serverSDK.api.project.list()
+      setGlobalStore("project", (current) => [
+        ...current,
+        ...projects
+          .filter((item) => missing.has(item.id) && !current.some((known) => known.id === item.id))
+          .map((item) => withWorktreeInventory(normalizeProjectInfo(item), worktrees.cached(item.id))),
+      ])
+    },
     meta(directory: string, patch: ProjectMeta) {
       children.projectMeta(directory, patch)
     },

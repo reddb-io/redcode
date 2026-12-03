@@ -1,6 +1,7 @@
 import { Attention } from "@opencode/schema/attention"
 import { SessionStore } from "@opencode/core/session/store"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
 import { Form } from "@opencode/core/form"
 import { Context, Effect, Option, RcMap, Result, Schema } from "effect"
@@ -20,6 +21,7 @@ export const attention = Effect.fn("server.attention")(function* () {
           if (Option.isNone(services)) return { data: [], unavailable: [] } satisfies Attention.Snapshot
           const permission = Context.get(services.value, Permission.Service)
           const form = Context.get(services.value, Form.Service)
+          const location = Context.get(services.value, Location.Service)
           const permissions = yield* permission.list()
           const forms = yield* form.list()
           const ids = [
@@ -36,6 +38,7 @@ export const attention = Effect.fn("server.attention")(function* () {
                 return undefined
               return {
                 session,
+                checkout: location.project.directory,
                 permissions: permissions.filter((item) => item.sessionID === id),
                 forms: forms.filter((item) => item.sessionID === id),
               } satisfies Attention.Entry
