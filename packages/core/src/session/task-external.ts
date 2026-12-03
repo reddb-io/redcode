@@ -81,7 +81,7 @@ const checkOutput = Schema.decodeUnknownOption(
   ),
 )
 
-export function inspect(task: SessionTodo.Info, observed: Observed) {
+export function inspect(task: SessionTodo.Info, observed: Observed): SessionTodo.Reconciliation["external"] {
   if (!task.externalInputs) return
   const { requestIDs, command } = task.externalInputs
   const reports = requestIDs.map((id) => report(id, observed.deliveries.get(id)))

@@ -103,8 +103,11 @@ const it = testEffect(
     Location.node.replace(tempLocationLayer),
     SessionTaskFacts.node.replace(
       Layer.mock(SessionTaskFacts.Service, {
-        load: () =>
+        load: (sessionID) =>
           Effect.succeed({
+            sessionID,
+            directory: undefined,
+            deliveries: new Map(),
             requests: [{ id: "msg_checkout", text: "Build the checkout flow with fifteen steps", created: 1 }],
             results: observedResults,
           }),
