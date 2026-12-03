@@ -4764,7 +4764,12 @@ export type SessionStatsInfo = {
   models: Array<SessionStatsModelUsage>
 }
 
-export type AttentionEntry = { session: SessionInfo; permissions: Array<PermissionRequest>; forms: Array<FormInfo> }
+export type AttentionEntry = {
+  session: SessionInfo
+  checkout?: string | null
+  permissions: Array<PermissionRequest>
+  forms: Array<FormInfo>
+}
 
 export type IntegrationMethod =
   | IntegrationOAuthMethod
