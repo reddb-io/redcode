@@ -10,6 +10,8 @@ export function HomeActivity(props: { dashboard: HomeDrilldown }) {
   const dashboard = props.dashboard
   const source = sharedSource(() => ({
     language: sharedLanguage(language),
+    worktree: dashboard.worktree(),
+    worktrees: dashboard.worktrees(),
     period: dashboard.period(),
     timezone: dashboard.timezone,
     data: dashboard.stats.data,
@@ -25,6 +27,7 @@ export function HomeActivity(props: { dashboard: HomeDrilldown }) {
       component={HomeActivityView}
       props={{
         source,
+        chooseWorktree: dashboard.chooseWorktree,
         select: dashboard.setPeriod,
         drill: dashboard.select,
         retry: () => void dashboard.stats.refetch(),

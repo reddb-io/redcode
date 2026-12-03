@@ -7350,6 +7350,21 @@
             "required": false
           },
           {
+            "name": "worktree",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
             "name": "subpath",
             "in": "query",
             "schema": {
@@ -7678,6 +7693,21 @@
             "required": false
           },
           {
+            "name": "worktree",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
             "name": "scopeDirectory",
             "in": "query",
             "schema": {
@@ -7834,6 +7864,21 @@
           },
           {
             "name": "project",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "worktree",
             "in": "query",
             "schema": {
               "anyOf": [
@@ -53968,6 +54013,9 @@
               },
               "to": {
                 "type": "number"
+              },
+              "worktree": {
+                "type": "string"
               },
               "scopeDirectory": {
                 "type": "string"

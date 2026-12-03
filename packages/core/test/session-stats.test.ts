@@ -10,9 +10,11 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
+import { WorktreeTable } from "@opencode/core/worktree/sql"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { IntelligenceEvaluationTable } from "@opencode/core/intelligence/sql"
+import { SessionStore } from "@opencode/core/session/store"
 import { SessionStats } from "@opencode/core/session/stats"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -21,7 +23,7 @@ import { TestClock } from "effect/testing"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node]), [
+  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, SessionStore.node]), [
     Bus.node.replace(Bus.configured({ persist: true })),
   ]),
 )
@@ -84,7 +86,7 @@ describe("SessionStats", () => {
             project_id: projectID,
             parent_id: sessionID,
             slug: "child",
-            directory: "/stats",
+            directory: "/stats/trees/feature/packages/app",
             version: "test",
           },
           {
@@ -92,7 +94,7 @@ describe("SessionStats", () => {
             project_id: projectID,
             fork_session_id: sessionID,
             slug: "fork",
-            directory: "/stats",
+            directory: "/stats/trees/feature-old",
             version: "test",
             time_created: Date.UTC(2026, 0, 4),
           },
@@ -261,6 +263,18 @@ describe("SessionStats", () => {
       expect(yield* matching("fork-new")).toEqual([forkID])
       expect(yield* matching("large", { project: otherProjectID })).toEqual([])
       expect(yield* matching("large", { scopeDirectory: "/other-folder" })).toEqual([])
+      const tree = "/stats/trees/feature"
+      yield* db.insert(WorktreeTable).values({ project_id: projectID, directory: AbsolutePath.make(tree) }).run().pipe(Effect.orDie)
+      const store = yield* SessionStore.Service
+      const recent = yield* store.list({ project: projectID, worktree: AbsolutePath.make(tree), limit: 50 })
+      expect(recent.map(session => session.id)).toEqual([childID])
+      const worktreeReport = yield* SessionStats.get({ ...scope, projectID, worktree: tree })
+      expect(worktreeReport.range.worktree).toBe(tree)
+      expect(worktreeReport.steps).toBe(1)
+      expect(yield* matching("large", { worktree: tree })).toEqual([childID])
+      expect(yield* matching("large", { worktree: "/stats" })).toEqual([])
+      expect(yield* matching("fork-new", { worktree: tree })).toEqual([])
+      expect(yield* matching("fork-new", { worktree: "/stats" })).toEqual([forkID])
       const folderReport = yield* SessionStats.get({ projectID, scopeDirectory: "/other-folder", tools: "none" })
       expect(folderReport.range.scopeDirectory).toBe("/other-folder")
       expect(folderReport.steps).toBe(0)

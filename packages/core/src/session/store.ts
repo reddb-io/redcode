@@ -33,6 +33,7 @@ import { SessionMessage } from "./message.js"
 import { Session } from "@opencode/schema/session"
 import { SessionObservation } from "@opencode/schema/session-observation"
 import { SessionInboxTable, SessionMessageTable, SessionTable } from "./sql.js"
+import { worktreeScope } from "./worktree-scope.js"
 import { fromRow } from "./info.js"
 
 const ListInputBase = {
@@ -53,6 +54,7 @@ const ListDirectoryInput = Schema.Struct({
 const ListProjectInput = Schema.Struct({
   ...ListInputBase,
   project: Project.ID,
+  worktree: AbsolutePath.pipe(Schema.optional),
   subpath: RelativePath.pipe(Schema.optional),
 })
 
@@ -255,7 +257,11 @@ const layer = Layer.effect(
         if (input.archived === "only") conditions.push(isNotNull(SessionTable.time_archived))
         if ("directory" in input) conditions.push(eq(SessionTable.directory, input.directory))
         if (input.workspaceID) conditions.push(eq(SessionTable.workspace_id, input.workspaceID))
-        if ("project" in input) conditions.push(eq(SessionTable.project_id, input.project))
+        if ("project" in input) {
+          conditions.push(eq(SessionTable.project_id, input.project))
+          const scope = yield* worktreeScope(db, input.project, input.worktree)
+          if (scope) conditions.push(scope)
+        }
         if ("project" in input && input.subpath !== undefined) conditions.push(eq(SessionTable.path, input.subpath))
         if (input.search) conditions.push(like(SessionTable.title, `%${input.search}%`))
         if (input.parentID !== undefined)

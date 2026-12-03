@@ -1458,7 +1458,7 @@ function mockHandlers(
           const to = query.to ?? Date.now()
           return Effect.succeed({
             data: {
-              range: { from: query.from ?? to, to, ...(query.scopeDirectory ? { scopeDirectory: query.scopeDirectory } : {}) },
+              range: { from: query.from ?? to, to, ...(query.scopeDirectory ? { scopeDirectory: query.scopeDirectory } : {}), ...(query.worktree ? { worktree: query.worktree } : {}) },
               sessions: 0,
               subagents: 0,
               prompts: 0,

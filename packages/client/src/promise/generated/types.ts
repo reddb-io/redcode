@@ -4748,7 +4748,7 @@ export type WorkerSnapshot = {
 }
 
 export type SessionStatsInfo = {
-  range: { from: number; to: number; scopeDirectory?: string }
+  range: { from: number; to: number; worktree?: string; scopeDirectory?: string }
   sessions: number
   subagents: number
   prompts: number
@@ -6423,6 +6423,7 @@ export type SessionListInput = {
     readonly parentID?: string | null | undefined
     readonly directory?: string | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly subpath?: string | undefined
     readonly cursor?: string | undefined
   }["limit"]
@@ -6434,6 +6435,7 @@ export type SessionListInput = {
     readonly parentID?: string | null | undefined
     readonly directory?: string | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly subpath?: string | undefined
     readonly cursor?: string | undefined
   }["order"]
@@ -6445,6 +6447,7 @@ export type SessionListInput = {
     readonly parentID?: string | null | undefined
     readonly directory?: string | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly subpath?: string | undefined
     readonly cursor?: string | undefined
   }["search"]
@@ -6456,6 +6459,7 @@ export type SessionListInput = {
     readonly parentID?: string | null | undefined
     readonly directory?: string | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly subpath?: string | undefined
     readonly cursor?: string | undefined
   }["archived"]
@@ -6467,6 +6471,7 @@ export type SessionListInput = {
     readonly parentID?: string | null | undefined
     readonly directory?: string | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly subpath?: string | undefined
     readonly cursor?: string | undefined
   }["parentID"]
@@ -6478,6 +6483,7 @@ export type SessionListInput = {
     readonly parentID?: string | null | undefined
     readonly directory?: string | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly subpath?: string | undefined
     readonly cursor?: string | undefined
   }["directory"]
@@ -6489,9 +6495,22 @@ export type SessionListInput = {
     readonly parentID?: string | null | undefined
     readonly directory?: string | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly subpath?: string | undefined
     readonly cursor?: string | undefined
   }["project"]
+  readonly worktree?: {
+    readonly limit?: number | undefined
+    readonly order?: "asc" | "desc" | undefined
+    readonly search?: string | undefined
+    readonly archived?: "exclude" | "include" | "only" | undefined
+    readonly parentID?: string | null | undefined
+    readonly directory?: string | undefined
+    readonly project?: string | undefined
+    readonly worktree?: string | undefined
+    readonly subpath?: string | undefined
+    readonly cursor?: string | undefined
+  }["worktree"]
   readonly subpath?: {
     readonly limit?: number | undefined
     readonly order?: "asc" | "desc" | undefined
@@ -6500,6 +6519,7 @@ export type SessionListInput = {
     readonly parentID?: string | null | undefined
     readonly directory?: string | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly subpath?: string | undefined
     readonly cursor?: string | undefined
   }["subpath"]
@@ -6511,6 +6531,7 @@ export type SessionListInput = {
     readonly parentID?: string | null | undefined
     readonly directory?: string | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly subpath?: string | undefined
     readonly cursor?: string | undefined
   }["cursor"]
@@ -6523,6 +6544,7 @@ export type SessionStatsInput = {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
@@ -6532,6 +6554,7 @@ export type SessionStatsInput = {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
@@ -6541,15 +6564,27 @@ export type SessionStatsInput = {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
     readonly series?: "daily" | undefined
   }["project"]
+  readonly worktree?: {
+    readonly from?: number | undefined
+    readonly to?: number | undefined
+    readonly project?: string | undefined
+    readonly worktree?: string | undefined
+    readonly scopeDirectory?: string | undefined
+    readonly timezone?: string | undefined
+    readonly tools?: "none" | "summary" | "detail" | undefined
+    readonly series?: "daily" | undefined
+  }["worktree"]
   readonly scopeDirectory?: {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
@@ -6559,6 +6594,7 @@ export type SessionStatsInput = {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
@@ -6568,6 +6604,7 @@ export type SessionStatsInput = {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
@@ -6577,6 +6614,7 @@ export type SessionStatsInput = {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
@@ -6591,6 +6629,7 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
@@ -6601,6 +6640,7 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
@@ -6611,16 +6651,29 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
     readonly variant?: string | undefined
     readonly before?: string | undefined
   }["project"]
+  readonly worktree?: {
+    readonly from: number
+    readonly to: number
+    readonly project?: string | undefined
+    readonly worktree?: string | undefined
+    readonly scopeDirectory?: string | undefined
+    readonly providerID: string
+    readonly modelID: string
+    readonly variant?: string | undefined
+    readonly before?: string | undefined
+  }["worktree"]
   readonly scopeDirectory?: {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
@@ -6631,6 +6684,7 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
@@ -6641,6 +6695,7 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
@@ -6651,6 +6706,7 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
@@ -6661,6 +6717,7 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string

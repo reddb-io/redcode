@@ -11,7 +11,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  onCleanup,
   type JSX,
   startTransition,
   untrack,
@@ -25,7 +24,7 @@ import {
   mergeHomeSessionIndex,
   retainHomeSessions,
 } from "@/home/sessions/index"
-import { useLayout, type LocalProject } from "@/shell/state/layout"
+import { useLayout } from "@/shell/state/layout"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ServerConnection } from "@/runtime/server/registry"
 import type { ServerCtx } from "@/runtime/server/runtime"
@@ -135,60 +134,31 @@ export function createHomeSessionsController(home: HomeController, dashboard: Ho
   const platform = usePlatform()
   const queryClient = useQueryClient()
   const renameSession = useSessionRename()
-  const projectDirectories = createMemo(() => {
-    const selected = home.selection.value().directory
-    if (!selected) return
-    const project = home.project.selected()
-    return project ? directories(project) : [selected]
-  })
   const [archived, setArchived] = createSignal(false)
   const index = createHomeSessionIndex(home.server.focused, home.server.focusedContext, archived)
 
-  // A globally old but selected project may not occur in the bounded bootstrap page. Read only its
-  // directories so opening a quiet project still shows its newest sessions without scanning history.
-  const [scopedSessions, setScopedSessions] = createSignal<SessionInfo[]>([])
-  let scopedKey: string | undefined
-
-  createEffect(() => {
-    const selected = projectDirectories()
-    const conn = home.server.focused()
+  const scoped = useQuery(() => {
+    const directory = home.selection.value().directory
+    const id = home.project.selected()?.id
+    const scope = id && id !== "global" ? { project: id, worktree: dashboard.worktree() } : { directory }
     const ctx = home.server.focusedContext()
-    if (!selected || !conn || !ctx) {
-      scopedKey = undefined
-      setScopedSessions([])
-      return
+    const archivedMode = archived() ? "only" : "exclude"
+    return {
+      queryKey: ["home-sessions", home.server.focused(), "scope", scope, archivedMode],
+      enabled: !!directory && ctx?.sdk.connection.status() === "connected",
+      retry: false,
+      queryFn: ({ signal }: { signal: AbortSignal }) => ctx!.sdk.api.session.list({
+        ...scope, limit: HOME_SESSION_INDEX_LIMIT, order: "desc", parentID: null, archived: archivedMode,
+      }, { signal }).then(page => page.data),
+      select: selectSessions,
     }
-    const key = `${ServerConnection.key(conn)}\0${archived()}\0${selected.map(pathKey).join("\0")}`
-    if (key === scopedKey) return
-    scopedKey = key
-    const controller = new AbortController()
-    setScopedSessions([])
-    void Promise.allSettled(
-      selected.map((directory) =>
-        ctx.sdk.api.session.list(
-          {
-            directory,
-            limit: HOME_SESSION_INDEX_LIMIT,
-            order: "desc",
-            parentID: null,
-            archived: archived() ? "only" : "exclude",
-          },
-          { signal: controller.signal },
-        ),
-      ),
-    ).then((results) => {
-      if (controller.signal.aborted) return
-      setScopedSessions(results.flatMap((result) => (result.status === "fulfilled" ? result.value.data : [])))
-    })
-    onCleanup(() => controller.abort())
   })
-
   const indexedSessions = createMemo(() => {
     const ctx = home.server.focusedContext()
     if (!ctx) return []
     return retainHomeSessions(
       ctx.data.session.apply(
-        mergeHomeSessionIndex([...index.sessions(), ...scopedSessions()], ctx.data.session.list(), archived()),
+        mergeHomeSessionIndex([...index.sessions(), ...(scoped.data?.() ?? [])], ctx.data.session.list(), archived()),
       ),
       HOME_SESSION_LIMIT,
       Date.now(),
@@ -196,8 +166,8 @@ export function createHomeSessionsController(home: HomeController, dashboard: Ho
   })
   const allRecords = createMemo(() =>
     buildHomeSessionRecords({
-      sessions: indexedSessions,
-      projectDirectories,
+      sessions: () => indexedSessions().filter(dashboard.matches),
+      projectDirectories: () => undefined,
       projects: home.project.list,
       resolveProject: (session) => home.server.focusedContext()?.projects.forSession(session),
     }),
@@ -347,7 +317,7 @@ export function createHomeSessionsController(home: HomeController, dashboard: Ho
         return false
       })
       .finally(() => {
-        void queryClient.invalidateQueries({ queryKey: ["home-sessions", conn], exact: true })
+        void queryClient.invalidateQueries({ queryKey: ["home-sessions", conn] })
       })
   }
 
@@ -397,11 +367,12 @@ export function createHomeSessionsController(home: HomeController, dashboard: Ho
         if (!ctx) return
         const result = await ctx.sdk.api.session.get({ sessionID })
 
+        if (!dashboard.matches(result)) return
         if ((result.time.archived !== undefined) !== archived()) return
 
         return buildHomeSessionRecords({
           sessions: () => [result],
-          projectDirectories,
+          projectDirectories: () => undefined,
           projects: home.project.list,
           resolveProject: ctx.projects.forSession,
         })[0]
@@ -477,10 +448,6 @@ export function createHomeSessionsController(home: HomeController, dashboard: Ho
       },
     },
   }
-}
-
-function directories(project: LocalProject) {
-  return [project.worktree, ...(project.sandboxes ?? [])]
 }
 
 export function homeSessionSearchKey(record: HomeSessionRecord) {

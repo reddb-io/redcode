@@ -1,6 +1,11 @@
 import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
 
 export const dict = {
+  "home.activity.worktree": "Worktree",
+  "home.activity.allWorktrees": "All worktrees",
+  "home.activity.worktrees": "Worktrees",
+  "home.activity.thisWeek": "This week",
+  "home.activity.thisMonth": "This month",
   "webUpdate.ready.title": "Update ready",
   "webUpdate.ready.description": "A new version is ready. Updating reloads all open Redcode web windows.",
   "webUpdate.ready.action": "Update now",

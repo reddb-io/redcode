@@ -46,7 +46,7 @@ export function HomeSessionsNativeView(props: { services: Services }) {
     if (!filterLabel) return
     list.current?.focus({ preventScroll: true })
     list.current?.scrollIntoView({ block: "start" })
-  }, [filterLabel])
+  }, [filterLabel, view.worktree])
   const [menu, setMenu] = useState<string>()
   const [editor, setEditor] = useState<Editor>()
   const formats = useMemo(
