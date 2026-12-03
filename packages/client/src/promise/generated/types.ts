@@ -1296,10 +1296,6 @@ export type WorkerResources = { cpu: number; memoryBytes: number; maxCpuUtilizat
 
 export type HarnessDriver = "claude" | "codex"
 
-export type HarnessEffort = "low" | "medium" | "high" | "xhigh" | "max"
-
-export type HarnessPermissionMode = "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions"
-
 export type HarnessState =
   | "starting"
   | "ready"
@@ -1309,6 +1305,10 @@ export type HarnessState =
   | "failed"
   | "unknown"
   | "closed"
+
+export type HarnessEffort = "low" | "medium" | "high" | "xhigh" | "max"
+
+export type HarnessPermissionMode = "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions"
 
 export type HarnessComputerUseBinding = { hostID: string; capabilityID: string; server?: string }
 

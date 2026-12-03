@@ -6,6 +6,135 @@
     "description": "Experimental HttpApi surface for selected instance routes."
   },
   "paths": {
+    "/api/model-catalog": {
+      "get": {
+        "tags": ["server"],
+        "operationId": "server.modelCatalog",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ModelsDev.CatalogStatus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsDev.CatalogStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ConsoleForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Read the active server model catalog source"
+      }
+    },
+    "/api/model-catalog/refresh": {
+      "post": {
+        "tags": ["server"],
+        "operationId": "server.refreshModelCatalog",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ModelsDev.CatalogRefresh",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsDev.CatalogRefresh"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ConsoleForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConsoleForbiddenErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConsoleForbiddenErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Refresh the shared server model catalog"
+      }
+    },
     "/api/remote-access": {
       "get": {
         "tags": ["server"],
@@ -1100,6 +1229,98 @@
         "summary": "Read pending Session requests"
       }
     },
+    "/api/automations": {
+      "get": {
+        "tags": ["server"],
+        "operationId": "server.automations",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Automation.OverviewCursor"
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Automation.Overview"
+                      }
+                    },
+                    "next": {
+                      "$ref": "#/components/schemas/Automation.OverviewCursor"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ConsoleForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Returns scheduling metadata without loading project runtimes or reading conversation transcripts.",
+        "summary": "List automation schedules across conversations on this server"
+      }
+    },
     "/api/info": {
       "get": {
         "tags": ["server"],
@@ -1490,6 +1711,155 @@
         "summary": "Redeem pairing code"
       }
     },
+    "/api/session/{sessionID}/automation/mcp-events": {
+      "get": {
+        "tags": ["server.automation"],
+        "operationId": "session.automation.mcpEvents",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "server",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "servers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "events": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": ["name"],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": ["servers", "events"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ConsoleForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "AutomationNotFoundError | SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AutomationNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Discover MCP event triggers for the conversation"
+      }
+    },
     "/api/session/{sessionID}/automation": {
       "get": {
         "tags": ["server.automation"],
@@ -1503,6 +1873,15 @@
               "pattern": "^ses"
             },
             "required": true
+          },
+          {
+            "name": "includeEvents",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "required": false
           }
         ],
         "security": [],
@@ -4094,6 +4473,90 @@
                             "required": ["passed", "time", "message", "tools"],
                             "additionalProperties": false
                           },
+                          "scope": {
+                            "type": "string",
+                            "enum": ["project", "server"]
+                          },
+                          "panel": {
+                            "type": "object",
+                            "properties": {
+                              "presentation": {
+                                "type": "object",
+                                "properties": {
+                                  "shortcut": {
+                                    "type": "string",
+                                    "enum": ["text", "icon", "both", "hidden"]
+                                  },
+                                  "icon": {
+                                    "type": "string",
+                                    "enum": ["grid-plus", "search", "folder", "terminal", "globe"]
+                                  },
+                                  "color": {
+                                    "type": "string",
+                                    "enum": ["neutral", "accent", "red", "green", "amber"]
+                                  },
+                                  "placement": {
+                                    "type": "string",
+                                    "enum": ["right", "center", "workspace"]
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
+                              "title": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 80
+                              },
+                              "actions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "label": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 80
+                                    },
+                                    "input": {
+                                      "type": "object"
+                                    },
+                                    "row": {
+                                      "type": "object",
+                                      "properties": {
+                                        "from": {
+                                          "type": "integer",
+                                          "minimum": 0
+                                        },
+                                        "list": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 80
+                                        },
+                                        "key": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 80
+                                        },
+                                        "parameter": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 80
+                                        }
+                                      },
+                                      "required": ["from", "list", "key", "parameter"],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "required": ["label", "input"],
+                                  "additionalProperties": false
+                                },
+                                "minItems": 1,
+                                "maxItems": 24
+                              }
+                            },
+                            "required": ["title", "actions"],
+                            "additionalProperties": false
+                          },
                           "runtime": {
                             "type": "string",
                             "enum": ["disabled", "pending", "active", "failed"]
@@ -4345,6 +4808,90 @@
                           },
                           "required": ["passed", "time", "message", "tools"],
                           "additionalProperties": false
+                        },
+                        "scope": {
+                          "type": "string",
+                          "enum": ["project", "server"]
+                        },
+                        "panel": {
+                          "type": "object",
+                          "properties": {
+                            "presentation": {
+                              "type": "object",
+                              "properties": {
+                                "shortcut": {
+                                  "type": "string",
+                                  "enum": ["text", "icon", "both", "hidden"]
+                                },
+                                "icon": {
+                                  "type": "string",
+                                  "enum": ["grid-plus", "search", "folder", "terminal", "globe"]
+                                },
+                                "color": {
+                                  "type": "string",
+                                  "enum": ["neutral", "accent", "red", "green", "amber"]
+                                },
+                                "placement": {
+                                  "type": "string",
+                                  "enum": ["right", "center", "workspace"]
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "title": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            },
+                            "actions": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "input": {
+                                    "type": "object"
+                                  },
+                                  "row": {
+                                    "type": "object",
+                                    "properties": {
+                                      "from": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "list": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      },
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      },
+                                      "parameter": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      }
+                                    },
+                                    "required": ["from", "list", "key", "parameter"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": ["label", "input"],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1,
+                              "maxItems": 24
+                            }
+                          },
+                          "required": ["title", "actions"],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -4470,6 +5017,10 @@
                   "revision": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": ["project", "server"]
                   }
                 },
                 "required": ["sessionID", "designID", "revision"],
@@ -4753,6 +5304,89 @@
                             }
                           ]
                         },
+                        "panel": {
+                          "type": "object",
+                          "properties": {
+                            "presentation": {
+                              "type": "object",
+                              "properties": {
+                                "shortcut": {
+                                  "type": "string",
+                                  "enum": ["text", "icon", "both", "hidden"]
+                                },
+                                "icon": {
+                                  "type": "string",
+                                  "enum": ["grid-plus", "search", "folder", "terminal", "globe"]
+                                },
+                                "color": {
+                                  "type": "string",
+                                  "enum": ["neutral", "accent", "red", "green", "amber"]
+                                },
+                                "placement": {
+                                  "type": "string",
+                                  "enum": ["right", "center", "workspace"]
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "title": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            },
+                            "actions": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "input": {
+                                    "type": "object"
+                                  },
+                                  "row": {
+                                    "type": "object",
+                                    "properties": {
+                                      "from": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "list": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      },
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      },
+                                      "parameter": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      }
+                                    },
+                                    "required": ["from", "list", "key", "parameter"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": ["label", "input"],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1,
+                              "maxItems": 24
+                            }
+                          },
+                          "required": ["title", "actions"],
+                          "additionalProperties": false
+                        },
+                        "supportsServerScope": {
+                          "type": "boolean"
+                        },
                         "dependencies": {
                           "type": "array",
                           "items": {
@@ -4885,6 +5519,190 @@
                   }
                 },
                 "required": ["sessionID", "designID", "revision"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/creator/plugin/{pluginID}/panel": {
+      "post": {
+        "tags": ["server.creatorPlugin"],
+        "operationId": "creator.plugin.panel",
+        "parameters": [
+          {
+            "name": "pluginID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^cplugin_[a-f0-9-]{36}$"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {}
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ConsoleForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "CreatorPluginNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CreatorPluginNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConflictErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConflictErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Read a declared panel action from the active plugin in this location",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "action": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "selection": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["expectedVersion", "action"],
                 "additionalProperties": false
               }
             }
@@ -5036,6 +5854,90 @@
                             }
                           },
                           "required": ["passed", "time", "message", "tools"],
+                          "additionalProperties": false
+                        },
+                        "scope": {
+                          "type": "string",
+                          "enum": ["project", "server"]
+                        },
+                        "panel": {
+                          "type": "object",
+                          "properties": {
+                            "presentation": {
+                              "type": "object",
+                              "properties": {
+                                "shortcut": {
+                                  "type": "string",
+                                  "enum": ["text", "icon", "both", "hidden"]
+                                },
+                                "icon": {
+                                  "type": "string",
+                                  "enum": ["grid-plus", "search", "folder", "terminal", "globe"]
+                                },
+                                "color": {
+                                  "type": "string",
+                                  "enum": ["neutral", "accent", "red", "green", "amber"]
+                                },
+                                "placement": {
+                                  "type": "string",
+                                  "enum": ["right", "center", "workspace"]
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "title": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            },
+                            "actions": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "input": {
+                                    "type": "object"
+                                  },
+                                  "row": {
+                                    "type": "object",
+                                    "properties": {
+                                      "from": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "list": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      },
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      },
+                                      "parameter": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      }
+                                    },
+                                    "required": ["from", "list", "key", "parameter"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": ["label", "input"],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1,
+                              "maxItems": 24
+                            }
+                          },
+                          "required": ["title", "actions"],
                           "additionalProperties": false
                         }
                       },
@@ -5308,6 +6210,90 @@
                             }
                           },
                           "required": ["passed", "time", "message", "tools"],
+                          "additionalProperties": false
+                        },
+                        "scope": {
+                          "type": "string",
+                          "enum": ["project", "server"]
+                        },
+                        "panel": {
+                          "type": "object",
+                          "properties": {
+                            "presentation": {
+                              "type": "object",
+                              "properties": {
+                                "shortcut": {
+                                  "type": "string",
+                                  "enum": ["text", "icon", "both", "hidden"]
+                                },
+                                "icon": {
+                                  "type": "string",
+                                  "enum": ["grid-plus", "search", "folder", "terminal", "globe"]
+                                },
+                                "color": {
+                                  "type": "string",
+                                  "enum": ["neutral", "accent", "red", "green", "amber"]
+                                },
+                                "placement": {
+                                  "type": "string",
+                                  "enum": ["right", "center", "workspace"]
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "title": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            },
+                            "actions": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "input": {
+                                    "type": "object"
+                                  },
+                                  "row": {
+                                    "type": "object",
+                                    "properties": {
+                                      "from": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "list": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      },
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      },
+                                      "parameter": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      }
+                                    },
+                                    "required": ["from", "list", "key", "parameter"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": ["label", "input"],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1,
+                              "maxItems": 24
+                            }
+                          },
+                          "required": ["title", "actions"],
                           "additionalProperties": false
                         }
                       },
@@ -38002,6 +38988,92 @@
         "required": ["id", "title", "prompt", "schedule"],
         "additionalProperties": false
       },
+      "Automation.Overview": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^auto_[\\w-]+$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "sessionID": {
+            "type": "string",
+            "pattern": "^ses"
+          },
+          "sessionTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "directory": {
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "trigger": {
+            "type": "string",
+            "enum": ["once", "interval", "fixed_time", "mcp_event"]
+          },
+          "event": {
+            "type": "object",
+            "properties": {
+              "server": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["server", "name"],
+            "additionalProperties": false
+          },
+          "conditional": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "nextAt": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 8640000000000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "sessionID",
+          "sessionTitle",
+          "directory",
+          "archived",
+          "trigger",
+          "conditional",
+          "enabled",
+          "nextAt"
+        ],
+        "additionalProperties": false
+      },
+      "Automation.OverviewCursor": {
+        "type": "string",
+        "pattern": "^\\d{1,16}:auto_[\\w-]+$"
+      },
       "Automation.Run": {
         "type": "object",
         "properties": {
@@ -38019,7 +39091,7 @@
           },
           "trigger": {
             "type": "string",
-            "enum": ["scheduled", "manual"]
+            "enum": ["scheduled", "manual", "mcp_event"]
           },
           "scheduledAt": {
             "type": "integer",
@@ -38139,6 +39211,30 @@
               }
             },
             "required": ["type", "timeOfDay", "timeZone", "weekdays"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["mcp_event"]
+              },
+              "server": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "event": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "arguments": {
+                "type": "object"
+              }
+            },
+            "required": ["type", "server", "event"],
             "additionalProperties": false
           }
         ]
@@ -40806,6 +41902,122 @@
         "required": ["id", "text"],
         "additionalProperties": false
       },
+      "Design.DeviceState": {
+        "type": "object",
+        "properties": {
+          "battery": {
+            "type": "object",
+            "properties": {
+              "level": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "charging": {
+                "type": "boolean"
+              }
+            },
+            "required": ["level", "charging"],
+            "additionalProperties": false
+          },
+          "network": {
+            "type": "string",
+            "enum": ["online", "slow", "offline"]
+          },
+          "location": {
+            "type": "object",
+            "properties": {
+              "latitude": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "longitude": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "accuracy": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              }
+            },
+            "required": ["latitude", "longitude"],
+            "additionalProperties": false
+          },
+          "orientation": {
+            "type": "object",
+            "properties": {
+              "alpha": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "beta": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "gamma": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              }
+            },
+            "required": ["alpha", "beta", "gamma"],
+            "additionalProperties": false
+          },
+          "clock": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?$"
+          }
+        },
+        "additionalProperties": false,
+        "description": "The simulated device for prototyping apps: battery, network (online, slow, offline), location, tilt and clock. The prototype reads it through the standard APIs (navigator.getBattery, navigator.onLine and online/offline events, fetch, navigator.geolocation, deviceorientation and devicemotion, Date, navigator.vibrate), so write the prototype against those APIs instead of faking the state in fixtures. It needs no live grant: the reviewer changes it in the Params tab, and a scenario's device holds while that scenario is audited, so record states such as a low battery, no network or another city as scenarios with device."
+      },
       "Design.FeedEventEncoded": {
         "type": "string",
         "contentMediaType": "application/json"
@@ -41421,6 +42633,9 @@
               }
             }
           },
+          "live": {
+            "$ref": "#/components/schemas/Design.Live"
+          },
           "revision": {
             "anyOf": [
               {
@@ -41592,6 +42807,36 @@
         },
         "required": ["id", "designID", "input", "status", "progress", "result", "error", "created"],
         "additionalProperties": false
+      },
+      "Design.Live": {
+        "type": "object",
+        "properties": {
+          "microphone": {
+            "type": "boolean"
+          },
+          "camera": {
+            "type": "boolean"
+          },
+          "location": {
+            "type": "boolean"
+          },
+          "systemOne": {
+            "type": "boolean"
+          },
+          "transcription": {
+            "type": "boolean"
+          },
+          "origins": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(https|wss):\\/\\/([a-z0-9-]+\\.)+[a-z][a-z0-9-]*(:\\d{1,5})?$"
+            },
+            "maxItems": 10
+          }
+        },
+        "additionalProperties": false,
+        "description": "Live capabilities for a deck or prototype whose own JavaScript needs the microphone, the camera, the real location or a network service, such as realtime speech or emotion analysis while presenting. Origins are lowercase https:// or wss:// scheme plus a domain name (and port), without a path. The user is asked to approve every new capability; record the full set you need in one update. Writing that JavaScript inside the design root is design work, not product implementation. Never put API keys or tokens in design files: have the deck ask the presenter for one at run time and keep it in memory. The devices are reached through navigator.mediaDevices.getUserMedia({audio:true}) and ({video:true}) only (the Web Speech API is unavailable); video arrives at about 640x480 and 30 fps from the default camera. Real location comes through navigator.geolocation. With systemOne or transcription granted, the deck reaches the user's own Redcode connections through window.redcode, so it needs no key: `await redcode.decide({ text, questions })` asks the System One model typed questions about the text, each `{ type: 'choice', instructions, criteria: { label: description } }` (answered `{ choice, probabilities, confidence }`), `{ type: 'score', instructions, criteria: [lowest, ..., highest] }` (answered `{ score, probabilities, confidence }`) or `{ type: 'noul', instructions }` (answered `{ noul }`, the probability of yes), at most 8 at once, keyed by short snake_case ids, in about a tenth of a second; `await redcode.transcribe(blob)` turns a recording into text; and `redcode.listen({ seconds, onText, onError })` transcribes the microphone (grant it too) in windows of a few seconds, skipping silence, until its `stop()`. window.redcode exists only while Redcode shows the deck, never in the HTML export, so check for it and say what is missing. While presenting, the presenter turns each device on (a button, or the M, C and L keys): until then getUserMedia waits, and turning one off ends its track. Show whether the deck is listening or watching, stop tracks when done, and handle an ended track, a refused device or a failed connection with a visible message. The HTML export keeps references to the granted origins and runs the deck as its own page."
       },
       "Design.Note": {
         "type": "object",
@@ -42090,6 +43335,9 @@
         "properties": {
           "params": {
             "$ref": "#/components/schemas/Design.ParamValues"
+          },
+          "device": {
+            "$ref": "#/components/schemas/Design.DeviceState"
           },
           "id": {
             "type": "string"
@@ -43820,6 +45068,75 @@
         "required": ["driver", "executable"],
         "additionalProperties": false
       },
+      "Harness.DelegationActivity": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskID": {
+                  "type": "string"
+                },
+                "runID": {
+                  "type": "string"
+                },
+                "driver": {
+                  "$ref": "#/components/schemas/Harness.Driver"
+                },
+                "state": {
+                  "$ref": "#/components/schemas/Harness.State"
+                },
+                "wait": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["startup", "resume", "model", "mcp", "approval", "verification"]
+                    },
+                    "since": {
+                      "type": "integer"
+                    },
+                    "operation": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "since"],
+                  "additionalProperties": false
+                },
+                "requests": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": ["permission", "plan", "question", "unsupported"]
+                      },
+                      "title": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["id", "kind", "title"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["taskID", "runID", "driver", "state", "requests"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["cursor", "children"],
+        "additionalProperties": false
+      },
       "Harness.Detail": {
         "type": "object",
         "properties": {
@@ -44152,75 +45469,6 @@
         "required": ["id", "kind", "title", "detail", "questions"],
         "additionalProperties": false
       },
-      "Harness.DelegationActivity": {
-        "type": "object",
-        "properties": {
-          "cursor": {
-            "type": "string"
-          },
-          "children": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "taskID": {
-                  "type": "string"
-                },
-                "runID": {
-                  "type": "string"
-                },
-                "driver": {
-                  "$ref": "#/components/schemas/Harness.Driver"
-                },
-                "state": {
-                  "$ref": "#/components/schemas/Harness.State"
-                },
-                "wait": {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "type": "string",
-                      "enum": ["startup", "resume", "model", "mcp", "approval", "verification"]
-                    },
-                    "since": {
-                      "type": "integer"
-                    },
-                    "operation": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["kind", "since"],
-                  "additionalProperties": false
-                },
-                "requests": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string"
-                      },
-                      "kind": {
-                        "type": "string",
-                        "enum": ["permission", "plan", "question", "unsupported"]
-                      },
-                      "title": {
-                        "type": "string"
-                      }
-                    },
-                    "required": ["id", "kind", "title"],
-                    "additionalProperties": false
-                  }
-                }
-              },
-              "required": ["taskID", "runID", "driver", "state", "requests"],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": ["cursor", "children"],
-        "additionalProperties": false
-      },
       "Harness.Run": {
         "type": "object",
         "properties": {
@@ -44239,6 +45487,63 @@
           },
           "model": {
             "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "plan": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "effectiveModel": {
+            "type": "string"
+          },
+          "modelReroute": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "turn": {
+                "type": "string"
+              }
+            },
+            "required": ["from", "to", "turn"],
+            "additionalProperties": false
+          },
+          "wait": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["startup", "resume", "model", "mcp", "approval", "verification"]
+              },
+              "since": {
+                "type": "integer"
+              },
+              "operation": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "since"],
+            "additionalProperties": false
           },
           "effort": {
             "$ref": "#/components/schemas/Harness.Effort"
@@ -46644,6 +47949,9 @@
           "disabled": {
             "type": "boolean"
           },
+          "skills": {
+            "type": "boolean"
+          },
           "codemode": {
             "type": "boolean"
           },
@@ -46763,6 +48071,9 @@
             ]
           },
           "disabled": {
+            "type": "boolean"
+          },
+          "skills": {
             "type": "boolean"
           },
           "codemode": {
@@ -47587,6 +48898,40 @@
           }
         },
         "required": ["sampledAt", "from", "requests", "errors", "providers", "models"],
+        "additionalProperties": false
+      },
+      "ModelsDev.CatalogRefresh": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": ["updated", "unchanged", "unavailable", "disabled"]
+          },
+          "catalog": {
+            "$ref": "#/components/schemas/ModelsDev.CatalogStatus"
+          }
+        },
+        "required": ["outcome", "catalog"],
+        "additionalProperties": false
+      },
+      "ModelsDev.CatalogStatus": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["remote", "file", "cache", "bundled", "empty"]
+          },
+          "origin": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "number"
+          },
+          "refreshEnabled": {
+            "type": "boolean"
+          }
+        },
+        "required": ["source", "refreshEnabled"],
         "additionalProperties": false
       },
       "Money.USD": {
