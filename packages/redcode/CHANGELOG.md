@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.12
+
+### Patch Changes
+
+- Show worktrees and their pending conversations in Home immediately after adding a project, including conversations started in subdirectories.
+
 ## 0.92.11
 
 ### Patch Changes
