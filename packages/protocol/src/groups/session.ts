@@ -112,6 +112,7 @@ const SessionsDirectoryQuery = Schema.Struct({
 const SessionsProjectQuery = Schema.Struct({
   ...SessionsQueryFields,
   project: Project.ID,
+  worktree: AbsolutePath.pipe(Schema.optional),
   subpath: RelativePath.pipe(Schema.optional),
 })
 
@@ -211,6 +212,7 @@ export const SessionsQuery = Schema.Struct({
   ...SessionsQueryFields,
   directory: AbsolutePath.pipe(Schema.optional),
   project: Project.ID.pipe(Schema.optional),
+  worktree: AbsolutePath.pipe(Schema.optional),
   subpath: RelativePath.pipe(Schema.optional),
   cursor: SessionsQueryCursor.pipe(Schema.optional),
 }).annotate({ identifier: "SessionsQuery" })
@@ -218,6 +220,7 @@ export const SessionsQuery = Schema.Struct({
 export const RpcSessionListInput = Schema.Struct({
   directory: AbsolutePath.pipe(Schema.optional),
   project: Project.ID.pipe(Schema.optional),
+  worktree: AbsolutePath.pipe(Schema.optional),
   subpath: RelativePath.pipe(Schema.optional),
   limit: PositiveInt.pipe(Schema.optional),
   order: Schema.Literals(["asc", "desc"]).pipe(Schema.optional),
@@ -286,6 +289,7 @@ const makeSessionGroupPart1 = <I extends HttpApiMiddleware.AnyId, S, FormI exten
           from: Schema.NumberFromString.pipe(Schema.optional),
           to: Schema.NumberFromString.pipe(Schema.optional),
           project: Project.ID.pipe(Schema.optional),
+          worktree: AbsolutePath.pipe(Schema.optional),
           scopeDirectory: AbsolutePath.pipe(Schema.optional),
           timezone: Schema.String.pipe(Schema.optional),
           tools: SessionStats.ToolMode.pipe(Schema.optional),
@@ -307,6 +311,7 @@ const makeSessionGroupPart1 = <I extends HttpApiMiddleware.AnyId, S, FormI exten
           from: Schema.NumberFromString,
           to: Schema.NumberFromString,
           project: Project.ID.pipe(Schema.optional),
+          worktree: AbsolutePath.pipe(Schema.optional),
           scopeDirectory: AbsolutePath.pipe(Schema.optional),
           providerID: Schema.String,
           modelID: Schema.String,

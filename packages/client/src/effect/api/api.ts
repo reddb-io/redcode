@@ -982,6 +982,7 @@ export type SessionListInput = {
   readonly parentID?: Session.ID | null | undefined
   readonly directory?: AbsolutePath | undefined
   readonly project?: Project.ID | undefined
+  readonly worktree?: AbsolutePath | undefined
   readonly subpath?: RelativePath | undefined
   readonly cursor?: (string & Brand.Brand<"SessionsCursor">) | undefined
 }
@@ -998,6 +999,7 @@ export type SessionStatsInput = {
   readonly from?: number | undefined
   readonly to?: number | undefined
   readonly project?: Project.ID | undefined
+  readonly worktree?: AbsolutePath | undefined
   readonly scopeDirectory?: AbsolutePath | undefined
   readonly timezone?: string | undefined
   readonly tools?: "none" | "summary" | "detail" | undefined
@@ -1007,6 +1009,7 @@ export type SessionStatsOutput = {
   readonly range: {
     readonly from: DateTime.Utc
     readonly to: DateTime.Utc
+    readonly worktree?: string | undefined
     readonly scopeDirectory?: string | undefined
   }
   readonly sessions: number
@@ -1113,6 +1116,7 @@ export type SessionModelSessionsInput = {
   readonly from: number
   readonly to: number
   readonly project?: Project.ID | undefined
+  readonly worktree?: AbsolutePath | undefined
   readonly scopeDirectory?: AbsolutePath | undefined
   readonly providerID: string
   readonly modelID: string

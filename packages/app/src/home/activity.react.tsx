@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import { useState, useSyncExternalStore } from "react"
 import type { ModelRef, SessionStatsInfo } from "@opencode/client/promise"
+import { Select } from "@reddb-io/design-system/base/Select"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { ErrorBoundary } from "@reddb-io/design-system/app/ErrorBoundary"
 import { CompositeChart } from "@reddb-io/design-system/data/CompositeChart"
@@ -11,6 +12,8 @@ import type { SharedSource } from "@/runtime/react/source"
 
 type Snapshot = {
   language: SharedLanguage
+  worktree: string | undefined
+  worktrees: { directory: string; name: string; attention: number | undefined }[]
   period: DashboardPeriod | null
   timezone: string
   data: SessionStatsInfo | undefined
@@ -24,6 +27,7 @@ type Snapshot = {
 
 export function HomeActivityView(props: {
   source: SharedSource<Snapshot>
+  chooseWorktree: (root: string | undefined) => void
   select: (period: DashboardPeriod | null) => void
   drill: (filter: "running" | "attention" | ModelRef) => void
   retry: () => void
@@ -45,22 +49,43 @@ export function HomeActivityView(props: {
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <h2 className="m-0 text-eyebrow uppercase text-ink-muted">{language.t("home.activity.title")}</h2>
-        <div className="w-52 max-w-full [&_label]:sr-only">
-          <DashboardPeriodFilter
-            label={language.t("usage.period")}
-            value={view.period}
-            placeholder={language.t("home.activity.allTime")}
-            customLabel={language.t("home.activity.choosePeriod")}
-            presets={["today", "yesterday", "last_7d", "last_30d"]}
-            labels={{
-              today: language.t("home.activity.today"),
-              yesterday: language.t("home.activity.yesterday"),
-              last_7d: language.t("usage.sevenDays"),
-              last_30d: language.t("usage.thirtyDays"),
-            }}
-            reportClock={{ timeZone: view.timezone }}
-            onValueChange={props.select}
-          />
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
+          {view.worktrees.length > 1 && (
+            <Select
+              size="sm"
+              className="max-w-52"
+              aria-label={language.t("home.activity.worktree")}
+              value={view.worktree ?? ""}
+              options={[
+                { value: "", label: language.t("home.activity.allWorktrees") },
+                ...view.worktrees.map((tree) => ({
+                  value: tree.directory,
+                  label: tree.name,
+                  description: tree.directory,
+                })),
+              ]}
+              onValueChange={(value) => props.chooseWorktree(value || undefined)}
+            />
+          )}
+          <div className="w-52 max-w-full [&_label]:sr-only">
+            <DashboardPeriodFilter
+              label={language.t("usage.period")}
+              value={view.period}
+              placeholder={language.t("home.activity.allTime")}
+              customLabel={language.t("home.activity.choosePeriod")}
+              presets={["today", "yesterday", "last_7d", "last_30d", "this_week", "this_month"]}
+              labels={{
+                this_week: language.t("home.activity.thisWeek"),
+                this_month: language.t("home.activity.thisMonth"),
+                today: language.t("home.activity.today"),
+                yesterday: language.t("home.activity.yesterday"),
+                last_7d: language.t("usage.sevenDays"),
+                last_30d: language.t("usage.thirtyDays"),
+              }}
+              reportClock={{ timeZone: view.timezone }}
+              onValueChange={props.select}
+            />
+          </div>
         </div>
       </div>
       <div
@@ -81,6 +106,32 @@ export function HomeActivityView(props: {
           </Button>
         ))}
       </div>
+      {view.worktrees.length > 1 && (
+        <details className="mb-1 text-caption">
+          <summary className="w-fit cursor-pointer text-ink-muted">{language.t("home.activity.worktrees")}</summary>
+          <ul className="m-0 max-h-48 list-none overflow-y-auto p-0">
+            {view.worktrees.map((tree) => (
+              <li key={tree.directory} className="flex items-center justify-between gap-2">
+                <span title={tree.directory} className="min-w-0 truncate">
+                  {tree.name}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={tree.attention === undefined}
+                  aria-label={language.t("home.activity.needsMe") + " " + (tree.attention ?? "—") + " · " + tree.name}
+                  onClick={() => {
+                    props.chooseWorktree(tree.directory)
+                    props.drill("attention")
+                  }}
+                >
+                  {language.t("home.activity.needsMe")} <span className="tabular-nums">{tree.attention ?? "—"}</span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {!view.connected || view.error ? (
         <div role="status" className="mt-1 flex flex-wrap items-center gap-2 text-caption text-ink-muted">
           {language.t(view.connected ? "home.activity.unavailable" : "home.runtime.notice.disconnected")}

@@ -126,6 +126,7 @@ export function createHomeSessionsViewServices(props: HomeSessionsViewProps) {
       })),
       loading: props.loading,
       filter: props.dashboard.filter(),
+      worktree: props.dashboard.worktree(),
       failed: !!props.dashboard.filter() && props.dashboard.error(),
       incomplete: props.dashboard.partial(),
       hasMore: props.dashboard.more(),

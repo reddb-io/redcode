@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/solid-query"
 import type { ModelRef, SessionInfo } from "@opencode/client/promise"
+import { owningWorktree, sameDirectory, getFilename } from "@opencode/util/path"
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { resolveDashboardPeriod, type DashboardPeriod } from "@reddb-io/design-system/data/dashboard-period"
 import { ServerConnection } from "@/runtime/server/registry"
@@ -17,6 +18,24 @@ export function createHomeDrilldown(home: HomeController) {
   const project = () => home.project.selected()?.id
   // Opened folders can share the global project ID, or have no Git project ID at all.
   const folder = () => (!project() || project() === "global" ? home.selection.value().directory : undefined)
+  const roots = createMemo(() => {
+    const selected = home.project.selected()
+    if (!selected?.id || selected.id === "global") return []
+    return [...new Set([selected.worktree, ...(selected.sandboxes ?? [])])]
+  })
+  const [choice, setChoice] = createSignal<{ server: string | undefined; project: string | undefined; root: string }>()
+  const worktree = createMemo(() => {
+    const current = choice()
+    return current &&
+      roots().length > 1 &&
+      current.server === host() &&
+      current.project === project() &&
+      roots().includes(current.root)
+      ? current.root
+      : undefined
+  })
+  const chooseWorktree = (root: string | undefined) =>
+    setChoice(root ? { server: host(), project: project(), root } : undefined)
   const connected = () => context()?.sdk.connection.status() === "connected"
   const [filter, select] = createSignal<Filter>()
   const [period, setPeriod] = createSignal<DashboardPeriod | null>("last_7d")
@@ -26,8 +45,9 @@ export function createHomeDrilldown(home: HomeController) {
     const selection = period()
     const scope = project()
     const scopeDirectory = folder()
+    const tree = worktree()
     return {
-      queryKey: ["home-activity", host(), scope, scopeDirectory, timezone, selection],
+      queryKey: ["home-activity", host(), scope, scopeDirectory, tree, tree && roots(), timezone, selection],
       enabled: connected(),
       retry: false,
       staleTime: 60_000,
@@ -40,11 +60,13 @@ export function createHomeDrilldown(home: HomeController) {
             to: range ? Date.parse(range.to) : now.getTime(),
             project: scope,
             scopeDirectory,
+            worktree: tree,
             timezone,
             tools: "none",
           },
           { signal },
         )
+        if (tree && report.range.worktree !== tree) throw new Error("The server did not apply the requested worktree")
         if (scopeDirectory && report.range.scopeDirectory !== scopeDirectory)
           throw new Error("The server did not apply the requested session directory")
         return report
@@ -122,12 +144,15 @@ export function createHomeDrilldown(home: HomeController) {
     }
   })
   const inProject = (session: SessionInfo) =>
-    (!project() || session.projectID === project()) && (!folder() || session.location.directory === folder())
+    (!project() || session.projectID === project()) &&
+    (!folder() || sameDirectory(folder()!, session.location.directory))
+  const matches = (session: SessionInfo) =>
+    inProject(session) && (!worktree() || owningWorktree(session.location.directory, roots()) === worktree())
   const running = createMemo(() => {
     const known = new Map(headers.data?.map((session) => [session.id, session]))
     return ids().flatMap((id) => {
       const session = context()?.data.session.get(id) ?? known.get(id)
-      return session && inProject(session) ? [session] : []
+      return session && matches(session) ? [session] : []
     })
   })
   const needsMe = createMemo(() =>
@@ -135,12 +160,22 @@ export function createHomeDrilldown(home: HomeController) {
       .filter((entry) => (entry.permissions.length || entry.forms.length) && inProject(entry.session))
       .map((entry) => entry.session),
   )
+  const pendingByTree = createMemo(() => {
+    const counts = new Map<string, number>()
+    for (const session of needsMe()) {
+      const root = owningWorktree(session.location.directory, roots())
+      if (root) counts.set(root, (counts.get(root) ?? 0) + 1)
+    }
+    return counts
+  })
+  const waiting = createMemo(() => needsMe().filter(matches))
   const model = useInfiniteQuery(() => {
     const selected = filter()
     const ref = typeof selected === "object" ? selected : undefined
     const range = stats.data?.range
     const scope = project()
     const scopeDirectory = folder()
+    const tree = worktree()
     const sdk = context()?.sdk
     return {
       queryKey: [
@@ -148,6 +183,8 @@ export function createHomeDrilldown(home: HomeController) {
         host(),
         scope,
         scopeDirectory,
+        tree,
+        tree && roots(),
         range?.from,
         range?.to,
         ref?.providerID,
@@ -164,6 +201,7 @@ export function createHomeDrilldown(home: HomeController) {
             to: range!.to,
             project: scope,
             scopeDirectory,
+            worktree: tree,
             providerID: ref!.providerID,
             modelID: ref!.id,
             variant: ref!.variant,
@@ -178,6 +216,19 @@ export function createHomeDrilldown(home: HomeController) {
   const runningError = () => active.isError || (missing().length > 0 && headers.isError)
   const partial = () => (attention.data?.unavailable.length ?? 0) > 0
   return {
+    matches,
+    worktree,
+    chooseWorktree,
+    worktrees: createMemo(() =>
+      roots().map((directory) => ({
+        directory,
+        name: context()?.data.location.vcs.info({ directory })?.branch.current || getFilename(directory) || directory,
+        attention:
+          connected() && !attention.isPending && !attention.isError && !partial()
+            ? (pendingByTree().get(directory) ?? 0)
+            : undefined,
+      })),
+    ),
     period,
     setPeriod,
     timezone,
@@ -187,11 +238,11 @@ export function createHomeDrilldown(home: HomeController) {
     connected,
     runningCount: () => (connected() && !runningPending() && !runningError() ? running().length : undefined),
     attentionCount: () =>
-      connected() && !attention.isPending && !attention.isError && !partial() ? needsMe().length : undefined,
+      connected() && !attention.isPending && !attention.isError && !partial() ? waiting().length : undefined,
     sessions: createMemo(() => {
       if (!connected()) return []
       if (filter() === "running") return running()
-      if (filter() === "attention") return needsMe()
+      if (filter() === "attention") return waiting()
       return model.data?.pages.flatMap((page) => page.data) ?? []
     }),
     pending: () =>

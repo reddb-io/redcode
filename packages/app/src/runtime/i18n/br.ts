@@ -1,4 +1,11 @@
 export const dict = {
+  "home.activity.needsMe": "Precisa de mim",
+  "home.activity.running": "Em execução agora",
+  "home.activity.worktree": "Worktree",
+  "home.activity.allWorktrees": "Todas as worktrees",
+  "home.activity.worktrees": "Worktrees",
+  "home.activity.thisWeek": "Esta semana",
+  "home.activity.thisMonth": "Este mês",
   "agentTasks.discuss": "Discutir",
   "agentTasks.activity": "Atividade das tarefas",
   "agentTasks.openActivity": "Abrir árvore de tarefas",

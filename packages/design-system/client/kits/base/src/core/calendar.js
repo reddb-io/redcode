@@ -46,6 +46,12 @@ function calendarDirection(locale) {
   const info = new Intl.Locale(locale);
   return (info.getTextInfo?.().direction ?? info.textInfo?.direction ?? (/^(ar|fa|he|ur)(-|$)/.test(locale) ? "rtl" : "ltr")) === "rtl" ? "rtl" : "ltr";
 }
+function calendarMonthTitle(day, { locale = "en", monthFormat = "long", yearFormat = "numeric" }) {
+  const format = (options) => new Intl.DateTimeFormat(locale, { ...options, calendar: day.calendar.identifier, timeZone: "UTC" }).format(day.toDate("UTC"));
+  const month = typeof monthFormat === "function" ? monthFormat(day.month) : format({ month: monthFormat });
+  const year = typeof yearFormat === "function" ? yearFormat(day.year) : format({ year: yearFormat });
+  return `${month} ${year}`;
+}
 function calendarLocale(locale, date) {
   return date ? new Intl.Locale(locale, { calendar: date.calendar.identifier }).toString() : locale;
 }
@@ -54,6 +60,7 @@ export {
   calendarDisabled,
   calendarKeyTarget,
   calendarLocale,
+  calendarMonthTitle,
   calendarMonths,
   calendarRangeValid,
   currentCalendarDate,

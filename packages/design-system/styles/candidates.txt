@@ -44,6 +44,7 @@
 --available-width
 --bits-combobox-anchor-width
 --bits-combobox-content-available-height
+--bits-floating-available-height
 --bits-floating-available-width
 --bits-popover-anchor-width
 --bits-popover-content-available-height
@@ -158,6 +159,7 @@
 --reveal-y
 --timeline-marker
 --tw-content
+--week-height
 -caption
 -clip
 -content
@@ -346,6 +348,7 @@
 [&[data-selected]:not([data-range-middle])]:bg-primary
 [&[data-selected]:not([data-range-middle])]:text-on-primary
 [&[data-selected][data-range-end]]:font-bold
+[&[data-selected][data-range-middle]]:bg-primary/25
 [&[data-selected][data-range-middle]]:font-regular
 [&[data-selected][data-range-start]]:font-bold
 [&[hidden]]:hidden
@@ -353,6 +356,15 @@
 [&_.lc-axis-tick-label]:font-regular
 [&_.lc-axis-tick-label]:text-caption
 [&_.lc-axis-tick-label]:text-ink-muted
+[&_[data-calendar-heading]]:sr-only
+[&_[data-calendar-month-title]]:font-regular
+[&_[data-calendar-month-title]]:table-caption
+[&_[data-calendar-months]]:grid-cols-2
+[&_[data-calendar-nav]]:absolute
+[&_[data-calendar-nav]]:inset-x-0
+[&_[data-calendar-nav]]:pointer-events-none
+[&_[data-calendar-nav]]:top-0
+[&_[data-calendar-nav]_button]:pointer-events-auto
 [&_[data-chart-kind=sparkline]]:p-0
 [&_[data-description-item]]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]
 [&_[data-ds-chart]]:[--color-primary:var(--reddb-color-feedback-danger-foreground)]
@@ -363,14 +375,33 @@
 [&_[data-nav-label]]:max-w-full
 [&_[data-tabs-header]]:bg-elevation-raised-surface
 [&_[data-tabs-header]]:px-[var(--reddb-spatial-inset-sm)]
+[&_[data-time-field]]:bg-background
+[&_[data-time-field]]:border
+[&_[data-time-field]]:border-control-edge
+[&_[data-time-field]]:gap-0
+[&_[data-time-field]]:items-center
+[&_[data-time-field]]:px-[var(--reddb-spatial-gap-sm)]
+[&_[data-time-field]]:rounded-md
 [&_[data-toolbar-item]]:text-caption
 [&_[data-tooltip-root]]:w-full
+[&_[data-visible-weeks='4']]:[--week-height:calc(var(--reddb-spatial-control-height-md)*6/4)]
+[&_[data-visible-weeks='5']]:[--week-height:calc(var(--reddb-spatial-control-height-md)*6/5)]
 [&_a]:scroll-mb-[var(--_reddb-navigation-bottom-height,0px)]
+[&_button]:px-[var(--reddb-spatial-gap-sm)]
 [&_button]:scroll-mb-[var(--_reddb-navigation-bottom-height,0px)]
 [&_button]:text-caption
 [&_dd]:text-end
 [&_dd]:wrap-break-word
+[&_input]:bg-transparent
+[&_input]:border-0
+[&_input]:h-[var(--reddb-spatial-control-height-sm)]
+[&_input]:min-w-0
 [&_input]:scroll-mb-[var(--_reddb-navigation-bottom-height,0px)]
+[&_input]:text-caption
+[&_input]:w-[3ch]
+[&_label]:sr-only
+[&_tbody]:auto-rows-[var(--week-height)]
+[&_tbody]:grid
 [--chart-layout-rows:6]
 [--color-primary:var(--reddb-color-series-1)]
 [--color-primary:var(--reddb-color-series-2)]
@@ -410,6 +441,7 @@
 [--reveal-y:calc(-1*var(--reddb-spatial-inset-lg))]
 [--reveal-y:var(--reddb-spatial-inset-lg)]
 [--timeline-marker:0.75rem]
+[--week-height:var(--reddb-spatial-control-height-md)]
 [:is(p,dd,figcaption,blockquote)>&]:before:content-none
 [:where(&)>*+*]:mt-[var(--reddb-spatial-layout-gap-sm)]
 [:where(&)>:first-child]:mt-0
@@ -1191,6 +1223,7 @@ bottomHeight
 bottomItems
 bottomNavigation
 bound
+boundFormat
 boundaries
 boundary
 bounded
@@ -1278,6 +1311,7 @@ calendar
 calendarClass
 calendarLabel
 calendarModes
+calendars
 call
 callback
 callbacks
@@ -1874,6 +1908,7 @@ dark
 dash
 dashboard
 dashboardPeriodLabels
+dashboardPeriodPicker
 dashed
 data
 data-[command-menubar]:items-center
@@ -1883,6 +1918,7 @@ data-[disabled]:opacity-35
 data-[disabled]:opacity-50
 data-[disabled]:pointer-events-none
 data-[highlighted]:bg-state-selected
+data-[outside-month]:invisible
 data-[outside-month]:opacity-50
 data-[outside-month]:text-ink-muted
 data-[range-middle]:bg-state-selected
@@ -1953,6 +1989,10 @@ data-browser-mockup-chrome
 data-browser-mockup-viewport
 data-calendar
 data-calendar-date
+data-calendar-heading
+data-calendar-month-title
+data-calendar-months
+data-calendar-nav
 data-candle
 data-card
 data-card-body
@@ -2525,6 +2565,7 @@ data-vector-explorer
 data-virtual-key
 data-virtual-list
 data-visible-node-count
+data-visible-weeks
 data-visualization
 data-voice-input
 data-wide
@@ -2773,6 +2814,7 @@ displacement
 display
 display-only
 display-ready
+displayCycle
 displayLabel
 displayQueueValue
 displayed
@@ -2972,7 +3014,9 @@ end-[var(--reddb-spatial-inset-sm)]
 endAngle
 endLabel
 endName
+endTime
 endValue
+ending
 endpoint
 endpoints
 ends
@@ -3115,6 +3159,7 @@ external
 extra
 extracted
 extraction
+extras
 extremes
 eyebrow
 fabricated
@@ -3690,6 +3735,7 @@ hexHeader
 hexWidth
 hexagon
 hexagon-2
+hhmm
 hidden
 hiddenLabel
 hiddenSeries
@@ -3731,6 +3777,7 @@ host
 host-defined
 host-supplied
 hour
+hourCycle
 hours
 hover
 hover/focus.
@@ -4154,6 +4201,7 @@ lastReason
 lastT
 last_12m
 last_14d
+last_15min
 last_1h
 last_24h
 last_30d
@@ -4451,6 +4499,7 @@ max-h-64
 max-h-[100dvh]
 max-h-[25%]
 max-h-[50dvh]
+max-h-[min(100dvh,var(--bits-floating-available-height,var(--available-height,100dvh)))]
 max-h-[min(70dvh,var(--bits-combobox-content-available-height))]
 max-h-[min(70dvh,var(--bits-popover-content-available-height))]
 max-h-dvh
@@ -4485,6 +4534,7 @@ max-w-[calc(100vw-2*var(--reddb-spatial-inset-md))]
 max-w-[calc(var(--reddb-spatial-control-height-md)*8)]
 max-w-[min(100%,24rem)]
 max-w-[min(42ch,calc(100vw_-_var(--reddb-spatial-inset-lg)))]
+max-w-[min(calc(100dvw-var(--reddb-spatial-gap-md)),var(--bits-floating-available-width,var(--available-width,100dvw)))]
 max-w-[min(var(--container-sm),var(--bits-floating-available-width,var(--available-width,100vw)))]
 max-w-[var(--reddb-container-prose)]
 max-w-[var(--reddb-container-wide)]
@@ -4532,7 +4582,11 @@ mb-[var(--reddb-spatial-gap-sm)]
 mb-[var(--reddb-spatial-layout-gap-sm)]
 md
 md:block
+md:border-s
+md:border-t-0
 md:flex
+md:flex-row
+md:grid-cols-2
 md:grid-cols-[0_0_minmax(0,1fr)]
 md:grid-cols-[0_minmax(12rem,1fr)_minmax(0,3fr)]
 md:grid-cols-[auto_0_minmax(0,1fr)]
@@ -4552,7 +4606,12 @@ md:order-3
 md:overflow-hidden
 md:pb-0
 md:pointer-events-none
+md:ps-[var(--reddb-spatial-inset-md)]
+md:pt-0
+md:shrink-0
 md:w-0
+md:w-[calc(16*var(--reddb-spatial-control-height-md)+4*var(--reddb-spatial-gap-md))]
+md:w-[calc(5*var(--reddb-spatial-control-height-md)+4*var(--reddb-spatial-gap-md))]
 me-[var(--reddb-glyph-gap)]
 me-[var(--reddb-spatial-gap-sm)]
 me-[var(--reddb-spatial-target-min)]
@@ -5367,7 +5426,10 @@ percentage
 percentile
 performed
 period
+periodPairMedia
 periodPresets
+periodTimeBounds
+periods
 permission
 perpendicular
 persist
@@ -5433,6 +5495,7 @@ plotWidth
 plotted
 plug
 plus
+pm
 pnpm
 point
 point-cloud
@@ -5609,6 +5672,7 @@ ps-[var(--reddb-spatial-inset-md)]
 ps-[var(--reddb-spatial-layout-gap-md)]
 pseudo-element
 pt-1
+pt-[var(--reddb-spatial-gap-sm)]
 pt-[var(--reddb-spatial-inset-md)]
 pt-[var(--reddb-spatial-inset-sm)]
 pt-[var(--reddb-spatial-layout-gap-sm)]
@@ -5683,6 +5747,7 @@ queuePops
 queuePushes
 queueSlot
 queued
+quick
 quickview
 quiet
 quiet-control
@@ -6356,6 +6421,7 @@ setCopyMessage
 setCopyState
 setCurrent
 setData
+setDates
 setDraft
 setDragging
 setEditingState
@@ -6387,6 +6453,7 @@ setInvalid
 setKeyboard
 setKind
 setLabel
+setLastPm
 setLimit
 setLineHeight
 setLoaded
@@ -6407,6 +6474,7 @@ setMeasure
 setMeasuredRowHeight
 setMetric
 setMode
+setMore
 setMoreOpen
 setNames
 setNodeMargin
@@ -6418,6 +6486,7 @@ setPan
 setPayload
 setPending
 setPhase
+setPreferred
 setPrefix
 setProjection
 setProjectionOpen
@@ -6451,6 +6520,7 @@ setSurface
 setSuspended
 setTab
 setText
+setTimes
 setTo
 setTop
 setUnread
@@ -6459,6 +6529,7 @@ setVector
 setView
 setVisibility
 setVisible
+setWide
 setZoom
 setZoomRatio
 sets
@@ -6564,6 +6635,7 @@ sit
 sits
 sitting
 six
+six-week
 size
 size!
 size-0
@@ -6737,6 +6809,7 @@ startAngle
 startLabel
 startMs
 startName
+startTime
 startValue
 startX
 startY
@@ -6844,6 +6917,7 @@ subdivisionRate
 subdivisions
 subgraph
 subject
+submissions
 submit
 submitLabel
 submits
@@ -7025,6 +7099,7 @@ text-editable-lg
 text-editable-md
 text-editable-sm
 text-elevation-overlay-foreground
+text-elevation-sunken-foreground
 text-end
 text-eyebrow
 text-feedback-danger-foreground
@@ -7078,7 +7153,9 @@ thing
 things
 third
 this
+this_month
 this_quarter
+this_week
 those
 three
 threshold
@@ -7237,6 +7314,7 @@ transparent
 transport
 transports
 trap-focus
+trapFocus
 trapScopeTab
 tray
 treatment

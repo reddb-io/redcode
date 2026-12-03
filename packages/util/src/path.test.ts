@@ -1,7 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { encodeFilePath, getDirectory, getFilename, getFilenameTruncated, truncateMiddle } from "./path.js"
+import { encodeFilePath, getDirectory, getFilename, getFilenameTruncated, owningWorktree, truncateMiddle } from "./path.js"
 
 describe("client paths", () => {
+  test("assigns a session to the deepest checkout on its host", () => {
+    const roots = ["C:/Repo/trees/ui", "C:/Repo", "C:/Repo/trees/ui-old"]
+    expect(owningWorktree("c:\\REPO\\trees\\UI\\src", roots)).toBe(roots[0])
+    expect(owningWorktree("C:/Repo/trees/ui-old/pkg", roots)).toBe(roots[2])
+    expect(owningWorktree("C:/Repo2", roots)).toBeUndefined()
+    expect(owningWorktree("/Repo/app", ["/repo"])).toBeUndefined()
+    expect(owningWorktree("/repo/pkg/src", ["/repo/pkg/", "/repo"])).toBe("/repo/pkg/")
+  })
+
   test("reads POSIX and Windows paths with the same rules", () => {
     expect(getFilename("/repo/src/index.ts")).toBe("index.ts")
     expect(getFilename("C:\\repo\\src\\index.ts\\")).toBe("index.ts")

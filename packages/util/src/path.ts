@@ -65,6 +65,15 @@ export function containsDirectory(parent: string, child: string) {
   return target === root || target.startsWith(root.endsWith("/") ? root : `${root}/`)
 }
 
+/** The deepest registered checkout containing the session, including nested worktrees. */
+export function owningWorktree(directory: string, roots: readonly string[]) {
+  let owner: string | undefined
+  for (const root of roots) {
+    if (containsDirectory(root, directory) && (!owner || containsDirectory(owner, root))) owner = root
+  }
+  return owner
+}
+
 export function sameDirectory(a: string, b: string) {
   return containsDirectory(a, b) && containsDirectory(b, a)
 }

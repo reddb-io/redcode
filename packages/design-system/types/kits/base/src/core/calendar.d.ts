@@ -64,4 +64,5 @@ export declare function calendarKeyTarget(date: DateValue, key: string, options:
 /** Resolve text direction for language and script locales across modern Intl implementations. */
 export declare function calendarDirection(locale: string): "ltr" | "rtl";
 /** Keep a DateValue's calendar identity when a renderer derives its calendar from locale. */
+export declare function calendarMonthTitle(day: DateValue, { locale, monthFormat, yearFormat }: Pick<CalendarContract, "locale" | "monthFormat" | "yearFormat">): string;
 export declare function calendarLocale(locale: string, date: DateValue | undefined): string;

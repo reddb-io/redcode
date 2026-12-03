@@ -16,8 +16,24 @@ function segmentDigits(value, segment) {
   const [min, max] = limits[segment];
   return digits.length === length && (number < min || number > max) ? "" : digits;
 }
+function clockHour(hour, cycle) {
+  return cycle === 12 && hour.length === 2 ? String(Number(hour) % 12 || 12).padStart(2, "0") : hour;
+}
+function readClockHour(text, cycle, pm) {
+  const digits = segmentDigits(text, "hour");
+  if (cycle === 24 || digits.length !== 2) return digits;
+  const hour = Number(digits);
+  return hour >= 1 && hour <= 12 ? String(hour % 12 + (pm ? 12 : 0)).padStart(2, "0") : "";
+}
+function stepClock(value, segment, delta) {
+  const limit = segment === "hour" ? 24 : 60;
+  return String((Number(value) + limit + delta) % limit).padStart(2, "0");
+}
 export {
+  clockHour,
   possibleDate,
   possibleTime,
-  segmentDigits
+  readClockHour,
+  segmentDigits,
+  stepClock
 };

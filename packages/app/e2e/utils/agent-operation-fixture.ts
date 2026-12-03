@@ -356,11 +356,12 @@ export async function mockLocalSlots(page: Page) {
   return { registrations }
 }
 
-export async function mockDashboardDrilldown(page: Page) {
+export async function mockDashboardDrilldown(page: Page, withTrees = false) {
+  const tree = fixture.directory + "/trees/inspector"
   const child: SessionInfo = {
     ...fixture.sessions.find((session) => session.id === fixture.childID)!,
     parentID: fixture.sourceID,
-    location: { directory: fixture.directory },
+    location: { directory: withTrees ? tree + "/packages/app" : fixture.directory },
     cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     model: { providerID: "new-provider", id: "new-model" },
@@ -372,13 +373,16 @@ export async function mockDashboardDrilldown(page: Page) {
     title: "Other project",
     location: { directory: "C:/other" },
   }
+  const sibling = { ...child, id: "ses_sibling", title: "Sibling approval", location: { directory: tree + "-old/src" } }
+  const others = withTrees ? [sibling, outside] : [outside]
   const permission = { id: "per_home", action: "shell", resources: ["pwd"], sessionID: child.id }
   let waiting = true
   const mock = await mockStressTimeline(page, {
-    sessions: [...fixture.sessions, outside],
+    sessions: [...fixture.sessions.filter(row => row.id !== child.id), child, ...others],
+    worktrees: withTrees ? [{ directory: tree }, { directory: tree + "-old" }] : undefined,
     sessionStatus: { [child.id]: { type: "busy" }, [outside.id]: { type: "busy" } },
     attention: () => ({
-      data: (waiting ? [child, outside] : [outside]).map((session) => ({
+      data: (waiting ? [child, ...others] : others).map((session) => ({
         session,
         forms: [],
         permissions: [{ ...permission, sessionID: session.id }],
@@ -394,6 +398,7 @@ export async function mockDashboardDrilldown(page: Page) {
     return route.fulfill({ json: { data: [child] } })
   })
   return {
+    tree,
     usage,
     modelRequests,
     settle: async () => {
@@ -437,6 +442,7 @@ export async function mockNativeUsage(page: Page, options: { historyFor?: (url: 
       range: {
         from: Number(url.searchParams.get("from")),
         to: Number(url.searchParams.get("to")),
+        ...(url.searchParams.has("worktree") ? { worktree: url.searchParams.get("worktree")! } : {}),
         ...(url.searchParams.has("scopeDirectory") ? { scopeDirectory: url.searchParams.get("scopeDirectory")! } : {}),
       },
       sessions: 1,

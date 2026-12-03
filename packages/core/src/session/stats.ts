@@ -15,6 +15,7 @@ import { EventTable } from "../event/sql.js"
 import { IntelligenceEvaluationTable } from "../intelligence/sql.js"
 import { SessionMessageTable, SessionTable } from "./sql.js"
 import type { Session } from "@opencode/schema/session"
+import { worktreeScope } from "./worktree-scope.js"
 import { fromRow } from "./info.js"
 
 /** Drill into the same assistant steps counted by the dashboard. The cursor is a session ID, so
@@ -24,12 +25,14 @@ export const modelSessions = Effect.fn("SessionStats.modelSessions")(function* (
   to: number
   project?: Project.ID
   scopeDirectory?: string
+  worktree?: string
   providerID: string
   modelID: string
   variant?: string
   before?: Session.ID
 }) {
   const db = (yield* Database.Service).db
+  const tree = yield* worktreeScope(db, input.project, input.worktree)
   const pageSize = 50
   const rows = yield* db.select(getTableColumns(SessionTable)).from(SessionMessageTable)
     .innerJoin(SessionTable, eq(SessionTable.id, SessionMessageTable.session_id))
@@ -43,6 +46,7 @@ export const modelSessions = Effect.fn("SessionStats.modelSessions")(function* (
       sql`nullif(json_extract(${SessionMessageTable.data}, '$.model.variant'), '') IS ${input.variant ?? null}`,
       input.project ? eq(SessionTable.project_id, input.project) : undefined,
       input.scopeDirectory ? eq(SessionTable.directory, input.scopeDirectory) : undefined,
+      tree,
       input.before ? lt(SessionTable.id, input.before) : undefined,
     ))
     .groupBy(SessionTable.id).orderBy(desc(SessionTable.id)).limit(pageSize + 1).pipe(Effect.orDie)
@@ -54,6 +58,7 @@ type Input = {
   readonly from?: number
   readonly to?: number
   readonly projectID?: Project.ID
+  readonly worktree?: string
   readonly scopeDirectory?: string
   readonly timezone?: string
   readonly series?: "daily"
@@ -126,12 +131,13 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
   const db = (yield* Database.Service).db
   const to = input.to ?? Date.now()
   if (input.from !== undefined && input.from >= to) return yield* new InvalidRangeError({ from: input.from, to })
-  const project = sql`${input.projectID === undefined ? sql`` : sql`AND session.project_id = ${input.projectID}`}
-    ${input.scopeDirectory === undefined ? sql`` : sql`AND session.directory = ${input.scopeDirectory}`}`
+  const tree = yield* worktreeScope(db, input.projectID, input.worktree)
   const sessionsInScope = and(
     input.projectID === undefined ? undefined : eq(SessionTable.project_id, input.projectID),
     input.scopeDirectory === undefined ? undefined : eq(SessionTable.directory, input.scopeDirectory),
+    tree,
   )
+  const project = sessionsInScope ? sql`AND ${sessionsInScope}` : sql``
   const from =
     input.from ??
     (yield* db
@@ -139,10 +145,10 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
         sql`
         SELECT min(message.time_created) AS time
         FROM ${SessionMessageTable} AS message
-        JOIN ${SessionTable} AS session ON session.id = message.session_id
+        JOIN ${SessionTable} ON ${SessionTable.id} = message.session_id
         WHERE message.type IN ('user', 'assistant')
           AND message.time_created < ${to}
-          AND (session.fork_session_id IS NULL OR message.time_created >= session.time_created)
+          AND (${SessionTable.fork_session_id} IS NULL OR message.time_created >= ${SessionTable.time_created})
           ${project}
       `,
       )
@@ -198,7 +204,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
           sql`
           SELECT
             message.session_id AS sessionID,
-            session.parent_id AS parentID,
+            ${SessionTable.parent_id} AS parentID,
             message.type AS type,
             message.time_created AS timeCreated,
             json_extract(message.data, '$.model.providerID') AS providerID,
@@ -212,11 +218,11 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
             json_extract(message.data, '$.cost') AS cost,
             json_extract(message.data, '$.costAssessment.status') AS costStatus
           FROM ${SessionMessageTable} AS message
-          JOIN ${SessionTable} AS session ON session.id = message.session_id
+          JOIN ${SessionTable} ON ${SessionTable.id} = message.session_id
           WHERE message.type IN ('user', 'assistant')
             AND message.time_created >= ${range.from}
             AND message.time_created < ${range.to}
-            AND (session.fork_session_id IS NULL OR message.time_created >= session.time_created)
+            AND (${SessionTable.fork_session_id} IS NULL OR message.time_created >= ${SessionTable.time_created})
             ${project}
         `,
         )
@@ -300,12 +306,12 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
             WITH calls AS MATERIALIZED (
               SELECT json_extract(content.value, '$.state.status') AS status
               FROM ${SessionMessageTable} AS message
-              JOIN ${SessionTable} AS session ON session.id = message.session_id,
+              JOIN ${SessionTable} ON ${SessionTable.id} = message.session_id,
                 json_each(message.data, '$.content') AS content
               WHERE message.type = 'assistant'
                 AND message.time_created >= ${range.from}
                 AND message.time_created < ${range.to}
-                AND (session.fork_session_id IS NULL OR message.time_created >= session.time_created)
+                AND (${SessionTable.fork_session_id} IS NULL OR message.time_created >= ${SessionTable.time_created})
                 AND json_extract(content.value, '$.type') = 'tool'
                 ${project}
             )
@@ -342,12 +348,12 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
                 - coalesce(json_extract(content.value, '$.time.ran'), json_extract(content.value, '$.time.created'))
             END AS duration
           FROM ${SessionMessageTable} AS message
-          JOIN ${SessionTable} AS session ON session.id = message.session_id,
+          JOIN ${SessionTable} ON ${SessionTable.id} = message.session_id,
             json_each(message.data, '$.content') AS content
           WHERE message.type = 'assistant'
             AND message.time_created >= ${range.from}
             AND message.time_created < ${range.to}
-            AND (session.fork_session_id IS NULL OR message.time_created >= session.time_created)
+            AND (${SessionTable.fork_session_id} IS NULL OR message.time_created >= ${SessionTable.time_created})
             AND json_extract(content.value, '$.type') = 'tool'
             ${project}
         `,
@@ -474,7 +480,12 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
 
   const days = [...activity.entries()].sort(([a], [b]) => a.localeCompare(b))
   return {
-    range: { from: DateTime.makeUnsafe(from), to: DateTime.makeUnsafe(to), ...(input.scopeDirectory ? { scopeDirectory: input.scopeDirectory } : {}) },
+    range: {
+      from: DateTime.makeUnsafe(from),
+      to: DateTime.makeUnsafe(to),
+      ...(input.worktree ? { worktree: input.worktree } : {}),
+      ...(input.scopeDirectory ? { scopeDirectory: input.scopeDirectory } : {}),
+    },
     sessions: sessions.size,
     subagents: subagents.size,
     prompts: totals.prompts,
