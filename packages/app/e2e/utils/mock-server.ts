@@ -1454,6 +1454,25 @@ function mockHandlers(
               ),
             ),
           }),
+        sessionStats: ({ query }) => {
+          const to = query.to ?? Date.now()
+          return Effect.succeed({
+            data: {
+              range: { from: query.from ?? to, to },
+              sessions: 0,
+              subagents: 0,
+              prompts: 0,
+              steps: 0,
+              activeDays: 0,
+              streak: 0,
+              cost: 0,
+              tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+              tools: { mode: "none" },
+              activity: [],
+              models: [],
+            },
+          })
+        },
         sessionMonitors: () => Effect.succeed({ data: [] }),
         sessionTodoGraph: (ctx) => config.sessions.some((session) => session.id === ctx.params.sessionID)
           ? Effect.succeed({ data: { sessionID: ctx.params.sessionID, tasks: [], nodes: [], assignments: [] } })

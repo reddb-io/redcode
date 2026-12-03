@@ -307,6 +307,10 @@ const Group = HttpApiGroup.make("mock")
   .add(HttpApiEndpoint.get("lspStatus", "/api/lsp", { query: Query, success: Json }))
   .add(HttpApiEndpoint.post("sessionCreate", "/api/session", { payload: JsonPayload, success: Json }))
   .add(HttpApiEndpoint.get("sessionActive", "/api/session/active", { success: Json }))
+  .add(HttpApiEndpoint.get("sessionStats", "/api/experimental/session/stats", {
+    query: Schema.Struct({ from: Schema.optional(Schema.NumberFromString), to: Schema.optional(Schema.NumberFromString) }),
+    success: Json,
+  }))
   .add(
     HttpApiEndpoint.get("sessionMonitors", "/api/session/:sessionID/monitor", { params: SessionParams, success: Json }),
   )

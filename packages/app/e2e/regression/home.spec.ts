@@ -115,6 +115,7 @@ test("opens memory monitoring directly from Home", async ({ page }) => {
   })
   await mockRemoteWorkers(page)
   await page.goto("/")
+  await expect(page.getByRole("region", { name: "Session activity" })).toContainText("No native usage was recorded in this period.")
   const runtime = page.getByRole("region", { name: "Runtime", exact: true })
   const server = runtime.getByRole("region", { name: "Server process", exact: true })
   await expect(server.getByText("2.25 GiB", { exact: true })).toBeVisible()
