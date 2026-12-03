@@ -465,6 +465,8 @@ export const CodexAgentRuntime: AgentRuntimeAdapter = {
         ...(managed && !input.run.nativeID ? { allowProviderModelFallback: false } : {}),
         ...permissions(input.run.permissionMode),
         config: {
+          // Codex loads the thread's reasoning effort before it receives the first turn.
+          ...(input.run.effort ? { model_reasoning_effort: input.run.effort } : {}),
           // Codex offers update_plan only when asked for it; its plan becomes the run's task list.
           "tools.update_plan.enabled": true,
           // The 1 s default leaves a cold npx or uvx MCP server out of the first request.
@@ -484,16 +486,21 @@ export const CodexAgentRuntime: AgentRuntimeAdapter = {
     )
     const nativeID = string(object(result.thread).id)
     if (!nativeID) throw new Error("Codex did not return a thread identity")
+    if (input.run.nativeID && nativeID !== input.run.nativeID)
+      throw new Error("Codex returned a different thread identity")
     if (managed) {
-      if (input.run.nativeID && nativeID !== input.run.nativeID)
-        throw new Error("Codex returned a different thread identity")
       if (result.modelProvider !== codexChatGPTProvider)
         throw new Error("Codex did not select the Redcode ChatGPT connection")
       if (result.model !== input.run.model) throw new Error(`Codex did not load the selected model ${input.run.model}`)
     }
-    return { nativeID, effectiveModel: string(result.model) || undefined }
+    return {
+      nativeID,
+      effectiveModel: string(result.model) || undefined,
+      threadEffort: string(result.reasoningEffort) || undefined,
+    }
   },
   async prompt(input) {
+    const effort = input.run.effort ?? input.threadEffort
     const result = await input.wire.request(
       input.steer ? "turn/steer" : "turn/start",
       {
@@ -501,8 +508,8 @@ export const CodexAgentRuntime: AgentRuntimeAdapter = {
         ...(input.steer ? { expectedTurnId: input.turn } : {}),
         ...(!input.steer && input.run.model ? { model: input.run.model } : {}),
         // The effort holds for this turn and the ones after it.
-        ...(!input.steer && input.run.effort ? { effort: input.run.effort } : {}),
-        ...(input.steer ? {} : turnMode(input.run)),
+        ...(!input.steer && effort ? { effort } : {}),
+        ...(input.steer ? {} : turnMode(input.run, effort)),
         input: [
           ...(input.prompt.images ?? []).map((image) => ({
             type: "image",
@@ -529,7 +536,7 @@ export const CodexAgentRuntime: AgentRuntimeAdapter = {
  * Every turn names its collaboration mode, so leaving plan mode clears it, and asks for reasoning summaries, which
  * some catalogues turn off by default.
  */
-function turnMode(run: Harness.Run) {
+function turnMode(run: Harness.Run, effort: string | undefined) {
   const model = run.model ?? run.effectiveModel
   return {
     summary: "auto",
@@ -537,7 +544,8 @@ function turnMode(run: Harness.Run) {
       ? {
           collaborationMode: {
             mode: run.permissionMode === "plan" ? "plan" : "default",
-            settings: { model, ...(run.effort ? { reasoning_effort: run.effort } : {}) },
+            // With no effort in settings Codex can substitute the collaboration mode's default.
+            settings: { model, ...(effort ? { reasoning_effort: effort } : {}) },
           },
         }
       : {}),

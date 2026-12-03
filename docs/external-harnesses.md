@@ -184,11 +184,12 @@ Code's own modes. In plan mode, Claude's proposed plan appears as an approval re
 lets Claude start the work, and the run then records that it left plan mode. **Full access** runs every
 action without asking, so choose it only for a checkout you trust.
 
-A Codex harness takes the same reasoning effort, applied from its first turn, and three permission
-modes. **Ask before leaving the workspace sandbox**, the default, lets Codex work inside the checkout and
+A Codex harness applies the selected reasoning effort when it opens or resumes the native thread
+and when it starts a turn. Leaving effort unset uses the profile effort reported by Codex for that thread.
+**Ask before leaving the workspace sandbox**, the default permission mode, lets Codex work inside the checkout and
 asks before anything outside it. **Auto** lets Codex's own reviewer approve or deny those requests
-instead of asking you. **Full access** turns the sandbox and approvals off. Codex has no plan mode, and
-its sandbox already accepts edits, so it rejects the other two modes.
+instead of asking you. **Plan before making changes** selects Codex's plan collaboration mode and
+keeps the workspace sandbox. **Full access** turns the sandbox and approvals off.
 
 Claude's tool activity, including its subagents', names the command, file or query each call acts on. On
 a subscription, the run also shows a notice when Claude is close to a usage limit, and an error with the

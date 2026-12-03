@@ -31,7 +31,7 @@ async function executable(root: string, driver: Harness.Driver, modelsError = fa
   return file
 }
 
-testEffect(PluginTestLayer).live("managed Codex resumes after a hard restart with the original account, model and thread", () =>
+testEffect(PluginTestLayer).live("managed Codex resumes after a hard restart with the original account, model, effort and thread", () =>
   Effect.gen(function* () {
     const credentials = yield* Credential.Service
     yield* Effect.promise(async () => {
@@ -73,7 +73,9 @@ testEffect(PluginTestLayer).live("managed Codex resumes after a hard restart wit
         const account = (await service.listWithManaged()).providers.find((provider) => provider.account?.method === "chatgpt-token-sharing")!
         expect(account.label).toBe("ChatGPT · Primary")
         expect((await service.probeInstance(account.id!)).models?.map(({ id }) => id)).toEqual([model])
-        const run = await service.open({ driver: "codex", providerInstanceID: account.id, directory: AbsolutePath.make(tmp.path), model })
+        const run = await service.open({
+          driver: "codex", providerInstanceID: account.id, directory: AbsolutePath.make(tmp.path), model, effort: "high",
+        })
         await save("secondary", 1, "Secondary")
         await service.prompt(run.id, { id: "before", text: "before restart", delivery: "queue" })
         await waitForRun(() => service.read(run.id).events.some((event) => event.text.includes("thread-1:before restart")))
@@ -111,10 +113,23 @@ testEffect(PluginTestLayer).live("managed Codex resumes after a hard restart wit
         await Effect.runPromise(credentials.update(original.id, { value: value("primary", 1, 0) }))
         await service.prompt(run.id, { id: "after", text: "after restart", delivery: "queue" })
         await waitForRun(() => service.read(run.id).events.some((event) => event.text.includes("thread-1:after restart")))
-        expect(service.read(run.id).run).toMatchObject({ nativeID: run.nativeID, model, providerInstanceID: account.id })
+        expect(service.read(run.id).run).toMatchObject({ nativeID: run.nativeID, model, effort: "high", providerInstanceID: account.id })
         expect(refreshes).toBe(1)
         const resumedFrames = (await capture()).trim().split("\n").map((line) => JSON.parse(line))
-        expect(resumedFrames.find((frame) => frame.method === "thread/resume").params).toMatchObject({ threadId: run.nativeID, model })
+        const starts = resumedFrames.filter((frame) => frame.method === "thread/start")
+        expect(starts).toHaveLength(2)
+        expect(starts[0].params.config.model_reasoning_effort).toBe("high")
+        expect(starts[1].params.config).not.toHaveProperty("model_reasoning_effort")
+        expect(resumedFrames.find((frame) => frame.method === "thread/resume").params).toMatchObject({
+          threadId: run.nativeID, model, config: { model_reasoning_effort: "high" },
+        })
+        const turns = resumedFrames.filter((frame) => frame.method === "turn/start" && frame.params.threadId === run.nativeID)
+        expect(turns.map((frame) => frame.params.effort)).toEqual(["high", "high"])
+        const inherited = resumedFrames.find((frame) => frame.method === "turn/start" && frame.params.threadId === busy.nativeID)
+        expect(inherited.params).toMatchObject({
+          effort: "low", collaborationMode: { settings: { reasoning_effort: "low" } },
+        })
+        expect(service.read(busy.id).run.effort).toBeUndefined()
         expect(resumedFrames.filter((frame) => frame.method === "turn/start").every((frame) => frame.params.model === model)).toBeTrue()
         expect(resumedFrames.filter((frame) => frame.method === "turn/start" && frame.params.input[0].text === "hold")).toHaveLength(1)
         expect(await capture()).toContain(hash(jwt("primary", 2)))
@@ -1570,7 +1585,7 @@ test("Codex takes the run's effort, asks for its plan tool and maps its permissi
       const start = (await frames()).findLast((frame) => frame.method === "thread/start")
       expect(start.params).toMatchObject(expected)
       // Codex leaves its plan tool off unless the thread asks for it.
-      expect(start.params.config).toMatchObject({ "tools.update_plan.enabled": true })
+      expect(start.params.config).toMatchObject({ "tools.update_plan.enabled": true, model_reasoning_effort: "high" })
       if (!permissionMode) expect(start.params.approvalsReviewer).toBeUndefined()
       const turn = (await frames()).findLast((frame) => frame.method === "turn/start").params
       expect(turn.effort).toBe("high")
@@ -1581,6 +1596,13 @@ test("Codex takes the run's effort, asks for its plan tool and maps its permissi
         settings: { model: "fixture-model", reasoning_effort: "high" },
       })
     }
+    // Older app-servers can omit reasoningEffort when loading a thread.
+    const implicit = await service.open({ driver: "codex", directory: AbsolutePath.make(tmp.path) })
+    await service.prompt(implicit.id, { id: "implicit", text: "hello", delivery: "queue" })
+    await until(() => service.read(implicit.id).run.state === "ready")
+    const turn = (await frames()).findLast((frame) => frame.method === "turn/start").params
+    expect(turn).not.toHaveProperty("effort")
+    expect(turn.collaborationMode.settings).not.toHaveProperty("reasoning_effort")
   } finally {
     await service.dispose()
   }
