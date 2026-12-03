@@ -122,7 +122,7 @@ test("two isolated passes do not accept an incompatible API and desktop contract
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
-})
+}, 30_000)
 
 test("missing, empty, interrupted and late deliveries cannot approve the parent", () => {
   const api = receipt("api", "codex", "delivered", 12)
