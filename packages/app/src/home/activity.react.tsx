@@ -28,6 +28,12 @@ export function HomeActivityView(props: {
   const { language, data } = view
   const [expanded, setExpanded] = useState(false)
   const number = (value: number) => value.toLocaleString(language.intl)
+  const date = (value: number | string | Date) =>
+    new Date(value instanceof Date ? value.getTime() : value).toLocaleDateString(language.intl, {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    })
   return (
     <section
       aria-label={language.t("home.activity.title")}
@@ -35,7 +41,7 @@ export function HomeActivityView(props: {
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <h2 className="m-0 text-eyebrow uppercase text-ink-muted">{language.t("home.activity.title")}</h2>
-        <div className="w-40 max-w-full [&_label]:sr-only">
+        <div className="w-52 max-w-full [&_label]:sr-only">
           <DashboardPeriodFilter
             label={language.t("usage.period")}
             value={view.period}
@@ -113,13 +119,8 @@ export function HomeActivityView(props: {
                           data: data.activity.map((point) => ({ x: Date.parse(point.date), y: point.steps })),
                         },
                       ]}
-                      formatX={(value) =>
-                        new Date(value instanceof Date ? value.getTime() : value).toLocaleDateString(language.intl, {
-                          month: "short",
-                          day: "numeric",
-                          timeZone: "UTC",
-                        })
-                      }
+                      formatX={date}
+                      className="[&_[data-composite-column]]:opacity-75"
                       height={68}
                       layout="dense"
                       presentation="minimal"
@@ -129,6 +130,10 @@ export function HomeActivityView(props: {
                       expandable={false}
                       loading="eager"
                     />
+                    <div className="flex justify-between text-caption text-ink-muted">
+                      <span>{date(data.activity[0]!.date)}</span>
+                      {data.activity.length > 1 && <span>{date(data.activity.at(-1)!.date)}</span>}
+                    </div>
                   </div>
                 </ErrorBoundary>
               )}

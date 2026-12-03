@@ -23,6 +23,7 @@ async function openHome(page: Page, input: Parameters<typeof mockStressTimeline>
 }
 
 test("Home filters historical session activity without changing live runtime", async ({ page }, info) => {
+  await page.clock.setFixedTime(new Date("2026-11-18T18:00:00Z"))
   await mockStressTimeline(page)
   const usage = await mockNativeUsage(page, {
     historyFor: (url) => Number(url.searchParams.get("to")) - Number(url.searchParams.get("from")) > 14 * 86_400_000,
@@ -64,6 +65,15 @@ test("Home filters historical session activity without changing live runtime", a
     .click()
   await expect.poll(() => usage.requests.at(-1)?.searchParams.get("project")).toBe(fixture.project.id)
   await expect(report.getByRole("button", { name: "Yesterday, Period" })).toBeVisible()
+  await report.getByRole("button", { name: "Yesterday, Period" }).click()
+  await picker.screenshot({ path: info.outputPath("home-activity-calendar.png"), animations: "disabled" })
+  await picker.locator('[data-calendar-date="2026-11-02"]').click()
+  await picker.locator('[data-calendar-date="2026-11-05"]').click()
+  await expect(report.getByRole("button", { name: "2026-11-02 – 2026-11-05, Period" })).toBeVisible()
+  const bounds = await page.evaluate(() => [new Date(2026, 10, 2).getTime(), new Date(2026, 10, 6).getTime()])
+  await expect
+    .poll(() => ["from", "to"].map((key) => Number(usage.requests.at(-1)?.searchParams.get(key))))
+    .toEqual(bounds)
 })
 
 test("opens memory monitoring directly from Home", async ({ page }) => {
@@ -115,7 +125,9 @@ test("opens memory monitoring directly from Home", async ({ page }) => {
   })
   await mockRemoteWorkers(page)
   await page.goto("/")
-  await expect(page.getByRole("region", { name: "Session activity" })).toContainText("No native usage was recorded in this period.")
+  await expect(page.getByRole("region", { name: "Session activity" })).toContainText(
+    "No native usage was recorded in this period.",
+  )
   const runtime = page.getByRole("region", { name: "Runtime", exact: true })
   const server = runtime.getByRole("region", { name: "Server process", exact: true })
   await expect(server.getByText("2.25 GiB", { exact: true })).toBeVisible()
