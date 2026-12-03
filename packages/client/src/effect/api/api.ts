@@ -998,12 +998,17 @@ export type SessionStatsInput = {
   readonly from?: number | undefined
   readonly to?: number | undefined
   readonly project?: Project.ID | undefined
+  readonly scopeDirectory?: AbsolutePath | undefined
   readonly timezone?: string | undefined
   readonly tools?: "none" | "summary" | "detail" | undefined
   readonly series?: "daily" | undefined
 }
 export type SessionStatsOutput = {
-  readonly range: { readonly from: DateTime.Utc; readonly to: DateTime.Utc }
+  readonly range: {
+    readonly from: DateTime.Utc
+    readonly to: DateTime.Utc
+    readonly scopeDirectory?: string | undefined
+  }
   readonly sessions: number
   readonly subagents: number
   readonly prompts: number
@@ -1108,6 +1113,7 @@ export type SessionModelSessionsInput = {
   readonly from: number
   readonly to: number
   readonly project?: Project.ID | undefined
+  readonly scopeDirectory?: AbsolutePath | undefined
   readonly providerID: string
   readonly modelID: string
   readonly variant?: string | undefined

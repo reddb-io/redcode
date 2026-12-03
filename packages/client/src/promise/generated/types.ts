@@ -4748,7 +4748,7 @@ export type WorkerSnapshot = {
 }
 
 export type SessionStatsInfo = {
-  range: { from: number; to: number }
+  range: { from: number; to: number; scopeDirectory?: string }
   sessions: number
   subagents: number
   prompts: number
@@ -6523,6 +6523,7 @@ export type SessionStatsInput = {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
     readonly series?: "daily" | undefined
@@ -6531,6 +6532,7 @@ export type SessionStatsInput = {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
     readonly series?: "daily" | undefined
@@ -6539,14 +6541,25 @@ export type SessionStatsInput = {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
     readonly series?: "daily" | undefined
   }["project"]
+  readonly scopeDirectory?: {
+    readonly from?: number | undefined
+    readonly to?: number | undefined
+    readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
+    readonly timezone?: string | undefined
+    readonly tools?: "none" | "summary" | "detail" | undefined
+    readonly series?: "daily" | undefined
+  }["scopeDirectory"]
   readonly timezone?: {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
     readonly series?: "daily" | undefined
@@ -6555,6 +6568,7 @@ export type SessionStatsInput = {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
     readonly series?: "daily" | undefined
@@ -6563,6 +6577,7 @@ export type SessionStatsInput = {
     readonly from?: number | undefined
     readonly to?: number | undefined
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly timezone?: string | undefined
     readonly tools?: "none" | "summary" | "detail" | undefined
     readonly series?: "daily" | undefined
@@ -6576,6 +6591,7 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
     readonly variant?: string | undefined
@@ -6585,6 +6601,7 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
     readonly variant?: string | undefined
@@ -6594,15 +6611,27 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
     readonly variant?: string | undefined
     readonly before?: string | undefined
   }["project"]
+  readonly scopeDirectory?: {
+    readonly from: number
+    readonly to: number
+    readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
+    readonly providerID: string
+    readonly modelID: string
+    readonly variant?: string | undefined
+    readonly before?: string | undefined
+  }["scopeDirectory"]
   readonly providerID: {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
     readonly variant?: string | undefined
@@ -6612,6 +6641,7 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
     readonly variant?: string | undefined
@@ -6621,6 +6651,7 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
     readonly variant?: string | undefined
@@ -6630,6 +6661,7 @@ export type SessionModelSessionsInput = {
     readonly from: number
     readonly to: number
     readonly project?: string | undefined
+    readonly scopeDirectory?: string | undefined
     readonly providerID: string
     readonly modelID: string
     readonly variant?: string | undefined

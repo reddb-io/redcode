@@ -7678,6 +7678,21 @@
             "required": false
           },
           {
+            "name": "scopeDirectory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
             "name": "timezone",
             "in": "query",
             "schema": {
@@ -7819,6 +7834,21 @@
           },
           {
             "name": "project",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "scopeDirectory",
             "in": "query",
             "schema": {
               "anyOf": [
@@ -53938,6 +53968,9 @@
               },
               "to": {
                 "type": "number"
+              },
+              "scopeDirectory": {
+                "type": "string"
               }
             },
             "required": ["from", "to"],

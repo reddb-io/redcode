@@ -59,7 +59,7 @@ test("filters Home conversations through the packaged desktop and server", async
     await expect(row).toBeVisible()
     await info.attach("home-model-sessions", { body: await matches.screenshot(), contentType: "image/png" })
     await row.click()
-    await expect(page).toHaveURL(new RegExp(sessions[0]!.id))
+    await expect(page.locator("[data-session-title]").getByRole("heading")).toHaveText(sessions[0]!.title)
   } finally {
     await fixture.close()
   }

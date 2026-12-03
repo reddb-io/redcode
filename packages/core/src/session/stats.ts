@@ -23,6 +23,7 @@ export const modelSessions = Effect.fn("SessionStats.modelSessions")(function* (
   from: number
   to: number
   project?: Project.ID
+  scopeDirectory?: string
   providerID: string
   modelID: string
   variant?: string
@@ -41,6 +42,7 @@ export const modelSessions = Effect.fn("SessionStats.modelSessions")(function* (
       sql`json_extract(${SessionMessageTable.data}, '$.model.id') = ${input.modelID}`,
       sql`nullif(json_extract(${SessionMessageTable.data}, '$.model.variant'), '') IS ${input.variant ?? null}`,
       input.project ? eq(SessionTable.project_id, input.project) : undefined,
+      input.scopeDirectory ? eq(SessionTable.directory, input.scopeDirectory) : undefined,
       input.before ? lt(SessionTable.id, input.before) : undefined,
     ))
     .groupBy(SessionTable.id).orderBy(desc(SessionTable.id)).limit(pageSize + 1).pipe(Effect.orDie)
@@ -52,6 +54,7 @@ type Input = {
   readonly from?: number
   readonly to?: number
   readonly projectID?: Project.ID
+  readonly scopeDirectory?: string
   readonly timezone?: string
   readonly series?: "daily"
   readonly tools?: ToolMode
@@ -123,7 +126,12 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
   const db = (yield* Database.Service).db
   const to = input.to ?? Date.now()
   if (input.from !== undefined && input.from >= to) return yield* new InvalidRangeError({ from: input.from, to })
-  const project = input.projectID === undefined ? sql`` : sql`AND session.project_id = ${input.projectID}`
+  const project = sql`${input.projectID === undefined ? sql`` : sql`AND session.project_id = ${input.projectID}`}
+    ${input.scopeDirectory === undefined ? sql`` : sql`AND session.directory = ${input.scopeDirectory}`}`
+  const sessionsInScope = and(
+    input.projectID === undefined ? undefined : eq(SessionTable.project_id, input.projectID),
+    input.scopeDirectory === undefined ? undefined : eq(SessionTable.directory, input.scopeDirectory),
+  )
   const from =
     input.from ??
     (yield* db
@@ -374,7 +382,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
   const ids = yield* db
     .select({ id: SessionTable.id })
     .from(SessionTable)
-    .where(input.projectID === undefined ? undefined : eq(SessionTable.project_id, input.projectID))
+    .where(sessionsInScope)
     .all()
     .pipe(Effect.orDie)
   const events = (yield* Effect.forEach(
@@ -427,7 +435,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
       and(
         gte(IntelligenceEvaluationTable.time_created, from),
         lt(IntelligenceEvaluationTable.time_created, to),
-        input.projectID === undefined ? undefined : eq(SessionTable.project_id, input.projectID),
+        sessionsInScope,
       ),
     )
     .all()
@@ -466,7 +474,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
 
   const days = [...activity.entries()].sort(([a], [b]) => a.localeCompare(b))
   return {
-    range: { from: DateTime.makeUnsafe(from), to: DateTime.makeUnsafe(to) },
+    range: { from: DateTime.makeUnsafe(from), to: DateTime.makeUnsafe(to), ...(input.scopeDirectory ? { scopeDirectory: input.scopeDirectory } : {}) },
     sessions: sessions.size,
     subagents: subagents.size,
     prompts: totals.prompts,

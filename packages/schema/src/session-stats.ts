@@ -64,6 +64,7 @@ export const Info = Schema.Struct({
   range: Schema.Struct({
     from: DateTimeUtcFromMillis,
     to: DateTimeUtcFromMillis,
+    scopeDirectory: Schema.String.pipe(optional),
   }),
   sessions: NonNegativeInt,
   subagents: NonNegativeInt,

@@ -15,8 +15,9 @@ export function createHomeDrilldown(home: HomeController) {
     return conn && ServerConnection.key(conn)
   }
   const project = () => home.project.selected()?.id
+  // Opened folders can share the global project ID, or have no Git project ID at all.
+  const folder = () => (!project() || project() === "global" ? home.selection.value().directory : undefined)
   const connected = () => context()?.sdk.connection.status() === "connected"
-  const ready = () => connected() && (!home.selection.value().directory || !!project())
   const [filter, select] = createSignal<Filter>()
   const [period, setPeriod] = createSignal<DashboardPeriod | null>("last_7d")
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -24,24 +25,29 @@ export function createHomeDrilldown(home: HomeController) {
     const sdk = context()?.sdk
     const selection = period()
     const scope = project()
+    const scopeDirectory = folder()
     return {
-      queryKey: ["home-activity", host(), scope, timezone, selection],
-      enabled: ready(),
+      queryKey: ["home-activity", host(), scope, scopeDirectory, timezone, selection],
+      enabled: connected(),
       retry: false,
       staleTime: 60_000,
-      queryFn: ({ signal }) => {
+      queryFn: async ({ signal }) => {
         const now = new Date()
         const range = selection && resolveDashboardPeriod(selection, now, timezone)
-        return sdk!.api.session.stats(
+        const report = await sdk!.api.session.stats(
           {
             from: range ? Date.parse(range.from) : undefined,
             to: range ? Date.parse(range.to) : now.getTime(),
             project: scope,
+            scopeDirectory,
             timezone,
             tools: "none",
           },
           { signal },
         )
+        if (scopeDirectory && report.range.scopeDirectory !== scopeDirectory)
+          throw new Error("The server did not apply the requested session directory")
+        return report
       },
     }
   })
@@ -115,7 +121,8 @@ export function createHomeDrilldown(home: HomeController) {
       },
     }
   })
-  const inProject = (session: SessionInfo) => !project() || session.projectID === project()
+  const inProject = (session: SessionInfo) =>
+    (!project() || session.projectID === project()) && (!folder() || session.location.directory === folder())
   const running = createMemo(() => {
     const known = new Map(headers.data?.map((session) => [session.id, session]))
     return ids().flatMap((id) => {
@@ -133,10 +140,21 @@ export function createHomeDrilldown(home: HomeController) {
     const ref = typeof selected === "object" ? selected : undefined
     const range = stats.data?.range
     const scope = project()
+    const scopeDirectory = folder()
     const sdk = context()?.sdk
     return {
-      queryKey: ["home-model-sessions", host(), scope, range?.from, range?.to, ref?.providerID, ref?.id, ref?.variant],
-      enabled: ready() && !!range && !!ref && !stats.isError,
+      queryKey: [
+        "home-model-sessions",
+        host(),
+        scope,
+        scopeDirectory,
+        range?.from,
+        range?.to,
+        ref?.providerID,
+        ref?.id,
+        ref?.variant,
+      ],
+      enabled: connected() && !!range && !!ref && !stats.isError,
       initialPageParam: undefined as string | undefined,
       retry: false,
       queryFn: ({ pageParam, signal }) =>
@@ -145,6 +163,7 @@ export function createHomeDrilldown(home: HomeController) {
             from: range!.from,
             to: range!.to,
             project: scope,
+            scopeDirectory,
             providerID: ref!.providerID,
             modelID: ref!.id,
             variant: ref!.variant,
@@ -166,11 +185,11 @@ export function createHomeDrilldown(home: HomeController) {
     filter,
     select,
     connected,
-    runningCount: () => (ready() && !runningPending() && !runningError() ? running().length : undefined),
+    runningCount: () => (connected() && !runningPending() && !runningError() ? running().length : undefined),
     attentionCount: () =>
-      ready() && !attention.isPending && !attention.isError && !partial() ? needsMe().length : undefined,
+      connected() && !attention.isPending && !attention.isError && !partial() ? needsMe().length : undefined,
     sessions: createMemo(() => {
-      if (!ready()) return []
+      if (!connected()) return []
       if (filter() === "running") return running()
       if (filter() === "attention") return needsMe()
       return model.data?.pages.flatMap((page) => page.data) ?? []

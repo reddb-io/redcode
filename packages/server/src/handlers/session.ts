@@ -192,6 +192,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               from: ctx.query.from,
               to: ctx.query.to,
               projectID: ctx.query.project,
+                scopeDirectory: ctx.query.scopeDirectory,
               timezone,
               tools: ctx.query.tools,
               series: ctx.query.series,

@@ -358,33 +358,57 @@ export async function mockLocalSlots(page: Page) {
 
 export async function mockDashboardDrilldown(page: Page) {
   const child: SessionInfo = {
-    ...fixture.sessions.find(session => session.id === fixture.childID)!,
-    parentID: fixture.sourceID, location: { directory: fixture.directory },
-    cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    ...fixture.sessions.find((session) => session.id === fixture.childID)!,
+    parentID: fixture.sourceID,
+    location: { directory: fixture.directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     model: { providerID: "new-provider", id: "new-model" },
   }
-  const outside = { ...child, id: "ses_outside", projectID: "other", title: "Other project", location: { directory: "C:/other" } }
+  const outside = {
+    ...child,
+    id: "ses_outside",
+    projectID: "other",
+    title: "Other project",
+    location: { directory: "C:/other" },
+  }
   const permission = { id: "per_home", action: "shell", resources: ["pwd"], sessionID: child.id }
   let waiting = true
   const mock = await mockStressTimeline(page, {
     sessions: [...fixture.sessions, outside],
     sessionStatus: { [child.id]: { type: "busy" }, [outside.id]: { type: "busy" } },
-    attention: () => ({ data: (waiting ? [child, outside] : [outside]).map(session => ({
-      session, forms: [], permissions: [{ ...permission, sessionID: session.id }],
-    })), unavailable: [] }),
+    attention: () => ({
+      data: (waiting ? [child, outside] : [outside]).map((session) => ({
+        session,
+        forms: [],
+        permissions: [{ ...permission, sessionID: session.id }],
+      })),
+      unavailable: [],
+    }),
   })
   const usage = await mockNativeUsage(page)
   const modelRequests: URL[] = []
-  await page.route("**/api/experimental/session/stats/model-sessions?**", route => {
+  await page.route("**/api/experimental/session/stats/model-sessions?**", (route) => {
     const url = new URL(route.request().url())
     modelRequests.push(url)
     return route.fulfill({ json: { data: [child] } })
   })
-  return { usage, modelRequests, settle: async () => {
-    waiting = false
-    await mock.push([{ id: "evt_home_permission_replied", type: "permission.replied", created: Date.now(), location: child.location,
-      data: { sessionID: child.id, requestID: permission.id, reply: "once" } }])
-  } }
+  return {
+    usage,
+    modelRequests,
+    settle: async () => {
+      waiting = false
+      await mock.push([
+        {
+          id: "evt_home_permission_replied",
+          type: "permission.replied",
+          created: Date.now(),
+          location: child.location,
+          data: { sessionID: child.id, requestID: permission.id, reply: "once" },
+        },
+      ])
+    },
+  }
 }
 
 export async function mockNativeUsage(page: Page, options: { historyFor?: (url: URL) => boolean } = {}) {
@@ -410,7 +434,7 @@ export async function mockNativeUsage(page: Page, options: { historyFor?: (url: 
     ]
     const date = new Date(Number(url.searchParams.get("to"))).toISOString().slice(0, 10)
     const data = Schema.decodeUnknownSync(SessionStats.Info)({
-      range: { from: Number(url.searchParams.get("from")), to: Number(url.searchParams.get("to")) },
+      range: { from: Number(url.searchParams.get("from")), to: Number(url.searchParams.get("to")), scopeDirectory: url.searchParams.get("scopeDirectory") ?? undefined },
       sessions: 1,
       subagents: 0,
       prompts: 1,

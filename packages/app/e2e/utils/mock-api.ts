@@ -308,7 +308,7 @@ const Group = HttpApiGroup.make("mock")
   .add(HttpApiEndpoint.post("sessionCreate", "/api/session", { payload: JsonPayload, success: Json }))
   .add(HttpApiEndpoint.get("sessionActive", "/api/session/active", { success: Json }))
   .add(HttpApiEndpoint.get("sessionStats", "/api/experimental/session/stats", {
-    query: Schema.Struct({ from: Schema.optional(Schema.NumberFromString), to: Schema.optional(Schema.NumberFromString) }),
+    query: Schema.Struct({ from: Schema.optional(Schema.NumberFromString), to: Schema.optional(Schema.NumberFromString), scopeDirectory: Schema.optional(Schema.String) }),
     success: Json,
   }))
   .add(
