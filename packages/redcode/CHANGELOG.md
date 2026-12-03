@@ -1,5 +1,14 @@
 # @reddb-io/redcode
 
+## 0.92.8
+
+### Patch Changes
+
+- Preserve the selected Codex reasoning effort when opening or resuming a thread. Runs without an explicit selection use the effort reported by their Codex profile. Local connections also verify the original thread identity before delivering input.
+- Keep a cancelled subagent attempt interrupted when its final response races cancellation. Retrying a task can use a new attempt while the parent retains the original result across server restarts.
+- Reconcile Codex and Claude deliveries against a shared task and require its parent integration check to pass before accepting the result.
+- Keep long native subagent reports compact in the parent conversation and link back to the original child message. Recovered background jobs use the same excerpt format.
+
 ## 0.92.7
 
 ### Patch Changes
