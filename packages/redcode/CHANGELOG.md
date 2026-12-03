@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.9
+
+### Patch Changes
+
+- Inspect active and superseded delegations, open each child's response, compare reported differences and see which parent integration test was accepted in the desktop, web and terminal task panels.
+
 ## 0.92.8
 
 ### Patch Changes
