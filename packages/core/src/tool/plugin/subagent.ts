@@ -90,6 +90,7 @@ export const description = [
   "Use background only for independent work that can run while you continue elsewhere.",
   "",
   "Writing the brief: the prompt holds the objective, the context the subagent cannot rediscover and the non-goals; scope lists globs of what it may change; done_criteria lists observable conditions that mean the work is finished; return_format says what to hand back and in what shape.",
+  "For children investigating the same contract, include a line Finding[shared subject] = observed value in the return format so the parent can compare their observations.",
   "With dual reasoning the brief is reviewed before the subagent starts. A brief that needs revision fails the call with the issues and the questions to answer; nothing was launched, so revise it and call again. A second rejection for the same request lets the subagent start with a warning.",
   "",
   'Reading the result: when the brief has scope, done_criteria or return_format, the result carries a <review decision="..."> block from checking it against the brief and the subagent\'s own tool calls; a result that falls short gets one repair round first.',

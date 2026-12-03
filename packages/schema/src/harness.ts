@@ -265,6 +265,11 @@ export const DelegationActivity = Schema.Struct({
   })),
 }).annotate({ identifier: "Harness.DelegationActivity" })
 export interface DelegationActivity extends Schema.Schema.Type<typeof DelegationActivity> {}
+export const DelegationResponse = Schema.Struct({
+  text: Schema.String,
+  next: optional(Schema.String),
+}).annotate({ identifier: "Harness.DelegationResponse" })
+export interface DelegationResponse extends Schema.Schema.Type<typeof DelegationResponse> {}
 export const Snapshot = Schema.Struct({ providers: Schema.Array(Provider), runs: Schema.Array(Run) }).annotate({
   identifier: "Harness.Snapshot",
 })

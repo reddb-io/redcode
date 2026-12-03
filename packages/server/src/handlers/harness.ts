@@ -23,6 +23,8 @@ export const HarnessHandler = HttpApiBuilder.group(Api, "server.harness", (handl
         })
       })
     return handlers
+      .handle("harness.delegationResponse", (ctx) =>
+        call(() => harness.sessionDelegationResponse(ctx.params.sessionID, ctx.params.requestID, ctx.query.cursor)))
       .handle("harness.delegationActivity", (ctx) =>
         call((signal) => harness.delegationActivity(ctx.params.sessionID, ctx.query.cursor, signal)))
       .handle("harness.list", () => call(() => harness.listWithManaged()))

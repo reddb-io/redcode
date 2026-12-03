@@ -1,7 +1,7 @@
 export * as SessionTaskExternal from "./task-external.js"
 
 import type { SessionTodo } from "@opencode/schema/session-todo"
-import { delegationSnapshot } from "@opencode/util/delegation-activity"
+import { delegationAnswer, reportedFindings, type ReportedFindings } from "@opencode/schema/delegation-answer"
 import { DateTime, Option, Schema } from "effect"
 import { createHash } from "node:crypto"
 import path from "node:path"
@@ -29,45 +29,23 @@ export function receipts(messages: ReadonlyArray<SessionMessage.Info>) {
   return deliveries
 }
 
-const decode = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      driver: Schema.Literals(["codex", "claude"]),
-      taskID: Schema.String,
-      childID: Schema.String,
-      status: Schema.Literals(["completed", "failed", "interrupted"]),
-      events: Schema.optionalKey(Schema.Array(Schema.Struct({ kind: Schema.String, text: Schema.String }))),
-      error: Schema.optionalKey(Schema.NullOr(Schema.String)),
-    }),
-  ),
-)
-
-function report(requestID: string, message?: Delivery): SessionTodo.ExternalReport {
+function report(
+  requestID: string,
+  message?: Delivery,
+  answers?: ReportedFindings[],
+): SessionTodo.ExternalReport {
   if (!message) return { requestID, status: "pending" }
-  const body = /^<delegated_task_result>\s*([\s\S]*)\s*<\/delegated_task_result>$/.exec(message.text)?.[1]
-  const value = body && Option.getOrUndefined(decode(body))
-  const meta = delegationSnapshot(message.metadata?.delegation)
-  if (
-    !value ||
-    value.taskID !== requestID ||
-    (meta &&
-      (meta.childID !== value.childID ||
-        meta.driver !== value.driver ||
-        meta.taskID !== requestID ||
-        meta.status !== value.status))
-  )
-    return { requestID, messageID: message.id, status: "empty" }
-  const text = value.events
-    ?.filter((event) => event.kind === "text")
-    .map((event) => event.text)
-    .join("")
-    .trim()
+  const value = delegationAnswer(requestID, message)
+  if (!value) return { requestID, messageID: message.id, status: "empty" }
+  const text = value.text
+  if (value.status === "completed" && text) answers?.push(reportedFindings(requestID, text))
   const excerpt = (text || value.error || "").slice(-1200)
   return {
     requestID,
     messageID: message.id,
     driver: value.driver,
     childID: value.childID,
+    ...(value.cancelledAt !== undefined ? { cancelledAt: value.cancelledAt } : {}),
     status: value.status === "completed" && !text ? "empty" : value.status,
     ...(excerpt ? { excerpt } : {}),
   }
@@ -81,14 +59,39 @@ const checkOutput = Schema.decodeUnknownOption(
   ),
 )
 
-export function inspect(task: SessionTodo.Info, observed: Observed): SessionTodo.Reconciliation["external"] {
+function parentCheck(result: SessionTaskFacts.Result, passed: boolean) {
+  const excerpt = Option.getOrUndefined(checkOutput(result.summary))?.output?.at(-1)?.text.slice(-1200)
+  return {
+    callID: result.callID,
+    messageID: result.messageID,
+    passed,
+    exit: result.exit,
+    ...(excerpt ? { excerpt } : {}),
+  }
+}
+
+export function inspect(
+  task: SessionTodo.Info,
+  observed: Observed,
+  previous?: readonly string[],
+  answers?: ReportedFindings[],
+): SessionTodo.Reconciliation["external"] {
   if (!task.externalInputs) return
   const { requestIDs, command } = task.externalInputs
-  const reports = requestIDs.map((id) => report(id, observed.deliveries.get(id)))
+  const reports = requestIDs.map((id) => report(id, observed.deliveries.get(id), answers))
+  const review =
+    previous
+      ? {
+          previousReports: previous
+            .filter((id) => !requestIDs.includes(id))
+            .map((id) => report(id, observed.deliveries.get(id))),
+        }
+      : undefined
   const missing = reports.find((item) => item.status !== "completed")
   if (missing)
     return {
       reports,
+      ...review,
       issue: `External delivery ${missing.requestID} is ${missing.status}; inspect its source before accepting this task`,
     }
   const after = Math.max(...requestIDs.map((id) => DateTime.toEpochMillis(observed.deliveries.get(id)!.time.created)))
@@ -107,10 +110,12 @@ export function inspect(task: SessionTodo.Info, observed: Observed): SessionTodo
       return false
     return entry.started !== undefined && entry.started > after
   })
-  const latest = attempts.toSorted((a, b) => b.started! - a.started! || b.completed - a.completed)[0]
+  const ordered = attempts.toSorted((a, b) => b.started! - a.started! || b.completed - a.completed)
+  const latest = ordered[0]
   if (!latest)
     return {
       reports,
+      ...review,
       issue: "Run the declared integration command in the parent checkout after all external deliveries",
     }
   const passed =
@@ -119,10 +124,16 @@ export function inspect(task: SessionTodo.Info, observed: Observed): SessionTodo
     !latest.abandoned &&
     latest.exit === 0 &&
     !SessionTodoEvidence.invalidating(observed.results, latest)
-  const excerpt = Option.getOrUndefined(checkOutput(latest.summary))?.output?.at(-1)?.text.slice(-1200)
-  const check = { callID: latest.callID, messageID: latest.messageID, passed, ...(excerpt ? { excerpt } : {}) }
+  const check = parentCheck(latest, passed)
+  const failure =
+    previous &&
+    ordered.find(
+      (entry) => entry !== latest && entry.settled && !entry.abandoned && entry.exit !== undefined && entry.exit !== 0,
+    )
   return {
     reports,
+    ...review,
+    ...(failure ? { previousFailure: parentCheck(failure, false) } : {}),
     check,
     ...(!passed
       ? { issue: `Parent integration check ${check.callID} has not passed; compare both reports with this check` }

@@ -14,6 +14,7 @@ function context(
 ) {
   const color = RGBA.fromInts(200, 200, 200)
   return {
+    keymap: { layer: () => () => {} },
     data: { session: { get: () => ({ agent: options.agent ?? "build" }) } },
     theme: {
       text: {

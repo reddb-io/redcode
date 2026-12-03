@@ -70,6 +70,8 @@ export async function packagedFlow() {
   let app: ElectronApplication | undefined
   return {
     directory,
+    sessionDatabase: path.join(config, "data", "opencode.db"),
+    harnessDatabase: path.join(state, "harnesses", "harness.sqlite"),
     registration,
     async launch() {
       app = await _electron.launch({

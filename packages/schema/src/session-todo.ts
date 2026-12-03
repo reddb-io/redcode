@@ -115,6 +115,7 @@ export const ExternalInputs = Schema.Struct({
 export const ExternalReport = Schema.Struct({
   requestID: Schema.String,
   status: Schema.Literals(["pending", "completed", "failed", "interrupted", "empty"]),
+  cancelledAt: optional(Schema.Finite),
   driver: optional(Schema.Literals(["codex", "claude"])),
   childID: optional(Schema.String),
   messageID: optional(Schema.String),
@@ -426,11 +427,20 @@ export const Convergence = Schema.Struct({
 }).annotate({ identifier: "Todo.Convergence" })
 export interface Convergence extends Schema.Schema.Type<typeof Convergence> {}
 
+const ParentCheck = Schema.Struct({
+  callID: Schema.String,
+  messageID: Schema.String,
+  passed: Schema.Boolean,
+  exit: optional(Schema.Int),
+  excerpt: optional(Schema.String),
+})
+
 /** A derived read model for one task and its required inputs, not a persisted approval. */
 export const Reconciliation = Schema.Struct({
   sessionID: SessionID,
   task: Info,
   acceptance: optional(ReconciliationInput.fields.acceptance),
+  acceptedCommand: optional(Schema.String),
   fingerprint: Schema.String,
   observedAt: Schema.Finite,
   executionSettled: Schema.Boolean,
@@ -438,21 +448,25 @@ export const Reconciliation = Schema.Struct({
   convergence: optional(Convergence),
   context: optional(TaskContext.Info),
   inputs: Schema.Array(ReconciliationInput),
+  ownContributions: optional(Schema.Array(Contribution)),
+  disagreements: optional(Schema.Array(Schema.Struct({
+    subject: Schema.String,
+    observations: Schema.Array(Schema.Struct({ requestID: Schema.String, value: Schema.String })),
+  }))),
+  conflictingChecks: optional(Schema.Array(Schema.Struct({
+    outcomes: Schema.Array(Schema.Struct({ taskID: Schema.String, sessionID: Schema.String, callID: Schema.String, passed: Schema.Boolean })),
+  }))),
   integration: optional(
     Schema.Struct({ binding: Integration, contractCurrent: Schema.Boolean, issues: Schema.Array(Schema.String) }),
   ),
   external: optional(
     Schema.Struct({
       reports: Schema.Array(ExternalReport),
+      previousReports: optional(Schema.Array(ExternalReport)),
+      responseArchive: optional(Schema.Boolean),
       issue: optional(Schema.String),
-      check: optional(
-        Schema.Struct({
-          callID: Schema.String,
-          messageID: Schema.String,
-          passed: Schema.Boolean,
-          excerpt: optional(Schema.String),
-        }),
-      ),
+      check: optional(ParentCheck),
+      previousFailure: optional(ParentCheck),
     }),
   ),
   overlaps: Schema.Array(Schema.Struct({ path: Schema.String, taskIDs: Schema.Array(Schema.String) })),

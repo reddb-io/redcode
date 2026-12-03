@@ -1,0 +1,43 @@
+import { expect, test } from "@playwright/test"
+import { packagedFlow } from "../utils/packaged-flow"
+import { seedTaskReview } from "../utils/packaged-task-review"
+
+test("inspects a cancelled attempt and the accepted parent test in packaged Electron", async ({}, info) => {
+  const fixture = await packagedFlow()
+  try {
+    const { page } = await fixture.launch()
+    const data = await seedTaskReview(fixture)
+    const report = await fixture.request<{ data: { acceptance: string; acceptedCommand?: string } }>(
+      "/api/session/" + data.sessionID + "/todo/" + data.taskID + "/reconciliation",
+    )
+    expect(report.data).toMatchObject({ acceptance: "accepted", acceptedCommand: data.command })
+    await page.getByRole("button", { name: "Agents", exact: true }).click()
+    await page
+      .getByRole("navigation", { name: "Agents", exact: true })
+      .getByRole("button", { name: "Tasks", exact: true })
+      .click()
+    const board = page.getByRole("region", { name: "Agents", exact: true })
+    await board.getByLabel("Session", { exact: true }).selectOption(data.sessionID)
+    await board.getByRole("button", { name: data.title + " Completed", exact: true }).click()
+    const review = board.getByRole("region", { name: "Delegation review", exact: true })
+    const original = review.getByRole("article").filter({ hasText: data.cancelled })
+    await expect(original.getByText("Cancelled", { exact: true })).toBeVisible()
+    await original.getByRole("button", { name: "Open response", exact: true }).click()
+    await expect(original.locator("pre")).toHaveText(data.originalText)
+    await expect(original).toContainText("Recorded child output")
+    await expect(original).not.toContainText(data.lateText)
+    const replacement = review.getByRole("article").filter({ hasText: data.current })
+    await expect(replacement.getByText("Completed", { exact: true })).toBeVisible()
+    const proof = review.getByRole("article").filter({ hasText: data.command })
+    await expect(proof.getByText("Accepted", { exact: true })).toBeVisible()
+    await expect(proof).toContainText(data.callID + " · " + data.messageID)
+    await expect(proof).toContainText("exit 0")
+    await expect(proof).toContainText(data.explanation)
+    await info.attach("cancelled-response-and-parent-test", {
+      body: await review.screenshot(),
+      contentType: "image/png",
+    })
+  } finally {
+    await fixture.close()
+  }
+})

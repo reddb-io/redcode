@@ -1772,6 +1772,8 @@ export async function createHarnesses(
     delegateFromSession: (sessionID: string, directory: string, request: ExternalDelegation.Request) =>
       delegation.delegate(`session:${sessionID}`, request, { directory: AbsolutePath.make(directory) }),
     sessionDelegationStatus: (sessionID: string, taskID: string) => delegation.status(`session:${sessionID}`, taskID),
+    sessionDelegationResponse: (sessionID: string, requestID: string, cursor?: string) =>
+      delegation.response(`session:${sessionID}`, requestID, cursor),
     cancelSessionDelegation: (sessionID: string, taskID: string) => delegation.cancel(`session:${sessionID}`, taskID),
   })
 }

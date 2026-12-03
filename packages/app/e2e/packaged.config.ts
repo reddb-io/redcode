@@ -14,7 +14,7 @@ export default defineConfig({
       ? "**/design-handoff.spec.ts"
       : suite === "browser-profile"
         ? "**/browser-profile.spec.ts"
-        : "**/desktop-quit.spec.ts",
+        : ["**/desktop-quit.spec.ts", "**/task-review.spec.ts"],
   outputDir: "./test-results-packaged-quit",
   workers: 1,
   retries: 0,

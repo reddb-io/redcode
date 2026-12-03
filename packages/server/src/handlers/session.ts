@@ -518,15 +518,14 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         Effect.fn(function* (ctx) {
           yield* session.get(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
           const reconciliation = yield* SessionTaskReconciliation.Service
-          return {
-            data: yield* reconciliation.inspect(ctx.params.sessionID, ctx.params.taskID, ctx.query.revision).pipe(
-              Effect.catchTag(
-                "SessionTodo.Error",
-                (error) => new InvalidRequestError({ message: error.message, field: "taskID" }),
-              ),
-              Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
+          const report = yield* reconciliation.inspect(ctx.params.sessionID, ctx.params.taskID, ctx.query.revision).pipe(
+            Effect.catchTag(
+              "SessionTodo.Error",
+              (error) => new InvalidRequestError({ message: error.message, field: "taskID" }),
             ),
-          }
+            Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
+          )
+          return { data: report.external ? { ...report, external: { ...report.external, responseArchive: true } } : report }
         }),
       )
       .handle(

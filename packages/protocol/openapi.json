@@ -34410,6 +34410,112 @@
         }
       }
     },
+    "/api/harness/sessions/{sessionID}/delegations/{requestID}/response": {
+      "get": {
+        "tags": ["harness"],
+        "operationId": "harness.delegationResponse",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "requestID",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Harness.DelegationResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ConsoleForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConsoleForbiddenErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConsoleForbiddenErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/harness/sessions/{sessionID}/activity": {
       "get": {
         "tags": ["harness"],
@@ -45137,6 +45243,19 @@
         "required": ["cursor", "children"],
         "additionalProperties": false
       },
+      "Harness.DelegationResponse": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      },
       "Harness.Detail": {
         "type": "object",
         "properties": {
@@ -54742,6 +54861,9 @@
             "type": "string",
             "enum": ["pending", "completed", "failed", "interrupted", "empty"]
           },
+          "cancelledAt": {
+            "type": "number"
+          },
           "driver": {
             "type": "string",
             "enum": ["codex", "claude"]
@@ -54998,6 +55120,9 @@
             "type": "string",
             "enum": ["accepted", "pending", "blocked", "cancelled", "stale", "unverified"]
           },
+          "acceptedCommand": {
+            "type": "string"
+          },
           "fingerprint": {
             "type": "string"
           },
@@ -55020,6 +55145,73 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Todo.ReconciliationInput"
+            }
+          },
+          "ownContributions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Todo.Contribution"
+            }
+          },
+          "disagreements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "subject": {
+                  "type": "string"
+                },
+                "observations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "requestID": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["requestID", "value"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["subject", "observations"],
+              "additionalProperties": false
+            }
+          },
+          "conflictingChecks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "outcomes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "taskID": {
+                        "type": "string"
+                      },
+                      "sessionID": {
+                        "type": "string"
+                      },
+                      "callID": {
+                        "type": "string"
+                      },
+                      "passed": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": ["taskID", "sessionID", "callID", "passed"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["outcomes"],
+              "additionalProperties": false
             }
           },
           "integration": {
@@ -55050,6 +55242,15 @@
                   "$ref": "#/components/schemas/Todo.ExternalReport"
                 }
               },
+              "previousReports": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Todo.ExternalReport"
+                }
+              },
+              "responseArchive": {
+                "type": "boolean"
+              },
               "issue": {
                 "type": "string"
               },
@@ -55064,6 +55265,31 @@
                   },
                   "passed": {
                     "type": "boolean"
+                  },
+                  "exit": {
+                    "type": "integer"
+                  },
+                  "excerpt": {
+                    "type": "string"
+                  }
+                },
+                "required": ["callID", "messageID", "passed"],
+                "additionalProperties": false
+              },
+              "previousFailure": {
+                "type": "object",
+                "properties": {
+                  "callID": {
+                    "type": "string"
+                  },
+                  "messageID": {
+                    "type": "string"
+                  },
+                  "passed": {
+                    "type": "boolean"
+                  },
+                  "exit": {
+                    "type": "integer"
                   },
                   "excerpt": {
                     "type": "string"
