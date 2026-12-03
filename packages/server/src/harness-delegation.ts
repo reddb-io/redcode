@@ -118,11 +118,12 @@ export function createHarnessDelegation(
     return work
   }
   const settle = (child: string, phase: "completed" | "failed" | "interrupted", error?: string) => {
-    db.query(
+    const updated = db.query(
       "UPDATE harness_delegation SET phase=?,error=?,finished_cursor=(SELECT COALESCE(MAX(cursor),0) FROM event WHERE run=?) WHERE child=? AND phase IN ('starting','admitted')",
     ).run(phase, error ?? null, child, child)
     const row = db.query<Row, [string]>("SELECT * FROM harness_delegation WHERE child=?").get(child)
     if (row) void flush(row.parent).catch(() => {})
+    return updated.changes > 0
   }
   const observeNative = (child: string, recovering = false) => {
     if (!input.native || stopped || nativeRuns.has(child)) return
@@ -271,12 +272,18 @@ export function createHarnessDelegation(
       if (row.phase !== "admitted")
         throw new Error("This delegated task cannot be interrupted while its admission is unresolved")
       const state = row.driver === "redcode" ? "running" : input.read(row.child).run.state
+      // Withdraw this attempt and freeze its output before the child can answer the interrupt.
+      if (!settle(row.child, "interrupted")) return status(parentID, id)
       if (state === "running" || state === "waiting") {
-        if (row.driver === "redcode") {
-          if (await input.native!.interrupt(row.child)) settle(row.child, "interrupted")
-        } else {
-          await input.interrupt(row.child)
-          settle(row.child, "interrupted")
+        try {
+          if (row.driver === "redcode") await input.native!.interrupt(row.child)
+          else await input.interrupt(row.child)
+        } catch (cause) {
+          const detail = cause instanceof Error ? cause.message : String(cause)
+          throw new Error(
+            `Delegation ${id} was withdrawn. Could not confirm interruption of child ${row.child}: ${detail}`,
+            { cause },
+          )
         }
       }
       return status(parentID, id)

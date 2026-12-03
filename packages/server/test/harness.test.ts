@@ -675,6 +675,55 @@ for (const parentDriver of ["codex", "claude"] as const) {
   }, 30_000)
 }
 
+for (const driver of ["codex", "claude"] as const)
+  test(`${driver} keeps a cancelled attempt interrupted when its success races the interrupt and delivery resumes after restart`, async () => {
+    await using tmp = await tmpdir("redcode-cancel-retry-")
+    const directory = path.join(tmp.path, "state")
+    const parent = "ses_cancel_retry"
+    const app = App.make({ name: "redcode" })
+    const second = { requestID: "attempt-2", driver, task: "review" }
+    const first = await createHarnesses(directory, app, {
+      deliver: async () => { throw new Error("Parent offline") },
+    })
+    let cancelled: string
+    let replacement: string
+    try {
+      await first.configure({ driver, executable: await executable(tmp.path, driver) })
+      const child = await first.delegateFromSession(parent, tmp.path, {
+        requestID: "attempt-1", driver, task: "finish on interrupt",
+      })
+      cancelled = child.childID
+      await until(() => first.sessionDelegationStatus(parent, "attempt-1").status === "running")
+      const stopped = await first.cancelSessionDelegation(parent, "attempt-1")
+      expect(stopped.status).toBe("interrupted")
+      expect(first.read(cancelled).events.some((event) => event.text === "fixture response")).toBe(true)
+      replacement = (await first.delegateFromSession(parent, tmp.path, second)).childID
+      expect(replacement).not.toBe(cancelled)
+      await until(() => first.sessionDelegationStatus(parent, second.requestID).status === "completed")
+    } finally {
+      await first.dispose()
+    }
+    const deliveries: Array<{ session: string; id: string; result: string }> = []
+    const restarted = await createHarnesses(directory, app, {
+      deliver: async (session, id, result) => { deliveries.push({ session, id, result }) },
+    })
+    try {
+      await until(() => deliveries.length === 2)
+      const outcomes = deliveries.map((entry) => ({ session: entry.session, id: entry.id, ...JSON.parse(entry.result) }))
+      expect(outcomes).toMatchObject([
+        { session: parent, id: "attempt-1", taskID: "attempt-1", childID: cancelled, status: "interrupted" },
+        { session: parent, id: second.requestID, taskID: second.requestID, childID: replacement, status: "completed" },
+      ])
+      expect(deliveries[0]!.result).not.toContain("fixture response")
+      expect(deliveries[1]!.result).toContain("fixture response")
+      expect((await restarted.delegateFromSession(parent, tmp.path, second)).childID).toBe(replacement)
+      expect((await restarted.cancelSessionDelegation(parent, second.requestID)).status).toBe("completed")
+      expect(restarted.list().runs).toHaveLength(2)
+    } finally {
+      await restarted.dispose()
+    }
+  }, 30_000)
+
 test("native parent receives a durable external result and retries failed delivery after restart", async () => {
   await using tmp = await tmpdir("redcode-native-delegation-")
   const directory = path.join(tmp.path, "state")
@@ -766,6 +815,58 @@ for (const driver of ["codex", "claude"] as const)
       await service.dispose()
     }
   }, 30_000)
+
+test("a native child returning after restart cannot settle its replacement when the cancel acknowledgment was lost", async () => {
+  await using tmp = await tmpdir("redcode-native-late-result-")
+  const directory = path.join(tmp.path, "state")
+  const app = App.make({ name: "redcode" })
+  const late = Promise.withResolvers<{ status: "completed"; text: string }>()
+  const retry = Promise.withResolvers<{ status: "completed"; text: string }>()
+  const recovered: string[] = []
+  const started: string[] = []
+  const native = {
+    deliver: async () => {},
+    start: async (_parent: string, child: string) => { started.push(child) },
+    run: (child: string) => child === started[0] ? late.promise : retry.promise,
+    recover: (child: string) => {
+      recovered.push(child)
+      return retry.promise
+    },
+    interrupt: async () => { throw new Error("acknowledgment lost") },
+  }
+  const start = () => createHarnesses(directory, app, native)
+  const first = await start()
+  let parent: string
+  let original: string
+  let replacement: string
+  try {
+    await first.configure({ driver: "codex", executable: await executable(tmp.path, "codex") })
+    parent = (await first.open({ driver: "codex", directory: AbsolutePath.make(tmp.path) })).id
+    await first.prompt(parent, { id: "parent-hold", text: "hold", delivery: "queue" })
+    original = (await first.delegate(parent, { requestID: "old", driver: "redcode", task: "review" })).childID
+    await expect(first.cancelDelegation(parent, "old")).rejects.toThrow(/was withdrawn.*acknowledgment lost/)
+    expect(first.delegationStatus(parent, "old").status).toBe("interrupted")
+    replacement = (await first.delegate(parent, { requestID: "new", driver: "redcode", task: "review" })).childID
+    expect(replacement).not.toBe(original)
+  } finally {
+    await first.dispose()
+  }
+  const second = await start()
+  try {
+    second.recoverDelegations()
+    expect(recovered).toEqual([replacement])
+    expect(started).toEqual([original, replacement])
+    late.resolve({ status: "completed", text: "obsolete success" })
+    await late.promise
+    expect(second.delegationStatus(parent, "old")).toMatchObject({ childID: original, status: "interrupted", events: [] })
+    expect(second.delegationStatus(parent, "new")).toMatchObject({ childID: replacement, status: "running" })
+    retry.resolve({ status: "completed", text: "current success" })
+    await until(() => second.delegationStatus(parent, "new").status === "completed")
+    expect(second.delegationStatus(parent, "new").events).toEqual([expect.objectContaining({ text: "current success" })])
+  } finally {
+    await second.dispose()
+  }
+}, 30_000)
 
 test("a native child reconnects after host shutdown without replaying admission", async () => {
   await using tmp = await tmpdir("redcode-native-child-restart-")

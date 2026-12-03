@@ -372,6 +372,13 @@ excerpt, and the joint check's result. Run the declared command after both repor
 Cite its successful parent tool call when completing the todo. A missing or empty report,
 an interrupted child, a check from a different checkout, and a failed rerun keep it open.
 
+To retry cancelled work, start a new delegation and replace the cancelled ID in the open
+todo's `externalInputs.requestIDs`. Keep the IDs of any other contributors. Reusing a
+harness `requestID` retrieves the original attempt. Cancellation freezes its result for the
+parent before the host signals the child. If the signal fails, the child may still be
+running and the error includes its ID. Late output cannot satisfy the replacement's
+delivery, including after a server restart. Verify the new delivery with a fresh parent check.
+
 Long reports from native Redcode subagents show their beginning and end in the parent
 conversation. The omission marker includes the child session and, for new replies, its exact
 message ID. Open the child to read it, or pass those IDs to `session_history` and follow

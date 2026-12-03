@@ -30,6 +30,7 @@ const state = {
   completed: 0,
   prompt: "",
   waiting: "",
+  finishOnInterrupt: false,
   claudeActive: false,
 }
 const startWait = (mode: string) => {
@@ -222,6 +223,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id: value.id, result: { turn: { id: state.turn } } })
       send({ method: "turn/started", params: { threadId: state.thread, turn: { id: state.turn } } })
       const text = await permissionGate(value.params.input.find((item: { type: string }) => item.type === "text")?.text ?? "")
+      state.finishOnInterrupt = text === "finish on interrupt"
+      if (state.finishOnInterrupt) continue
       if (text === "compact-success" || text === "compact-without-result") {
         const item = { type: "contextCompaction", id: text }
         const params = { threadId: state.thread, turnId: state.turn, item }
@@ -372,6 +375,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       complete()
     }
     if (value.method === "turn/interrupt") {
+      if (state.finishOnInterrupt) {
+        complete()
+        send({ id: value.id, result: {} })
+        continue
+      }
       send({ id: value.id, result: {} })
       send({
         method: "turn/completed",
@@ -404,7 +412,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   if (driver === "claude") {
     if (value.type === "control_request") {
-      if (value.request.subtype === "interrupt") state.claudeActive = false
+      if (value.request.subtype === "interrupt") {
+        if (state.finishOnInterrupt) complete()
+        state.claudeActive = false
+      }
       send({
         type: "control_response",
         response: {
@@ -476,7 +487,9 @@ for await (const line of createInterface({ input: process.stdin })) {
           ? value.message.content
           : (value.message.content.find((item: { type: string }) => item.type === "text")?.text ?? "")
       )
-      state.claudeActive = text === "hold" || text === "permission"
+      state.finishOnInterrupt = text === "finish on interrupt"
+      state.claudeActive = state.finishOnInterrupt || text === "hold" || text === "permission"
+      if (state.finishOnInterrupt) continue
       if (text.startsWith("delegate:")) {
         send({
           type: "control_request",

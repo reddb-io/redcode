@@ -6,7 +6,11 @@ import { expect } from "bun:test"
 import { eq } from "drizzle-orm"
 import { Effect, Layer, Schema, Struct } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
+import { Session as RuntimeSession } from "@opencode/core/session"
+import { SessionExecution } from "@opencode/core/session/execution"
+import { SessionInbox } from "@opencode/core/session/inbox"
 import { Git } from "@opencode/core/git"
 import { SessionIntegrationVerification } from "@opencode/core/session/integration-verification"
 import { SessionTodoStore } from "@opencode/core/session/todo-store"
@@ -21,6 +25,7 @@ import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { SessionTodo } from "@opencode/schema/session-todo"
 import { AbsolutePath } from "@opencode/schema/schema"
+import { Location } from "@opencode/schema/location"
 import { SubagentReview } from "@opencode/schema/subagent-review"
 import { Worktree } from "@opencode/schema/worktree"
 import { Global } from "@opencode/util/global"
@@ -31,6 +36,8 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { initRepo } from "../../core/test/fixture/git"
 import { testEffect } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
+import { createRoutes } from "../src/routes"
+import { HttpServer } from "effect/unstable/http"
 
 const it = testEffect(
   AppNodeBuilder.build(
@@ -761,6 +768,88 @@ for (const location of ["source", "target"]) {
     30_000,
   )
 }
+
+it.live("a late success after server restart cannot complete the parent todo for a replacement attempt", () =>
+  Effect.gen(function* () {
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("redcode-todo-retry-")))
+    yield* Effect.promise(() => initRepo(tmp.path))
+    const global = yield* Global.Service
+    const server = () => createRoutes(
+      {
+        database: { path: path.join(tmp.path, "sessions.sqlite") },
+        models: { fetch: false },
+        fs: { filewatcher: false, fff: false },
+        config: { global: false, project: false, content: "{}" },
+      },
+      () => [],
+      [Global.node.replace(Layer.succeed(Global.Service, global)), SessionExecution.node.replace(SessionExecution.noopLayer)],
+    ).pipe(Layer.provide(HttpServer.layerServices))
+    const command = "git rev-parse --verify HEAD"
+    const bind = (attempt: string) => ({ requestIDs: [attempt, "sibling"], command })
+    const receive = Effect.fnUntraced(function* (parent: Session.ID, attempt: string) {
+      const sessions = yield* RuntimeSession.Service
+      const bus = yield* Bus.Service
+      const database = yield* Database.Service
+      const snapshot = { driver: "codex", taskID: attempt, childID: "child-" + attempt, status: "completed" }
+      yield* sessions.synthetic({
+        sessionID: parent,
+        id: SessionMessage.ID.make("msg_external_" + createHash("sha256").update(attempt).digest("hex")),
+        text: "<delegated_task_result>" + JSON.stringify({
+          ...snapshot, events: [{ kind: "text", text: "Delivered " + attempt }],
+        }) + "</delegated_task_result>",
+        metadata: { source: "external-delegation", taskID: attempt, delegation: snapshot },
+        resume: false,
+      })
+      yield* SessionInbox.promote(database.db, bus, parent, "input")
+    })
+    const { parent, task } = yield* Effect.gen(function* () {
+      const sessions = yield* RuntimeSession.Service
+      const todos = yield* SessionTodoStore.Service
+      const session = yield* sessions.create({
+        location: Location.Ref.make({ directory: AbsolutePath.make(tmp.path) }), metadata: { reasoning: "single" },
+      })
+      const content = "Verify the replacement delivery"
+      const created = yield* todos.write({
+        sessionID: session.id,
+        origin: { type: "plan", id: "plan_retry", quote: content, created: Date.now() },
+        todos: [{ content, criterion: "The parent checkout passes its declared check", externalInputs: bind("original") }],
+      })
+      const task = created.todos[0]!.id!
+      yield* receive(session.id, "sibling")
+      yield* todos.write({ sessionID: session.id, todos: [{ id: task, externalInputs: bind("replacement") }] })
+      return { parent: session.id, task }
+    }).pipe(Effect.provide(server(), { local: true }))
+    // Reopen the real session database. Replay a successful receipt an older host may already have queued.
+    yield* Effect.gen(function* () {
+      const todos = yield* SessionTodoStore.Service
+      const reconciliation = yield* SessionTaskReconciliation.Service
+      const inspect = () => reconciliation.inspect(parent, task)
+      yield* receive(parent, "original")
+      yield* receive(parent, "original")
+      const waiting = yield* inspect()
+      expect(waiting.acceptance).toBe("pending")
+      expect(waiting.external?.reports.map(({ requestID, status }) => [requestID, status])).toEqual([
+        ["replacement", "pending"], ["sibling", "completed"],
+      ])
+      const oldCheck = yield* check(parent, tmp.path, 100, "", command.split(" "))
+      const complete = (evidence: typeof oldCheck) =>
+        todos.write({ sessionID: parent, todos: [{ id: task, status: "completed", evidence }] })
+      expect((yield* complete(oldCheck).pipe(Effect.flip)).message).toContain("replacement is pending")
+      yield* Effect.sleep("2 millis")
+      yield* receive(parent, "replacement")
+      expect((yield* complete(oldCheck).pipe(Effect.flip)).message).toContain("after all external deliveries")
+      yield* Effect.sleep("2 millis")
+      const fresh = yield* check(parent, tmp.path, 101, "", command.split(" "))
+      yield* complete(fresh)
+      yield* receive(parent, "original")
+      const accepted = yield* inspect()
+      expect(accepted.acceptance).toBe("accepted")
+      expect(accepted.external?.check?.callID).toBe(fresh.callID)
+      expect(accepted.external?.reports.map((report) => report.childID)).toEqual(["child-replacement", "child-sibling"])
+    }).pipe(Effect.provide(server(), { local: true }))
+  }),
+  60_000,
+)
 
 it.live("binds external deliveries to a persisted todo and rejects an unrelated passing parent check", () =>
   Effect.gen(function* () {
