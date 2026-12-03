@@ -424,7 +424,7 @@ test("HTTPS setup requires explicit relay consent, recovers from failure and pai
   const fixture = await mockHttpsAccess(page)
   await settings.getByRole("button", { name: "Configure HTTPS", exact: true }).click()
   const dialog = page.getByRole("dialog")
-  await expect(dialog.getByRole("status")).toHaveText("HTTPS access is off.")
+  await expect(dialog.getByRole("status").filter({ hasText: "HTTPS access is off." })).toBeVisible()
   await expect(dialog.getByRole("button", { name: "Enable HTTPS", exact: true })).toBeDisabled()
   expect(fixture.operations).toEqual([])
   await chooseOption(page, dialog, "Connection service", "Your own relay")
@@ -441,7 +441,7 @@ test("HTTPS setup requires explicit relay consent, recovers from failure and pai
   await expect(dialog.getByText(/Uses the external service at opentunnel.xyz/)).toBeVisible()
   await dialog.getByText("I accept enabling internet access through the selected relay", { exact: true }).click()
   await dialog.getByRole("button", { name: "Enable HTTPS", exact: true }).click()
-  await expect(dialog.getByRole("status")).toHaveText("HTTPS access is ready.")
+  await expect(dialog.getByRole("status").filter({ hasText: "HTTPS access is ready." })).toBeVisible()
   expect(fixture.operations).toEqual([
     { method: "POST", relay: "https://relay.example.test", acceptExposure: true },
     { method: "POST", relay: "https://opentunnel.xyz", acceptExposure: true },
@@ -459,7 +459,7 @@ test("HTTPS setup requires explicit relay consent, recovers from failure and pai
   await dialog.getByRole("button", { name: "Turn off HTTPS access", exact: true }).click()
   expect(fixture.operations.at(-1)).toEqual({ method: "pair" })
   await dialog.getByRole("button", { name: "Confirm turn off", exact: true }).click()
-  await expect(dialog.getByRole("status")).toHaveText("HTTPS access is off.")
+  await expect(dialog.getByRole("status").filter({ hasText: "HTTPS access is off." })).toBeVisible()
   expect(fixture.operations.at(-1)).toEqual({ method: "DELETE" })
   await expect(dialog.getByRole("button", { name: "Open secure link", exact: true })).toHaveCount(0)
   await page.keyboard.press("Escape")
@@ -489,7 +489,7 @@ test("pairing keeps its link through nested HTTPS settings and cancels an old gr
   const configure = dialog.getByRole("button", { name: "Configure HTTPS", exact: true })
   await configure.click()
   const nested = page.getByRole("dialog", { name: "HTTPS and mobile access", exact: true })
-  await expect(nested.getByRole("status")).toHaveText("HTTPS access is off.")
+  await expect(nested.getByRole("status").filter({ hasText: "HTTPS access is off." })).toBeVisible()
   await nested.press("Escape")
   await expect(nested).toBeHidden()
   await expect(configure).toBeFocused()

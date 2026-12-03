@@ -482,7 +482,10 @@ function SessionRow(
     { key: "project", text: projectName },
     { key: "directory", text: folder },
   ].filter((detail) => detail.text)
-  const rowClass = `min-w-0 flex-1 gap-2 pe-2 text-start text-foreground ${ROW_TYPE} ${details.length ? "h-10 min-h-10" : "h-7 min-h-7 max-md:min-h-10"} ${props.nested ? "ps-[calc(var(--reddb-spatial-inset-sm)+1.25rem)]" : ""}`
+  const height = details.length
+    ? "min-h-[calc(2*var(--line-height-compact)+var(--reddb-spatial-gap-md))]"
+    : "min-h-[var(--reddb-spatial-control-height-md)]"
+  const rowClass = `h-auto min-w-0 flex-1 gap-2 pe-2 text-start text-foreground max-md:min-h-11 ${height} ${ROW_TYPE} ${props.nested ? "ps-[calc(var(--reddb-spatial-inset-sm)+1.25rem)]" : ""}`
   const [editor, setEditor] = useState<{ draft: string; saving: boolean }>()
   const editorInput = useRef<HTMLInputElement>(null)
   const restoreFocus = useRef(false)
