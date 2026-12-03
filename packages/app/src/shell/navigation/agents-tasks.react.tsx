@@ -36,6 +36,7 @@ function AgentTasksContent(props: { services: ReturnType<typeof createAgentTaskS
   const language = view.language
   const report = view.report?.context?.version === view.context?.version ? view.report : undefined
   const task = report?.task ?? view.task
+  const reviewRows = report ? taskReview(report) : []
   const goal = view.context?.goal ?? view.goal
   const candidate = view.review?.candidate
   const binding = report?.integration
@@ -329,7 +330,9 @@ function AgentTasksContent(props: { services: ReturnType<typeof createAgentTaskS
                               {language.t("agentTasks.discuss")}
                             </Button>
                           </div>
-                          <p className="mt-2 whitespace-pre-wrap">{task.content}</p>
+                          {task.content !== SessionTodo.label(task) && (
+                            <p className="mt-2 whitespace-pre-wrap">{task.content}</p>
+                          )}
                           {task.reason && <p className="mt-2 whitespace-pre-wrap">{task.reason}</p>}
                           {task.criterion && (
                             <div className="mt-3">
@@ -342,7 +345,7 @@ function AgentTasksContent(props: { services: ReturnType<typeof createAgentTaskS
                               {task.source.quote}
                             </blockquote>
                           )}
-                          {task.evidence && (
+                          {task.evidence && !reviewRows.some((row) => row.proof && row.state === "accepted") && (
                             <div className="mt-3">
                               <h4 className="text-13-medium">{language.t("agentTasks.evidence")}</h4>
                               <p className="whitespace-pre-wrap">{task.evidence.explanation}</p>
@@ -360,7 +363,7 @@ function AgentTasksContent(props: { services: ReturnType<typeof createAgentTaskS
                             </p>
                             <TaskReview
                               key={report.sessionID + "/" + report.task.id}
-                              rows={taskReview(report)}
+                              rows={reviewRows}
                               issue={report.external?.issue}
                               language={language}
                               readAnswer={services.readAnswer}

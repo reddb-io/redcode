@@ -34,6 +34,7 @@ test("inspects a cancelled attempt and the accepted parent test in packaged Elec
     const proof = review.getByRole("article").filter({ hasText: data.command })
     await expect(proof.getByText("Accepted", { exact: true })).toBeVisible()
     await expect(proof.getByText(data.explanation, { exact: true })).toBeVisible()
+    await expect(board.getByText(data.explanation, { exact: true })).toHaveCount(1)
     await expect(proof.getByText(data.callID + " · " + data.messageID)).not.toBeVisible()
     await info.attach("task-review-overview", { body: await review.screenshot(), contentType: "image/png" })
     await info.attach("task-review-desktop", { body: await page.screenshot(), contentType: "image/png" })
