@@ -12,7 +12,7 @@ import { SubagentCompletion } from "./subagent-completion.js"
 type Recovery = Extract<Job.Recovery, { kind: "subagent" }>
 
 /** Reviews the run's final text before it reaches the parent, and returns the text the parent reads. */
-type Review = (text: string) => Effect.Effect<string, unknown>
+type Review = (reply: SubagentCompletion.Reply) => Effect.Effect<SubagentCompletion.Reply, unknown>
 
 interface Runner {
   start: (recovery: Recovery, review?: Review) => Effect.Effect<Job.Info>
@@ -135,18 +135,20 @@ export const make: Effect.Effect<Runner, never, Service | Session.Service | Hook
               agent_type: recovery.agent,
               last_assistant_message: text,
             })
-            if ((stop.continue && stop.decision !== "deny") || !stop.reason) return text
+            if ((stop.continue && stop.decision !== "deny") || !stop.reason) return { text, messageID: assistant?.id }
             // Preserve the historical single correction; a hook cannot create an unbounded subagent loop.
             yield* sessions.prompt({ sessionID: recovery.childSessionID, text: stop.reason, resume: false })
             yield* sessions.resume(recovery.childSessionID)
             const corrected = yield* sessions.messages({ sessionID: recovery.childSessionID, order: "desc", limit: 20 })
-            return SubagentCompletion.text(
-              corrected.find(
-                (message) =>
-                  message.type === "assistant" && message.time.completed !== undefined && message.error === undefined,
-              ),
+            const reply = corrected.find(
+              (message) =>
+                message.type === "assistant" && message.time.completed !== undefined && message.error === undefined,
             )
-          }).pipe(Effect.flatMap((text) => (review ? review(text) : Effect.succeed(text)))),
+            return { text: SubagentCompletion.text(reply), messageID: reply?.id }
+          }).pipe(
+            Effect.flatMap((reply) => (review ? review(reply) : Effect.succeed(reply))),
+            Effect.map((reply) => SubagentCompletion.parentReport(recovery.childSessionID, reply)),
+          ),
         ),
       background: subagents.background,
       notify: subagents.notify,

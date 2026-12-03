@@ -17,7 +17,7 @@ import { SessionTaskIntegration } from "./task-integration.js"
 import { SessionTodoEvidence } from "./todo-evidence.js"
 import { SessionTodoStore } from "./todo-store.js"
 
-export const LIMITS = { response: 4_000, checks: 8, paths: 128 }
+export const LIMITS = { response: SubagentCompletion.REPORT_LIMIT, checks: 8, paths: 128 }
 
 const make = Effect.gen(function* () {
   const todos = yield* SessionTodoStore.Service
@@ -131,7 +131,7 @@ const make = Effect.gen(function* () {
                 ? {
                     response: {
                       messageID: response.id,
-                      text: text.slice(0, LIMITS.response),
+                      text: SubagentCompletion.parentReport(assignment.sessionID, { text, messageID: response.id }),
                       hash: SessionTaskFacts.hash(text),
                       bytes: Buffer.byteLength(text),
                       truncated: text.length > LIMITS.response,

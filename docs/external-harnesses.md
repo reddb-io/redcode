@@ -370,3 +370,10 @@ foreground check that exercises both sides in the parent checkout, for example:
 excerpt, and the joint check's result. Run the declared command after both reports arrive.
 Cite its successful parent tool call when completing the todo. A missing or empty report,
 an interrupted child, a check from a different checkout, and a failed rerun keep it open.
+
+Long reports from native Redcode subagents show their beginning and end in the parent
+conversation. The omission marker includes the child session and, for new replies, its exact
+message ID. Open the child to read it, or pass those IDs to `session_history` and follow
+`nextOffset` to page through the original. This applies to foreground, background and
+recovered results. The child keeps its complete answer. For tracked tasks, `task_reconcile`
+shows the same excerpt along with the original byte count and hash.

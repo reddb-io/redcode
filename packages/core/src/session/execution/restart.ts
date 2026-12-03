@@ -198,9 +198,12 @@ export const layer = (options?: Options) =>
               )
               const text = SubagentCompletion.text(assistant)
               // The parent's review ran in the process that died; a supervised result must not read as checked.
-              return SubagentReview.supervised(SubagentReview.read(child.metadata))
-                ? `${text}\n\n${IntelligenceSubagentReview.recoveredBlock()}`
-                : text
+              return SubagentCompletion.parentReport(child.id, {
+                text: SubagentReview.supervised(SubagentReview.read(child.metadata))
+                  ? `${text}\n\n${IntelligenceSubagentReview.recoveredBlock()}`
+                  : text,
+                messageID: assistant?.id,
+              })
             }),
           ),
         })

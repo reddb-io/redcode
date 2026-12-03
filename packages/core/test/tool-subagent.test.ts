@@ -1,5 +1,5 @@
 import { idlePluginSupervisor } from "./fixture/plugin-supervisor"
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { AIError, InvalidRequestError, LanguageModel } from "@opencode/ai"
 import { OpenAIChat } from "@opencode/ai/protocols"
@@ -49,6 +49,7 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Permission } from "@opencode/core/permission"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
+import { SessionHistoryTool } from "@opencode/core/tool/plugin/session-history"
 import { Tool } from "@opencode/core/tool"
 import { tmpdir } from "./fixture/tmpdir"
 import { tempLocationLayer } from "./fixture/location"
@@ -64,6 +65,7 @@ const checkoutPath = (directory: string) =>
     : path.join(directory, "checkout.ts")
 
 const childText = "child final response"
+const longChildText = "BEGIN report\n" + "x".repeat(223_500) + "middle evidence" + "y".repeat(223_500) + "\nEND verdict"
 const completedOutput = (sessionID: Session.ID) =>
   `<subagent sessionID="${sessionID}" state="completed">\n${childText}\n</subagent>`
 const childModel = Model.Ref.make({ id: Model.ID.make("child"), providerID: Provider.ID.make("test") })
@@ -102,7 +104,8 @@ const executionNode = makeGlobalNode({
       const completed = new Set<Session.ID>()
       const complete = Effect.fn("SubagentTest.complete")(function* (sessionID: Session.ID) {
         if (completed.has(sessionID)) return
-        if ((yield* store.get(sessionID))?.title?.includes("fail")) {
+        const title = (yield* store.get(sessionID))?.title
+        if (title?.includes("fail")) {
           yield* new SessionRunnerModel.ModelNotSelectedError({ sessionID })
           return
         }
@@ -124,7 +127,7 @@ const executionNode = makeGlobalNode({
           sessionID,
           assistantMessageID,
           ordinal: 0,
-          text: childText,
+          text: title === "large report" ? longChildText : childText,
         })
         yield* bus.publish(SessionEvent.Step.Ended, {
           sessionID,
@@ -153,6 +156,7 @@ const subagentPluginSupervisor = makeLocationNode({
     Effect.gen(function* () {
       const hooks = yield* PluginHooks.Service
       yield* registerToolPlugin(TaskReconcileTool.Plugin)
+      yield* registerToolPlugin(SessionHistoryTool.Plugin)
       yield* registerToolPlugin(SubagentTool.Plugin, {}, (name, callback) => hooks.register("tool", name, callback))
     }),
   ).pipe(Layer.merge(idlePluginSupervisor)),
@@ -301,6 +305,89 @@ const record = Effect.fnUntraced(function* (sessionID: Session.ID, name: string,
 })
 
 describe("SubagentTool", () => {
+  test("bounds the parent excerpt at Unicode boundaries and preserves short reports", () => {
+    const id = Session.ID.make("ses_source")
+    const max = SubagentCompletion.REPORT_LIMIT
+    const short = "x".repeat(max)
+    expect(SubagentCompletion.parentReport(id, { text: short })).toBe(short)
+    const longID = Session.ID.make("ses_" + short)
+    expect(SubagentCompletion.parentReport(longID, { text: short.repeat(2) }).length).toBeLessThanOrEqual(max)
+    for (const pad of ["", "x"]) {
+      const text = pad + "🌙".repeat(max) + pad
+      const excerpt = SubagentCompletion.parentReport(id, { text })
+      expect(excerpt.length).toBeLessThanOrEqual(max)
+      expect(excerpt).toContain(`Middle omitted from ${Buffer.byteLength(text)} bytes`)
+      expect(Buffer.from(excerpt).toString("utf8")).toBe(excerpt)
+    }
+  })
+
+  it.live("delivers a bounded large report in both modes and reads the middle from the exact child message", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const sessions = yield* Session.Service
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const parent = yield* sessions.create({ location })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+          const jobs = yield* Job.Service
+          const bus = yield* Bus.Service
+          const notice = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter((event) => event.data.sessionID === parent.id && event.data.item.type === "synthetic"),
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          for (const background of [false, true]) {
+            const result = yield* executeTool(registry, {
+              sessionID: parent.id,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: "call-large-" + background,
+                name: SubagentTool.name,
+                input: { agent: "reviewer", description: "large report", prompt: "collect evidence", background },
+              },
+            })
+            const sessionID = outputSessionID(result.metadata)
+            const entry = background ? Array.from(yield* Fiber.join(notice))[0]?.data.item : undefined
+            const item = result.content?.[0]
+            const content = entry?.type === "synthetic" ? entry.payload.text : item?.type === "text" ? item.text : ""
+            expect(content).toContain("BEGIN report")
+            expect(content).toContain("END verdict")
+            expect(content).not.toContain("middle evidence")
+            expect(content.length).toBeLessThan(SubagentCompletion.REPORT_LIMIT + 256)
+            const source = (yield* sessions.messages({ sessionID })).find((item) => item.type === "assistant")
+            expect(source).toBeDefined()
+            expect(SubagentCompletion.text(source)).toBe(longChildText)
+            const reference = { sessionID, messageID: source!.id }
+            expect(content).toContain(JSON.stringify(reference))
+            if (!background) {
+              const job = yield* jobs.get(sessionID)
+              expect(job?.output).toBe(SubagentCompletion.parentReport(sessionID, { text: longChildText, ...reference }))
+            }
+            const page = yield* executeTool(registry, {
+              sessionID: parent.id,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: "read-large-" + background,
+                name: SessionHistoryTool.name,
+                input: { ...reference, offset: longChildText.indexOf("middle evidence") },
+              },
+            })
+            expect(JSON.parse(page.output).text).toStartWith("middle evidence")
+          }
+        }),
+      ),
+    ),
+    30_000,
+  )
+
   completionIt.live(
     "reconciles a tracked child only after parent verification and invalidates dependent results",
     () =>
@@ -632,7 +719,7 @@ describe("SubagentTool", () => {
             expect((yield* launch(tasks[0]!.id!, "failed-input")).status).toBe("error")
             const failed = (yield* sessions.list({ parentID: parent.id })).data[0]!
             expect(SubagentReview.read(failed.metadata)?.completion).toMatchObject({ status: "error" })
-            const fullText = "verified detail ".repeat(1_000)
+            const fullText = "coverage\n" + "verified detail ".repeat(1_000) + "\nfinal finding"
             yield* llm.push(TestLLM.text(fullText, "large-result"))
             const completed = yield* launch(tasks[1]!.id!, "successful-input")
             expect(completed.status).toBe("completed")
@@ -658,9 +745,11 @@ describe("SubagentTool", () => {
               omittedChecks: 1,
               unknownWriteScope: true,
             })
-            expect(report.inputs[1]!.contributions[0]!.response!.text).toHaveLength(
-              SessionTaskReconciliation.LIMITS.response,
-            )
+            const response = report.inputs[1]!.contributions[0]!.response!
+            expect(response.text.length).toBeLessThanOrEqual(SessionTaskReconciliation.LIMITS.response)
+            expect(response.text).toStartWith("coverage\n")
+            expect(response.text).toEndWith("\nfinal finding")
+            expect(response.text).toContain(JSON.stringify({ sessionID: childID, messageID: response.messageID }))
             expect(report.inputs[1]!.contributions[0]!.checks).toHaveLength(SessionTaskReconciliation.LIMITS.checks)
             expect(
               report.inputs[1]!.contributions[0]!.checks.every(
@@ -791,6 +880,21 @@ describe("SubagentTool", () => {
           expect((yield* sessions.context(parent.id)).filter((message) => message.type === "synthetic")).toEqual(
             messages,
           )
+          expect(yield* jobs.pendingBackground).toEqual([])
+
+          // Older servers persisted the full output. Replay it through the existing restart path.
+          const legacyID = SessionMessage.ID.create()
+          yield* kv.set(`job.background/${legacyID}`, { ...marker, notificationID: legacyID, output: longChildText })
+          yield* restart.resumeSuspendedSessions
+          yield* sessions.wait(parent.id)
+          const replay = yield* sessions.message({ sessionID: parent.id, messageID: legacyID })
+          expect(replay?.type).toBe("synthetic")
+          if (replay?.type !== "synthetic") return yield* Effect.die("Missing recovered report")
+          expect(replay.text).toContain("BEGIN report")
+          expect(replay.text).toContain("END verdict")
+          expect(replay.text).toContain(JSON.stringify({ sessionID: outputSessionID(result.metadata) }))
+          expect(replay.text.length).toBeLessThan(SubagentCompletion.REPORT_LIMIT + 256)
+          expect(notifications).toEqual([marker.notificationID, legacyID])
           expect(yield* jobs.pendingBackground).toEqual([])
         }),
       ),
