@@ -1,3 +1,4 @@
+import { chooseOption, selectTrigger } from "../utils/searchable-select"
 import { expect, test } from "@playwright/test"
 import { provider } from "../utils/app"
 import { openSettings } from "../utils/workspace"
@@ -33,12 +34,12 @@ test("chooses a discovered System One model for the selected connection", async 
   const evaluator = settings.locator('[data-action="settings-reasoning-evaluator"]')
   await expect(evaluator).toHaveValue("")
   expect(discovered).toHaveLength(0)
-  await evaluator.selectOption({ label: "Chosen connection" })
+  await chooseOption(page, settings, "System One evaluator", "Chosen connection")
   await expect.poll(() => discovered.length).toBe(1)
   expect(discovered[0]).toEqual({ evaluator: connection })
-  const model = settings.getByRole("combobox", { name: "System One model", exact: true })
-  await expect(model).toHaveValue("")
-  await model.selectOption("typesafe/jev-1.14")
+  const model = selectTrigger(settings, "System One model")
+  await expect(model).toHaveText("Not configured")
+  await chooseOption(page, settings, "System One model", "JEV 1.14")
   await settings.getByRole("button", { name: "Test and save", exact: true }).click()
   await expect.poll(() => saved.length).toBe(1)
   expect(saved[0]).toMatchObject({ settings: { evaluator: { ...connection, model: "typesafe/jev-1.14", endpoint: "decisions" } } })
@@ -61,6 +62,6 @@ test("keeps the saved evaluator without discovering or changing it on opening se
     if (new URL(request.url()).pathname === "/api/experimental/intelligence/models") discoveries.push(request.url())
   })
   await settings.getByRole("tab", { name: "Models", exact: true }).click()
-  await expect(settings.getByRole("combobox", { name: "System One model", exact: true })).toHaveValue("typesafe/jev-1.13")
+  await expect(selectTrigger(settings, "System One model")).toHaveValue("typesafe/jev-1.13")
   expect(discoveries).toEqual([])
 })

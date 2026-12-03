@@ -1,6 +1,6 @@
 {
-  "version": "v2026.12.9",
-  "revision": "d7a58c3b73dc344ea41e99274c2978285928a419",
+  "version": "v2026.12.10",
+  "revision": "fbda2475d70e7ec67ce9912328136c4dbc58fec0",
   "distribution": {
     "format": "compiled",
     "minify": false,
