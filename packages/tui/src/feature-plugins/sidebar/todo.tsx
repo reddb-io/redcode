@@ -8,6 +8,7 @@ import { useTerminalDimensions } from "@opentui/solid"
 import { createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js"
 import { errorMessage } from "../../util/error"
 import { Locale } from "../../util/locale"
+import { showTaskReview } from "./task-review"
 
 const CLOSED_WINDOW_MS = 15 * 60 * 1000
 // An expanded task shows its whole content; the request quote and the proof are only context for
@@ -311,9 +312,17 @@ export function SidebarTodo(props: { context: Plugin.Context; sessionID: string 
                       </For>
                       <Show when={item.id}>
                         {(id) => (
-                          <text fg={theme.text.action.secondary.base} onMouseUp={() => void discuss(id())}>
-                            Discuss in child conversation
-                          </text>
+                          <box>
+                            <text fg={theme.text.action.secondary.base} onMouseUp={(event) => {
+                              event.stopPropagation()
+                              showTaskReview(props.context, props.sessionID, id())
+                            }}>
+                              Review attempts and parent test
+                            </text>
+                            <text fg={theme.text.action.secondary.base} onMouseUp={() => void discuss(id())}>
+                              Discuss in child conversation
+                            </text>
+                          </box>
                         )}
                       </Show>
                     </box>
@@ -402,6 +411,33 @@ const flat = (value: string) => value.replace(/\s+/g, " ").trim()
 export default Plugin.define({
   id: "redcode.sidebar.todo",
   setup(context) {
+    context.keymap.layer(() => ({
+      commands: [{
+        id: "task.review",
+        title: "Review task attempts and parent test",
+        group: "session",
+        palette: true,
+        enabled: () => context.ui.router.current().type === "session",
+        run: async () => {
+          const route = context.ui.router.current()
+          if (route.type !== "session") return
+          try {
+            const tasks = await context.client.session.todo.list({ sessionID: route.sessionID })
+            const selected = await context.ui.dialog.select({
+              title: "Select task to review",
+              options: tasks.flatMap(item => item.id
+                ? [{ value: item.id, title: SessionTodo.label(item), description: item.status }]
+                : []),
+            })
+            const current = context.ui.router.current()
+            if (selected && current.type === "session" && current.sessionID === route.sessionID)
+              showTaskReview(context, route.sessionID, selected)
+          } catch (error) {
+            context.ui.toast.show({ variant: "error", message: errorMessage(error) })
+          }
+        },
+      }],
+    }))
     context.ui.slot({
       append: "sidebar.content",
       render: (props) => <SidebarTodo context={context} sessionID={props.sessionID} />,

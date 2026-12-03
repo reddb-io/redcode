@@ -76,7 +76,7 @@ test("streams each executor's permission and delivers both results to the parent
       for (const name of ["Codex", "Claude"]) await expect(row(p, name)).toBeVisible()
     }
     type Activity = { children: { driver: string; runID: string; requests: { id: string }[] }[] }
-    const snapshot = () => fixture.request<Activity>("/api/harness/sessions/" + sessionID + "/activity")
+    const snapshot = () => fixture.requestJson<Activity>("/api/harness/sessions/" + sessionID + "/activity")
     for (const driver of ["codex", "claude"]) {
       await writeFile(path.join(fixture.directory, driver + ".jsonl.allow"), "")
       for (const p of pages) {
@@ -97,14 +97,14 @@ test("streams each executor's permission and delivers both results to the parent
         if (driver === "codex") await expect(row(p, "Claude")).toContainText("Permission request")
       }
     }
-    const messages = await fixture.request<{ data: { messages: { type: string; metadata?: { source?: string; taskID?: string } }[] } }>("/api/experimental/session/" + sessionID + "/export")
+    const messages = await fixture.requestJson<{ data: { messages: { type: string; metadata?: { source?: string; taskID?: string } }[] } }>("/api/experimental/session/" + sessionID + "/export")
     const receipts = messages.data.messages.filter((m) => m.type === "synthetic" && m.metadata?.source === "external-delegation")
     expect(receipts).toHaveLength(2)
     expect(new Set(receipts.map((r) => r.metadata?.taskID)).size).toBe(2)
     for (const [index, p] of pages.entries()) await info.attach(index ? "web-delivery" : "desktop-delivery", { body: await panel(p).screenshot(), contentType: "image/png" })
   } catch (error) {
     const path = "/api/experimental/session/" + sessionID + "/export"
-    const history = await fixture.request<{ data: { messages: unknown[] } }>(path).catch(() => undefined)
+    const history = await fixture.requestJson<{ data: { messages: unknown[] } }>(path).catch(() => undefined)
     if (history) await info.attach("fixture-transcript", { body: JSON.stringify(history.data.messages), contentType: "application/json" })
     for (const [index, page] of pages.entries()) {
       const body = await page.locator("body").innerText({ timeout: 2000 }).catch(() => undefined)

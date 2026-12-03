@@ -350,7 +350,7 @@ it.live(
       )
       expect(denied.status).toBe(401)
       const response = yield* Effect.promise(() => state.request(state.url, state.input))
-      expect(response.status).toBe(200)
+      expect(response.status, response.ok ? undefined : yield* Effect.promise(() => response.clone().text())).toBe(200)
       const prepared = Schema.decodeUnknownSync(Schema.Struct({ data: SessionTodo.IntegrationPreparation }))(
         yield* Effect.promise(() => response.json()),
       ).data
@@ -827,6 +827,7 @@ it.live("a late success after server restart cannot complete the parent todo for
       yield* receive(parent, "original")
       yield* receive(parent, "original")
       const waiting = yield* inspect()
+      expect(waiting.external?.previousReports).toMatchObject([{ requestID: "original", childID: "child-original", status: "completed" }])
       expect(waiting.acceptance).toBe("pending")
       expect(waiting.external?.reports.map(({ requestID, status }) => [requestID, status])).toEqual([
         ["replacement", "pending"], ["sibling", "completed"],
@@ -845,10 +846,39 @@ it.live("a late success after server restart cannot complete the parent todo for
       const accepted = yield* inspect()
       expect(accepted.acceptance).toBe("accepted")
       expect(accepted.external?.check?.callID).toBe(fresh.callID)
+      expect(accepted.external?.check?.messageID).toBe(fresh.messageID)
+      expect(accepted.external?.previousReports?.map((r) => r.requestID)).toEqual(["original"])
       expect(accepted.external?.reports.map((report) => report.childID)).toEqual(["child-replacement", "child-sibling"])
     }).pipe(Effect.provide(server(), { local: true }))
   }),
   60_000,
+)
+
+it.live("native task review points to the assigned turn even after a new question in the child", () =>
+  Effect.gen(function* () {
+    const state = yield* fixture()
+    const answers = []
+    for (const [index, child] of state.children.entries()) {
+      const reply = Schema.decodeUnknownSync(SessionMessage.Assistant)({
+        id: SessionMessage.ID.create(), type: "assistant", agent: "build", model: { providerID: "test", id: "test" },
+        time: { created: 2, completed: 3 }, finish: "stop",
+        content: [{ type: "text", text: "Finding[field] = " + (index === 0 ? "name" : "displayName") }],
+      })
+      yield* saveMessage(child.id, reply, 2)
+      yield* saveMessage(child.id, Schema.decodeUnknownSync(SessionMessage.User)({
+        id: SessionMessage.ID.create(), type: "user", time: { created: 4 }, text: "An unrelated follow-up",
+      }), 3)
+      yield* saveMessage(child.id, { ...reply, id: SessionMessage.ID.create(), content: [{type:"text",text:"Another answer"}] }, 4)
+      answers.push(reply.id)
+    }
+    const review = yield* SessionTaskReconciliation.Service
+    const joint = yield* review.inspect(state.parent.id, "todo_joint")
+    expect(joint.disagreements?.map((item) => item.subject)).toEqual(["field"])
+    expect(joint.inputs.map((input) => input.contributions[0]?.response?.messageID)).toEqual(answers)
+    const direct = yield* review.inspect(state.parent.id, "todo_sum")
+    expect(direct.ownContributions?.[0]?.response?.messageID).toBe(answers[0])
+    expect(direct.ownContributions?.[0]?.response?.text).not.toContain("Another answer")
+  }), 60_000,
 )
 
 it.live("binds external deliveries to a persisted todo and rejects an unrelated passing parent check", () =>
@@ -878,7 +908,8 @@ it.live("binds external deliveries to a persisted todo and rejects an unrelated 
         metadata: { source: "external-delegation", taskID: requestID, delegation: snapshot },
         text:
           "<delegated_task_result>" +
-          JSON.stringify({ ...snapshot, events: [{ kind: "text", text: "Unit checks passed" }] }) +
+          JSON.stringify({ ...snapshot, events: [{ kind: "text", text: "Unit checks passed\nFinding[response field] = " +
+            (driver === "codex" ? "display_name" : "displayName") }] }) +
           "</delegated_task_result>",
       })
       yield* saveMessage(id, message, 100 + seq)
@@ -889,8 +920,15 @@ it.live("binds external deliveries to a persisted todo and rejects an unrelated 
       .pipe(Effect.flip)
     expect(refusal.message).toContain("declared integration command")
     const joint = yield* check(id, state.target, 103, "unused", command.split(" "))
-    expect((yield* read()).external?.check).toMatchObject({ callID: joint.callID, passed: true })
+    const verified = yield* read()
+    expect(verified.external?.check).toMatchObject({ callID: joint.callID, passed: true })
+    expect(verified.external?.responseArchive).toBe(true)
+    expect(verified.disagreements).toEqual([{ subject: "response field", observations: [
+      { requestID: "api-contract", value: "display_name" }, { requestID: "desktop-contract", value: "displayName" },
+    ] }])
     yield* todos.write({ sessionID: id, todos: [{ id: "todo_joint", status: "completed", evidence: joint }] })
-    expect((yield* read()).acceptance).toBe("accepted")
+    const accepted = yield* read()
+    expect(accepted.acceptance).toBe("accepted")
+    expect(accepted.acceptedCommand).toBe(command)
   }),
 )

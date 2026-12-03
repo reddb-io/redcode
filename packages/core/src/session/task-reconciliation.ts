@@ -1,6 +1,7 @@
 export * as SessionTaskReconciliation from "./task-reconciliation.js"
 
 import { SessionTodo } from "@opencode/schema/session-todo"
+import { differingFindings, reportedFindings, type ReportedFindings } from "@opencode/schema/delegation-answer"
 import { SubagentReview } from "@opencode/schema/subagent-review"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer } from "effect"
@@ -18,6 +19,15 @@ import { SessionTodoEvidence } from "./todo-evidence.js"
 import { SessionTodoStore } from "./todo-store.js"
 
 export const LIMITS = { response: SubagentCompletion.REPORT_LIMIT, checks: 8, paths: 128 }
+
+type CheckOutcome = { passed: boolean; callID: string; sessionID: string }
+
+function commandKey(location: SessionSchema.Info["location"], check: SessionTaskFacts.Result) {
+  if (check.exit === undefined || (check.tool !== "shell" && check.tool !== "bash")) return
+  const args = check.input
+  if (typeof args !== "object" || args === null || !("command" in args) || typeof args.command !== "string") return
+  return SessionTaskFacts.hash([location, check.tool, "workdir" in args ? args.workdir : null, args.command])
+}
 
 const make = Effect.gen(function* () {
   const todos = yield* SessionTodoStore.Service
@@ -41,6 +51,10 @@ const make = Effect.gen(function* () {
     const snapshot = yield* assignments.inspect(sessionID, tasks)
     const delegated = snapshot.assignments
     const observed = yield* facts.load(sessionID)
+    // Compare only the latest visible exit for each command in each current child.
+    // Command text can contain private input; only opaque call references leave this map.
+    const observations = new Map<string, Map<string, CheckOutcome>>()
+    const answers: ReportedFindings[] = []
     const invalid = SessionTaskGraph.invalidated(
       tasks,
       tasks
@@ -65,7 +79,9 @@ const make = Effect.gen(function* () {
         })
         .flatMap((task) => (task.id ? [task.id] : [])),
     )
-    const inputs = yield* Effect.forEach(task.dependencies ?? [], (id) =>
+    const inspectedIDs = [...(task.dependencies ?? [])]
+    if (delegated.some((entry) => entry.taskID === taskID)) inspectedIDs.push(taskID)
+    const inspected = yield* Effect.forEach(inspectedIDs, (id) =>
       Effect.gen(function* () {
         const input = tasks.find((task) => task.id === id)
         if (!input) return yield* new SessionTodo.Error({ message: `Missing prerequisite ${id} for task ${taskID}` })
@@ -85,13 +101,19 @@ const make = Effect.gen(function* () {
               order: "asc",
               cursor: { id: SessionMessage.ID.make(assignment.promptID), direction: "next" },
             })
-            const response = messages.findLast(
+            // Later user turns in the same child thread are not answers to this assignment.
+            const nextTurn = messages.findIndex((message) => message.type === "user" && message.id !== assignment.promptID)
+            const turn = nextTurn < 0 ? messages : messages.slice(0, nextTurn)
+            const response = turn.findLast(
               (message) =>
                 message.type === "assistant" &&
                 message.time.completed !== undefined &&
                 message.content.some((part) => part.type === "text" && part.text.length > 0),
             )
             const text = response ? SubagentCompletion.text(response) : undefined
+            if (text && assignment.current && assignment.state === "settled" &&
+              (completion?.status === "completed" || (!completion && assignment.outcome === "succeeded")))
+              answers.push(reportedFindings(assignment.sessionID, text))
             const childFacts = yield* facts.load(assignment.sessionID, { descendants: true })
             const messageIDs = new Set(messages.map((message) => message.id))
             const results = childFacts.results.filter((entry) =>
@@ -140,6 +162,22 @@ const make = Effect.gen(function* () {
                 : {}),
               checks: checks.slice(-LIMITS.checks).map((entry) => {
                 const invalidated = SessionTodoEvidence.invalidating(childFacts.results, entry)
+                if (
+                  child &&
+                  assignment === related.at(-1) &&
+                  assignment.current &&
+                  !invalidated &&
+                  entry.settled &&
+                  !entry.abandoned &&
+                  entry.sessionID === assignment.sessionID
+                ) {
+                  const key = commandKey(child.location, entry)
+                  if (key) {
+                    const group = observations.get(key) ?? new Map<string, CheckOutcome>()
+                    group.set(id, { passed: entry.exit === 0, callID: entry.callID, sessionID: child.id })
+                    observations.set(key, group)
+                  }
+                }
                 return {
                   callID: entry.callID,
                   messageID: entry.messageID,
@@ -197,6 +235,25 @@ const make = Effect.gen(function* () {
         } satisfies SessionTodo.ReconciliationInput
       }),
     )
+    const inputs = inspected.filter((input) => input.task.id !== taskID)
+    const ownContributions = inspected.find((input) => input.task.id === taskID)?.contributions
+    const conflictingChecks = []
+    const issuesByTask = new Map(inputs.map((input) => [input.task.id, input.issues]))
+    for (const group of observations.values()) {
+      if (group.size < 2) continue
+      const outcomes = [...group.values()]
+      const passed = outcomes.find((check) => check.passed)
+      const failed = outcomes.find((check) => !check.passed)
+      if (!passed || !failed) continue
+      conflictingChecks.push({ outcomes: [...group].map(([taskID, check]) => ({ taskID, ...check })) })
+      for (const id of group.keys()) {
+        issuesByTask
+          .get(id)
+          ?.push(
+            `The same command passed in ${passed.callID} and failed in ${failed.callID}. Verify it on the integration checkout before drawing a conclusion.`,
+          )
+      }
+    }
     const paths = [
       ...new Set(inputs.flatMap((input) => input.contributions.flatMap((entry) => entry.changedPaths))),
     ].toSorted()
@@ -206,25 +263,41 @@ const make = Effect.gen(function* () {
         .flatMap((input) => (input.task.id ? [input.task.id] : []))
       return taskIDs.length > 1 ? [{ path, taskIDs }] : []
     })
-    const external = SessionTaskExternal.inspect(task, observed)
+    const previous = task.externalInputs && task.revision
+      ? yield* todos.previousExternalRequests(sessionID, taskID, task.revision)
+      : []
+    const external = SessionTaskExternal.inspect(task, observed, previous, answers)
+    const disagreements = differingFindings(answers)
     const integrationIssues = SessionTaskIntegration.issues(task, tasks, delegated)
-    const executionSettled =
-      !external?.reports.some((report) => report.status === "pending") &&
-      inputs.every((input) =>
-        input.contributions.length
-          ? input.contributions.every((entry) => entry.execution !== "running")
-          : input.acceptance === "accepted",
-      )
+    const executionSettled = !external?.reports.some((report) => report.status === "pending") && inputs.every((input) =>
+      input.contributions.length
+        ? input.contributions.every((entry) => entry.execution !== "running")
+        : input.acceptance === "accepted",
+    )
     const accepted = inputs
       .filter(
         (input) =>
           input.acceptance === "accepted" && input.contributions.every((entry) => entry.execution !== "running"),
       )
       .map((input) => input.task.id!)
+    const acceptance = acceptanceOf(task, invalid)
+    const evidence = task.evidence
+    const proof = acceptance === "accepted" && evidence
+      ? observed.results.find((entry) =>
+          entry.sessionID === sessionID && entry.callID === evidence.callID && entry.messageID === evidence.messageID)
+      : undefined
+    const args = proof?.tool === "shell" || proof?.tool === "bash" ? proof.input : undefined
+    const acceptedCommand = args && typeof args === "object" && "command" in args && typeof args.command === "string"
+      ? args.command
+      : undefined
     return {
       sessionID,
       task,
-      acceptance: acceptanceOf(task, invalid),
+      acceptance,
+      ...(acceptedCommand ? { acceptedCommand } : {}),
+      ...(ownContributions ? { ownContributions } : {}),
+      ...(disagreements.length ? { disagreements } : {}),
+      ...(conflictingChecks.length ? { conflictingChecks } : {}),
       fingerprint: SessionTaskGraph.fingerprint(task, tasks),
       observedAt: Date.now(),
       executionSettled,

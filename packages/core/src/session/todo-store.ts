@@ -2,7 +2,7 @@ import { SessionArchive } from "./archive.js"
 export * as SessionTodoStore from "./todo-store.js"
 
 import { createHash } from "node:crypto"
-import { and, asc, eq } from "drizzle-orm"
+import { and, asc, eq, lt, sql } from "drizzle-orm"
 import { Context, Effect, Layer, Schema, Semaphore } from "effect"
 import { SessionTodo } from "@opencode/schema/session-todo"
 import { Database } from "../database/database.js"
@@ -897,6 +897,34 @@ const make = Effect.gen(function* () {
       .pipe(Effect.catchTag("SqlError", Effect.die))
   })
 
+  const previousExternalRequests = Effect.fn("SessionTodoStore.previousExternalRequests")(function* (
+    sessionID: SessionSchema.ID,
+    taskID: string,
+    revision: number,
+  ) {
+    const requestIDs = sql<string>`json_extract(${TodoHistoryTable.data}, '$.externalInputs.requestIDs')`
+    const history = yield* db
+      .select({ ids: requestIDs })
+      .from(TodoHistoryTable)
+      .where(and(
+        eq(TodoHistoryTable.session_id, sessionID),
+        eq(TodoHistoryTable.task_id, taskID),
+        lt(TodoHistoryTable.revision, revision),
+        sql`json_type(${TodoHistoryTable.data}, '$.externalInputs.requestIDs') = 'array'`,
+      ))
+      .groupBy(requestIDs)
+      .orderBy(sql`min(${TodoHistoryTable.revision})`)
+      .all()
+      .pipe(Effect.orDie)
+    const ids = new Set<string>()
+    for (const row of history) {
+      for (const id of JSON.parse(row.ids)) {
+        if (typeof id === "string") ids.add(id)
+      }
+    }
+    return [...ids]
+  })
+
   const integrationApplication = Effect.fn("SessionTodoStore.integrationApplication")(function* (
     sessionID: SessionSchema.ID,
     taskID: string,
@@ -1033,6 +1061,7 @@ const make = Effect.gen(function* () {
     review,
     bindIntegration,
     integrationApplication,
+    previousExternalRequests,
     recordIntegrationApplication,
     withMutation: lock.withPermits(1),
   }

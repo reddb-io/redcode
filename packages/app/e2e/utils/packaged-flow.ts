@@ -70,6 +70,8 @@ export async function packagedFlow() {
   let app: ElectronApplication | undefined
   return {
     directory,
+    sessionDatabase: path.join(config, "data", "opencode.db"),
+    harnessDatabase: path.join(state, "harnesses", "harness.sqlite"),
     registration,
     async launch() {
       app = await _electron.launch({
@@ -98,7 +100,7 @@ export async function packagedFlow() {
         .toBe(true)
       return { app, page }
     },
-    async request<T>(route: string, body?: object): Promise<T> {
+    async request<T = unknown>(route: string, body?: object): Promise<T | undefined> {
       const entry = await registration()
       if (!entry) throw new Error("The isolated desktop server has not registered")
       const response = await fetch(new URL(route, entry.url), {
@@ -113,6 +115,11 @@ export async function packagedFlow() {
       if (!response.ok) throw new Error(`${route} returned ${response.status}: ${await response.text()}`)
       const text = await response.text()
       return text ? JSON.parse(text) : undefined
+    },
+    async requestJson<T>(route: string, body?: object): Promise<T> {
+      const value = await this.request<T>(route, body)
+      if (value === undefined) throw new Error(`Expected a JSON response from ${route}`)
+      return value
     },
     async quit() {
       if (!app) return

@@ -137,7 +137,7 @@ test("Design uses the session workspace and keeps the browser view and chat draf
       location: { directory: fixture.directory },
     })
     const route = `/design/session/${session.id}`
-    const design = await fixture.request<{ id: string; root: string; entry: string }>(route, {
+    const design = await fixture.requestJson<{ id: string; root: string; entry: string }>(route, {
       name: "Checkout",
       target: "app",
       journey: "new",

@@ -4,6 +4,7 @@ import type {
   WorktreeIntegrationCandidate,
 } from "@opencode/client/promise"
 import { useQuery } from "@tanstack/solid-query"
+import { readTaskAnswer, type AnswerRef } from "@opencode/client/promise"
 import { createEffect, on, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
@@ -171,6 +172,7 @@ export function createAgentTaskServices(props: {
       const selected = session()
       if (selected) props.open(selected)
     },
+    readAnswer: (ref: AnswerRef, signal: AbortSignal, cursor?: string) => readTaskAnswer(api, ref, signal, cursor),
     openAssignment: (sessionID: string) =>
       void run(async () => {
         const child = await api.session.get({ sessionID })

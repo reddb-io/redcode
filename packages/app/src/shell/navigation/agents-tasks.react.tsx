@@ -11,6 +11,8 @@ import { WorkspaceTabs } from "@reddb-io/design-system/app/WorkspaceTabs"
 import { ErrorBoundary } from "@reddb-io/design-system/app/ErrorBoundary"
 import { breakdownItems } from "@reddb-io/design-system/data/BreakdownBar"
 import { SessionTodo } from "@opencode/schema/session-todo"
+import { taskReview } from "@opencode/client/promise"
+import { TaskReview } from "./task-review.react"
 import { taskTree } from "@opencode/util/task-tree"
 import type { createAgentTaskServices } from "./agents-tasks"
 
@@ -356,6 +358,13 @@ function AgentTasksContent(props: { services: ReturnType<typeof createAgentTaskS
                             <p role="status">
                               {language.t(report.executionSettled ? "agentTasks.settled" : "agentTasks.executing")}
                             </p>
+                            <TaskReview
+                              key={report.sessionID + "/" + report.task.id}
+                              rows={taskReview(report)}
+                              issue={report.external?.issue}
+                              language={language}
+                              readAnswer={services.readAnswer}
+                            />
                             {report.convergence && report.convergence.required.length > 0 && (
                               <section aria-label={language.t("agentTasks.convergence")}>
                                 <h4 className="text-13-medium">{language.t("agentTasks.convergence")}</h4>
@@ -384,7 +393,7 @@ function AgentTasksContent(props: { services: ReturnType<typeof createAgentTaskS
                                 )}
                               </section>
                             )}
-                            <div>
+                            <div hidden={!report.inputs.length}>
                               <h4 className="text-13-medium">{language.t("agentTasks.prerequisites")}</h4>
                               <p className="text-ink-muted">
                                 {language.t(

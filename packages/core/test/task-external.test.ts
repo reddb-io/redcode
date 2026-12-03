@@ -7,6 +7,7 @@ import { Schema } from "effect"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { SessionTodo } from "@opencode/schema/session-todo"
+import { differingFindings, type ReportedFindings } from "@opencode/schema/delegation-answer"
 import { SessionTaskExternal } from "../src/session/task-external"
 import type { SessionTaskFacts } from "../src/session/task-facts"
 
@@ -104,6 +105,9 @@ test("two isolated passes do not accept an incompatible API and desktop contract
     expect(SessionTaskExternal.completionError(task, observed)).toContain("joint-fail")
     await writeFile(path.join(directory, "desktop.cjs"), "module.exports = row => row.display_name")
     expect(await execute("joint.js", "joint-pass", 50)).toBe(0)
+    expect(SessionTaskExternal.inspect(task, observed, [])?.previousFailure).toMatchObject({
+      exit: 1, callID: "joint-fail", excerpt: "Expected displayName, received display_name\n",
+    })
     expect(SessionTaskExternal.completionError(task, observed)).toContain("must cite")
     const accepted = {
       ...task,
@@ -123,6 +127,21 @@ test("two isolated passes do not accept an incompatible API and desktop contract
     await rm(directory, { recursive: true, force: true })
   }
 }, 30_000)
+
+test("only current children reporting different values for the same subject are compared", () => {
+  const messages = [
+    receipt("api", "codex", "Finding[response field] = display_name\nFinding[format] = json", 10),
+    receipt("desktop", "claude", "Finding[response field] = displayName\nFinding[format] = json", 12),
+    receipt("old", "codex", "Finding[format] = csv", 20, "interrupted"),
+  ]
+  const observed = { sessionID, results: [], deliveries: SessionTaskExternal.receipts(messages) }
+  const answers: ReportedFindings[] = []
+  const report = SessionTaskExternal.inspect(task, observed, ["api", "old"], answers)
+  expect(report?.previousReports).toMatchObject([{ requestID: "old", status: "interrupted" }])
+  expect(differingFindings(answers)).toEqual([{ subject: "response field", observations: [
+    { requestID: "api", value: "display_name" }, { requestID: "desktop", value: "displayName" },
+  ] }])
+})
 
 test("missing, empty, interrupted and late deliveries cannot approve the parent", () => {
   const api = receipt("api", "codex", "delivered", 12)

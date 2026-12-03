@@ -123,7 +123,7 @@ test("approves a Design, reviews the Plan, and starts Build in the same packaged
       permissions: [{ action: "*", resource: "*", effect: "allow" }],
     })
     const designRoute = `/design/session/${sessionID}`
-    const document = await fixture.request<{ id: string }>(designRoute, {
+    const document = await fixture.requestJson<{ id: string }>(designRoute, {
       name: "Checkout",
       journey: "new",
       engine: "html",
@@ -135,7 +135,7 @@ test("approves a Design, reviews the Plan, and starts Build in the same packaged
     await page.reload()
     await page.locator('[data-component="home-session-row"]').filter({ hasText: title }).click({ timeout: 30_000 })
     await expectSessionTitle(page, title)
-    const agent = async () => (await fixture.request<{ data: { agent: string } }>(route)).data.agent
+    const agent = async () => (await fixture.requestJson<{ data: { agent: string } }>(route)).data.agent
 
     await fixture.request(`/api/experimental/session/${sessionID}/goal`, {
       objective: "Design and implement a checkout",

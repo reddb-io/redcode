@@ -19,6 +19,7 @@ type Row = {
   phase: "starting" | "admitted" | "completed" | "failed" | "interrupted" | "unknown"
   error: string | null
   finished_cursor: number | null
+  cancelled_at: number | null
   notified: number
 }
 
@@ -50,8 +51,12 @@ export function createHarnessDelegation(
   db.exec(`CREATE TABLE IF NOT EXISTS harness_delegation (
     id TEXT PRIMARY KEY, parent TEXT NOT NULL, child TEXT NOT NULL UNIQUE,
     driver TEXT NOT NULL, phase TEXT NOT NULL, error TEXT, finished_cursor INTEGER,
-    notified INTEGER NOT NULL DEFAULT 0
+    notified INTEGER NOT NULL DEFAULT 0, cancelled_at INTEGER
   )`)
+  db.transaction(() => {
+    if (!db.query<{ name: string }, []>("PRAGMA table_info(harness_delegation)").all().some(column => column.name === "cancelled_at"))
+      db.exec("ALTER TABLE harness_delegation ADD COLUMN cancelled_at INTEGER")
+  }).immediate()
   db.exec("CREATE INDEX IF NOT EXISTS harness_delegation_parent_phase ON harness_delegation(parent,phase)")
   // An interrupted admission may have launched a process. Never retry it automatically.
   db.query("UPDATE harness_delegation SET phase='unknown' WHERE phase='starting'").run()
@@ -78,6 +83,7 @@ export function createHarnessDelegation(
       childID: row.child,
       driver: row.driver,
       status: row.phase === "admitted" ? state : row.phase,
+      ...(row.cancelled_at !== null ? { cancelledAt: row.cancelled_at } : {}),
       error: row.error ?? detail?.run.detail ?? null,
       requests: row.phase === "admitted" ? (detail?.requests ?? []) : [],
       events: events.map((event) => ({ ...event, text: event.text.slice(-4_000) })),
@@ -117,10 +123,10 @@ export function createHarnessDelegation(
     )
     return work
   }
-  const settle = (child: string, phase: "completed" | "failed" | "interrupted", error?: string) => {
+  const settle = (child: string, phase: "completed" | "failed" | "interrupted", error?: string, cancelledAt?: number) => {
     const updated = db.query(
-      "UPDATE harness_delegation SET phase=?,error=?,finished_cursor=(SELECT COALESCE(MAX(cursor),0) FROM event WHERE run=?) WHERE child=? AND phase IN ('starting','admitted')",
-    ).run(phase, error ?? null, child, child)
+      "UPDATE harness_delegation SET phase=?,error=?,cancelled_at=?,finished_cursor=(SELECT COALESCE(MAX(cursor),0) FROM event WHERE run=?) WHERE child=? AND phase IN ('starting','admitted')",
+    ).run(phase, error ?? null, cancelledAt ?? null, child, child)
     const row = db.query<Row, [string]>("SELECT * FROM harness_delegation WHERE child=?").get(child)
     if (row) void flush(row.parent).catch(() => {})
     return updated.changes > 0
@@ -218,6 +224,31 @@ export function createHarnessDelegation(
       return work
     },
     status,
+    response(parent: string, requestID: string, cursor?: string): Harness.DelegationResponse | null {
+      const row = find(requestID)
+      if (!row || row.parent !== parent || row.finished_cursor === null) return null
+      const parts = cursor === undefined ? ["0", "0"] : cursor.split(".")
+      if (parts.length !== 2 || parts.some((part) => !/^\d+$/.test(part) || !Number.isSafeInteger(Number(part))))
+        throw new Error("Invalid delegation response cursor")
+      const [start, offset] = parts.map(Number) as [number, number]
+      const pageSize = 8192
+      // Slice inside SQLite. One unusually long event must not allocate its full text per request.
+      const records = db.query<{ cursor: number; chunk: string }, [number, number, number, string, number, number]>(
+        "SELECT cursor,substr(text,CASE WHEN cursor=? THEN ?+1 ELSE 1 END,?) AS chunk FROM event " +
+        "WHERE run=? AND cursor>=? AND cursor<=? AND kind IN ('text','error') ORDER BY cursor LIMIT 9",
+      ).all(start, offset, pageSize + 1, row.child, start, row.finished_cursor)
+      let text = ""
+      let remaining = pageSize
+      for (const event of records) {
+        if (!remaining || event === records[8]) return { text, next: event.cursor + ".0" }
+        const characters = [...event.chunk]
+        const take = Math.min(remaining, characters.length)
+        text += characters.slice(0, take).join("")
+        if (take < characters.length) return { text, next: event.cursor + "." + ((start === event.cursor ? offset : 0) + take) }
+        remaining -= take
+      }
+      return { text }
+    },
     flush,
     recoverableParents() {
       return db
@@ -273,7 +304,7 @@ export function createHarnessDelegation(
         throw new Error("This delegated task cannot be interrupted while its admission is unresolved")
       const state = row.driver === "redcode" ? "running" : input.read(row.child).run.state
       // Withdraw this attempt and freeze its output before the child can answer the interrupt.
-      if (!settle(row.child, "interrupted")) return status(parentID, id)
+      if (!settle(row.child, "interrupted", undefined, Date.now())) return status(parentID, id)
       if (state === "running" || state === "waiting") {
         try {
           if (row.driver === "redcode") await input.native!.interrupt(row.child)

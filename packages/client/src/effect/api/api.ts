@@ -1836,6 +1836,7 @@ export type SessionTodoReconcileOutput = {
     readonly closedAt?: number | undefined
   }
   readonly acceptance?: "accepted" | "pending" | "blocked" | "cancelled" | "stale" | "unverified" | undefined
+  readonly acceptedCommand?: string | undefined
   readonly fingerprint: string
   readonly observedAt: number
   readonly executionSettled: boolean
@@ -2009,6 +2010,89 @@ export type SessionTodoReconcileOutput = {
     }>
     readonly issues: ReadonlyArray<string>
   }>
+  readonly ownContributions?:
+    | ReadonlyArray<{
+        readonly sessionID: Session.ID
+        readonly taskRevision: number
+        readonly promptID: string
+        readonly fingerprint: string
+        readonly current: boolean
+        readonly context?:
+          | {
+              readonly version: string
+              readonly goal: {
+                readonly id: string
+                readonly objective: string
+                readonly criteria: ReadonlyArray<string>
+                readonly gates: ReadonlyArray<string>
+                readonly stopAfter: "design" | "plan" | "build"
+                readonly executePlan: boolean
+              }
+            }
+          | undefined
+        readonly execution: "running" | "succeeded" | "failed" | "interrupted" | "unknown"
+        readonly review?:
+          | {
+              readonly decision: "verified" | "inconclusive" | "needs_revision" | "unverified"
+              readonly issues: ReadonlyArray<string>
+              readonly repaired: boolean
+              readonly evaluationID?: string | undefined
+              readonly unavailable?: string | undefined
+              readonly at: number
+            }
+          | undefined
+        readonly completion?:
+          | {
+              readonly promptID: string
+              readonly status: "completed" | "error" | "cancelled"
+              readonly at: number
+              readonly error?: string | undefined
+            }
+          | undefined
+        readonly response?:
+          | {
+              readonly messageID: string
+              readonly text: string
+              readonly hash: string
+              readonly bytes: number
+              readonly truncated: boolean
+            }
+          | undefined
+        readonly checks: ReadonlyArray<{
+          readonly callID: string
+          readonly messageID: string
+          readonly tool: string
+          readonly hash: string
+          readonly completed: number
+          readonly successful: boolean
+          readonly settled: boolean
+          readonly fresh: boolean
+          readonly invalidatedBy?:
+            | { readonly sessionID?: Session.ID | undefined; readonly messageID: string; readonly callID: string }
+            | undefined
+        }>
+        readonly omittedChecks: number
+        readonly changedPaths: ReadonlyArray<string>
+        readonly omittedPaths: number
+        readonly unknownWriteScope: boolean
+      }>
+    | undefined
+  readonly disagreements?:
+    | ReadonlyArray<{
+        readonly subject: string
+        readonly observations: ReadonlyArray<{ readonly requestID: string; readonly value: string }>
+      }>
+    | undefined
+  readonly conflictingChecks?:
+    | ReadonlyArray<{
+        readonly outcomes: ReadonlyArray<{
+          readonly taskID: string
+          readonly sessionID: string
+          readonly callID: string
+          readonly passed: boolean
+        }>
+      }>
+    | undefined
   readonly integration?:
     | {
         readonly binding: {
@@ -2038,17 +2122,40 @@ export type SessionTodoReconcileOutput = {
         readonly reports: ReadonlyArray<{
           readonly requestID: string
           readonly status: "pending" | "completed" | "failed" | "interrupted" | "empty"
+          readonly cancelledAt?: number | undefined
           readonly driver?: "codex" | "claude" | undefined
           readonly childID?: string | undefined
           readonly messageID?: string | undefined
           readonly excerpt?: string | undefined
         }>
+        readonly previousReports?:
+          | ReadonlyArray<{
+              readonly requestID: string
+              readonly status: "pending" | "completed" | "failed" | "interrupted" | "empty"
+              readonly cancelledAt?: number | undefined
+              readonly driver?: "codex" | "claude" | undefined
+              readonly childID?: string | undefined
+              readonly messageID?: string | undefined
+              readonly excerpt?: string | undefined
+            }>
+          | undefined
+        readonly responseArchive?: boolean | undefined
         readonly issue?: string | undefined
         readonly check?:
           | {
               readonly callID: string
               readonly messageID: string
               readonly passed: boolean
+              readonly exit?: number | undefined
+              readonly excerpt?: string | undefined
+            }
+          | undefined
+        readonly previousFailure?:
+          | {
+              readonly callID: string
+              readonly messageID: string
+              readonly passed: boolean
+              readonly exit?: number | undefined
               readonly excerpt?: string | undefined
             }
           | undefined
@@ -8240,6 +8347,16 @@ export interface WorkerLeaseApi<E = never> {
   readonly release: WorkerLeaseReleaseOperation<E>
 }
 
+export type HarnessDelegationResponseInput = {
+  readonly sessionID: string
+  readonly requestID: string
+  readonly cursor?: string
+}
+export type HarnessDelegationResponseOutput = Harness.DelegationResponse | null
+export type HarnessDelegationResponseOperation<E = never> = (
+  input: HarnessDelegationResponseInput,
+) => Effect.Effect<HarnessDelegationResponseOutput, E>
+
 export type HarnessDelegationActivityInput = { readonly sessionID: string; readonly cursor?: string }
 export type HarnessDelegationActivityOutput = Harness.DelegationActivity
 export type HarnessDelegationActivityOperation<E = never> = (
@@ -8375,6 +8492,7 @@ export type HarnessCloseOutput = void
 export type HarnessCloseOperation<E = never> = (input: HarnessCloseInput) => Effect.Effect<HarnessCloseOutput, E>
 
 export interface HarnessApi<E = never> {
+  readonly delegationResponse: HarnessDelegationResponseOperation<E>
   readonly delegationActivity: HarnessDelegationActivityOperation<E>
   readonly reconcile: HarnessReconcileOperation<E>
   readonly install: HarnessInstallOperation<E>

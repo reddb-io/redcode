@@ -525,6 +525,7 @@ export type SubagentReviewCompletion = {
 export type TodoExternalReport = {
   requestID: string
   status: "pending" | "completed" | "failed" | "interrupted" | "empty"
+  cancelledAt?: number
   driver?: "codex" | "claude"
   childID?: string
   messageID?: string
@@ -1293,6 +1294,8 @@ export type WorkerRecoveryReason =
   | "lease-lost"
 
 export type WorkerResources = { cpu: number; memoryBytes: number; maxCpuUtilization?: number }
+
+export type HarnessDelegationResponse = { text: string; next?: string }
 
 export type HarnessDriver = "claude" | "codex"
 
@@ -4605,6 +4608,7 @@ export type TodoReconciliation = {
   sessionID: string
   task: Todo
   acceptance?: "accepted" | "pending" | "blocked" | "cancelled" | "stale" | "unverified"
+  acceptedCommand?: string
   fingerprint: string
   observedAt: number
   executionSettled: boolean
@@ -4612,11 +4616,17 @@ export type TodoReconciliation = {
   convergence?: TodoConvergence
   context?: TaskContextInfo
   inputs: Array<TodoReconciliationInput>
+  ownContributions?: Array<TodoContribution>
+  disagreements?: Array<{ subject: string; observations: Array<{ requestID: string; value: string }> }>
+  conflictingChecks?: Array<{ outcomes: Array<{ taskID: string; sessionID: string; callID: string; passed: boolean }> }>
   integration?: { binding: TodoIntegration; contractCurrent: boolean; issues: Array<string> }
   external?: {
     reports: Array<TodoExternalReport>
+    previousReports?: Array<TodoExternalReport>
+    responseArchive?: boolean
     issue?: string
-    check?: { callID: string; messageID: string; passed: boolean; excerpt?: string }
+    check?: { callID: string; messageID: string; passed: boolean; exit?: number; excerpt?: string }
+    previousFailure?: { callID: string; messageID: string; passed: boolean; exit?: number; excerpt?: string }
   }
   overlaps: Array<{ path: string; taskIDs: Array<string> }>
 }
@@ -14087,6 +14097,14 @@ export type WorkerLeaseReleaseInput = {
 }
 
 export type WorkerLeaseReleaseOutput = void
+
+export type HarnessDelegationResponseInput = {
+  readonly sessionID: { readonly sessionID: string; readonly requestID: string }["sessionID"]
+  readonly requestID: { readonly sessionID: string; readonly requestID: string }["requestID"]
+  readonly cursor?: { readonly cursor?: string }["cursor"]
+}
+
+export type HarnessDelegationResponseOutput = HarnessDelegationResponse | null
 
 export type HarnessDelegationActivityInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
