@@ -1,5 +1,13 @@
 # @reddb-io/redcode
 
+## 0.92.10
+
+### Patch Changes
+
+- Filter Home session activity by period and project on desktop and web. Expand the breakdown to see daily steps and the most-used models.
+- Open project-scoped running conversations and pending user requests from Home, including child sessions. Select a model to see the conversations where it responded during the displayed period.
+- Refresh the web and desktop Design System and reorganize delegation review around the parent check, current attempts and earlier responses. Keep execution logs and identifiers available on demand.
+
 ## 0.92.9
 
 ### Patch Changes
