@@ -1,4 +1,4 @@
-import { delegationLabel } from "./delegation-label"
+import { delegationLabel } from "./delegation-label.js"
 
 export type DelegationState = "running" | "waiting" | "done" | "failed" | "interrupted" | "unknown"
 

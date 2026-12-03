@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { delegationLabel } from "../src/delegation-label"
+import { delegationLabel } from "../src/delegation-label.js"
 
 test("names the requested executor and keeps a long brief on one compact line", () => {
   expect(delegationLabel("external_delegate", { action: "delegate", driver: "claude", task: "Check\n logs" })).toBe(
