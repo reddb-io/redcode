@@ -54,6 +54,15 @@ test("adding a project shows its worktree attention and opens nested sessions wi
     await page.getByRole("dialog", { name: "Projects", exact: true })
       .locator('[data-action="home-add-project-row"]').click()
     await activity.getByText("Worktrees", { exact: true }).click()
+    await info.attach("worktree-inventory", {
+      contentType: "application/json",
+      body: JSON.stringify({
+        activity: await activity.ariaSnapshot(),
+        projects: await fixture.requestJson("/api/project"),
+        attention: await fixture.requestJson("/api/attention"),
+        checkout: fixture.directory,
+      }),
+    })
     await expect(activity.getByRole("button", { name: "Needs me 1 · inspector-old", exact: true })).toBeVisible()
     await activity.getByRole("button", { name: "Needs me 2 · inspector", exact: true }).click()
     const matches = page.getByRole("region", { name: "Needs me", exact: true })
