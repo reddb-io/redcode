@@ -5,5 +5,5 @@ export interface TableExplorerProps extends TableExplorerContract {
     /** Extra root classes. */
     className?: string;
 }
-export declare function TableExplorer({ label, columns, rows, rowKey, total, context, error, editable, changes, onchangeschange, queryColumns, onquery, onreset, describequery, identityLabel, state, errorMessage, retryLabel, loadingRows, onretry, className, }: TableExplorerProps): import("react").JSX.Element;
+export declare function TableExplorer({ label, columns, rows, rowKey, total, context, editable, changes, onchangeschange, queryColumns, onquery, onreset, describequery, identityLabel, state, errorMessage, retryLabel, loadingRows, onretry, className, }: TableExplorerProps): import("react").JSX.Element;
 export default TableExplorer;

@@ -41,6 +41,7 @@ export declare const kpiCard: import("tailwind-variants").TVReturnType<{
     delta: string;
     context: string;
     description: string;
+    action: string;
     sparkline: string;
 }, undefined, {
     trend: {
@@ -83,6 +84,7 @@ export declare const kpiCard: import("tailwind-variants").TVReturnType<{
     delta: string;
     context: string;
     description: string;
+    action: string;
     sparkline: string;
 }, import("tailwind-variants").TVReturnType<{
     trend: {
@@ -125,6 +127,7 @@ export declare const kpiCard: import("tailwind-variants").TVReturnType<{
     delta: string;
     context: string;
     description: string;
+    action: string;
     sparkline: string;
 }, undefined, unknown, unknown, undefined>>;
 export type KpiCardVariants = VariantProps<typeof kpiCard>;

@@ -1,3 +1,4 @@
+import { chooseOption, selectTrigger } from "../utils/searchable-select"
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { seed, sessionHref, type SeedInput } from "../utils/app"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
@@ -457,7 +458,7 @@ test.describe("touch", () => {
   test("mobile settings section menu stays above a full-width panel", async ({ page }) => {
     await navigateFromMenu(page, "Settings")
     const settings = page.getByTestId("settings-screen")
-    const menu = settings.getByRole("combobox", { name: "Preferences", exact: true })
+    const menu = selectTrigger(settings, "Preferences")
     const panel = settings.getByRole("tabpanel")
     await expect(settings.getByRole("heading", { name: "General", exact: true })).toBeVisible()
     await expect(page).toHaveURL("/settings")
@@ -467,17 +468,17 @@ test.describe("touch", () => {
     await expect(more.locator("..")).toHaveAttribute("aria-current", "page")
     await expect(menu).toBeVisible()
     await menu.click()
-    await expect(menu).toHaveValue("general")
+    await expect(menu).toHaveText("Preferences")
     await page.keyboard.press("Escape")
-    await expect(menu).toHaveValue("general")
+    await expect(menu).toHaveText("Preferences")
     await expect(settings).toBeVisible()
-    await menu.selectOption("models")
+    await chooseOption(page, settings, "Preferences", "Models")
     await expect(settings.getByRole("heading", { name: "Models", exact: true })).toBeVisible()
-    await expect(settings.getByRole("combobox", { name: "Models", exact: true })).toBeVisible()
+    await expect(selectTrigger(settings, "Models")).toBeVisible()
     await expect(settings.getByRole("switch", { name: "Claude Opus 4.6", exact: true })).toBeAttached()
     await expect
       .poll(async () => {
-        const navigation = await settings.getByRole("combobox", { name: "Models", exact: true }).boundingBox()
+        const navigation = await selectTrigger(settings, "Models").boundingBox()
         const content = await panel.boundingBox()
 
         return !!navigation && !!content && navigation.y + navigation.height <= content.y

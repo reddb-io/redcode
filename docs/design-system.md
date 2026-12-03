@@ -9,7 +9,7 @@ host's density when one is set; otherwise it uses tiny on narrow viewports and
 compact on wider ones. Editable text and toolbar controls retain the DS touch
 floor on devices with a coarse pointer.
 
-The current delivery pins `v2026.11.28`, selects React and uses the official
+The current delivery pins `v2026.12.10`, selects React and uses the official
 compiled distribution. Settings and the migrated shell surfaces consume native
 React controls through canonical Base, App and Data imports. Shared service adapters
 retain the existing router, persistence, server subscriptions and extension owners.
@@ -35,9 +35,8 @@ upstream commit and file hashes. Its consumer section preserves the upstream
 package-manifest hash before adding compatibility exports; the delivered hashes
 include that adaptation and the platform icons.
 
-On Windows, the wrapper uses directory junctions for build dependencies and adapts
-the temporary React compiler's dependency link the same way. It records that
-producer adaptation in the receipt; the pinned checkout and Kit sources are unchanged.
+On Windows the wrapper and the upstream compiler use directory junctions for
+build dependencies. The compiler runs under Node with its pinned TypeScript loader.
 
 Run `bun run check` and the affected application regression tests after updating.
 Do not edit vendored components or generated theme files by hand.

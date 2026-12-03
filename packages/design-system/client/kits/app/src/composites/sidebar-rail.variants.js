@@ -18,7 +18,7 @@ const sidebarRail = tv({
     face: "inline-flex size-full shrink-0 items-center justify-center",
     // A label longer than the rail hyphenates (in the document's language)
     // and stops at two lines; the item's accessible name and tooltip carry
-    // it in full (ADR 0052).
+    // it in full (ADR 0053).
     label: "order-last line-clamp-2 max-w-full whitespace-normal hyphens-auto wrap-break-word text-center text-caption",
     divider: "mb-[var(--reddb-spatial-gap-md)]",
     list: "m-0 flex w-full list-none flex-col items-center gap-[var(--reddb-spatial-gap-md)] p-0",
@@ -27,9 +27,10 @@ const sidebarRail = tv({
     // outline. Every item carries the transparent edge so selection moves
     // nothing (DESIGN.md, "Interactive states").
     item: [
-      "relative size-[var(--reddb-spatial-control-height-md)] shrink-0 overflow-visible rounded-s-none rounded-e-md border-0 border-s-2 border-transparent p-0",
+      "relative size-[var(--reddb-spatial-control-height-md)] shrink-0 overflow-visible rounded-md border-0 border-s-2 border-e-2 border-transparent p-0",
       "text-label text-ink-muted hover:bg-state-hover hover:text-foreground",
-      "aria-pressed:border-foreground aria-pressed:bg-state-selected aria-pressed:text-foreground aria-[current]:border-foreground aria-[current]:bg-state-selected aria-[current]:text-foreground",
+      "aria-pressed:border-s-foreground aria-pressed:bg-state-selected aria-pressed:text-foreground aria-[current]:border-s-foreground aria-[current]:bg-state-selected aria-[current]:text-foreground",
+      "aria-pressed:hover:bg-state-selected aria-[current]:hover:bg-state-selected",
       // Focus is the ink focus outline every DS control draws (ADR 0023),
       // drawn inside the item: the middle region scrolls, and the rail's
       // content box is exactly one item wide, so an outline outside the item
@@ -44,9 +45,9 @@ const sidebarRail = tv({
       true: {
         // A typographic measure, independent of the fallback face's zero glyph.
         // ch changes during font loading and can wrap labels, moving the whole page.
-        root: "w-[calc(max(6.65em,var(--reddb-spatial-control-height-md)*2)+2*var(--reddb-spatial-inset-sm))] text-caption",
-        item: "h-auto min-h-[var(--reddb-spatial-control-height-lg)] w-full flex-col gap-[var(--reddb-spatial-gap-sm)] py-[var(--reddb-spatial-gap-sm)]",
-        face: "size-[var(--reddb-spatial-control-height-md)]",
+        root: "w-[calc(max(8em,var(--reddb-spatial-control-height-md)*2)+2*var(--reddb-spatial-gap-sm))] min-w-[calc(var(--reddb-spatial-control-height-md)+2*var(--reddb-spatial-gap-sm)+1px)] px-[var(--reddb-spatial-gap-sm)] text-caption",
+        item: "h-auto w-full flex-col gap-[var(--reddb-spatial-gap-sm)] p-[var(--reddb-spatial-gap-sm)]",
+        face: "h-auto min-h-[var(--reddb-spatial-icon-size-md)] w-[var(--reddb-spatial-control-height-md)]",
         // Let the whole item establish the badge's containing block. Presence
         // stays relative to the face through its own Indicator.
         badgeAnchor: "static [&>[data-indicator-marker]]:end-[calc(var(--reddb-spatial-gap-sm)/2)] [&>[data-indicator-marker]]:top-[calc(var(--reddb-spatial-gap-sm)/2)] [&>[data-indicator-marker]]:translate-x-0 [&>[data-indicator-marker]]:translate-y-0",

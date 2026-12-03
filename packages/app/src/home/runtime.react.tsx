@@ -114,9 +114,12 @@ export function HomeRuntimeView(props: { source: SharedSource<Snapshot>; open: (
           <div className="flex items-center gap-2">
             <h2 className="m-0 text-eyebrow uppercase text-ink-muted">{language.t("home.runtime.title")}</h2>
             <span
-              aria-label={language.t(view.connected ? "home.runtime.connected" : "home.runtime.disconnected")}
+              aria-hidden="true"
               className={`size-1.5 shrink-0 rounded-full ${view.connected ? "bg-feedback-success-foreground" : "bg-feedback-danger-foreground"}`}
             />
+            <span className="text-caption text-ink-muted">
+              {language.t(view.connected ? "home.runtime.live" : "home.runtime.disconnected")}
+            </span>
           </div>
           <p className="m-0 truncate text-caption text-ink-muted">{view.server}</p>
         </div>

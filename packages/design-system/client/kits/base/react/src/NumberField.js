@@ -7,9 +7,7 @@ import { Input } from "./Input.js";
 import { numberField } from "../../src/number-field.variants.js";
 import { numberConstraints } from "../../src/core/number-field.js";
 import { afterFormReset, associatedForm } from "../../src/core/native-controls.js";
-import { resolveFieldSize } from "../../src/core/field-size.js";
-function NumberField({ label, value, defaultValue = null, onValueChange, min, max, step = 1, help, error, size: sizeProp, controlSize: legacySize, decrementLabel, incrementLabel, id, required = false, disabled = false, readOnly = false, className, ref, ...rest }) {
-  const fieldSize = resolveFieldSize("NumberField", { size: sizeProp, controlSize: legacySize }).size;
+function NumberField({ label, value, defaultValue = null, onValueChange, min, max, step = 1, help, error, size: fieldSize = "md", decrementLabel, incrementLabel, id, required = false, disabled = false, readOnly = false, className, ref, ...rest }) {
   const initial = useRef(value === void 0 ? defaultValue : value);
   const [local, setLocal] = useState(initial.current);
   const current = value === void 0 ? local : value;

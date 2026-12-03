@@ -102,6 +102,8 @@ import type {
   SessionListOutput,
   SessionStatsInput,
   SessionStatsOutput,
+  SessionModelSessionsInput,
+  SessionModelSessionsOutput,
   SessionUsageBackfillOutput,
   SessionCreateInput,
   SessionCreateOutput,
@@ -1171,6 +1173,7 @@ const EndpointSessionStats = (raw: RawClient["server.session"]) => (input?: Sess
         from: input?.["from"],
         to: input?.["to"],
         project: input?.["project"],
+        scopeDirectory: input?.["scopeDirectory"],
         timezone: input?.["timezone"],
         tools: input?.["tools"],
         series: input?.["series"],
@@ -1179,6 +1182,22 @@ const EndpointSessionStats = (raw: RawClient["server.session"]) => (input?: Sess
       Effect.mapError(mapClientError),
       Effect.map((value) => value.data),
     ),
+  )
+
+const EndpointSessionModelSessions = (raw: RawClient["server.session"]) => (input: SessionModelSessionsInput) =>
+  preserveEffect<SessionModelSessionsOutput>()(
+    raw["session.modelSessions"]({
+      query: {
+        from: input["from"],
+        to: input["to"],
+        project: input["project"],
+        scopeDirectory: input["scopeDirectory"],
+        providerID: input["providerID"],
+        modelID: input["modelID"],
+        variant: input["variant"],
+        before: input["before"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
   )
 
 const EndpointSessionUsageBackfill = (raw: RawClient["server.session"]) => () =>
@@ -1988,6 +2007,7 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   },
   list: EndpointSessionList(raw),
   stats: EndpointSessionStats(raw),
+  modelSessions: EndpointSessionModelSessions(raw),
   usage: { backfill: EndpointSessionUsageBackfill(raw) },
   create: EndpointSessionCreate(raw),
   import: EndpointSessionImport(raw),

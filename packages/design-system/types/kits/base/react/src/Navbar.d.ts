@@ -1,8 +1,11 @@
 import { type ReactNode } from "react";
+export type { NavbarLogo } from "../../src/core/navbar";
 import type { NavbarContract } from "../../src/core/contracts/navbar";
 export interface NavbarProps extends NavbarContract {
-    /** Leading identity slot in both arrangements. */
+    /** Custom identity rendered in place of the standard Logo in both arrangements. */
     brand?: ReactNode;
+    /** Inline controls alongside the identity, present in both arrangements. */
+    leading?: ReactNode;
     /** Trailing controls in the rail and compact panel. */
     actions?: ReactNode;
     /** Reports changes to the compact panel's open state. */

@@ -217,7 +217,7 @@ hide/show restrictions. The extension SDK's contributed server bodies and
 ## Distribution and builds
 
 `design-system.manifest.json` selects React and the official compiled distribution.
-The current pin is `v2026.11.28`. Its `PhoneInput` formatting dependency,
+The current pin is `v2026.12.10`. Its `PhoneInput` formatting dependency,
 `libphonenumber-js@1.13.15`, is available to both the pinned compiler and the
 vendored runtime package.
 The pinned producer supplies browser ESM, declarations and Tailwind candidates.

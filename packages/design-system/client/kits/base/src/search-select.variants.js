@@ -1,20 +1,14 @@
 import { tv } from "tailwind-variants";
 import { typeRoleMerge } from "./type-roles.js";
-function searchSelectOptions(options, query) {
-  const normalize = (text) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase();
-  const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
-  return terms.length ? options.filter((option) => {
-    const text = normalize([option.label, option.description, ...option.keywords ?? []].filter(Boolean).join(" "));
-    return terms.every((term) => text.includes(term));
-  }) : options;
-}
+import { searchChoices } from "./core/choice-search.js";
 const searchSelect = tv({
   slots: {
     root: "min-w-0",
-    row: "flex min-w-0 items-center gap-[var(--reddb-spatial-gap-sm)]",
-    trigger: "min-w-0 flex-1 justify-between text-start font-regular",
+    row: "relative flex min-w-0 items-center",
+    trigger: "min-w-0 flex-1 justify-between bg-background text-start text-label font-sans hover:border-foreground aria-expanded:border-foreground",
     summary: "min-w-0 truncate",
     placeholder: "text-ink-muted",
+    chevron: "shrink-0 text-ink-muted",
     content: "w-[max(20rem,var(--bits-popover-anchor-width))] max-w-[calc(100vw-2*var(--reddb-spatial-inset-md))] max-h-[min(70dvh,var(--bits-popover-content-available-height))] overflow-y-auto min-w-0 p-[var(--reddb-spatial-inset-sm)]",
     search: "sticky top-0 z-[var(--reddb-layer-raised)] mb-[var(--reddb-spatial-gap-sm)]",
     list: "min-w-0",
@@ -24,10 +18,15 @@ const searchSelect = tv({
     empty: "block px-[var(--reddb-spatial-inset-sm)] py-[var(--reddb-spatial-inset-md)] text-body text-ink-muted",
     chips: "m-0 flex list-none flex-wrap gap-[var(--reddb-spatial-gap-sm)] p-0",
     chip: "min-w-0 max-w-full justify-between gap-[var(--reddb-spatial-gap-sm)] rounded-md bg-muted text-foreground",
-    clear: "aspect-square shrink-0 p-0"
+    clear: "absolute inset-y-0 end-0 w-[var(--reddb-spatial-target-min)] rounded-s-none bg-clip-padding p-0"
+  },
+  variants: {
+    withClear: {
+      true: { chevron: "me-[var(--reddb-spatial-target-min)]" }
+    }
   }
 }, typeRoleMerge);
 export {
   searchSelect,
-  searchSelectOptions
+  searchChoices as searchSelectOptions
 };

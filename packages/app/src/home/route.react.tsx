@@ -10,6 +10,7 @@ import type { HomeScrollController } from "./scroll"
 export function HomeView(props: {
   source: SharedSource<SharedLanguage>
   projects: SharedMount
+  activity: SharedMount
   runtime: SharedMount
   sessions: SharedMount
   scroll: HomeScrollController
@@ -36,6 +37,7 @@ export function HomeView(props: {
           onScroll={(event) => props.scroll.viewport.update(event.currentTarget.scrollTop)}
         >
           <div className="mx-auto flex min-h-full w-full max-w-[60rem] flex-col px-3 md:px-6 lg:px-10">
+            <SharedSlot mount={props.activity} />
             <SharedSlot mount={props.runtime} />
             <SharedSlot mount={props.sessions} />
           </div>

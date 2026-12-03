@@ -1,3 +1,4 @@
+import { chooseOption, selectTrigger } from "../utils/searchable-select"
 import { expect, test, type Page } from "@playwright/test"
 import { holdRoute, SERVER, sessionHref } from "../utils/app"
 import { installSseTransport } from "../utils/sse-transport"
@@ -470,10 +471,10 @@ test("specific web-search selection survives a failed reply and submits the sele
   const held = await holdRoute(page, (url) => url.pathname.endsWith(`/form/${form.id}/reply`), { method: "POST" })
   await page.goto(sessionHref(sessionID))
   const dock = page.getByRole("region", { name: "Third-party web search", exact: true })
-  const select = dock.getByRole("combobox", { name: "Search provider", exact: true })
-  await expect(select).toHaveValue("alpha", { timeout: APP_READY_TIMEOUT })
+  const select = selectTrigger(dock, "Search provider")
+  await expect(select).toHaveText("Alpha Search", { timeout: APP_READY_TIMEOUT })
   await expect(select).toBeInViewport({ ratio: 1 })
-  await select.selectOption("beta")
+  await chooseOption(page, dock, "Search provider", "Beta Search")
   await expect(dock.getByRole("button", { name: "Don’t use search", exact: true })).toHaveCount(0)
   await dock.getByRole("button", { name: "Enable", exact: true }).click()
   await held.arrived
@@ -481,7 +482,7 @@ test("specific web-search selection survives a failed reply and submits the sele
   await expect(dock.getByRole("button", { name: "Enable", exact: true })).toBeDisabled()
   held.release()
   await expect(dock.getByText("Could not save your choice. Please try again.", { exact: true })).toBeVisible()
-  await expect(select).toHaveValue("beta")
+  await expect(select).toHaveText("Beta Search")
   await expect.poll(() => dock.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   const accepted = page.waitForResponse(
     (response) =>
@@ -518,7 +519,7 @@ test("web-search provider loading retries and permits declining an empty catalog
   await expect(dock.getByText("Could not load search providers.", { exact: true })).toBeVisible({
     timeout: APP_READY_TIMEOUT,
   })
-  await expect(dock.getByRole("combobox", { name: "Search provider", exact: true })).toBeDisabled()
+  await expect(selectTrigger(dock, "Search provider")).toBeDisabled()
   await dock.getByRole("button", { name: "Retry", exact: true }).click()
   await expect(dock.getByText("No search providers available.", { exact: true })).toBeVisible()
   await expect(dock.getByRole("button", { name: "Enable", exact: true })).toBeDisabled()
@@ -593,8 +594,8 @@ test("MCP input preserves typed answers on retry and requires acknowledgement fo
   await dock.getByRole("textbox", { name: /^Name/ }).fill("example")
   await dock.getByRole("spinbutton", { name: /^Count/ }).fill("3")
   await dock.getByRole("checkbox", { name: /^Enabled/ }).uncheck()
-  await dock.getByRole("combobox", { name: /^Mode/ }).selectOption("safe")
-  await dock.getByRole("listbox", { name: /^Checks/ }).selectOption(["unit", "browser"])
+  await chooseOption(page, dock, "Mode", "Safe")
+  await chooseOption(page, dock, "Checks", "Unit", "Browser")
   await page.locator(`[data-titlebar-tab-link][href="${sessionHref(otherID)}"]`).click()
   await expectSessionTitle(page, "Other MCP session")
   await expect(dock).toBeHidden()

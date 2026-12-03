@@ -35,6 +35,35 @@ const otherSessionID = Session.ID.make("ses_stats_other")
 const encodeMessage = Schema.encodeSync(SessionMessage.Info)
 
 describe("SessionStats", () => {
+  it.effect("pages unique conversations with matching responses without reading transcripts", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: projectID, name: "paging", worktree: AbsolutePath.make("/paging"), sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      const ids = Array.from({ length: 51 }, (_, i) => Session.ID.make("ses_paging_" + String(i).padStart(2, "0")))
+      yield* db
+        .insert(SessionTable)
+        .values(ids.map((id) => ({ id, project_id: projectID, slug: id, directory: "/paging", version: "test" })))
+        .run()
+        .pipe(Effect.orDie)
+      const at = Date.UTC(2026, 0, 2)
+      const messages = ids.flatMap((id) =>
+        [1, 2].map((seq) => messageRow(id, seq, assistant("msg_" + id + "_" + seq, at, []))),
+      )
+      yield* db.insert(SessionMessageTable).values(messages).run().pipe(Effect.orDie)
+      const filter = { providerID: "anthropic", modelID: "sonnet", from: at, to: at + 1, project: projectID }
+      const first = yield* SessionStats.modelSessions(filter)
+      expect(first.data).toHaveLength(50)
+      expect(first.next).toBeDefined()
+      const second = yield* SessionStats.modelSessions({ ...filter, before: first.next })
+      expect(second.next).toBeUndefined()
+      expect([...first.data, ...second.data].map((session) => session.id).sort()).toEqual(ids)
+    }),
+  )
+
   it.effect("aggregates activity and tool reliability without reading message payloads outside the range", () =>
     Effect.gen(function* () {
       const db = (yield* Database.Service).db
@@ -224,6 +253,21 @@ describe("SessionStats", () => {
       expect(stats.series?.reduce((sum, point) => sum + point.steps, 0)).toBe(stats.steps)
       expect(stats.streak).toBe(2)
       expect(stats.models.map((model) => String(model.model.id))).toEqual(["large", "sonnet", "fork-new"])
+      const scope = { from: Date.UTC(2026, 0, 1), to: Date.UTC(2026, 1, 1), project: projectID, providerID: "anthropic" }
+      const matching = (modelID: string, change: Partial<Parameters<typeof SessionStats.modelSessions>[0]> = {}) =>
+        SessionStats.modelSessions({ ...scope, modelID, ...change }).pipe(Effect.map(page => page.data.map(row => row.id)))
+      expect(yield* matching("large")).toEqual([childID])
+      expect(yield* matching("sonnet")).toEqual([sessionID])
+      expect(yield* matching("fork-new")).toEqual([forkID])
+      expect(yield* matching("large", { project: otherProjectID })).toEqual([])
+      expect(yield* matching("large", { scopeDirectory: "/other-folder" })).toEqual([])
+      const folderReport = yield* SessionStats.get({ projectID, scopeDirectory: "/other-folder", tools: "none" })
+      expect(folderReport.range.scopeDirectory).toBe("/other-folder")
+      expect(folderReport.steps).toBe(0)
+      expect(yield* matching("large", { providerID: "other" })).toEqual([])
+      expect(yield* matching("large", { variant: "other" })).toEqual([])
+      expect(yield* matching("large", { to: Date.UTC(2026, 0, 3, 10) })).toEqual([])
+      expect(yield* matching("large", { before: childID })).toEqual([])
       expect(stats.tools.mode).toBe("detail")
       if (stats.tools.mode !== "detail") throw new Error("Expected detailed tool statistics")
       expect(stats.tools.usage).toMatchObject([

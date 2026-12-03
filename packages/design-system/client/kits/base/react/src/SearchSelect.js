@@ -1,30 +1,41 @@
 "use client";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Combobox as Managed } from "@base-ui/react/combobox";
 import { Field } from "./Field.js";
 import { Button } from "./Button.js";
+import { Icon } from "./Icon.js";
 import { input } from "../../src/input.variants.js";
 import { popover } from "../../src/popover.variants.js";
 import { afterFormReset } from "../../src/core/native-controls.js";
+import { mergeChoices, requestChoices } from "../../src/core/choice-search.js";
+import { isFirstInvalidSelect } from "../../src/core/choices.js";
 import { searchSelect, searchSelectOptions } from "../../src/search-select.variants.js";
 import { usePortalAppearance, useValue } from "./state.js";
-import { resolveFieldSize } from "../../src/core/field-size.js";
 import { floatingLayer } from "../../src/popover.variants.js";
 function SearchSelect(props) {
-  const { label, options, multiple = false, value = multiple ? [] : "", name, help, error, required = false, disabled = false, placeholder = "Choose an option", searchPlaceholder = "Search options", emptyText = "No matching options", requiredMessage = "Choose at least one option.", clearable = true, open = false, size: sizeProp, controlSize: legacySize, className, triggerClass, contentClass, onValueChange, onOpenChange } = props;
-  const fieldSize = resolveFieldSize("SearchSelect", { size: sizeProp, controlSize: legacySize }).size;
+  const { label, options, searchOptions, multiple = false, value = multiple ? [] : "", name, form, fieldControl, help, error, required = false, disabled = false, placeholder = "Choose an option", searchPlaceholder = "Search options", emptyText = "No matching options", requiredMessage = "Choose at least one option.", clearable = true, open = false, size: fieldSize = "md", className, triggerClass, contentClass, onOpenChange } = props;
+  const errorId = `${useId()}-error`;
   const [current, setCurrent, resetCurrent] = useValue(props.value, value, (next) => {
     if (props.multiple) props.onValueChange?.(Array.isArray(next) ? next : []);
     else props.onValueChange?.(typeof next === "string" ? next : "");
   });
   const [active, setActive] = useValue(props.open, open, onOpenChange), [query, setQuery] = useState(""), [invalid, setInvalid] = useState(false);
+  const [remote, setRemote] = useState(), [remembered, setRemembered] = useState([]);
   const anchor = useRef(null), search = useRef(null), native = useRef(null), initial = useRef(value), latest = useRef(props);
   latest.current = props;
   const portal = usePortalAppearance(anchor, active), styles = searchSelect(), selected = Array.isArray(current) ? current : current ? [current] : [];
-  const labels = selected.map((value2) => options.find((option) => option.value === value2)?.label ?? value2), summary = labels.length > 1 ? `${labels.length} selected` : labels[0] ?? placeholder;
-  const filtered = searchSelectOptions(options, query), fieldError = error ?? (invalid && !selected.length ? requiredMessage : void 0);
+  const result = remote?.query === query ? remote : void 0;
+  const available = searchOptions ? mergeChoices(remembered, options, result?.options ?? []) : options;
+  const labels = selected.map((value2) => available.find((option) => option.value === value2)?.label ?? value2), summary = labels.length > 1 ? `${labels.length} selected` : labels[0] ?? placeholder;
+  const filtered = searchOptions ? result?.options ?? (query ? [] : options) : searchSelectOptions(options, query);
+  const searchStatus = searchOptions && !result ? "Searching\u2026" : result?.failed ? "Could not load options" : emptyText;
+  const fieldError = error ?? (invalid && !selected.length ? requiredMessage : void 0);
   const change = (next) => {
+    if (searchOptions) {
+      const ids = Array.isArray(next) ? next : [next];
+      setRemembered(available.filter((option) => ids.includes(option.value)));
+    }
     setInvalid(false);
     setCurrent(next);
   };
@@ -36,37 +47,57 @@ function SearchSelect(props) {
     if (!active) setQuery("");
   }, [active]);
   useEffect(() => {
+    setRemote(void 0);
+    if (active && !disabled && searchOptions) return requestChoices(searchOptions, query, setRemote);
+  }, [active, disabled, query, searchOptions]);
+  useEffect(() => {
     if (disabled && active) changeOpen(false);
   }, [disabled, active]);
   useEffect(() => afterFormReset(native.current?.form, () => {
     setInvalid(false);
     resetCurrent(latest.current.value ?? initial.current);
-  }), [resetCurrent]);
+  }), [form, resetCurrent]);
   const remove = (value2) => {
     anchor.current?.focus();
     change(multiple ? selected.filter((item) => value2 !== void 0 && item !== value2) : "");
   };
-  return /* @__PURE__ */ jsx(Field, { label, help, error: fieldError, required, className: styles.root({ class: className }), children: (control) => /* @__PURE__ */ jsxs("div", { className: "grid gap-[var(--reddb-spatial-gap-sm)]", "data-search-select": true, "data-multiple": multiple, children: [
-    /* @__PURE__ */ jsxs("select", { ref: native, name, multiple, value: multiple ? selected : selected[0] ?? "", disabled, required, tabIndex: -1, "aria-hidden": "true", className: "sr-only", onChange: (event) => change(multiple ? [...event.currentTarget.selectedOptions].map((option) => option.value) : event.currentTarget.value), onInvalid: (event) => {
-      event.preventDefault();
-      setInvalid(true);
-      const first = native.current?.form?.querySelector(":invalid");
-      if (!first || first === native.current) anchor.current?.focus();
-    }, children: [
-      !multiple && /* @__PURE__ */ jsx("option", { value: "", children: placeholder }),
-      options.map((option) => /* @__PURE__ */ jsx("option", { value: option.value, disabled: option.disabled, children: option.label }, option.value))
-    ] }),
+  const picker = (control) => /* @__PURE__ */ jsxs("div", { className: "grid gap-[var(--reddb-spatial-gap-sm)]", "data-search-select": true, "data-multiple": multiple, children: [
+    form !== false && /* @__PURE__ */ jsxs(
+      "select",
+      {
+        ref: native,
+        name,
+        form,
+        multiple,
+        value: multiple ? selected : selected[0] ?? "",
+        disabled,
+        required,
+        tabIndex: -1,
+        "aria-hidden": "true",
+        className: "sr-only",
+        onChange: (event) => change(multiple ? [...event.currentTarget.selectedOptions].map((option) => option.value) : event.currentTarget.value),
+        onInvalid: (event) => {
+          event.preventDefault();
+          setInvalid(true);
+          if (isFirstInvalidSelect(event.currentTarget)) anchor.current?.focus();
+        },
+        children: [
+          !multiple && !available.some((option) => option.value === "") && /* @__PURE__ */ jsx("option", { value: "", children: placeholder }),
+          available.map((option) => /* @__PURE__ */ jsx("option", { value: option.value, disabled: option.disabled, children: option.label }, option.value))
+        ]
+      }
+    ),
     /* @__PURE__ */ jsxs(Managed.Root, { multiple, value: multiple ? selected : selected[0] ?? null, onValueChange: (next) => {
       change(next ?? "");
       setQuery("");
       if (!multiple) changeOpen(false);
-    }, inputValue: query, onInputValueChange: setQuery, open: active, onOpenChange: changeOpen, disabled, items: filtered.map((option) => option.value), filter: null, itemToStringLabel: (value2) => options.find((option) => option.value === value2)?.label ?? value2, children: [
+    }, inputValue: query, onInputValueChange: setQuery, open: active, onOpenChange: changeOpen, disabled, items: filtered.map((option) => option.value), filter: null, itemToStringLabel: (value2) => available.find((option) => option.value === value2)?.label ?? value2, children: [
       /* @__PURE__ */ jsxs("div", { className: styles.row(), children: [
         /* @__PURE__ */ jsxs(Managed.Trigger, { ref: anchor, render: (nativeProps) => /* @__PURE__ */ jsx(Button, { ...control, ...nativeProps, role: "button", "aria-haspopup": "dialog", disabled, size: fieldSize, className: input({ size: fieldSize, class: styles.trigger({ class: triggerClass }) }) }), "aria-label": `${summary}, ${label}${required ? ", required" : ""}`, "data-search-select-trigger": true, children: [
           /* @__PURE__ */ jsx("span", { className: styles.summary({ class: !selected.length ? styles.placeholder() : void 0 }), children: summary }),
-          /* @__PURE__ */ jsx("span", { "aria-hidden": "true", children: "\u2304" })
+          /* @__PURE__ */ jsx(Icon, { icon: "chevron-down", size: "text", className: styles.chevron({ withClear: clearable && selected.length > 0 }), "aria-hidden": "true" })
         ] }),
-        clearable && selected.length > 0 && /* @__PURE__ */ jsx(Button, { variant: "ghost", size: fieldSize, disabled, className: styles.clear(), "aria-label": `Clear ${label}`, title: `Clear ${label}`, onClick: () => remove(), "data-search-select-clear": true, children: /* @__PURE__ */ jsx("span", { "aria-hidden": "true", children: "\xD7" }) })
+        clearable && selected.length > 0 && /* @__PURE__ */ jsx(Button, { variant: "ghost", size: fieldSize, disabled, className: styles.clear(), "aria-label": `Clear ${label}`, title: `Clear ${label}`, onClick: () => remove(), "data-search-select-clear": true, children: /* @__PURE__ */ jsx(Icon, { icon: "x", size: "text", "aria-hidden": "true" }) })
       ] }),
       /* @__PURE__ */ jsx(Managed.Portal, { container: portal.container, children: /* @__PURE__ */ jsx(Managed.Positioner, { className: floatingLayer(), style: { "--bits-popover-anchor-width": "var(--anchor-width)", "--bits-popover-content-available-height": "var(--available-height)" }, ...portal.attributes, sideOffset: 8, collisionPadding: 8, align: "start", children: /* @__PURE__ */ jsxs(Managed.Popup, { role: "dialog", "aria-label": label, initialFocus: search, "data-search-select-surface": true, className: popover({ class: styles.content({ class: contentClass }) }), children: [
         /* @__PURE__ */ jsx(Managed.Input, { ref: search, "aria-label": `Search ${label}`, placeholder: searchPlaceholder, className: input({ size: fieldSize, class: styles.search() }) }),
@@ -80,15 +111,22 @@ function SearchSelect(props) {
             /* @__PURE__ */ jsx("span", { className: "sr-only", children: "Selected" })
           ] })
         ] }, option.value)) }),
-        !filtered.length && /* @__PURE__ */ jsx("span", { role: "status", className: styles.empty(), children: emptyText })
+        !filtered.length && /* @__PURE__ */ jsx("span", { role: "status", className: styles.empty(), children: searchStatus })
       ] }) }) })
     ] }),
     multiple && selected.length > 0 && /* @__PURE__ */ jsx("ul", { className: styles.chips(), "aria-label": `Selected ${label}`, children: selected.map((value2, index) => /* @__PURE__ */ jsx("li", { className: "min-w-0 max-w-full", children: /* @__PURE__ */ jsxs(Button, { variant: "secondary", size: "sm", className: styles.chip(), disabled, "aria-label": `${labels[index]}, remove from ${label}`, onClick: () => remove(value2), "data-search-select-chip": true, children: [
       /* @__PURE__ */ jsx("span", { className: "min-w-0 truncate", children: labels[index] }),
-      /* @__PURE__ */ jsx("span", { "aria-hidden": "true", children: "\xD7" })
+      /* @__PURE__ */ jsx(Icon, { icon: "x", size: "text", "aria-hidden": "true" })
     ] }) }, value2)) }),
     /* @__PURE__ */ jsx("span", { className: "sr-only", role: "status", children: labels.length ? labels.join(", ") : "No options selected" })
-  ] }) });
+  ] });
+  if (fieldControl) {
+    return /* @__PURE__ */ jsxs("div", { className: styles.root({ class: className }), children: [
+      picker({ ...fieldControl, "aria-invalid": fieldError ? "true" : fieldControl["aria-invalid"], "aria-errormessage": fieldError ? errorId : fieldControl["aria-errormessage"] }),
+      fieldError && /* @__PURE__ */ jsx("span", { id: errorId, className: "sr-only", role: "alert", children: fieldError })
+    ] });
+  }
+  return /* @__PURE__ */ jsx(Field, { label, help, error: fieldError, required, className: styles.root({ class: className }), children: picker });
 }
 export {
   SearchSelect

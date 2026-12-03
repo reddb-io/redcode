@@ -96,6 +96,8 @@ import type {
   SessionListOutput,
   SessionStatsInput,
   SessionStatsOutput,
+  SessionModelSessionsInput,
+  SessionModelSessionsOutput,
   SessionUsageBackfillOutput,
   SessionCreateInput,
   SessionCreateOutput,
@@ -1750,6 +1752,7 @@ export function make(options: ClientOptions) {
               from: input?.["from"],
               to: input?.["to"],
               project: input?.["project"],
+              scopeDirectory: input?.["scopeDirectory"],
               timezone: input?.["timezone"],
               tools: input?.["tools"],
               series: input?.["series"],
@@ -1760,6 +1763,27 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ).then((value) => value.data),
+      modelSessions: (input: SessionModelSessionsInput, requestOptions?: RequestOptions) =>
+        request<SessionModelSessionsOutput>(
+          {
+            method: "GET",
+            path: `/api/experimental/session/stats/model-sessions`,
+            query: {
+              from: input["from"],
+              to: input["to"],
+              project: input["project"],
+              scopeDirectory: input["scopeDirectory"],
+              providerID: input["providerID"],
+              modelID: input["modelID"],
+              variant: input["variant"],
+              before: input["before"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
       usage: {
         backfill: (requestOptions?: RequestOptions) =>
           request<{ readonly data: SessionUsageBackfillOutput }>(

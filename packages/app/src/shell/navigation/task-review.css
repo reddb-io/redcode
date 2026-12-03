@@ -1,0 +1,121 @@
+.task-review {
+  --review-gap: var(--reddb-spatial-gap-md);
+  --review-inset: var(--reddb-spatial-inset-md);
+  --review-border: var(--reddb-color-elevation-base-border);
+  display: grid;
+  min-width: 0;
+  gap: var(--reddb-spatial-layout-gap-md);
+  padding: var(--reddb-spatial-inset-lg);
+  border: 1px solid var(--review-border);
+  border-radius: var(--reddb-radius-lg);
+  background: var(--reddb-color-elevation-base-surface);
+  color: var(--reddb-color-foreground);
+}
+.task-review h4,
+.task-review h5,
+.task-review p,
+.task-review pre {
+  margin: 0;
+}
+.task-review h4 {
+  font-size: var(--reddb-type-body-font-size);
+  font-weight: 600;
+}
+.task-review h5,
+.task-review-note,
+.task-review-meta,
+.task-review-identity > code {
+  font-size: var(--reddb-type-caption-font-size);
+  line-height: var(--line-height-compact);
+  color: var(--reddb-color-ink-muted);
+}
+.task-review h5 {
+  margin-block-end: var(--reddb-spatial-gap-sm);
+  font-weight: 500;
+}
+.task-review-list {
+  border: 1px solid var(--review-border);
+  border-radius: var(--reddb-radius-md);
+}
+.task-review-list > article {
+  min-width: 0;
+  padding: var(--review-inset);
+}
+.task-review-list > article + article {
+  border-top: 1px solid var(--review-border);
+}
+.task-review-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--review-gap);
+}
+.task-review-line > code {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.task-review-check,
+.task-review-difference {
+  display: grid;
+  gap: var(--review-gap);
+  overflow-wrap: anywhere;
+}
+.task-review-check {
+  background: var(--reddb-color-elevation-sunken-surface);
+  border-radius: inherit;
+}
+.task-review-check > p {
+  color: var(--reddb-color-ink-muted);
+}
+.task-review-attempt {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--review-gap);
+}
+.task-review-identity {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.task-review-identity > code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-review .task-review-action {
+  margin-inline-start: auto;
+}
+.task-review-response {
+  flex-basis: 100%;
+  min-width: 0;
+  padding-block-start: var(--review-inset);
+  border-top: 1px solid var(--review-border);
+}
+.task-review .task-review-disclosure {
+  border: 0;
+}
+.task-review-disclosure > button {
+  min-height: var(--reddb-spatial-control-height-sm);
+  width: auto;
+  gap: var(--review-gap);
+  padding-inline: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--reddb-color-ink-muted);
+}
+.task-review-meta {
+  display: grid;
+  gap: var(--reddb-spatial-gap-sm);
+  overflow-wrap: anywhere;
+}
+.task-review pre {
+  max-height: 14rem;
+  margin-block-start: var(--review-gap);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--reddb-type-caption-font-size);
+  line-height: var(--line-height-base);
+}

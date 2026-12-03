@@ -3,6 +3,7 @@ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { useEffect, useRef, useState } from "react";
 import { Combobox as Managed } from "@base-ui/react/combobox";
 import { Button, Dialog, Field, Kbd, Popover, quietControl, useControllableValue } from "@reddb-io/design-system/base";
+import { requestChoices } from "@reddb-io/design-system/base/interaction";
 import { input, combobox } from "@reddb-io/design-system/base/recipes";
 import { commandGroups } from "../../src/composites/command-palette.behavior.js";
 import { commandPalette } from "../../src/composites/command-palette.variants.js";
@@ -12,6 +13,7 @@ function CommandPalette(props) {
     contentLabel,
     label,
     commands = [],
+    searchCommands,
     open = false,
     onOpenChange,
     disabled = false,
@@ -36,7 +38,16 @@ function CommandPalette(props) {
     command.onselect?.();
     onSelect?.(command);
   }, [active, onSelect]);
-  const s = commandPalette(), c = combobox(), groups = commandGroups(commands, query);
+  const [remote, setRemote] = useState();
+  useEffect(() => {
+    setRemote(void 0);
+    if (active && !disabled && searchCommands) return requestChoices(searchCommands, query, setRemote);
+  }, [active, disabled, searchCommands, query]);
+  const result = remote?.query === query ? remote : void 0;
+  const available = searchCommands ? result?.options ?? [] : commands;
+  const groups = commandGroups(available, searchCommands ? "" : query);
+  const status = searchCommands && !result ? "Searching\u2026" : result?.failed ? "Could not load commands" : emptyLabel;
+  const s = commandPalette(), c = combobox();
   const search = active && /* @__PURE__ */ jsx(Field, { label, className: s.search(), children: (control) => /* @__PURE__ */ jsxs(
     Managed.Root,
     {
@@ -52,9 +63,9 @@ function CommandPalette(props) {
       inputValue: query,
       onInputValueChange: setQuery,
       disabled,
-      itemToStringLabel: (id) => commands.find((command) => command.id === id)?.label ?? "",
+      itemToStringLabel: (id) => available.find((command) => command.id === id)?.label ?? "",
       onValueChange: (id) => {
-        const command = commands.find((item) => item.id === id);
+        const command = available.find((item) => item.id === id);
         if (!command || command.disabled) return;
         if (presentation === "popover") {
           command.onselect?.();
@@ -76,7 +87,7 @@ function CommandPalette(props) {
             !!command.shortcut?.length && /* @__PURE__ */ jsx("span", { className: s.keys(), "aria-hidden": "true", children: command.shortcut.map((key, index) => /* @__PURE__ */ jsx(Kbd, { keys: [key], size: "sm" }, index)) })
           ] }, command.id))
         ] }, group.label)) }),
-        !groups.length && /* @__PURE__ */ jsx("p", { role: "status", className: c.empty(), children: emptyLabel })
+        !groups.length && /* @__PURE__ */ jsx("p", { role: "status", className: c.empty(), children: status })
       ]
     }
   ) });

@@ -8,10 +8,10 @@ function sidebarRailSizing(sizing, labelled = false) {
   const px = (value) => `${value}px`;
   const size = sizing.itemSize === void 0 ? "var(--reddb-spatial-control-height-md)" : px(sizing.itemSize);
   const hit = `max(${size},var(--reddb-spatial-target-min))`;
-  const padding = sizing.railPadding === void 0 ? "var(--reddb-spatial-inset-sm)" : px(sizing.railPadding);
+  const padding = sizing.railPadding === void 0 ? labelled ? "var(--reddb-spatial-gap-sm)" : "var(--reddb-spatial-inset-sm)" : px(sizing.railPadding);
   const root = {}, item = {}, face = {}, glyph = {}, label = {}, list = {};
   if (sizing.itemSize !== void 0 || sizing.railWidth !== void 0 || sizing.railPadding !== void 0) {
-    const natural = `calc(${labelled ? `max(6.65em,${hit} * 2)` : hit} + 2 * ${padding})`;
+    const natural = `calc(${labelled ? `max(8em,${hit} * 2)` : hit} + 2 * ${padding})`;
     root.minWidth = `calc(${hit} + 2 * ${padding} + 1px)`;
     root.width = `max(${sizing.railWidth === void 0 ? natural : px(sizing.railWidth)},calc(${hit} + 2 * ${padding} + 1px))`;
   }
@@ -26,7 +26,7 @@ function sidebarRailSizing(sizing, labelled = false) {
       item.height = hit;
     }
   }
-  if (sizing.iconSize !== void 0) glyph.width = glyph.height = `min(${px(sizing.iconSize)},calc(${hit} - 2px))`;
+  if (sizing.iconSize !== void 0) glyph.width = glyph.height = `min(${px(sizing.iconSize)},calc(${hit} - 4px))`;
   if (sizing.labelSize !== void 0) label.fontSize = px(sizing.labelSize);
   if (labelled && sizing.labelGap !== void 0) item.gap = px(sizing.labelGap);
   if (sizing.itemGap !== void 0) list.gap = px(sizing.itemGap);

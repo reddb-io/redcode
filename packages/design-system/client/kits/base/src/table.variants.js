@@ -24,7 +24,13 @@ const table = tv({
       "px-[var(--reddb-spatial-inset-md)] py-[var(--reddb-spatial-inset-sm)]",
       "align-middle text-foreground"
     ].join(" ")
-  }
+  },
+  variants: {
+    striped: {
+      true: { table: "[&>tbody>tr:where(:nth-child(even))]:bg-muted/50 [&>tbody>tr:hover]:bg-state-hover" }
+    }
+  },
+  defaultVariants: { striped: false }
 }, typeRoleMerge);
 export {
   table

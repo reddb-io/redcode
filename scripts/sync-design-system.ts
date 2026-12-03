@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { createHash } from "node:crypto"
 import { join, resolve } from "node:path"
 import { tmpdir } from "node:os"
+import { pathToFileURL } from "node:url"
 
 const root = resolve(import.meta.dir, "..")
 const source = resolve(process.argv[2] ?? join(root, "../design-system"))
@@ -35,23 +36,10 @@ symlinkSync(
   process.platform === "win32" ? "junction" : "dir",
 )
 
-// The pinned compiler also creates a dependency link. Adapt only its temporary
-// copy so Windows builds need no symlink privilege; Kit sources stay untouched.
-if (process.platform === "win32") {
-  const compiler = join(producer.path, "scripts/producer/src/compile-delivery.ts")
-  const content = readFileSync(compiler, "utf8")
-  const links = [
-    'symlinkSync(join(toolRoot, "node_modules"), link, "dir")',
-    'symlinkSync(join(toolRoot, "node_modules"), join(root, "node_modules"), "dir")',
-  ]
-  if (links.some((link) => !content.includes(link)))
-    throw new Error("The pinned React compiler's dependency links have changed")
-  writeFileSync(compiler, links.reduce((text, link) => text.replace(link, link.replace('"dir"', '"junction"')), content))
-}
-
 // The receipt hashes bytes. Keep the producer's temporary clone canonical on Windows too.
 const gitConfigCount = Number(process.env.GIT_CONFIG_COUNT ?? 0)
-await Bun.$`bun ${join(producer.path, "scripts/producer/src/cli.ts")}`.cwd(root).env({
+const loader = pathToFileURL(Bun.resolveSync("tsx", join(root, "packages/design-system-tools"))).href
+await Bun.$`node --import ${loader} ${join(producer.path, "scripts/producer/src/cli.ts")}`.cwd(root).env({
   ...process.env,
   GIT_CONFIG_COUNT: String(gitConfigCount + 1),
   [`GIT_CONFIG_KEY_${gitConfigCount}`]: "core.autocrlf",
@@ -149,7 +137,6 @@ receipt.consumer = {
   name: manifest.consumer,
   framework: "react",
   upstreamPackageSha256,
-  ...(process.platform === "win32" ? { producerAdaptations: ["windows-react-dependency-junction"] } : {}),
 }
 writeFileSync(receiptPath, JSON.stringify(receipt, null, 2) + "\n")
 

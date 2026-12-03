@@ -243,8 +243,8 @@ test("reconciles task contributions through the DS and preserves an uncertain ap
   await expect(
     page.getByRole("navigation", { name: "Agents", exact: true }).getByRole("button", { name: "Tasks", exact: true }),
   ).toHaveAttribute("aria-current", "page")
-  await expect(workspace.getByLabel("Session", { exact: true })).toBeEnabled()
-  await workspace.getByLabel("Session", { exact: true }).selectOption(mock.sessionID)
+  await workspace.getByRole("button", { name: /, Session$/ }).click()
+  await page.getByRole("option", { name: fixture.sessions[0].title, exact: true }).click()
   await expect(workspace.getByText("Deliver a verified task workflow", { exact: true })).toBeVisible()
   await expect(workspace.getByText("Context version aaaaaaaaaaaa", { exact: true })).toBeVisible()
   await expect(workspace.getByRole("progressbar", { name: "Task completion" })).toHaveAttribute("aria-valuenow", "2")
@@ -269,7 +269,8 @@ test("reconciles task contributions through the DS and preserves an uncertain ap
   await expect(contribution.getByText("bash · check-api · Succeeded", { exact: true })).toBeVisible()
   await expect(detail.getByRole("heading", { name: "Files changed by multiple prerequisites" })).toBeVisible()
   const integration = detail.getByRole("region", { name: "Reconcile results", exact: true })
-  await integration.getByLabel("Target checkout on this host", { exact: true }).selectOption(fixture.directory)
+  await integration.getByRole("button", { name: /, Target checkout on this host$/ }).click()
+  await page.getByRole("option", { name: fixture.directory, exact: true }).click()
   await detail.getByRole("tab", { name: "Reconciliation stages", exact: true }).click()
   await expect(detail.getByRole("list", { name: "Reconciliation stages", exact: true })).toBeVisible()
   await detail.getByRole("tab", { name: "Task details", exact: true }).click()
@@ -350,8 +351,8 @@ test("keeps task navigation usable when reconciliation fails and recovers on ref
   mock.state.reportUnavailable = true
   await page.goto("/agents?view=tasks")
   const workspace = page.getByRole("region", { name: "Agents", exact: true })
-  await expect(workspace.getByLabel("Session", { exact: true })).toBeEnabled()
-  await workspace.getByLabel("Session", { exact: true }).selectOption(mock.sessionID)
+  await workspace.getByRole("button", { name: /, Session$/ }).click()
+  await page.getByRole("option", { name: fixture.sessions[0].title, exact: true }).click()
   const graph = workspace.getByRole("list", { name: "Task dependencies", exact: true })
   await expect(graph.getByText("Delegated revision 1", { exact: true })).toBeVisible()
   await expect(graph.getByText("Stale", { exact: true })).toBeVisible()
@@ -1724,7 +1725,8 @@ test("shows unknown initial CPU usage and hides stale resources after a failed r
     host.getByRole("meter", { name: "RAM available / limit", exact: true }).locator("[data-radial-progress] > svg"),
   ).toBeVisible()
   await expect(host.getByRole("progressbar")).toHaveCount(0)
-  await host.getByRole("combobox", { name: "Time window", exact: true }).selectOption("60000")
+  await host.getByRole("button", { name: /, Time window$/ }).click()
+  await page.getByRole("option", { name: "Last minute", exact: true }).click()
   for (const percent of [25, 42, 36, 58, 44, 31]) {
     resources.cpu.utilization = percent / 100
     resources.sampledAt += 5000
@@ -1814,9 +1816,10 @@ test("keeps a bounded resource history in the memory view", async ({ page }) => 
   await expect(host.getByText("Terminal · Test terminal · PID 42")).toBeVisible()
   await expect(host.getByText("Shared with server")).toBeVisible()
   await expect(host.getByText("Task · Test task · PID 43")).toBeVisible()
-  await host.getByRole("combobox", { name: "Keep history" }).selectOption("86400000")
+  await host.getByRole("button", { name: /, Keep history$/ }).click()
+  await page.getByRole("option", { name: "24 hours", exact: true }).click()
   await page.reload()
-  await expect(host.getByRole("combobox", { name: "Keep history" })).toHaveValue("86400000")
+  await expect(host.getByRole("button", { name: "24 hours, Keep history", exact: true })).toBeVisible()
   await expect(host.locator("data").filter({ hasText: "0.125 GiB" })).toBeVisible()
   await expect(host.getByText("Terminal · Test terminal · PID 42")).toBeVisible()
   await expect(host.getByText("Show recorded memory", { exact: true }).first()).toBeVisible()
@@ -2406,7 +2409,8 @@ test("shows native daily usage with linked charts, explicit coverage and project
     "aria-pressed",
     "true",
   )
-  await workspace.getByLabel("Project", { exact: true }).selectOption(fixture.project.id)
+  await workspace.getByRole("button", { name: /, Project$/ }).click()
+  await page.getByRole("option", { name: fixture.project.name, exact: true }).click()
   await expect.poll(() => usage.requests.at(-1)?.searchParams.get("project")).toBe(fixture.project.id)
   expect(usage.requests.at(-1)?.searchParams.get("series")).toBe("daily")
   usage.state.history = true

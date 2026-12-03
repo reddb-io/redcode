@@ -10,8 +10,7 @@ import {
   LoadingIndicator,
   ToggleButton,
   StateIllustration,
-  collectionView,
-  warnDeprecated
+  collectionView
 } from "@reddb-io/design-system/base";
 import {
   tableEmptyCompact,
@@ -32,7 +31,6 @@ function TableExplorer({
   rowKey,
   total,
   context,
-  error,
   editable = false,
   changes = [],
   onchangeschange,
@@ -58,10 +56,7 @@ function TableExplorer({
     setBusy(false);
     return () => controller.current?.abort();
   }, [context]);
-  useEffect(() => {
-    if (error != null) warnDeprecated("TableExplorer", "error", 'state="error" with errorMessage');
-  }, [error]);
-  const resolvedState = state ?? (error ? "error" : void 0), message = errorMessage ?? (error || "Could not load rows."), view = collectionView(resolvedState, rows.length);
+  const message = errorMessage ?? "Could not load rows.", view = collectionView(state, rows.length);
   const visible = filterTableRows(rows, filters), gridColumns = explorerTableColumns(columns, visible), count = Object.values(filters).filter((value) => value.trim()).length, request = tableQueryRequest(
     queryColumns.filter((key) => projection[key] !== false),
     limit
@@ -105,7 +100,7 @@ function TableExplorer({
     {
       ref: root,
       "data-table-explorer": true,
-      "data-state": resolvedState ?? "ready",
+      "data-state": state ?? "ready",
       "aria-busy": view.busy || busy ? true : void 0,
       "aria-label": label,
       className: `${chrome.root} ${className}`,
@@ -148,7 +143,7 @@ function TableExplorer({
             total ?? rows.length,
             " rows"
           ] }),
-          resolvedState === "refreshing" && !view.placeholder && /* @__PURE__ */ jsx(LoadingIndicator, { size: "sm", label: "Refreshing" })
+          state === "refreshing" && !view.placeholder && /* @__PURE__ */ jsx(LoadingIndicator, { size: "sm", label: "Refreshing" })
         ] }),
         projectionOpen && onquery && /* @__PURE__ */ jsxs("div", { className: styles.detail, children: [
           /* @__PURE__ */ jsxs("div", { className: chrome.toolbar, children: [

@@ -1,3 +1,4 @@
+import { chooseOption, selectTrigger } from "../utils/searchable-select"
 import { expect, test, type Page } from "@playwright/test"
 import type { SessionMessageInfo } from "@opencode/client/promise"
 import { timelinePresets } from "@opencode/session-ui/timeline/detail"
@@ -193,17 +194,17 @@ test("conversation width clears outputs while the composer fills its panel", asy
 
   await page.getByRole("button", { name: "Settings", exact: true }).click()
   const settings = page.getByTestId("settings-screen")
-  const width = settings.getByRole("combobox", { name: "Conversation width", exact: true })
-  await expect(width).toHaveValue("wide")
-  await width.selectOption("comfortable")
+  const width = selectTrigger(settings, "Conversation width")
+  await expect(width).toHaveText("Wide")
+  await chooseOption(page, settings, "Conversation width", "Comfortable")
   await settings.getByRole("button", { name: "Back to app", exact: true }).click()
   await expect(row).toBeVisible()
   await expect.poll(async () => (await row.boundingBox())!.width).toBeLessThan(wide.row.width)
   await expectFullComposer()
   await page.getByRole("button", { name: "Settings", exact: true }).click()
-  await width.selectOption("full")
+  await chooseOption(page, settings, "Conversation width", "Full width")
   await page.reload()
-  await expect(width).toHaveValue("full")
+  await expect(width).toHaveText("Full width")
   await settings.getByRole("button", { name: "Back to app", exact: true }).click()
   await tab(page, fixture.sourceID).click()
   await expect(row).toBeVisible()

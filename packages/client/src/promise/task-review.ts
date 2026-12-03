@@ -15,6 +15,8 @@ export type ReviewRow = {
     | "accepted"
     | "unverified"
   details: string[]
+  attempt?: { driver?: string; request: string; child?: string }
+  proof?: { reference: string; exit?: number; output?: string; explanation?: string }
   answer?: AnswerRef
 }
 
@@ -27,6 +29,7 @@ export function taskReview(report: TodoReconciliation): ReviewRow[] {
       group,
       id: "external/" + attempt.requestID,
       name: [attempt.driver, attempt.requestID].filter(Boolean).join(" · "),
+      attempt: { driver: attempt.driver, request: attempt.requestID, child: attempt.childID },
       state: attempt.cancelledAt != null ? "cancelled" : attempt.status,
       details: [attempt.childID, attempt.excerpt].filter((s): s is string => !!s),
       answer:
@@ -48,6 +51,7 @@ export function taskReview(report: TodoReconciliation): ReviewRow[] {
       group: child.current && !replaced ? "current" : "previous",
       id: child.sessionID + "/" + child.promptID,
       name: child.sessionID,
+      attempt: { request: child.promptID, child: child.sessionID },
       state: child.completion?.status === "cancelled" ? "cancelled" : child.execution,
       details: [child.response?.text].filter((s): s is string => !!s),
       answer: child.response && { sessionID: child.sessionID, messageID: child.response.messageID },
@@ -85,6 +89,12 @@ export function taskReview(report: TodoReconciliation): ReviewRow[] {
       group: "verification",
       id: "check/" + check.messageID + "/" + check.callID,
       name: report.task.externalInputs?.command ?? check.callID,
+      proof: {
+        reference: check.callID + " · " + check.messageID,
+        exit: check.exit ?? undefined,
+        output: check.excerpt,
+        explanation: cited ? evidence?.explanation : undefined,
+      },
       state: cited
         ? "accepted"
         : check.passed
@@ -105,6 +115,7 @@ export function taskReview(report: TodoReconciliation): ReviewRow[] {
       group: "verification",
       id: "evidence/" + evidence.callID,
       name: report.acceptedCommand ?? evidence.tool,
+      proof: { reference: evidence.callID + " · " + evidence.messageID, explanation: evidence.explanation },
       state: "accepted",
       details: [evidence.callID + " · " + evidence.messageID, evidence.explanation],
     })

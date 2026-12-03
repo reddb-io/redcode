@@ -15,6 +15,7 @@ function MetricStrip({ label, items, className }) {
       children: uniqueEntities(items, "MetricStrip").map((metric) => /* @__PURE__ */ jsx(
         KpiCard,
         {
+          action: metric.action,
           label: metric.label,
           value: metric.value,
           description: metric.description,

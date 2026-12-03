@@ -998,12 +998,17 @@ export type SessionStatsInput = {
   readonly from?: number | undefined
   readonly to?: number | undefined
   readonly project?: Project.ID | undefined
+  readonly scopeDirectory?: AbsolutePath | undefined
   readonly timezone?: string | undefined
   readonly tools?: "none" | "summary" | "detail" | undefined
   readonly series?: "daily" | undefined
 }
 export type SessionStatsOutput = {
-  readonly range: { readonly from: DateTime.Utc; readonly to: DateTime.Utc }
+  readonly range: {
+    readonly from: DateTime.Utc
+    readonly to: DateTime.Utc
+    readonly scopeDirectory?: string | undefined
+  }
   readonly sessions: number
   readonly subagents: number
   readonly prompts: number
@@ -1103,6 +1108,24 @@ export type SessionStatsOutput = {
   }>
 }
 export type SessionStatsOperation<E = never> = (input?: SessionStatsInput) => Effect.Effect<SessionStatsOutput, E>
+
+export type SessionModelSessionsInput = {
+  readonly from: number
+  readonly to: number
+  readonly project?: Project.ID | undefined
+  readonly scopeDirectory?: AbsolutePath | undefined
+  readonly providerID: string
+  readonly modelID: string
+  readonly variant?: string | undefined
+  readonly before?: Session.ID | undefined
+}
+export type SessionModelSessionsOutput = {
+  readonly data: ReadonlyArray<Session.Info>
+  readonly next?: Session.ID | undefined
+}
+export type SessionModelSessionsOperation<E = never> = (
+  input: SessionModelSessionsInput,
+) => Effect.Effect<SessionModelSessionsOutput, E>
 
 export type SessionUsageBackfillOutput = {
   readonly sidecar: string
@@ -6259,6 +6282,7 @@ export interface SessionApi<E = never> {
   }
   readonly list: SessionListOperation<E>
   readonly stats: SessionStatsOperation<E>
+  readonly modelSessions: SessionModelSessionsOperation<E>
   readonly usage: { readonly backfill: SessionUsageBackfillOperation<E> }
   readonly create: SessionCreateOperation<E>
   readonly import: SessionImportOperation<E>

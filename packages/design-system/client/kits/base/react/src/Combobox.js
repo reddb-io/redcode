@@ -1,28 +1,39 @@
 "use client";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-import { useRef } from "react";
+import { mergeChoices, requestChoices, searchChoices } from "../../src/core/choice-search.js";
+import { useEffect, useRef, useState } from "react";
 import { Combobox as Managed } from "@base-ui/react/combobox";
 import { Field } from "./Field.js";
 import { input } from "../../src/input.variants.js";
 import { combobox } from "../../src/combobox.variants.js";
 import { popover } from "../../src/popover.variants.js";
 import { usePortalAppearance, useValue } from "./state.js";
-import { resolveFieldSize } from "../../src/core/field-size.js";
 import { floatingLayer } from "../../src/popover.variants.js";
 function Combobox(props) {
-  const { label, options, name, value = "", inputValue = options.find((option) => option.value === value)?.label ?? "", help, error, required = false, disabled = false, placeholder, open = false, size: sizeProp, controlSize: legacySize, className, inputClass, contentClass, itemClass, onValueChange, onInputValueChange, onOpenChange } = props;
-  const fieldSize = resolveFieldSize("Combobox", { size: sizeProp, controlSize: legacySize }).size;
+  const { label, options, searchOptions, name, help, error, required = false, disabled = false, placeholder, open = false, size: fieldSize = "md", className, inputClass, contentClass, itemClass, onValueChange, onInputValueChange, onOpenChange } = props;
   const [selected, setSelected] = useValue(props.value, "", onValueChange), [text, setText] = useValue(props.inputValue, options.find((option) => option.value === selected)?.label ?? "", onInputValueChange);
   const [active, setActive] = useValue(props.open, open, onOpenChange), anchor = useRef(null), portal = usePortalAppearance(anchor, active), styles = combobox({ size: fieldSize });
-  const query = text.trim().toLocaleLowerCase(), filtered = query ? options.filter((option) => option.label.toLocaleLowerCase().includes(query)) : options;
+  const [remote, setRemote] = useState();
+  const [remembered, setRemembered] = useState();
+  useEffect(() => {
+    setRemote(void 0);
+    if (active && !disabled && searchOptions) return requestChoices(searchOptions, text, setRemote);
+  }, [active, disabled, searchOptions, text]);
+  const result = remote?.query === text ? remote : void 0;
+  const filtered = searchOptions ? result?.options ?? [] : searchChoices(options, text);
+  const available = searchOptions ? mergeChoices(remembered ? [remembered] : [], options, result?.options ?? []) : options;
+  const status = searchOptions && !result ? "Searching\u2026" : result?.failed ? "Could not load options" : "No matching options";
   return /* @__PURE__ */ jsx(Field, { label, help, error, required, className: styles.root({ class: className }), children: (control) => /* @__PURE__ */ jsxs(
     Managed.Root,
     {
-      items: options.map((option) => option.value),
+      filter: null,
+      items: filtered.map((option) => option.value),
       value: selected || null,
       onValueChange: (next) => {
+        const choice = available.find((option) => option.value === next);
+        if (searchOptions) setRemembered(choice);
         setSelected(next ?? "");
-        setText(options.find((option) => option.value === next)?.label ?? "");
+        setText(choice?.label ?? "");
       },
       inputValue: text,
       onInputValueChange: setText,
@@ -31,7 +42,7 @@ function Combobox(props) {
       disabled,
       name,
       required,
-      itemToStringLabel: (value2) => options.find((option) => option.value === value2)?.label ?? "",
+      itemToStringLabel: (value) => available.find((option) => option.value === value)?.label ?? "",
       children: [
         /* @__PURE__ */ jsx("div", { className: styles.control(), "data-combobox": true, children: /* @__PURE__ */ jsx(Managed.Input, { ...control, ref: anchor, placeholder, className: input({ size: fieldSize, class: styles.input({ class: inputClass }) }) }) }),
         /* @__PURE__ */ jsx(Managed.Portal, { container: portal.container, children: /* @__PURE__ */ jsx(Managed.Positioner, { className: floatingLayer(), ...portal.attributes, sideOffset: 8, collisionPadding: 8, children: /* @__PURE__ */ jsxs(Managed.Popup, { "data-combobox-surface": true, "data-avoid-collisions": "true", className: popover({ class: styles.content({ class: contentClass }) }), children: [
@@ -42,7 +53,7 @@ function Combobox(props) {
               /* @__PURE__ */ jsx("span", { className: "sr-only", children: "Selected" })
             ] })
           ] }, option.value)) }),
-          filtered.length === 0 && /* @__PURE__ */ jsx("span", { "data-combobox-empty": true, className: styles.empty(), children: "No matching options" })
+          filtered.length === 0 && /* @__PURE__ */ jsx("span", { role: "status", "data-combobox-empty": true, className: styles.empty(), children: status })
         ] }) }) })
       ]
     }

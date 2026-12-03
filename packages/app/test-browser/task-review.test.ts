@@ -65,7 +65,7 @@ test("the workbench opens only the selected attempt and distinguishes a passing 
     expect(host.textContent).toContain("Passed · awaiting acceptance")
     expect(requests).toEqual([])
     const open = [...host.querySelectorAll("article")]
-      .find((item) => item.textContent.includes("first"))!
+      .find((item) => item.textContent.includes("Cancelled"))!
       .querySelector("button")!
     await act(() => open.click())
     expect(requests).toEqual(["reply-1"])

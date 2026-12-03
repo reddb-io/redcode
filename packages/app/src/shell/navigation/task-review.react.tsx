@@ -2,11 +2,27 @@
 import { useEffect, useState } from "react"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { Badge } from "@reddb-io/design-system/base/Badge"
+import { Disclosure } from "@reddb-io/design-system/base/Disclosure"
 import type { AnswerPage, AnswerRef, ReviewRow } from "@opencode/client/promise"
 import type { SharedLanguage } from "@/runtime/react/language"
+import "./task-review.css"
 
-const groups = ["current", "previous", "differences", "verification"] as const
+const groups = ["verification", "current", "previous", "differences"] as const
 type ReadAnswer = (ref: AnswerRef, signal: AbortSignal, cursor?: string) => Promise<AnswerPage>
+
+function tone(state: ReviewRow["state"]) {
+  switch (state) {
+    case "accepted":
+      return "success"
+    case "failed":
+      return "danger"
+    case "running":
+    case "pending":
+      return "info"
+    default:
+      return "neutral"
+  }
+}
 
 export function TaskReview(props: {
   rows: ReviewRow[]
@@ -17,51 +33,83 @@ export function TaskReview(props: {
   const { t } = props.language
   if (!props.rows.length) return null
   return (
-    <section aria-label={t("agentTasks.attempts")}>
-      <h4 className="text-13-medium">{t("agentTasks.attempts")}</h4>
+    <section className="task-review" aria-label={t("agentTasks.attempts")}>
+      <h4>{t("agentTasks.attempts")}</h4>
       {groups.map((group) => {
         const items = props.rows.filter((row) => row.group === group)
         if (!items.length)
           return group === "differences" && props.rows.filter((row) => row.group === "current").length > 1 ? (
-            <p key={group} className="my-2 text-caption text-ink-muted">
+            <p className="task-review-note" key={group}>
               {t("agentTasks.noDifferences")}
             </p>
           ) : null
         return (
-          <div key={group} className="mt-2">
-            <h5 className="text-caption text-ink-muted">{t(`agentTasks.review.${group}`)}</h5>
-            {items.map((row) => (
-              <article key={row.id} className="min-w-0 border-s border-v2-border-border-base ps-2 py-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="break-all text-13-medium">{row.name}</span>
-                  {row.state && <Badge>{t(`agentTasks.status.${row.state}`)}</Badge>}
-                </div>
-                {row.group === "differences" || row.group === "verification"
-                  ? row.details.map((line, index) => (
-                      <p key={index} className="whitespace-pre-wrap break-words text-caption">
-                        {line}
-                      </p>
-                    ))
-                  : row.details[0] && (
-                      <p className="truncate text-caption text-ink-muted" title={row.details[0]}>
-                        {row.details[0]}
-                      </p>
-                    )}
-                {row.answer && (
-                  <Answer
-                    key={row.answer.messageID}
-                    target={row.answer}
-                    language={props.language}
-                    read={props.readAnswer}
-                  />
-                )}
-              </article>
-            ))}
+          <div className="task-review-group" key={group}>
+            <h5>{t(`agentTasks.review.${group}`)}</h5>
+            <div className="task-review-list">
+              {items.map((row) => {
+                const badge = row.state && <Badge tone={tone(row.state)}>{t(`agentTasks.status.${row.state}`)}</Badge>
+                const proof = row.proof
+                if (proof)
+                  return (
+                    <article key={row.id} className="task-review-check">
+                      <div className="task-review-line">
+                        <code>{row.name}</code>
+                        {badge}
+                      </div>
+                      {proof.explanation && <p>{proof.explanation}</p>}
+                      <Disclosure label={t("agentTasks.checkDetails")} className="task-review-disclosure">
+                        <div className="task-review-meta">
+                          {proof.exit != null && <span>{t("agentTasks.exitCode", { code: proof.exit })}</span>}
+                          <code>{proof.reference}</code>
+                        </div>
+                        {proof.output && <pre>{proof.output}</pre>}
+                      </Disclosure>
+                    </article>
+                  )
+                const attempt = row.attempt
+                if (attempt)
+                  return (
+                    <article key={row.id} className="task-review-attempt">
+                      <div className="task-review-identity">
+                        <div className="task-review-line">
+                          <strong>
+                            {attempt.driver === "claude"
+                              ? "Claude"
+                              : attempt.driver === "codex"
+                                ? "Codex"
+                                : t("agentTasks.childAgent")}
+                          </strong>
+                          {badge}
+                        </div>
+                        {(items.length > 1 || !row.answer) && <code title={attempt.request}>{attempt.request}</code>}
+                      </div>
+                      {row.answer && (
+                        <Answer
+                          key={row.answer.messageID}
+                          target={row.answer}
+                          attempt={attempt}
+                          language={props.language}
+                          read={props.readAnswer}
+                        />
+                      )}
+                    </article>
+                  )
+                return (
+                  <article key={row.id} className="task-review-difference">
+                    <strong>{row.name}</strong>
+                    {row.details.map((line, index) => (
+                      <p key={index}>{line}</p>
+                    ))}
+                  </article>
+                )
+              })}
+            </div>
           </div>
         )
       })}
       {props.issue && (
-        <p className="mt-2 text-caption" role="status">
+        <p className="task-review-note" role="status">
           {props.issue}
         </p>
       )}
@@ -69,7 +117,12 @@ export function TaskReview(props: {
   )
 }
 
-function Answer(props: { target: AnswerRef; language: SharedLanguage; read: ReadAnswer }) {
+function Answer(props: {
+  target: AnswerRef
+  attempt: NonNullable<ReviewRow["attempt"]>
+  language: SharedLanguage
+  read: ReadAnswer
+}) {
   const { t } = props.language
   const [open, setOpen] = useState(false)
   const [pages, setPages] = useState<Array<string | undefined>>([undefined])
@@ -97,6 +150,8 @@ function Answer(props: { target: AnswerRef; language: SharedLanguage; read: Read
     <>
       <Button
         variant="ghost"
+        size="sm"
+        className="task-review-action"
         aria-expanded={open}
         onClick={() => {
           setOpen(!open)
@@ -107,20 +162,23 @@ function Answer(props: { target: AnswerRef; language: SharedLanguage; read: Read
       </Button>
       {open &&
         (error ? (
-          <div role="alert">
+          <div className="task-review-response" role="alert">
             {error}{" "}
             <Button variant="ghost" onClick={() => retry(attempt + 1)}>
               {t("common.retry")}
             </Button>
           </div>
         ) : reply ? (
-          <div>
-            <p className="text-caption text-ink-muted">
-              {t(`agentTasks.source.${reply.source}`)} · {messageID}
-            </p>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words">
-              {reply.text || t("agentTasks.noAnswerText")}
-            </pre>
+          <div className="task-review-response">
+            <p className="task-review-note">{t(`agentTasks.source.${reply.source}`)}</p>
+            <pre>{reply.text || t("agentTasks.noAnswerText")}</pre>
+            <Disclosure label={t("agentTasks.attemptDetails")} className="task-review-disclosure">
+              <div className="task-review-meta">
+                {[props.attempt.request, props.attempt.child, messageID].filter(Boolean).map((id, i) => (
+                  <code key={i}>{id}</code>
+                ))}
+              </div>
+            </Disclosure>
             {pages.length > 1 && (
               <Button variant="ghost" onClick={() => setPages(pages.slice(0, -1))}>
                 {t("agentTasks.previousPage")}
@@ -133,7 +191,9 @@ function Answer(props: { target: AnswerRef; language: SharedLanguage; read: Read
             )}
           </div>
         ) : (
-          <p role="status">{t("agentTasks.loadingAnswer")}</p>
+          <p className="task-review-response" role="status">
+            {t("agentTasks.loadingAnswer")}
+          </p>
         ))}
     </>
   )

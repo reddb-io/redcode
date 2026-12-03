@@ -1,13 +1,21 @@
 import type { SearchSelectOption } from "../../search-select.variants";
 import type { InputSize } from "../../input.variants";
+import type { SearchOptions } from "../choice-search";
+import type { FieldControlProps } from "../field";
 /** Shared canonical SearchSelect properties. */
 export interface SearchSelectContract {
     /** Visible field label, also announced with the invoking control. */
     label: string;
     /** Caller-owned choices with optional descriptions, search aliases and disabled states. */
     options: readonly SearchSelectOption[];
+    /** Optional API search that receives the query and an AbortSignal. Defaults to local fuzzy matching. */
+    searchOptions?: SearchOptions;
     /** Native form name; multiple selection submits one entry per selected value. */
     name?: string;
+    /** ID of the owning form. False omits the native control when a parent supplies it. */
+    form?: string | false;
+    /** Use the accessible association of a surrounding Field and omit the built-in label. */
+    fieldControl?: FieldControlProps;
     /** Supporting text associated with the invoking control. */
     help?: string;
     /** Validation error associated with the invoking control. */
@@ -30,8 +38,6 @@ export interface SearchSelectContract {
     open?: boolean;
     /** Control height shared with Input and Button; defaults to md. */
     size?: InputSize;
-    /** Deprecated alias of `size` (ADR 0026), removed in the next month release. */
-    controlSize?: InputSize;
     /** Extra classes merged onto the invoking Button. */
     triggerClass?: string;
     /** Extra classes merged onto the Popover surface. */

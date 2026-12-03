@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { expectPath, holdRoute, NO_PROVIDER, project, REMOTE_SERVER, seed, SERVER, sessionHref } from "../utils/app"
 import { mockForeignSessions } from "../utils/session-import"
+import { mockDashboardDrilldown, mockNativeUsage } from "../utils/agent-operation-fixture"
 import { mockOpenCodeServer } from "../utils/mock-server"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { mockRemoteServer } from "../utils/workspace"
@@ -20,6 +21,96 @@ async function openHome(page: Page, input: Parameters<typeof mockStressTimeline>
   })
   await page.goto("/")
 }
+
+test("Home filters historical session activity without changing live runtime", async ({ page }, info) => {
+  await page.clock.setFixedTime(new Date("2026-11-18T18:00:00Z"))
+  await mockStressTimeline(page)
+  const usage = await mockNativeUsage(page, {
+    historyFor: (url) => Number(url.searchParams.get("to")) - Number(url.searchParams.get("from")) > 14 * 86_400_000,
+  })
+  await seed(page, { projects: { local: [{ worktree: fixture.directory, expanded: true }] } })
+  await page.goto("/")
+  const report = page.getByRole("region", { name: "Session activity", exact: true })
+  const runtime = page.getByRole("region", { name: "Runtime", exact: true })
+  const steps = report
+    .locator("dl > div")
+    .filter({ has: page.getByText("Steps", { exact: true }) })
+    .locator("dd")
+  await expect(steps).toHaveText("2")
+  await expect(runtime.getByText("Live", { exact: true })).toBeVisible()
+  await report.getByRole("button", { name: "Show breakdown" }).click()
+  const models = report.getByRole("table", { name: "Top models by steps" })
+  await expect(models.getByRole("rowheader", { name: "opencode/native-test" })).toBeVisible()
+  await report.getByRole("button", { name: "Last seven days, Period" }).click()
+  const picker = page.getByRole("dialog", { name: "Choose activity period" })
+  await picker.getByRole("button", { name: /30D.*Last thirty days/i }).click()
+  await expect(models.getByRole("rowheader", { name: "anthropic/claude-sonnet" })).toBeVisible()
+  await expect(steps).toHaveText("846")
+  await expect(report.getByRole("heading", { name: "Steps by day" })).toBeVisible()
+  await expect(runtime.getByText("Live", { exact: true })).toBeVisible()
+  await page.screenshot({ path: info.outputPath("home-activity-period.png"), animations: "disabled" })
+  await report.screenshot({ path: info.outputPath("home-activity-breakdown.png"), animations: "disabled" })
+  await report.getByRole("button", { name: "Clear Period" }).click()
+  await expect(report.getByRole("button", { name: "All time, Period" })).toBeVisible()
+  await expect.poll(() => usage.requests.at(-1)?.searchParams.has("from")).toBe(false)
+  await report.getByRole("button", { name: "All time, Period" }).click()
+  await picker.getByRole("button", { name: /Yesterday/i }).click()
+  await expect(steps).toHaveText("2")
+  await expect(models.getByRole("rowheader", { name: "opencode/native-test" })).toBeVisible()
+  const projects = page.getByRole("main").getByRole("button", { name: /^Projects:/ })
+  await projects.click()
+  await page
+    .getByRole("dialog", { name: "Projects", exact: true })
+    .getByRole("button", { name: fixture.project.name, exact: true })
+    .click()
+  await expect.poll(() => usage.requests.at(-1)?.searchParams.get("project")).toBe(fixture.project.id)
+  await expect(report.getByRole("button", { name: "Yesterday, Period" })).toBeVisible()
+  await report.getByRole("button", { name: "Yesterday, Period" }).click()
+  await picker.screenshot({ path: info.outputPath("home-activity-calendar.png"), animations: "disabled" })
+  await picker.locator('[data-calendar-date="2026-11-02"]').click()
+  await picker.locator('[data-calendar-date="2026-11-05"]').click()
+  await expect(report.getByRole("button", { name: "2026-11-02 – 2026-11-05, Period" })).toBeVisible()
+  const bounds = await page.evaluate(() => [new Date(2026, 10, 2).getTime(), new Date(2026, 10, 6).getTime()])
+  await expect
+    .poll(() => ["from", "to"].map((key) => Number(usage.requests.at(-1)?.searchParams.get(key))))
+    .toEqual(bounds)
+})
+
+test("Home opens the matching child from live project and historical model filters", async ({ page }) => {
+  const mock = await mockDashboardDrilldown(page)
+  await seed(page, { projects: { local: [{ worktree: fixture.directory, expanded: true }] } })
+  await page.goto("/")
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: /^Projects:/ })
+    .click()
+  await page
+    .getByRole("dialog", { name: "Projects", exact: true })
+    .getByRole("button", { name: fixture.project.name, exact: true })
+    .click()
+  const dashboard = page.getByRole("region", { name: "Session activity" })
+  await dashboard.getByRole("button", { name: /^Running now\s*1$/ }).click()
+  const running = page.getByRole("region", { name: "Running now", exact: true })
+  await expect(running).toContainText(fixture.expected.childTitle)
+  await expect(running).not.toContainText("Other project")
+  await dashboard.getByRole("button", { name: /^Needs me\s*1$/ }).click()
+  const needsMe = page.getByRole("region", { name: "Needs me", exact: true })
+  await expect(needsMe).toContainText(fixture.expected.childTitle)
+  await mock.settle()
+  await expect(needsMe).toContainText("No conversations match this filter.")
+  await needsMe.getByRole("button", { name: "Clear filter" }).click()
+  await expect(row(page, fixture.expected.sourceTitle)).toBeVisible()
+  await dashboard.getByRole("button", { name: "Show breakdown" }).click()
+  await dashboard.getByRole("button", { name: "opencode/native-test", exact: true }).click()
+  const matches = page.getByRole("region", { name: "Responses from opencode/native-test" })
+  await expect(matches).toContainText(fixture.expected.childTitle)
+  const query = mock.modelRequests.at(-1)!.searchParams
+  const summary = mock.usage.requests.at(-1)!.searchParams
+  for (const key of ["from", "to", "project"]) expect(query.get(key)).toBe(summary.get(key))
+  expect([query.get("providerID"), query.get("modelID")]).toEqual(["opencode", "native-test"])
+  await row(page, fixture.expected.childTitle).click()
+  await expectPath(page, sessionHref(fixture.childID))
+})
 
 test("opens memory monitoring directly from Home", async ({ page }) => {
   const minute = Math.floor(Date.now() / 60_000) * 60_000
@@ -70,6 +161,9 @@ test("opens memory monitoring directly from Home", async ({ page }) => {
   })
   await mockRemoteWorkers(page)
   await page.goto("/")
+  await expect(page.getByRole("region", { name: "Session activity" })).toContainText(
+    "No native usage was recorded in this period.",
+  )
   const runtime = page.getByRole("region", { name: "Runtime", exact: true })
   const server = runtime.getByRole("region", { name: "Server process", exact: true })
   await expect(server.getByText("2.25 GiB", { exact: true })).toBeVisible()
