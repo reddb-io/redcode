@@ -10,6 +10,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Database } from "../database/database.js"
 import { IntelligenceEvaluation } from "../intelligence/evaluation.js"
 import type { MessageDecodeError } from "./error.js"
+import { SessionTaskExternal } from "./task-external.js"
 import { SessionMessage } from "./message.js"
 import { SessionHistory } from "./history.js"
 import { SessionInbox } from "./inbox.js"
@@ -24,6 +25,7 @@ export type Result = {
   tool: string
   hash: string
   completed: number
+  started?: number
   successful: boolean
   errored: boolean
   /** File edits invalidate earlier evidence; verification commands are evidence but never invalidate. */
@@ -417,6 +419,7 @@ export function project(
                 typeof part.providerState?.__redcodeV1EvidenceHash === "string"
                   ? part.providerState.__redcodeV1EvidenceHash
                   : hash(part.state),
+              started: DateTime.toEpochMillis(part.time.ran ?? part.time.created),
               completed: DateTime.toEpochMillis(part.time.completed ?? part.time.ran ?? part.time.created),
               ...(typeof metadata.exit === "number"
                 ? { exit: metadata.exit }
@@ -567,7 +570,7 @@ const make = Effect.gen(function* () {
       ...project(messages, directory, sessionID),
       ...(yield* delegatedEdits(sessionID, options?.descendants ?? false)),
     ].toSorted((a, b) => a.completed - b.completed)
-    return { requests, results }
+    return { requests, results, sessionID, directory, deliveries: SessionTaskExternal.receipts(messages) }
   })
 
   const available = Effect.fn("SessionTaskFacts.available")(function* (sessionID: SessionSchema.ID) {

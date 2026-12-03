@@ -12,6 +12,7 @@ import { SessionStore } from "./store.js"
 import { SessionTaskAssignments } from "./task-assignments.js"
 import { SessionTaskFacts } from "./task-facts.js"
 import { SessionTaskGraph } from "./task-graph.js"
+import { SessionTaskExternal } from "./task-external.js"
 import { SessionTaskIntegration } from "./task-integration.js"
 import { SessionTodoEvidence } from "./todo-evidence.js"
 import { SessionTodoStore } from "./todo-store.js"
@@ -47,6 +48,7 @@ const make = Effect.gen(function* () {
           if (task.status !== "completed") return false
           if (
             SessionTaskGraph.stale(tasks, task) ||
+            SessionTaskExternal.completionError(task, observed) ||
             SessionTaskAssignments.completionError(delegated, task, observed.results) ||
             SessionTaskIntegration.completionError(task, tasks, delegated, observed.results)
           )
@@ -204,12 +206,15 @@ const make = Effect.gen(function* () {
         .flatMap((input) => (input.task.id ? [input.task.id] : []))
       return taskIDs.length > 1 ? [{ path, taskIDs }] : []
     })
+    const external = SessionTaskExternal.inspect(task, observed)
     const integrationIssues = SessionTaskIntegration.issues(task, tasks, delegated)
-    const executionSettled = inputs.every((input) =>
-      input.contributions.length
-        ? input.contributions.every((entry) => entry.execution !== "running")
-        : input.acceptance === "accepted",
-    )
+    const executionSettled =
+      !external?.reports.some((report) => report.status === "pending") &&
+      inputs.every((input) =>
+        input.contributions.length
+          ? input.contributions.every((entry) => entry.execution !== "running")
+          : input.acceptance === "accepted",
+      )
     const accepted = inputs
       .filter(
         (input) =>
@@ -223,12 +228,13 @@ const make = Effect.gen(function* () {
       fingerprint: SessionTaskGraph.fingerprint(task, tasks),
       observedAt: Date.now(),
       executionSettled,
-      acceptanceReady: inputs.every((input) => input.acceptance === "accepted"),
+      ...(external ? { external } : {}),
+      acceptanceReady: !external?.issue && inputs.every((input) => input.acceptance === "accepted"),
       convergence: {
         required: task.dependencies ?? [],
         accepted,
         waitingFor: (task.dependencies ?? []).filter((id) => !accepted.includes(id)),
-        ready: executionSettled && accepted.length === inputs.length,
+        ready: executionSettled && !external?.issue && accepted.length === inputs.length,
       },
       context: snapshot.context,
       inputs,
