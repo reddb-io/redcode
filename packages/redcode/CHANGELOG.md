@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.11
+
+### Patch Changes
+
+- Filter Home activity and conversations by project, worktree and period in the desktop and web apps. Worktree attention counts include sessions opened in subdirectories and link to the matching conversations. Update the shared Design System calendar to v2026.12.14.
+
 ## 0.92.10
 
 ### Patch Changes
