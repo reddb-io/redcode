@@ -355,7 +355,7 @@ export async function mockLocalSlots(page: Page) {
   return { registrations }
 }
 
-export async function mockNativeUsage(page: Page) {
+export async function mockNativeUsage(page: Page, options: { historyFor?: (url: URL) => boolean } = {}) {
   const requests: URL[] = []
   const state = {
     coverage: { reported: 1, estimated: 1, unknown: 1, legacy: 0 } as SessionStats.Info["costCoverage"],
@@ -409,7 +409,7 @@ export async function mockNativeUsage(page: Page) {
           models: [{ ...models[0], cost: 0.6 }],
         },
       ],
-      ...(state.history ? nativeUsageHistory(date) : {}),
+      ...(state.history || options.historyFor?.(url) ? nativeUsageHistory(date) : {}),
     })
     return route.fulfill({ json: { data: Schema.encodeSync(SessionStats.Info)(data) } })
   })
