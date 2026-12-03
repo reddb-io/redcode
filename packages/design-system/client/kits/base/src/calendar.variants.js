@@ -23,9 +23,12 @@ const calendar = tv({
       "text-label font-regular tabular-nums",
       // Rest, hover, pressed and focus are the quiet-control contract the
       // component wraps this slot in (wave 6A); a chosen day keeps the accent.
-      "data-[selected]:bg-primary data-[selected]:font-medium data-[selected]:text-on-primary",
-      "data-[range-start]:rounded-e-none data-[range-end]:rounded-s-none",
-      "data-[range-middle]:rounded-none data-[range-middle]:border-y data-[range-middle]:border-primary",
+      "[&[data-selected]:not([data-range-middle])]:bg-primary data-[selected]:font-medium [&[data-selected]:not([data-range-middle])]:text-on-primary",
+      "[&[data-selected][data-range-start]]:font-bold [&[data-selected][data-range-end]]:font-bold",
+      "[&[data-selected][data-range-middle]]:font-regular data-[range-middle]:rounded-none data-[range-middle]:bg-state-selected",
+      "[&[data-range-start]:not([data-range-end])]:rounded-e-none [&[data-range-end]:not([data-range-start])]:rounded-s-none",
+      "[&[data-highlighted]:not([data-selected])]:bg-state-subtle [&[data-highlighted]:not([data-selected])]:rounded-none",
+      "[&[data-highlighted][data-preview-end]:not([data-selected])]:rounded-md [&[data-highlighted][data-preview-end]:not([data-selected])]:ring-1 [&[data-highlighted][data-preview-end]:not([data-selected])]:ring-inset [&[data-highlighted][data-preview-end]:not([data-selected])]:ring-control-edge",
       "data-[disabled]:pointer-events-none data-[disabled]:opacity-35",
       "data-[unavailable]:line-through data-[unavailable]:opacity-60",
       "data-[outside-month]:text-ink-muted data-[outside-month]:opacity-50",

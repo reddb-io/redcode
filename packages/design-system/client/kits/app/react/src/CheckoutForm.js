@@ -3,14 +3,14 @@ import { jsx, jsxs } from "react/jsx-runtime";
 import { useEffect, useId, useRef } from "react";
 import { Button, Field, Fieldset, Form, Input } from "@reddb-io/design-system/base";
 import { checkoutForm } from "../../src/composites/checkout-form.appearance.js";
-function CheckoutInput({ value, ...props }) {
+function CheckoutInput({ value, size: htmlSize, ...props }) {
   const input = useRef(null), initial = useRef(value ?? ""), previous = useRef(value);
   useEffect(() => {
     if (previous.current === value) return;
     previous.current = value;
     if (input.current) input.current.value = String(value ?? "");
   }, [value]);
-  return /* @__PURE__ */ jsx(Input, { ...props, ref: input, defaultValue: initial.current });
+  return /* @__PURE__ */ jsx(Input, { ...props, htmlSize, ref: input, defaultValue: initial.current });
 }
 function CheckoutForm({ sections = [], children, error, submitLabel, actions, className, sectionClass, actionsClass, ...rest }) {
   const id = useId(), styles = checkoutForm(), describedBy = [rest["aria-describedby"], error ? `${id}-error` : void 0].filter(Boolean).join(" ") || void 0;

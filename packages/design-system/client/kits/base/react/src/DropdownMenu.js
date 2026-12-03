@@ -1,6 +1,7 @@
 "use client";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { useRef } from "react";
+import { Toolbar } from "@base-ui/react/toolbar";
 import { Menu as Managed } from "@base-ui/react/menu";
 import { Button } from "./Button.js";
 import { Icon } from "./Icon.js";
@@ -11,7 +12,7 @@ import { popover } from "../../src/popover.variants.js";
 import { usePortalAppearance, useValue } from "./state.js";
 import { floatingLayer } from "../../src/popover.variants.js";
 function DropdownMenu(props) {
-  const { triggerLabel, contentLabel, items = [], open = false, onOpenChange, variant = "secondary", size = "md", side = "bottom", align = "start", sideOffset = 8, collisionPadding = 8, trigger, className } = props;
+  const { triggerLabel, contentLabel, items = [], open = false, onOpenChange, variant = "secondary", size = "md", side = "bottom", align = "start", sideOffset = 8, collisionPadding = 8, trigger, toolbarItem = false, className } = props;
   const [active, setActive] = useValue(props.open, open, onOpenChange), anchor = useRef(null), portal = usePortalAppearance(anchor, active);
   const groups = dropdownMenuGroups(items), hasIcons = dropdownMenuItems(items).some((item) => item.icon !== void 0), slots = dropdownMenu({ size });
   const row = (item) => /* @__PURE__ */ jsxs(Fragment, { children: [
@@ -19,8 +20,9 @@ function DropdownMenu(props) {
     /* @__PURE__ */ jsx("span", { className: slots.label(), children: item.label }),
     item.shortcut !== void 0 && /* @__PURE__ */ jsx("span", { className: slots.shortcut(), children: /* @__PURE__ */ jsx(Kbd, { keys: item.shortcut, size: "sm" }) })
   ] });
+  const button = /* @__PURE__ */ jsx(Button, { variant, size });
   return /* @__PURE__ */ jsxs(Managed.Root, { open: active, onOpenChange: setActive, loopFocus: true, children: [
-    /* @__PURE__ */ jsx(Managed.Trigger, { ref: anchor, render: /* @__PURE__ */ jsx(Button, { variant, size }), "data-dropdown-menu-trigger": true, "aria-label": triggerLabel, children: trigger ?? triggerLabel }),
+    /* @__PURE__ */ jsx(Managed.Trigger, { ref: anchor, render: toolbarItem ? /* @__PURE__ */ jsx(Toolbar.Button, { render: button }) : button, "data-dropdown-menu-trigger": true, "aria-label": triggerLabel, children: trigger ?? triggerLabel }),
     /* @__PURE__ */ jsx(Managed.Portal, { container: portal.container, children: /* @__PURE__ */ jsx(Managed.Positioner, { className: floatingLayer(), ...portal.attributes, side, align, sideOffset, collisionPadding, children: /* @__PURE__ */ jsx(Managed.Popup, { "data-dropdown-menu-surface": true, "data-collision-padding": collisionPadding, "aria-label": contentLabel, className: popover({ class: slots.content({ class: className }) }), children: groups.map((group, index) => /* @__PURE__ */ jsxs("div", { children: [
       index > 0 && /* @__PURE__ */ jsx(Managed.Separator, { className: slots.separator(), "data-dropdown-menu-separator": true }),
       /* @__PURE__ */ jsxs(Managed.Group, { className: slots.group(), children: [

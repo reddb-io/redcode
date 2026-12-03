@@ -11,6 +11,16 @@ const dataTableClasses = {
   // The pager is Base Pagination; its row wraps (ADR 0053) and sits at the end.
   pager: "justify-end text-body"
 };
+function dataTableRowClass(index, striped, selectable, selected) {
+  const classes = [dataTableClasses.row];
+  if (selectable) classes.push("cursor-pointer");
+  if (selected) classes.push("bg-state-selected", "font-medium");
+  else {
+    if (striped && index % 2 === 1) classes.push("bg-muted/50");
+    classes.push("hover:bg-state-hover");
+  }
+  return classes.join(" ");
+}
 const tableExplorerClasses = {
   root: "flex h-full w-full min-h-0 min-w-0 flex-col bg-background text-foreground",
   toolbar: "flex shrink-0 flex-wrap items-center gap-[var(--reddb-spatial-gap-md)] border-b border-elevation-base-border bg-elevation-sunken-surface px-[var(--reddb-spatial-inset-md)] py-[var(--reddb-spatial-inset-sm)] text-caption",
@@ -21,5 +31,6 @@ const tableExplorerClasses = {
 };
 export {
   dataTableClasses,
+  dataTableRowClass,
   tableExplorerClasses
 };

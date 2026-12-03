@@ -1,41 +1,124 @@
 "use client";
-import { jsx, jsxs } from "react/jsx-runtime";
-import { useEffect, useRef } from "react";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useAccessibleControl } from "./use-accessible-control.js";
 import { select } from "../../src/select.variants.js";
-import { writeSelectValue } from "../../src/core/choices.js";
+import { commitSelectValue, focusSelectTrigger, isFirstInvalidSelect, readSelectOptions, readSelectValue, selectLabel, writeSelectValue } from "../../src/core/choices.js";
 import { afterFormReset } from "../../src/core/native-controls.js";
-import { resolveFieldSize } from "../../src/core/field-size.js";
-function Select({ options = [], value, size, controlSize: legacySize, htmlSize, className, children, onChange, onValueChange, ref, ...rest }) {
+import { SearchSelect } from "./SearchSelect.js";
+const noOptions = [];
+function Select({ options = noOptions, searchOptions, value, size, htmlSize, className, children, onChange, onValueChange, ref, ...rest }) {
   const element = useAccessibleControl("Select", ref);
-  const field = resolveFieldSize("Select", { size, controlSize: legacySize, htmlSize });
+  const [choices, setChoices] = useState();
+  const [added, setAdded] = useState([]);
+  const [current, setCurrent] = useState("");
+  const [label, setLabel] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const fetched = useRef([]);
+  const triggerId = `${useId()}-trigger`;
   const supplied = useRef(value);
   supplied.current = value;
-  useEffect(() => {
+  const enhanced = choices !== void 0;
+  const search = useCallback(async (query, signal) => {
+    const results = await (searchOptions?.(query, signal) ?? []);
+    if (!signal.aborted) fetched.current = results;
+    return results;
+  }, [searchOptions]);
+  useLayoutEffect(() => {
     if (element.current && value !== void 0) writeSelectValue(element.current, value);
-  }, [value, options, children, rest.multiple]);
+  });
+  useEffect(() => {
+    const native = element.current;
+    if (!native) return;
+    const refresh = () => {
+      if (value !== void 0) writeSelectValue(native, value);
+      setChoices(readSelectOptions(native, [...added, ...options]));
+      setCurrent(readSelectValue(native));
+    };
+    refresh();
+    const observer = new MutationObserver(refresh);
+    observer.observe(native, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["disabled", "label", "value"] });
+    return () => observer.disconnect();
+  }, [value, options, added, children, rest.multiple, element]);
+  useEffect(() => {
+    if (element.current) setLabel(selectLabel(element.current));
+  }, [rest.id, rest["aria-label"], rest["aria-labelledby"], element]);
+  useEffect(() => {
+    const native = element.current;
+    if (enhanced && native && native === document.activeElement) focusSelectTrigger(native);
+  }, [enhanced, element]);
   useEffect(() => afterFormReset(element.current?.form, () => {
-    if (element.current && supplied.current !== void 0) writeSelectValue(element.current, supplied.current);
+    if (!element.current) return;
+    if (supplied.current !== void 0) writeSelectValue(element.current, supplied.current);
+    setCurrent(readSelectValue(element.current));
+    setInvalid(false);
   }), [rest.form]);
-  return /* @__PURE__ */ jsxs(
-    "select",
-    {
-      ...rest,
-      size: field.htmlSize,
-      ref: element,
-      value,
-      className: select({ size: field.size, class: className }),
-      onChange: (event) => {
-        const next = event.currentTarget.value;
-        onChange?.(event);
-        onValueChange?.(next);
-      },
-      children: [
-        options.map((option) => /* @__PURE__ */ jsx("option", { value: option.value, disabled: option.disabled, children: option.label }, option.value)),
-        children
-      ]
-    }
-  );
+  function choose(next) {
+    if (!element.current) return;
+    const ids = Array.isArray(next) ? next : [next];
+    const missing = fetched.current.filter((option) => ids.includes(option.value) && !choices?.some((choice) => choice.value === option.value));
+    if (missing.length) flushSync(() => setAdded([...added, ...missing]));
+    commitSelectValue(element.current, next);
+  }
+  const fieldControl = {
+    id: triggerId,
+    "aria-describedby": rest["aria-describedby"],
+    "aria-errormessage": rest["aria-errormessage"],
+    "aria-invalid": rest["aria-invalid"] === true || rest["aria-invalid"] === "true" ? "true" : void 0
+  };
+  const picker = {
+    label,
+    options: choices ?? noOptions,
+    searchOptions: searchOptions ? search : void 0,
+    size: size ?? "md",
+    disabled: rest.disabled,
+    required: rest.required,
+    clearable: false,
+    triggerClass: className,
+    form: false,
+    error: invalid ? "Choose an option." : void 0,
+    fieldControl
+  };
+  return /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsxs(
+      "select",
+      {
+        ...rest,
+        size: htmlSize,
+        ref: element,
+        value,
+        className: enhanced ? "sr-only" : select({ size: size ?? "md", class: className }),
+        tabIndex: enhanced ? -1 : rest.tabIndex,
+        "aria-hidden": enhanced ? true : rest["aria-hidden"],
+        onFocus: (event) => {
+          rest.onFocus?.(event);
+          if (enhanced) focusSelectTrigger(event.currentTarget);
+        },
+        onInvalid: (event) => {
+          rest.onInvalid?.(event);
+          if (enhanced && !event.defaultPrevented) {
+            event.preventDefault();
+            setInvalid(true);
+            if (isFirstInvalidSelect(event.currentTarget)) focusSelectTrigger(event.currentTarget);
+          }
+        },
+        onChange: (event) => {
+          const next = event.currentTarget.value;
+          if (value === void 0) setCurrent(readSelectValue(event.currentTarget));
+          setInvalid(false);
+          onChange?.(event);
+          onValueChange?.(next);
+        },
+        children: [
+          options.map((option) => /* @__PURE__ */ jsx("option", { value: option.value, disabled: option.disabled, children: option.label }, option.value)),
+          children,
+          added.filter((option) => !options.some((choice) => choice.value === option.value)).map((option) => /* @__PURE__ */ jsx("option", { value: option.value, disabled: option.disabled, children: option.label }, option.value))
+        ]
+      }
+    ),
+    choices && (rest.multiple ? /* @__PURE__ */ jsx(SearchSelect, { ...picker, multiple: true, value: Array.isArray(current) ? current : [], onValueChange: choose }) : /* @__PURE__ */ jsx(SearchSelect, { ...picker, value: typeof current === "string" ? current : "", placeholder: choices.find((option) => option.value === "")?.label, onValueChange: choose }))
+  ] });
 }
 export {
   Select

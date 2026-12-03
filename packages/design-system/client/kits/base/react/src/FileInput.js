@@ -5,7 +5,7 @@ import { Field } from "./Field.js";
 import { Input } from "./Input.js";
 import { fileInput } from "../../src/file-input.variants.js";
 import { afterFormReset, fileNames } from "../../src/core/native-controls.js";
-function FileInput({ label, help, error, required = false, id, files, onFilesChange, ref, className, fieldClass, multiple = false, onChange, ...rest }) {
+function FileInput({ label, help, error, required = false, id, files, onFilesChange, ref, className, fieldClass, multiple = false, onChange, size: htmlSize, ...rest }) {
   const element = useRef(null);
   useImperativeHandle(ref, () => element.current, []);
   const [names, setNames] = useState(() => fileNames(files));
@@ -29,6 +29,7 @@ function FileInput({ label, help, error, required = false, id, files, onFilesCha
       {
         ...rest,
         ...control,
+        htmlSize,
         ref: element,
         type: "file",
         multiple,

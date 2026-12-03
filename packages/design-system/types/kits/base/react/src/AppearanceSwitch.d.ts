@@ -6,4 +6,4 @@ export interface AppearanceSwitchProps extends AppearanceSwitchContract, Omit<Co
     /** Reports a user selection; controlled React values apply when the caller acknowledges it. */
     onValueChange?: (value: string) => void;
 }
-export declare function AppearanceSwitch({ label, axis, options, value, defaultValue, root, storage, persistKey, className, onValueChange, ref, ...rest }: AppearanceSwitchProps): import("react").JSX.Element;
+export declare function AppearanceSwitch({ label, axis, options, value, defaultValue, root, storage, persistKey, className, onValueChange, ref, size: htmlSize, ...rest }: AppearanceSwitchProps): import("react").JSX.Element;

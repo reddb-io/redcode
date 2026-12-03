@@ -1,5 +1,6 @@
 "use client";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { Button } from "@reddb-io/design-system/base";
 import { kpiCard } from "../../src/kpi-card.variants.js";
 import {
   kpiDeltaDirection,
@@ -17,6 +18,7 @@ function KpiCard(props) {
     description,
     polarity = "higher-is-better",
     tone = "neutral",
+    action,
     sparkline,
     className = ""
   } = props;
@@ -68,7 +70,8 @@ function KpiCard(props) {
             }
           ) }) : null
         ] }),
-        sparkline != null && sparkline !== false ? /* @__PURE__ */ jsx(Fragment, { children: /* @__PURE__ */ jsx("div", { "data-kpi-sparkline": true, className: styles.sparkline(), children: sparkline }) }) : null
+        sparkline != null && sparkline !== false ? /* @__PURE__ */ jsx(Fragment, { children: /* @__PURE__ */ jsx("div", { "data-kpi-sparkline": true, className: styles.sparkline(), children: sparkline }) }) : null,
+        action && /* @__PURE__ */ jsx("div", { "data-kpi-action": true, className: styles.action(), children: /* @__PURE__ */ jsx(Button, { size: "sm", variant: "secondary", onClick: action.onselect, children: action.label }) })
       ]
     }
   ) });

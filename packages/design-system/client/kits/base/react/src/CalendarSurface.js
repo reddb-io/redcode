@@ -10,7 +10,7 @@ import { useValue } from "./state.js";
 function CalendarSurface(props) {
   const { label, selection, range = false, onSelect, placeholder, onPlaceholderChange, disabled = false, readonly = false, locale = "en", weekStartsOn = 0, weekdayFormat = "short", fixedWeeks = true, numberOfMonths = 1, pagedNavigation = false, disableDaysOutsideMonth = false, initialFocus = false, monthFormat = "long", yearFormat = "numeric", navigationClass, dayClass, minValue, maxValue, isDateDisabled, isDateUnavailable, preventDeselect: _preventDeselect, className, ref: forwardedRef, ...rest } = props;
   const initial = useRef(placeholder ?? selection.start ?? currentCalendarDate());
-  const [shown, setShown] = useValue(placeholder, initial.current, onPlaceholderChange), [focused, setFocused] = useState(selection.start ?? initial.current), [hovered, setHovered] = useState();
+  const [shown, setShown] = useValue(placeholder, initial.current, onPlaceholderChange), [focused, setFocused] = useState(selection.start ?? initial.current), [candidate, setCandidate] = useState();
   const root = useRef(null), pendingFocus = useRef(false), id = useId(), styles = calendar();
   useImperativeHandle(forwardedRef, () => root.current, []);
   const months = calendarMonths(shown, numberOfMonths, weekStartsOn, fixedWeeks, locale), first = months[0].month, last = months.at(-1).month;
@@ -38,9 +38,10 @@ function CalendarSurface(props) {
   const previous = first.subtract({ months: step }), next = first.add({ months: step });
   const prevDisabled = disabled || !!minValue && endOfMonth(first.subtract({ months: 1 })).compare(minValue) < 0;
   const nextDisabled = disabled || !!maxValue && startOfMonth(last.add({ months: 1 })).compare(maxValue) > 0;
-  const previewEnd = range && selection.start && !selection.end ? hovered : selection.end;
-  const lower = selection.start && previewEnd && selection.start.compare(previewEnd) > 0 ? previewEnd : selection.start;
-  const upper = selection.start && previewEnd && selection.start.compare(previewEnd) > 0 ? selection.start : previewEnd;
+  const anchor = selection.start, end = selection.end;
+  const preview = range && anchor && !end && !disabled && !readonly ? candidate : void 0;
+  const previewStart = anchor && preview && anchor.compare(preview) < 0 ? anchor : preview;
+  const previewEnd = previewStart === anchor ? preview : anchor;
   return /* @__PURE__ */ jsxs("div", { ...rest, ref: root, ...range ? { "data-range-calendar": "" } : { "data-calendar": "" }, "aria-label": `${label}, ${title}`, role: "group", dir: rtl ? "rtl" : "ltr", className: styles.root({ class: className }), children: [
     /* @__PURE__ */ jsxs("div", { className: styles.header(), children: [
       /* @__PURE__ */ jsx(Button, { variant: "ghost", size: "sm", disabled: prevDisabled, "aria-label": "Previous month", className: styles.navigation({ class: navigationClass }), onClick: () => setShown(previous), children: /* @__PURE__ */ jsx("span", { "aria-hidden": "true", children: "\u2190" }) }),
@@ -51,7 +52,8 @@ function CalendarSurface(props) {
       /* @__PURE__ */ jsx("thead", { className: styles.gridHead(), children: /* @__PURE__ */ jsx("tr", { className: styles.gridRow(), children: days.slice(0, 7).map((day) => /* @__PURE__ */ jsx("th", { scope: "col", className: styles.headCell(), children: new Intl.DateTimeFormat(locale, { weekday: weekdayFormat, timeZone: "UTC" }).format(day.toDate("UTC")) }, getDayOfWeek(day, locale))) }) }),
       /* @__PURE__ */ jsx("tbody", { children: Array.from({ length: days.length / 7 }, (_, week) => /* @__PURE__ */ jsx("tr", { className: styles.gridRow(), children: days.slice(week * 7, week * 7 + 7).map((day) => {
         const outside = !isSameMonth(day, month), inert = calendarDisabled(day, props) || outside && disableDaysOutsideMonth, unavailable = !!isDateUnavailable?.(day);
-        const selected = range ? !!lower && !!upper && day.compare(lower) >= 0 && day.compare(upper) <= 0 : same(day, selection.start);
+        const selected = same(day, anchor) || !!(range && anchor && end && day.compare(anchor) >= 0 && day.compare(end) <= 0);
+        const highlighted = previewStart && previewEnd && day.compare(previewStart) >= 0 && day.compare(previewEnd) <= 0;
         return /* @__PURE__ */ jsx("td", { role: "gridcell", "aria-selected": selected, "aria-disabled": inert || void 0, className: styles.cell(), children: /* @__PURE__ */ jsx(
           "button",
           {
@@ -64,16 +66,21 @@ function CalendarSurface(props) {
             "data-unavailable": unavailable ? "" : void 0,
             "data-outside-month": outside ? "" : void 0,
             "data-today": same(day, currentCalendarDate()) ? "" : void 0,
-            "data-range-start": range && same(day, lower) ? "" : void 0,
-            "data-range-end": range && same(day, upper) ? "" : void 0,
-            "data-range-middle": range && selected && !same(day, lower) && !same(day, upper) ? "" : void 0,
+            "data-range-start": range && same(day, anchor) ? "" : void 0,
+            "data-range-end": range && same(day, end ?? anchor) ? "" : void 0,
+            "data-range-middle": range && selected && !same(day, anchor) && !same(day, end) ? "" : void 0,
+            "data-highlighted": highlighted ? "" : void 0,
+            "data-preview-end": same(day, preview) ? "" : void 0,
             disabled: inert,
             "aria-label": dateLabel(day),
             "aria-invalid": unavailable && selected || void 0,
             tabIndex: !outside && same(day, tabDay) && !inert ? 0 : -1,
             className: quietControl({ ink: "inherit", class: styles.day({ class: dayClass }) }),
-            onFocus: () => setFocused(day),
-            onPointerEnter: () => setHovered(day),
+            onFocus: () => {
+              setFocused(day);
+              setCandidate(unavailable ? void 0 : day);
+            },
+            onPointerEnter: () => setCandidate(inert || unavailable ? void 0 : day),
             onClick: () => {
               if (!readonly && !inert && !unavailable) {
                 setFocused(day);

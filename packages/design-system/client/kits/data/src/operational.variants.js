@@ -39,7 +39,7 @@ const operationalView = tv({
     event: "flex min-w-0 flex-wrap items-baseline gap-[var(--reddb-spatial-gap-md)] border-b border-muted py-[var(--reddb-spatial-inset-sm)] text-caption",
     figure: "m-0 grid min-w-0 gap-[var(--reddb-spatial-gap-md)]",
     svg: "block h-auto w-full overflow-visible text-foreground",
-    metrics: "grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-[var(--reddb-spatial-layout-gap-md)] [&>[data-kpi-card]]:row-span-2 [&>[data-kpi-card]]:grid-rows-subgrid"
+    metrics: "grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,calc(var(--reddb-spatial-control-height-md)*7)),1fr))] gap-[var(--reddb-spatial-layout-gap-md)] [&>[data-kpi-card]]:row-span-2 [&>[data-kpi-card]]:grid-rows-subgrid [&:has([data-kpi-action])>[data-kpi-card]]:row-span-3 [&_[data-kpi-action]]:row-start-3"
   }
 }, typeRoleMerge);
 export {

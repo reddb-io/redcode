@@ -19,7 +19,6 @@ import { TraceWaterfall } from "./TraceWaterfall.js";
 import { Waterfall } from "./Waterfall.js";
 import { HexViewer } from "./HexViewer.js";
 import { RecordDiff } from "./RecordDiff.js";
-import { Diff } from "./Diff.js";
 import { Treemap } from "./Treemap.js";
 import { Sparkline } from "./Sparkline.js";
 import { TimeSeries } from "./TimeSeries.js";
@@ -35,13 +34,13 @@ import { TerminalSession } from "./TerminalSession.js";
 import { GeoMap } from "./GeoMap.js";
 import { CodeField } from "./CodeField.js";
 import { DataTable } from "./DataTable.js";
-import { Table } from "./Table.js";
 import { MetricChart } from "./MetricChart.js";
 import { Graph } from "./Graph.js";
 import { StateGrid } from "./StateGrid.js";
 import { WorkflowDiagram } from "./WorkflowDiagram.js";
 import { EventLog } from "./EventLog.js";
 import { QueueView } from "./QueueView.js";
+import { DashboardPeriodFilter } from "./DashboardPeriodFilter.js";
 import { MetricStrip } from "./MetricStrip.js";
 import { IsometricBlock } from "./IsometricBlock.js";
 import { ObjectStack } from "./ObjectStack.js";
@@ -70,11 +69,11 @@ export {
   Candlestick,
   CodeField,
   CompositeChart,
+  DashboardPeriodFilter,
   DataTable,
   DeveloperPanel,
   DeveloperRequestInspector,
   Diagram,
-  Diff,
   DiffExplorer,
   DocumentViewer,
   DonutChart,
@@ -115,7 +114,6 @@ export {
   StateGrid,
   StatsExplorer,
   StatusBreakdown,
-  Table,
   TableExplorer,
   TerminalSession,
   TimeSeries,

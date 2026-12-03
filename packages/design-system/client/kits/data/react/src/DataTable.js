@@ -19,8 +19,11 @@ import {
   paginationWindow,
   quietControl
 } from "@reddb-io/design-system/base";
-import { dataTableClasses as appearance } from "../../src/table-appearance.js";
+import { dataTableClasses as appearance, dataTableRowClass } from "../../src/table-appearance.js";
 import {
+  initialTableSort,
+  configureTableColumns,
+  tableQueryField,
   filterRows,
   paginateRows,
   sortRows,
@@ -32,14 +35,20 @@ export * from "../../src/table.js";
 function DataTable(props) {
   const {
     caption,
-    columns,
+    columns: declaredColumns,
+    sortableFields,
+    filterableFields,
+    columnOrder,
     rows,
     rowKey,
     editable = false,
     changes: controlledChanges,
     onChangesChange,
     sort: controlledSort,
+    defaultSort,
     onSortChange,
+    onQueryChange,
+    totalRows,
     filters: controlledFilters,
     onFiltersChange,
     page: controlledPage,
@@ -52,6 +61,7 @@ function DataTable(props) {
     cell,
     empty,
     emptyMessage = "No rows",
+    striped = false,
     selectedRow = null,
     onSelect,
     state,
@@ -63,7 +73,8 @@ function DataTable(props) {
     containerClass = ""
   } = props;
   const [localChanges, setLocalChanges] = useState([]);
-  const [localSort, setLocalSort] = useState(null);
+  const columns = configureTableColumns(declaredColumns, sortableFields, filterableFields, columnOrder);
+  const [localSort, setLocalSort] = useState(() => initialTableSort(columns, defaultSort, totalRows !== void 0));
   const [localFilters, setLocalFilters] = useState({});
   const [localPage, setLocalPage] = useState(1);
   const [visibility, setVisibility] = useState({});
@@ -92,12 +103,12 @@ function DataTable(props) {
   const visibleColumns = columns.filter(
     (column) => visibility[column.key] !== false
   );
-  const filteredRows = filterRows(rows, columns, activeFilters);
-  const sortedRows = sortRows(filteredRows, columns, activeSort);
+  const filteredRows = totalRows === void 0 ? filterRows(rows, columns, activeFilters) : rows;
+  const sortedRows = totalRows === void 0 ? sortRows(filteredRows, columns, activeSort) : filteredRows;
   const pagination = paginateRows(sortedRows, {
     page: requestedPage,
     pageSize
-  });
+  }, totalRows);
   const windowed = virtualize ? virtualWindow(pagination.rows, {
     ...virtualize,
     rowHeight: measuredRowHeight ?? virtualize.rowHeight,
@@ -138,12 +149,16 @@ function DataTable(props) {
       (change) => change.rowKey === rowKeyValue && change.columnKey === columnKey
     );
   }
+  function queryChanged(page, sort, filters) {
+    onQueryChange?.({ page, pageSize: pagination.pageSize, sort, filters });
+  }
   function setFilters(columnKey, query) {
     const next = { ...activeFilters, [columnKey]: query };
     setLocalFilters(next);
     setLocalPage(1);
     onFiltersChange?.(next);
     if (controlledPage !== void 0) reportPage(1);
+    queryChanged(1, activeSort, next);
   }
   function toggleColumn(columnKey) {
     const next = {
@@ -161,18 +176,21 @@ function DataTable(props) {
   }
   function toggleSort(column) {
     if (!column.sortable) return;
+    const key = tableQueryField(column, "sort", totalRows !== void 0);
     let next;
-    if (activeSort?.key !== column.key)
-      next = { key: column.key, direction: "ascending" };
+    if (activeSort?.key !== key)
+      next = { key, direction: "ascending" };
     else if (activeSort.direction === "ascending") {
-      next = { key: column.key, direction: "descending" };
+      next = { key, direction: "descending" };
     } else next = null;
     setLocalSort(next);
     setLocalPage(1);
     onSortChange?.(next);
+    if (controlledPage !== void 0) reportPage(1);
+    queryChanged(1, next, activeFilters);
   }
   function sortValue(column) {
-    return activeSort?.key === column.key ? activeSort.direction : "none";
+    return activeSort?.key === tableQueryField(column, "sort", totalRows !== void 0) ? activeSort.direction : "none";
   }
   function focusCell(row, column) {
     const rowCount = windowed.items.length;
@@ -292,6 +310,7 @@ function DataTable(props) {
     setLocalPage(next);
     setActive({ row: 0, column: 0 });
     reportPage(next);
+    queryChanged(next, activeSort, activeFilters);
   }
   return /* @__PURE__ */ jsx(Fragment, { children: /* @__PURE__ */ jsxs(
     "div",
@@ -323,8 +342,8 @@ function DataTable(props) {
                           type: "search",
                           "aria-label": `Filter ${column.header}`,
                           placeholder: column.filterPlaceholder,
-                          value: activeFilters[column.key] ?? "",
-                          onInput: (event) => setFilters(column.key, event.currentTarget.value)
+                          value: activeFilters[tableQueryField(column, "filter", totalRows !== void 0)] ?? "",
+                          onInput: (event) => setFilters(tableQueryField(column, "filter", totalRows !== void 0), event.currentTarget.value)
                         }
                       )
                     ]
@@ -421,7 +440,7 @@ function DataTable(props) {
               {
                 ref: grid,
                 role: "grid",
-                "aria-rowcount": pagination.rows.length + 1,
+                "aria-rowcount": pagination.total + 1,
                 "aria-colcount": visibleColumns.length,
                 className: `w-full min-w-max border-collapse text-left text-body ${className}`.trim(),
                 "data-table": true,
@@ -505,7 +524,7 @@ function DataTable(props) {
                               "data-table-row-selected": rowSelected ? "" : void 0,
                               "aria-rowindex": dataIndex + 2,
                               "aria-selected": selectable ? rowSelected : void 0,
-                              className: `${appearance.row} ${selectable ? "cursor-pointer" : ""} ${rowSelected ? "bg-state-selected font-medium" : "hover:bg-state-hover"}`.trim(),
+                              className: dataTableRowClass(dataIndex, striped, selectable, rowSelected),
                               children: visibleColumns.map((column, columnPosition) => {
                                 const original = row[column.key];
                                 const value = valueWithChanges(

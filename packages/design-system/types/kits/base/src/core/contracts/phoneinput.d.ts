@@ -52,6 +52,4 @@ export interface PhoneInputContract {
     invalidMessage?: string;
     /** Shared height for the country selector and national-number input. Defaults to md. */
     size?: InputSize;
-    /** Deprecated alias of `size` (ADR 0026), removed in the next month release. */
-    controlSize?: InputSize;
 }

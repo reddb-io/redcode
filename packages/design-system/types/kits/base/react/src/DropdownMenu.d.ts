@@ -32,6 +32,8 @@ export interface DropdownMenuProps {
     collisionPadding?: number;
     /** Custom trigger content named by triggerLabel. */
     trigger?: ReactNode;
+    /** Includes the menu trigger in an enclosing toolbar’s arrow-key navigation. */
+    toolbarItem?: boolean;
     /** Additional menu surface classes. */
     className?: string;
 }

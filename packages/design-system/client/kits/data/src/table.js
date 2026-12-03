@@ -1,3 +1,28 @@
+function configureTableColumns(columns, sortableFields, filterableFields, columnOrder) {
+  if (!sortableFields && !filterableFields && !columnOrder?.length) return columns;
+  const sortable = sortableFields && new Set(sortableFields);
+  const filterable = filterableFields && new Set(filterableFields);
+  const result = columns.map((column) => ({
+    ...column,
+    sortable: sortable?.has(column.key) ?? column.sortable,
+    filterable: filterable?.has(column.key) ?? column.filterable
+  }));
+  if (columnOrder?.length) {
+    const ranks = new Map([...new Set(columnOrder)].map((key, rank) => [key, rank]));
+    result.sort((a, b) => (ranks.get(a.key) ?? ranks.size) - (ranks.get(b.key) ?? ranks.size));
+  }
+  return result;
+}
+function tableQueryField(column, operation, remote) {
+  if (!remote) return column.key;
+  const field = operation === "sort" ? column.sortField : column.filterField;
+  return field ?? column.key;
+}
+function initialTableSort(columns, sort, remote) {
+  if (!sort) return null;
+  const column = columns.find((column2) => column2.key === sort.key && column2.sortable);
+  return column ? { key: tableQueryField(column, "sort", remote), direction: sort.direction } : null;
+}
 const collator = new Intl.Collator(void 0, { numeric: true, sensitivity: "base" });
 function defaultCompare(left, right) {
   if (Object.is(left, right)) return 0;
@@ -35,13 +60,23 @@ function filterRows(rows, columns, filters) {
     })
   );
 }
-function paginateRows(rows, options) {
+function paginateRows(rows, options, totalRows) {
   const pageSize = Math.max(1, Math.floor(options.pageSize) || 1);
-  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const count = totalRows ?? rows.length;
+  const total = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const page = Math.min(pageCount, Math.max(1, Math.floor(options.page) || 1));
   const start = (page - 1) * pageSize;
-  const end = Math.min(rows.length, start + pageSize);
-  return { rows: rows.slice(start, end), page, pageSize, pageCount, total: rows.length, start, end };
+  const end = Math.min(total, start + pageSize);
+  return {
+    rows: totalRows === void 0 ? rows.slice(start, end) : rows,
+    page,
+    pageSize,
+    pageCount,
+    total,
+    start,
+    end
+  };
 }
 function virtualWindow(rows, options) {
   const rowHeight = Math.max(1, options.rowHeight);
@@ -90,10 +125,13 @@ function applyChanges(rows, changes, rowKey) {
 }
 export {
   applyChanges,
+  configureTableColumns,
   filterRows,
+  initialTableSort,
   paginateRows,
   sortRows,
   stageChange,
+  tableQueryField,
   valueWithChanges,
   virtualWindow
 };

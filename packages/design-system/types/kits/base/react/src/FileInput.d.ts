@@ -15,4 +15,4 @@ export interface FileInputProps extends Omit<ComponentPropsWithRef<"input">, "ch
     /** Extra classes merged onto the containing Field. */
     fieldClass?: string;
 }
-export declare function FileInput({ label, help, error, required, id, files, onFilesChange, ref, className, fieldClass, multiple, onChange, ...rest }: FileInputProps): import("react").JSX.Element;
+export declare function FileInput({ label, help, error, required, id, files, onFilesChange, ref, className, fieldClass, multiple, onChange, size: htmlSize, ...rest }: FileInputProps): import("react").JSX.Element;

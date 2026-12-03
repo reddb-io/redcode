@@ -15,6 +15,7 @@ const kpiCard = tv({
     delta: "m-0 inline-flex items-center gap-[var(--reddb-spatial-gap-sm)] text-label tabular-nums",
     context: "col-span-full flex min-w-0 flex-wrap items-baseline justify-between gap-x-[var(--reddb-spatial-gap-md)] gap-y-[var(--reddb-spatial-gap-sm)]",
     description: "m-0 text-caption",
+    action: "col-span-full self-end",
     sparkline: "min-w-0 [&_[data-chart-kind=sparkline]]:p-0"
   },
   variants: {
@@ -22,7 +23,7 @@ const kpiCard = tv({
     // card-sized row. Its fluid figure sizes itself to this own column.
     trend: {
       true: {
-        root: "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
+        root: "grid-cols-[minmax(0,2fr)_minmax(0,1fr)]",
         sparkline: "col-start-2 row-start-1 self-center"
       }
     },

@@ -6,7 +6,7 @@ import { Select } from "./Select.js";
 import { appearanceStorageKey } from "../../src/appearance-switch.behavior.js";
 import { appearancePersistence, appearanceValue, commitAppearance, readAppearance } from "../../src/core/appearance-switch.js";
 import { afterFormReset } from "../../src/core/native-controls.js";
-function AppearanceSwitch({ label, axis, options, value, defaultValue, root, storage, persistKey, className, onValueChange, ref, ...rest }) {
+function AppearanceSwitch({ label, axis, options, value, defaultValue, root, storage, persistKey, className, onValueChange, ref, size: htmlSize, ...rest }) {
   const [local, setLocal] = useState(() => appearanceValue(options, defaultValue));
   const initial = useRef(local), controlled = useRef(value);
   controlled.current = value;
@@ -31,6 +31,7 @@ function AppearanceSwitch({ label, axis, options, value, defaultValue, root, sto
     {
       ...rest,
       ...control,
+      htmlSize,
       ref: element,
       options,
       value: selected ?? "",

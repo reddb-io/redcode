@@ -5,7 +5,6 @@ const toolbar = tv({
   slots: {
     root: [
       "inline-flex items-center gap-[var(--reddb-spatial-gap-sm)]",
-      "data-[command-toolbar]:items-center",
       "rounded-md border border-muted bg-background p-[var(--reddb-spatial-inset-sm)]"
     ].join(" "),
     item: "inline-flex shrink-0 items-center",
@@ -13,7 +12,7 @@ const toolbar = tv({
   },
   variants: {
     orientation: {
-      horizontal: "",
+      horizontal: { root: "data-[command-toolbar]:items-center" },
       vertical: { root: "flex-col items-stretch" }
     },
     size: {

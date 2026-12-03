@@ -4,6 +4,8 @@ export type { TableColumn, TableRow, TableCellContext, TableCellValue } from "..
 export interface TableProps extends Omit<ComponentPropsWithRef<"table">, "children"> {
     /** Required visible name for the table. */
     caption: string;
+    /** Alternates the background of displayed body rows. Defaults to false. */
+    striped?: boolean;
     /** Columns rendered in this order with native column-header scope. */
     columns: readonly TableColumn[];
     /** Caller-owned tabular values. */
@@ -27,4 +29,4 @@ export interface TableProps extends Omit<ComponentPropsWithRef<"table">, "childr
     /** Extra classes merged onto each body cell, row-header cells included. */
     cellClass?: string;
 }
-export declare function Table({ caption, columns, rows, rowHeader, cell, className, containerClass, captionClass, headerClass, rowClass, headClass, cellClass, ...rest }: TableProps): import("react").JSX.Element;
+export declare function Table({ caption, striped, columns, rows, rowHeader, cell, className, containerClass, captionClass, headerClass, rowClass, headClass, cellClass, ...rest }: TableProps): import("react").JSX.Element;

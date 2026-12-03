@@ -2,9 +2,9 @@ import { tv } from "tailwind-variants";
 import { typeRoleMerge } from "./type-roles.js";
 const ALIGN = {
   start: {
-    brand: "shrink-0",
+    brand: "shrink-0 empty:hidden",
     links: "grow justify-start",
-    actions: "ms-auto shrink-0 justify-end"
+    actions: "ms-auto shrink-0 justify-end empty:hidden"
   },
   // Brand and actions share the free space evenly so the links sit centred,
   // but never narrower than their own content: a Logo can shrink, and a rail
@@ -42,7 +42,9 @@ const navbar = tv({
       "min-h-[var(--reddb-spatial-control-height-lg)] w-full flex-1 items-center justify-between gap-[var(--reddb-spatial-gap-md)]",
       "px-[var(--reddb-spatial-inset-md)]"
     ].join(" "),
-    brand: "flex items-center",
+    brand: "flex items-center gap-[var(--reddb-spatial-gap-md)]",
+    logo: "m-0",
+    leading: "min-w-0",
     links: "m-0 flex min-w-0 list-none flex-wrap items-stretch self-stretch gap-[var(--reddb-spatial-gap-sm)] ps-0",
     item: "flex items-stretch",
     actions: "flex items-center gap-[var(--reddb-spatial-gap-md)]",
@@ -61,14 +63,15 @@ const navbar = tv({
       "px-[var(--reddb-spatial-inset-md)] text-body font-medium text-ink-muted no-underline",
       "aria-[current]:border-foreground aria-[current]:bg-state-selected aria-[current]:font-medium aria-[current]:text-foreground"
     ].join(" "),
-    toggle: "shrink-0",
+    toggle: "ms-auto shrink-0",
     panel: [
       "w-full flex-col gap-[var(--reddb-spatial-gap-md)] border-t border-muted",
       "px-[var(--reddb-spatial-inset-md)] py-[var(--reddb-spatial-inset-md)]"
     ].join(" "),
     panelLinks: "m-0 flex list-none flex-col gap-[var(--reddb-spatial-gap-sm)] ps-0"
   },
-  variants: { align: ALIGN, collapse: COLLAPSE, open: OPEN },
+  variants: { align: ALIGN, collapse: COLLAPSE, open: OPEN, leading: { true: {} } },
+  compoundVariants: [{ align: "start", leading: true, class: { brand: "min-w-0 flex-[1_1_12rem]" } }],
   defaultVariants: { align: "start", collapse: "responsive", open: false }
 }, typeRoleMerge);
 export {
