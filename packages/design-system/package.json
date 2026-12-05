@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./agents": "./layers/agents/src/index.ts",
     "./app": {
       "types": "./types/kits/app/react/src/index.d.ts",
       "default": "./client/kits/app/react/src/index.js"

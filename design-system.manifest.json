@@ -1,10 +1,10 @@
 {
   "source": "reddb-io/design-system",
-  "version": "v2026.12.14",
+  "version": "v2026.12.16",
   "framework": "react",
   "consumer": "redcode",
   "kits": ["app", "data"],
-  "layers": ["color"],
+  "layers": ["agents", "color"],
   "styles": ["application"],
   "distribution": { "format": "compiled" },
   "dest": "packages/design-system"

@@ -1,6 +1,6 @@
 {
-  "version": "v2026.12.14",
-  "revision": "cffc36d08a300634610775778ea8deb5643544ec",
+  "version": "v2026.12.16",
+  "revision": "27b46add41b31cf8f704255dafb3b38975bf1bc1",
   "distribution": {
     "format": "compiled",
     "minify": false,
@@ -14,6 +14,11 @@
     "data"
   ],
   "layers": [
+    {
+      "name": "agents",
+      "format": "source",
+      "minify": false
+    },
     {
       "name": "color",
       "format": "source",
@@ -29,9 +34,16 @@
     "kits/base/README.md": "998c6c3f4adb7298bf34959e70a030fd0d3121897c64b3cbd36f401151273db1",
     "kits/base/kit.json": "79699254e48d3e3b3d813c134934a665d6aad113efa908297af05a43674a1e7c",
     "kits/base/react/README.md": "df21aa4244a44daf023093fa57015d43adb472ee6a692c132588c821faaede54",
-    "kits/data/README.md": "c970ae9d4204e154f09d709ff1253c38b01451204fca152feaed73ab9e1d2627",
+    "kits/data/README.md": "4920f593596aff612df9f4044adb8abc277207edc7fa5567c845e11961de7345",
     "kits/data/kit.json": "3a2c34ddbe097317e318ae11ddd677d51994e507f2d116347d29738c8f737df3",
     "kits/data/react/README.md": "6d0590740884e80c378a08d8c4836b23744a426dc9fff2ab296d43d574b51747",
+    "layers/agents/README.md": "ad0b6c87efc3df16f0fb8396a00c1781ee6060408aaac0e500a4460588805c9d",
+    "layers/agents/layer.json": "a811be79e78c349a1a1695bba055ebd23f886099e71471acc2f89b4939e518a4",
+    "layers/agents/src/a2ui.ts": "aed1aea1dd54ae0fae1bcd35108ebf554067f45171a501345f006e520e658f3e",
+    "layers/agents/src/decision.ts": "0047c6ce2406a1043cff9c0fb5eee59ff0516678ca1453746642738404fcdc71",
+    "layers/agents/src/index.ts": "6f76b9b900602073e1d36e0be55d82175a2e148299e694e345999ed4ef5f2831",
+    "layers/agents/src/interaction.ts": "1cb0fe4577f0025cfd5bf8049adab9e1312271c18d4fd8d8e6a9be48d8d661d0",
+    "layers/agents/src/lib.rs": "9d1f36fc5336308b5561265819dfc95d88eef86725fc1d15d33f58cac161551a",
     "layers/color/README.md": "b4fe43b1f878e6094f4d791be6afd6a553aae350ad60610d9b9c344522ca5c2f",
     "layers/color/layer.json": "4a314ec70d91f2105b20cbaf94912be9816f235a56d683078ec667f65d8d3614",
     "layers/color/src/dark.json": "b196dd915291331815fc29e91179d2d12ddeacf9d8d9ac633fac3ab7f5c04d06",
@@ -623,7 +635,7 @@
     "client/kits/data/react/src/CompositeChart.js": "49aa6ff52bcf176a9e4f0589bb8fc09a536892713845d170145ee74d18cac8d5",
     "client/kits/data/react/src/CompositeChartPanel.js": "ee9982f7e5b1a36df750cc7ab997c712258d642fe15832e16d64e2075f987812",
     "client/kits/data/react/src/CompositeChartPlot.js": "2ea3d688b56893d583fd35ba8d2f945337f0ed09ffd83a187518f52613240147",
-    "client/kits/data/react/src/DashboardPeriodFilter.js": "0ac3394e581395e281a96308d62de5de37fbe6cd7ffd7edf9009f637ca5847da",
+    "client/kits/data/react/src/DashboardPeriodFilter.js": "7eb1faea92dfcc9e3369b5b62835bc9f0bd0d4c4fad37e4308bba3f409f1510e",
     "client/kits/data/react/src/DataTable.js": "6473416b511bfaa06dd99ead70322f1b07ac0179d511e0aed1d72948d0708a14",
     "client/kits/data/react/src/DeveloperPanel.js": "323364dec2d6f723dd655f20f307b6e57fc9bb913f3ef79028172e7075091f80",
     "client/kits/data/react/src/DeveloperRequestInspector.js": "4c3f4f785e54b56d2226deb85d9c526c142ba182b69ce4e335071a13ff85cb51",
@@ -782,7 +794,7 @@
     "client/kits/data/src/core/scatter-analysis.js": "29f4476e9729526c4442e296e6e8586385c126fdb1a5d87e8b5a11fdc0e03a66",
     "client/kits/data/src/core/schedule-overlays.js": "1f48d4d9c93eefd77f1880cb91e20e9761062c58254c83ed8ede70eb8f1d3ea4",
     "client/kits/data/src/core/status-breakdown.js": "6cec5f5169a8643e3374900f56c3fb655a86d99932a97a62968d92f29ef0d497",
-    "client/kits/data/src/dashboard-period.js": "6aeed9aafa852634ac1d2f0b009f475b4834deaecc2db33991ace8e4e2df0629",
+    "client/kits/data/src/dashboard-period.js": "7c5a9254515554477e3fa411af9c879bea4b5a37083d94062b20df63574b5481",
     "client/kits/data/src/dashboard-period.variants.js": "95954c575452a0f423d2ce39ef7d6941c120abfae4860a1eeecb759c9215aca8",
     "client/kits/data/src/dashboard-query.js": "7f2c003c97351ad115a8ac1cd63909b99e16be80d92fd142783e07fa1c70f320",
     "client/kits/data/src/developer-panel.js": "6868f4dde5db9ca406c9f4c6a0154dac29409828a87885390a753226f5e6e857",
@@ -1567,7 +1579,7 @@
     "types/kits/data/src/core/scatter-analysis.d.ts": "a9a70470ef41e1ecb81296b0f2710f69c2af314a543fc9bbfdcfd79fa28da8b4",
     "types/kits/data/src/core/schedule-overlays.d.ts": "1f4af1eae150b555e534e30d7b22890dee5743d70620465f007c7349361baa1f",
     "types/kits/data/src/core/status-breakdown.d.ts": "8bb6c9a5bf61306515159396efaa204f84a176a71d2fc8c22cd4f2ba606396d1",
-    "types/kits/data/src/dashboard-period.d.ts": "ff9b9effb87d1e50a00f3e369df4631236ef726d73f6361be1da5260a5c2df70",
+    "types/kits/data/src/dashboard-period.d.ts": "cb3dcde66ebd3533421572e2d3e9476b572a1da0e0ccf2f9c71a7c2680c16bb8",
     "types/kits/data/src/dashboard-period.variants.d.ts": "f87b2dd5338968e9ef7231a49441a7af8fd8231c20387367ae1b0365651a42af",
     "types/kits/data/src/dashboard-query.d.ts": "2ad4adc4dafa77a835c1b3cc7dbe3db7b56345d9f4c54b8f80c0a45b72a0f6f3",
     "types/kits/data/src/developer-panel.d.ts": "f9111993069673852592ff1ed16a965ab812cd306f7487dfdd7019cc7400e6ec",
@@ -1646,8 +1658,8 @@
     "styles/all.css": "4f44a402c57df5d8c5ad4390be730d522398013dd92c903aca0c2dc9942ebe81",
     "styles/application.css": "4f44a402c57df5d8c5ad4390be730d522398013dd92c903aca0c2dc9942ebe81",
     "styles/base.css": "602ad36116b88794dddaa962c8408ef80cbf7429783546021069d1601b4d32c2",
-    "styles/candidates.txt": "cfacd54d66c64904bc34b01ddc60df3ae11bb261ab324ebe2cc04f9b8d4f257a",
-    "package.json": "756c08bacc6c9f881f493914cea76c80c94464331c782175b623a3e3bd409ca9",
+    "styles/candidates.txt": "595ad9b51098187b2d6117c1fdf23980383b323b950dbaa5fc9a0f248d476ed5",
+    "package.json": "8a97c20d79da022a9db8fd442c172ea052a1b215276eaa7cfecee029db2a313c",
     "recipe-base.js": "adf1df1ebae48b5653abf87006d916efb6f9415984c5b47951a45c65f4e0ba65",
     "recipe-base.d.ts": "89eba3e1d261e372f6c892a7175af2ae2ef105840cdf6751abaa93b7a72c044b",
     "platform/platform-manifest.json": "a19bdeac7c3f5ec9cd9681490c661371feab4ac21d893d92168ac56359fa049d",
@@ -1662,6 +1674,6 @@
   "consumer": {
     "name": "redcode",
     "framework": "react",
-    "upstreamPackageSha256": "23be447509efe71f38c13e5c4049a67de51652934c60192ca31227dc33909d4f"
+    "upstreamPackageSha256": "e50a59990c1d160368e3a18521de4392f4096cb5488d25788cf00dd118412a01"
   }
 }

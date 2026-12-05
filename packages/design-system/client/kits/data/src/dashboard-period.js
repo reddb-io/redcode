@@ -137,6 +137,10 @@ function periodChoices({ value, presets = periodPresets, labels, customLabel = "
   if (value && typeof value !== "string") choices.unshift({ value: "range", label: periodSummary({ label: "", value }) });
   return choices;
 }
+const draftPeriodActions = [
+  { kind: "Day", label: "Only this day" },
+  { kind: "Week", label: "Whole week" }
+];
 const calendarModes = ["Day", "Week", "Range"];
 function periodForDate(date, mode) {
   const day = parseDate(date);
@@ -192,6 +196,7 @@ function minutePeriodError(period, zone) {
 export {
   calendarModes,
   dashboardPeriodLabels,
+  draftPeriodActions,
   minutePeriodError,
   periodBoundLabel,
   periodBoundsHeading,

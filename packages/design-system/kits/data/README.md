@@ -782,7 +782,7 @@ For an immediate filter, use a searchable `SearchSelect` per field and call `app
 
 ### Dashboard periods
 
-Use `DashboardPeriodFilter` from `@reddb-io/design-system/data/DashboardPeriodFilter` in either synced framework. Pass a visible `label`, a controlled `value` and `onvaluechange` (Svelte) or `onValueChange` (React). The anchored popover keeps neighboring controls available. Day selects one civil day, Week selects Monday through Sunday, and Range selects two inclusive dates across months. The header keeps both bounds visible while browsing. Presets apply immediately.
+Use `DashboardPeriodFilter` from `@reddb-io/design-system/data/DashboardPeriodFilter` in either synced framework. Pass a visible `label`, a controlled `value` and `onvaluechange` (Svelte) or `onValueChange` (React). The anchored popover keeps neighboring controls available. Choose a start date and an inclusive end date, even across months. After the first date, the shortcuts offer **Only this day** and **Whole week** (Monday through Sunday around the chosen date). A partial selection stays local until completed. The header keeps both bounds visible while browsing. Presets apply immediately.
 
 The default precision is a whole day. Set `precision="minute"` on the web or `.with_time(true)` in GPUI to edit both hours and minutes. A complete valid edit updates the filter while the picker stays open. Web values add `startTime` and `endTime` to the existing ISO dates, for example `{ start: "2026-11-28", startTime: "09:15", end: "2026-11-28", endTime: "10:30" }`. Rust emits `DashboardPeriod::Minutes`. The report zone interprets both clock values. The selected ending minute is included in full.
 
