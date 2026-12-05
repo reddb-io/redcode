@@ -147,10 +147,32 @@ export function createSessionQuestionServices(props: {
   }
 
   const replyMutation = useMutation(() => ({
-    mutationFn: (answer: FormAnswer) =>
-      props.onReply
-        ? props.onReply(answer)
-        : serverSDK.api.session.form.reply({ sessionID: props.request.sessionID, formID: props.request.id, answer }),
+    mutationFn: async (answer: FormAnswer) => {
+      const deliver = (value: FormAnswer) => props.onReply
+        ? props.onReply(value)
+        : serverSDK.api.session.form.reply({ sessionID: props.request.sessionID, formID: props.request.id, answer: value })
+      if (props.request.metadata?.kind !== "question" || !props.request.metadata.tool
+        || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(props.request.id)) return deliver(answer)
+      const fields = questions().flatMap((entry, index) => {
+        const optionId = answer[entry.field.key]
+        if (entry.field.type !== "string" || typeof optionId !== "string" || store.customOn[index]
+          || entry.options.length < 2 || !entry.options.some((option) => option.value === optionId)
+          || new Set(entry.options.map((option) => option.value)).size !== entry.options.length
+          || entry.options.some((option) => !option.label.trim() || !option.value.trim())) return []
+        return [{ field: entry.field, index, optionId }]
+      })
+      if (!fields.length) return deliver(answer)
+
+      const { replyToQuestionDecisions } = await import("./question-decision")
+      return replyToQuestionDecisions({
+        formID: props.request.id,
+        fields,
+        answer,
+        submitLabel: language.t("common.submit"),
+        errorLabel: language.t("common.requestFailed"),
+        deliver,
+      })
+    },
     onMutate: () => {
       props.onSubmit()
     },

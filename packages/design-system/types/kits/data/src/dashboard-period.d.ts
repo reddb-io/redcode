@@ -96,6 +96,13 @@ export declare function periodChoices({ value, presets, labels, customLabel }: D
     value: string;
     label: string;
 }[];
+export declare const draftPeriodActions: readonly [{
+    readonly kind: "Day";
+    readonly label: "Only this day";
+}, {
+    readonly kind: "Week";
+    readonly label: "Whole week";
+}];
 export declare const calendarModes: readonly ["Day", "Week", "Range"];
 export type CalendarMode = typeof calendarModes[number];
 /** A week covers the Monday through Sunday containing the chosen civil date. */

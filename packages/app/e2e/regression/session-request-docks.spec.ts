@@ -91,7 +91,8 @@ test("loads a child permission from the server without a live request event", as
 test("question drafts retain keyboard choices, custom answers and progress through minimization, navigation and retry", async ({
   page,
 }, testInfo) => {
-  const form = questionRequestForm(sessionID)
+  const fixture = questionRequestForm(sessionID)
+  const form = { ...fixture, metadata: { ...fixture.metadata, tool: { messageID: "msg_agent_question", id: "question" } } }
   const forms = [form]
   const otherID = "ses_request_docks_other"
   const errors: string[] = []
@@ -190,7 +191,9 @@ test("question drafts retain keyboard choices, custom answers and progress throu
     (response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname.endsWith(`/form/${form.id}/reply`),
   )
+  const decisionAdapter = page.waitForResponse((response) => /question-decision(?:[-.]|\?)/.test(response.url()))
   await page.keyboard.press("ControlOrMeta+Enter")
+  expect((await decisionAdapter).ok()).toBe(true)
   await held.arrived
   await expect(manual).toBeDisabled()
   await expect(question.getByRole("button", { name: "Submit", exact: true })).toBeDisabled()

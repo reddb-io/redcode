@@ -9,12 +9,15 @@ host's density when one is set; otherwise it uses tiny on narrow viewports and
 compact on wider ones. Editable text and toolbar controls retain the DS touch
 floor on devices with a coarse pointer.
 
-The current delivery pins `v2026.12.14`, selects React and uses the official
+The current delivery pins `v2026.12.16`, selects React and uses the official
 compiled distribution. Settings and the migrated shell surfaces consume native
 React controls through canonical Base, App and Data imports. Shared service adapters
 retain the existing router, persistence, server subscriptions and extension owners.
 See [React GUI migration](react-gui-migration.md) for the current boundary and
 validation evidence.
+
+The Agents Layer validates fixed choices in agent clarifications through A2UI.
+The existing dock submits the validated values through the session form API.
 
 The Sync wrapper retains renderer-free `contracts/*`, logo and platform-asset
 exports for the remaining Solid consumers. These are compatibility seams, not a

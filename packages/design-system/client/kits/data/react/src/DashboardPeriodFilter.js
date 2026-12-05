@@ -2,14 +2,13 @@
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { useEffect, useState } from "react";
 import { parseDate } from "@internationalized/date";
-import { Button, Calendar, ControlGroup, Popover, Field, Icon, RangeCalendar, TimeField, Tooltip } from "@reddb-io/design-system/base";
+import { Button, ControlGroup, Popover, Field, Icon, RangeCalendar, TimeField, Tooltip } from "@reddb-io/design-system/base";
 import { searchSelect } from "@reddb-io/design-system/base/recipes";
-import { calendarModes, minutePeriodError, periodTimes, periodBoundsHeading, periodCalendarRange, periodBoundLabel, periodShortcuts, periodPairMedia, periodTimeBounds, periodForDate, periodPresets, periodSummary } from "../../src/dashboard-period.js";
+import { draftPeriodActions, minutePeriodError, periodTimes, periodBoundsHeading, periodCalendarRange, periodBoundLabel, periodShortcuts, periodPairMedia, periodTimeBounds, periodForDate, periodPresets, periodSummary } from "../../src/dashboard-period.js";
 import { dashboardPeriodPicker } from "../../src/dashboard-period.variants.js";
 function DashboardPeriodFilter(props) {
   const { label, value, precision = "day", presets = periodPresets, labels, placeholder = "Entire period", customLabel = "Choose dates\u2026", referenceDate, reportClock, onValueChange } = props;
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState("Range");
   const [shown, setShown] = useState();
   const [range, setRange] = useState({ start: void 0, end: void 0 });
   const [times, setTimes] = useState(() => periodTimes(null));
@@ -26,22 +25,27 @@ function DashboardPeriodFilter(props) {
   const [more, setMore] = useState(false);
   const [preferred, setPreferred] = useState();
   const displayCycle = preferred ?? props.hourCycle ?? 24;
-  const paired = wide && mode === "Range";
+  const paired = wide;
   const styles = dashboardPeriodPicker({ paired });
   const shortcuts = periodShortcuts(presets, labels);
+  const pending = !range.end && range.start;
   const field = searchSelect(), summary = periodSummary({ ...props, placeholder, hourCycle: displayCycle });
-  const heading = mode === "Range" ? periodBoundsHeading(range.start?.toString(), range.end?.toString()) : void 0;
+  const heading = periodBoundsHeading(range.start?.toString(), range.end?.toString());
   function show() {
     const custom = periodCalendarRange(value, reportClock);
     const start = custom && parseDate(custom.start);
     setRange({ start, end: custom && parseDate(custom.end) });
     setShown(start ?? (referenceDate ? parseDate(referenceDate) : void 0));
-    setMode("Range");
     setDates(custom);
     setTimes(periodTimes(value, reportClock));
     setError(void 0);
     setMore(false);
     setOpen(true);
+  }
+  function finishSelection(day, kind) {
+    const next = periodForDate(day.toString(), kind);
+    setRange({ start: parseDate(next.start), end: parseDate(next.end) });
+    publishDates(next);
   }
   function commit(next) {
     onValueChange(next);
@@ -80,26 +84,25 @@ function DashboardPeriodFilter(props) {
         ] }),
         children: open && /* @__PURE__ */ jsxs("div", { className: styles.layout(), children: [
           /* @__PURE__ */ jsxs("div", { className: styles.main(), children: [
-            precision === "minute" ? /* @__PURE__ */ jsx("div", { className: styles.endpoints(), children: periodTimeBounds.map((bound) => /* @__PURE__ */ jsxs("div", { className: styles.bound(), children: [
-              /* @__PURE__ */ jsxs("span", { children: [
-                /* @__PURE__ */ jsx("span", { className: "block text-caption text-ink-muted", children: bound.caption }),
-                periodBoundLabel(mode === "Range" ? range[bound.date]?.toString() : dates?.[bound.date])
+            precision === "minute" ? /* @__PURE__ */ jsx("div", { className: styles.endpoints(), children: periodTimeBounds.map((bound) => /* @__PURE__ */ jsxs("div", { className: "flex flex-col justify-end", children: [
+              /* @__PURE__ */ jsxs("div", { className: styles.tools(), children: [
+                /* @__PURE__ */ jsx("span", { className: "text-caption text-ink-muted", children: bound.caption }),
+                bound.date === "end" && /* @__PURE__ */ jsx(ControlGroup, { label: "Clock format", children: [12, 24].map((clock) => /* @__PURE__ */ jsxs(Button, { size: "sm", variant: "ghost", className: styles.segment(), "aria-pressed": displayCycle === clock, onClick: () => setPreferred(clock), children: [
+                  clock,
+                  "h"
+                ] }, clock)) })
               ] }),
-              /* @__PURE__ */ jsx(TimeField, { label: bound.label, value: times[bound.key], hourCycle: displayCycle, onValueChange: (time) => {
-                const next = { ...times, [bound.key]: time };
-                setTimes(next);
-                publishDates(dates, next);
-              } })
+              /* @__PURE__ */ jsxs("div", { className: styles.bound(), children: [
+                /* @__PURE__ */ jsx("span", { children: periodBoundLabel(range[bound.date]?.toString()) }),
+                /* @__PURE__ */ jsx(TimeField, { label: bound.label, value: times[bound.key], hourCycle: displayCycle, onValueChange: (time) => {
+                  const next = { ...times, [bound.key]: time };
+                  setTimes(next);
+                  publishDates(dates, next);
+                } })
+              ] })
             ] }, bound.key)) }) : /* @__PURE__ */ jsx("div", { role: "status", "aria-atomic": "true", className: "text-heading tabular-nums", children: heading ?? customLabel }),
-            /* @__PURE__ */ jsxs("div", { className: styles.tools(), children: [
-              /* @__PURE__ */ jsx(ControlGroup, { label: "Calendar selection", children: calendarModes.map((item) => /* @__PURE__ */ jsx(Button, { size: "sm", variant: "ghost", className: styles.segment(), "aria-pressed": mode === item, onClick: () => setMode(item), children: item }, item)) }),
-              precision === "minute" && /* @__PURE__ */ jsx(ControlGroup, { label: "Clock format", children: [12, 24].map((clock) => /* @__PURE__ */ jsxs(Button, { size: "sm", variant: "ghost", className: styles.segment(), "aria-pressed": displayCycle === clock, onClick: () => setPreferred(clock), children: [
-                clock,
-                "h"
-              ] }, clock)) })
-            ] }),
             error && /* @__PURE__ */ jsx("span", { role: "status", className: "text-caption text-feedback-danger-foreground", children: error }),
-            mode === "Range" ? /* @__PURE__ */ jsx(
+            /* @__PURE__ */ jsx(
               RangeCalendar,
               {
                 className: paired ? styles.months() : styles.calendar(),
@@ -117,35 +120,23 @@ function DashboardPeriodFilter(props) {
                   publishDates(next.start && next.end ? { start: next.start.toString(), end: next.end.toString() } : void 0);
                 }
               }
-            ) : /* @__PURE__ */ jsx(
-              Calendar,
-              {
-                className: styles.calendar(),
-                dayClass: styles.day(),
-                label: customLabel,
-                weekStartsOn: 1,
-                preventDeselect: true,
-                placeholder: shown,
-                onPlaceholderChange: setShown,
-                onValueChange: (date) => {
-                  if (date) publishDates(periodForDate(date.toString(), mode));
-                }
-              }
             ),
-            presets.length > 0 && /* @__PURE__ */ jsxs(ControlGroup, { label: "Period shortcuts", className: styles.shortcuts({ class: "gap-x-0" }), children: [
-              shortcuts.quick.length > 0 && /* @__PURE__ */ jsx("span", { className: "me-[var(--reddb-spatial-gap-sm)] text-caption text-ink-muted", children: "Last" }),
-              shortcuts.quick.map((shortcut) => /* @__PURE__ */ jsx(
-                Tooltip,
-                {
-                  label: `${shortcut.code} \xB7 ${shortcut.label}`,
-                  content: shortcut.label,
-                  "aria-pressed": value === shortcut.key,
-                  className: styles.quick(),
-                  onClick: () => commit(shortcut.key),
-                  children: shortcut.code
-                },
-                shortcut.key
-              )),
+            (presets.length > 0 || pending) && /* @__PURE__ */ jsxs(ControlGroup, { label: "Period shortcuts", className: styles.shortcuts({ class: "gap-x-0" }), children: [
+              pending ? draftPeriodActions.map(({ kind, label: label2 }) => /* @__PURE__ */ jsx(Button, { size: "sm", variant: "ghost", className: styles.quick(), onClick: () => finishSelection(pending, kind), children: label2 }, kind)) : /* @__PURE__ */ jsxs(Fragment, { children: [
+                shortcuts.quick.length > 0 && /* @__PURE__ */ jsx("span", { className: "me-[var(--reddb-spatial-gap-sm)] text-caption text-ink-muted", children: "Last" }),
+                shortcuts.quick.map((shortcut) => /* @__PURE__ */ jsx(
+                  Tooltip,
+                  {
+                    label: `${shortcut.code} \xB7 ${shortcut.label}`,
+                    content: shortcut.label,
+                    "aria-pressed": value === shortcut.key,
+                    className: styles.quick(),
+                    onClick: () => commit(shortcut.key),
+                    children: shortcut.code
+                  },
+                  shortcut.key
+                ))
+              ] }),
               shortcuts.extra.length > 0 && /* @__PURE__ */ jsx(Button, { size: "sm", variant: "ghost", "aria-label": "More periods", "aria-expanded": more, onClick: () => setMore(!more), children: more ? "\u2212" : "+" })
             ] })
           ] }),
