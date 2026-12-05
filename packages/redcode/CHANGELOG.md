@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.13
+
+### Patch Changes
+
+- Route fixed-choice answers in agent clarifications through the Design System’s A2UI decision contract and submit the existing session answer.
+
 ## 0.92.12
 
 ### Patch Changes
