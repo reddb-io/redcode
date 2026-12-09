@@ -1,3 +1,4 @@
+import { type Harness } from "@opencode/schema/harness"
 import { createInterface } from "node:readline"
 import spawn from "cross-spawn"
 import { z } from "zod"
@@ -131,7 +132,7 @@ export function wire(input: {
     pid: child.pid,
     available: () => !state.closed && stdin.writable,
     send,
-    request(method: string, params: Frame, driver: "codex" | "claude") {
+    request(method: string, params: Frame, driver: Harness.Driver) {
       const id = crypto.randomUUID()
       return new Promise<Frame>((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -141,9 +142,11 @@ export function wire(input: {
         pending.set(id, { resolve, reject, timer })
         try {
           send(
-            driver === "codex"
-              ? { id, method, params }
-              : { type: "control_request", request_id: id, request: { subtype: method, ...params } },
+            driver === "acp"
+              ? { jsonrpc: "2.0", id, method, params }
+              : driver === "codex"
+                ? { id, method, params }
+                : { type: "control_request", request_id: id, request: { subtype: method, ...params } },
           )
         } catch (error) {
           clearTimeout(timer)

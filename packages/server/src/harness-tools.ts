@@ -80,7 +80,7 @@ export const delegationTools: Array<{ name: string; description: string; inputSc
       required: ["requestID", "driver", "task"],
       properties: {
         requestID: { type: "string", minLength: 1, maxLength: 200 },
-        driver: { type: "string", enum: ["redcode", "codex", "claude"] },
+        driver: { type: "string", enum: ["redcode", "codex", "claude", "acp"] },
         task: { type: "string", minLength: 1 },
       },
     },

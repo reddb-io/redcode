@@ -1086,12 +1086,14 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                       class={input({ size: "sm", class: "mt-1 w-full" })}
                       value={state.newInstance.driver}
                       onChange={(event) => {
-                        const driver = event.currentTarget.value === "claude" ? "claude" : "codex"
-                        setState("newInstance", { driver, executable: driver })
+                        const raw = event.currentTarget.value
+                        const driver: Harness.Driver = raw === "claude" ? "claude" : raw === "acp" ? "acp" : "codex"
+                        setState("newInstance", { driver, executable: driver === "acp" ? "" : driver })
                       }}
                     >
                       <option value="codex">{language.t("harness.executor.codex")}</option>
                       <option value="claude">{language.t("harness.executor.claude")}</option>
+                      <option value="acp">{language.t("harness.executor.acp")}</option>
                     </select>
                   </label>
                   <label>
@@ -1505,6 +1507,7 @@ function ToolCall(props: { event: Harness.Event; events: readonly Harness.Event[
 
 // Codex has no plan mode, and its workspace sandbox already accepts edits.
 const PERMISSION_MODES: Record<Harness.Driver, readonly Harness.PermissionMode[]> = {
+  acp: ["default", "plan"],
   claude: Harness.PermissionMode.literals,
   codex: ["default", "auto", "bypassPermissions"],
 }

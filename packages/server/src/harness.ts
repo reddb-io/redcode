@@ -30,6 +30,7 @@ import { ExternalDelegation } from "@opencode/core/external-delegation"
 import { delegationSnapshot } from "@opencode/util/delegation-activity"
 import { Location } from "@opencode/schema/location"
 import { harnessCapabilities } from "./agent-runtime/adapter"
+import { AcpRuntimeProtocol } from "./agent-runtime/adapters/acp"
 import { CodexRuntimeProtocol } from "./agent-runtime/adapters/codex"
 import { ClaudeRuntimeProtocol } from "./agent-runtime/adapters/claude"
 import { claudeSdkWire } from "./agent-runtime/adapters/claude-sdk"
@@ -392,7 +393,7 @@ export async function createHarnesses(
     return instance
   }
   const providerInstanceForKey = (key: string) => {
-    if (key === "codex" || key === "claude") return providerInstance(key)
+    if (key === "codex" || key === "claude" || key === "acp") return providerInstance(key)
     const instance = db
       .query<ProviderInstance, [string]>(
         "SELECT id,driver,label,executable,home,credential_revision,configured,idle_timeout_ms,environment,arguments FROM provider_instance WHERE id=?",
@@ -420,7 +421,15 @@ export async function createHarnesses(
       Object.entries(agentRuntime(instance.driver).environment).filter(([name]) => process.env[name] === undefined),
     ),
     ...instanceSettings(instance).environment,
-    ...(instance.home ? { [instance.driver === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"]: instance.home } : {}),
+    ...(instance.home
+      ? {
+          [instance.driver === "codex"
+            ? "CODEX_HOME"
+            : instance.driver === "claude"
+              ? "CLAUDE_CONFIG_DIR"
+              : "XDG_CONFIG_HOME"]: instance.home,
+        }
+      : {}),
   })
   const advanceCredentialRevision = (id: string) => {
     const instance = providerInstanceForKey(id)
@@ -524,6 +533,46 @@ export async function createHarnesses(
   const probe = async (driver: Harness.Driver, providerInstanceID?: string) => {
     const instance = providerInstance(driver, providerInstanceID)
     const environment = runtimeEnvironment(instance)
+    if (driver === "acp") {
+      const connection = wire({
+        executable: instance.executable,
+        args: [...instanceSettings(instance).arguments],
+        directory: process.cwd(),
+        environment,
+        frame: () => {},
+        exit: () => {},
+      })
+      try {
+        const info = await AcpRuntimeProtocol.initialize(connection, app.version)
+        const result: Harness.Provider = {
+          id: instance.id,
+          driver,
+          label: instance.label,
+          executable: instance.executable,
+          ...(instance.home ? { home: AbsolutePath.make(instance.home) } : {}),
+          credentialRevision: instance.credential_revision,
+          configured: instance.configured === 1,
+          idleTimeoutMs: instance.idle_timeout_ms,
+          ...shownSettings(instance),
+          installed: true,
+          version: info.agentVersion ?? `acp-v${info.protocolVersion}`,
+          authenticated: info.authMethods === 0 ? true : undefined,
+          detail: info.agentName,
+        }
+        providers.set(instance.id, result)
+        return result
+      } catch (error) {
+        const result: Harness.Provider = {
+          ...provider(instance),
+          installed: false,
+          detail: error instanceof Error ? error.message : String(error),
+        }
+        providers.set(instance.id, result)
+        return result
+      } finally {
+        await connection.close().catch(() => undefined)
+      }
+    }
     const version = await call(instance.executable, ["--version"], 15_000, [0], environment).catch(() => undefined)
     if (!version) {
       const result = { ...provider(instance), installed: false }
@@ -1079,7 +1128,7 @@ export async function createHarnesses(
   }
   const activitySnapshot = (parent: string): Harness.DelegationActivity => {
     const rows = db.query<{ id: string; child: string; driver: Harness.Driver }, [string]>(
-      "SELECT id,child,driver FROM harness_delegation WHERE parent=? AND driver IN ('codex','claude') AND phase IN ('starting','admitted') ORDER BY id",
+      "SELECT id,child,driver FROM harness_delegation WHERE parent=? AND driver IN ('codex','claude','acp') AND phase IN ('starting','admitted') ORDER BY id",
     ).all(parent)
     const children = rows.flatMap((row) => {
       const run = db.query<{ data: string }, [string]>("SELECT data FROM run WHERE id=?").get(row.child)
@@ -1239,11 +1288,13 @@ export async function createHarnesses(
       return probe(instance.driver, instance.id)
     },
     async install(driver: Harness.Driver) {
+      const pkg = agentRuntime(driver).installPackage
+      if (!pkg) throw new Error(`Configure an ${driver.toUpperCase()} executable directly instead of installing a single global package`)
       if (runs().some((run) => run.driver === driver && live.has(run.id)))
         throw new Error("Close active harnesses before installing this provider")
       await call(
         "npm",
-        ["install", "--global", agentRuntime(driver).installPackage],
+        ["install", "--global", pkg],
         300_000,
       )
       return probe(driver)
@@ -1253,6 +1304,8 @@ export async function createHarnesses(
         throw new Error("Reconnect this account under Providers → OpenAI → Sign in with ChatGPT")
       const instance = providerInstanceForKey(providerInstanceID)
       const driver = instance.driver
+      if (driver === "acp")
+        throw new Error("ACP agents manage authentication through their own CLI or environment variables")
       // Anthropic requires Claude sign-in to complete through its own flow, so Redcode never relays it.
       if (driver === "claude")
         throw new Error(

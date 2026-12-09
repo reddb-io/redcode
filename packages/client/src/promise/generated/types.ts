@@ -1297,7 +1297,7 @@ export type WorkerResources = { cpu: number; memoryBytes: number; maxCpuUtilizat
 
 export type HarnessDelegationResponse = { text: string; next?: string }
 
-export type HarnessDriver = "claude" | "codex"
+export type HarnessDriver = "claude" | "codex" | "acp"
 
 export type HarnessState =
   | "starting"
@@ -1382,7 +1382,7 @@ export type UsageReporterRecord = {
   parentSessionID: string | null
   projectID: string | null
   workspaceID: string | null
-  source: "native" | "claude" | "codex"
+  source: "native" | "claude" | "codex" | "acp"
   stage: "s1" | "s2" | "auxiliary" | "external" | "session"
   scope: "step" | "evaluation" | "interaction" | "session"
   coverage: "own_session" | "main_loop" | "session_tree" | "native_session"
@@ -14289,7 +14289,7 @@ export type HarnessReconcileInput = { readonly runID: { readonly runID: string }
 
 export type HarnessReconcileOutput = HarnessRun
 
-export type HarnessInstallInput = { readonly driver: { readonly driver: "claude" | "codex" }["driver"] }
+export type HarnessInstallInput = { readonly driver: { readonly driver: "claude" | "codex" | "acp" }["driver"] }
 
 export type HarnessInstallOutput = HarnessProvider
 
@@ -14304,7 +14304,7 @@ export type HarnessListOutput = HarnessSnapshot
 export type HarnessConfigureInput = {
   readonly id?: {
     readonly id?: string
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly label?: string
     readonly executable: string
     readonly home?: string
@@ -14314,7 +14314,7 @@ export type HarnessConfigureInput = {
   }["id"]
   readonly driver: {
     readonly id?: string
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly label?: string
     readonly executable: string
     readonly home?: string
@@ -14324,7 +14324,7 @@ export type HarnessConfigureInput = {
   }["driver"]
   readonly label?: {
     readonly id?: string
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly label?: string
     readonly executable: string
     readonly home?: string
@@ -14334,7 +14334,7 @@ export type HarnessConfigureInput = {
   }["label"]
   readonly executable: {
     readonly id?: string
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly label?: string
     readonly executable: string
     readonly home?: string
@@ -14344,7 +14344,7 @@ export type HarnessConfigureInput = {
   }["executable"]
   readonly home?: {
     readonly id?: string
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly label?: string
     readonly executable: string
     readonly home?: string
@@ -14354,7 +14354,7 @@ export type HarnessConfigureInput = {
   }["home"]
   readonly idleTimeoutMs?: {
     readonly id?: string
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly label?: string
     readonly executable: string
     readonly home?: string
@@ -14364,7 +14364,7 @@ export type HarnessConfigureInput = {
   }["idleTimeoutMs"]
   readonly environment?: {
     readonly id?: string
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly label?: string
     readonly executable: string
     readonly home?: string
@@ -14374,7 +14374,7 @@ export type HarnessConfigureInput = {
   }["environment"]
   readonly arguments?: {
     readonly id?: string
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly label?: string
     readonly executable: string
     readonly home?: string
@@ -14406,7 +14406,7 @@ export type HarnessLoginStatusOutput = HarnessLogin
 
 export type HarnessOpenInput = {
   readonly driver: {
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14417,7 +14417,7 @@ export type HarnessOpenInput = {
     readonly computerUse?: { readonly hostID: string; readonly capabilityID: string; readonly server?: string }
   }["driver"]
   readonly providerInstanceID?: {
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14428,7 +14428,7 @@ export type HarnessOpenInput = {
     readonly computerUse?: { readonly hostID: string; readonly capabilityID: string; readonly server?: string }
   }["providerInstanceID"]
   readonly directory: {
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14439,7 +14439,7 @@ export type HarnessOpenInput = {
     readonly computerUse?: { readonly hostID: string; readonly capabilityID: string; readonly server?: string }
   }["directory"]
   readonly model?: {
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14450,7 +14450,7 @@ export type HarnessOpenInput = {
     readonly computerUse?: { readonly hostID: string; readonly capabilityID: string; readonly server?: string }
   }["model"]
   readonly effort?: {
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14461,7 +14461,7 @@ export type HarnessOpenInput = {
     readonly computerUse?: { readonly hostID: string; readonly capabilityID: string; readonly server?: string }
   }["effort"]
   readonly permissionMode?: {
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14472,7 +14472,7 @@ export type HarnessOpenInput = {
     readonly computerUse?: { readonly hostID: string; readonly capabilityID: string; readonly server?: string }
   }["permissionMode"]
   readonly backgroundWait?: {
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14483,7 +14483,7 @@ export type HarnessOpenInput = {
     readonly computerUse?: { readonly hostID: string; readonly capabilityID: string; readonly server?: string }
   }["backgroundWait"]
   readonly delegation?: {
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14494,7 +14494,7 @@ export type HarnessOpenInput = {
     readonly computerUse?: { readonly hostID: string; readonly capabilityID: string; readonly server?: string }
   }["delegation"]
   readonly computerUse?: {
-    readonly driver: "claude" | "codex"
+    readonly driver: "claude" | "codex" | "acp"
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string

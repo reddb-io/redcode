@@ -24,7 +24,14 @@ function run(driver: Harness.Driver): Harness.Run {
 
 describe("agent runtime registry", () => {
   test("registers each provider once and exposes honest harness capabilities", () => {
-    expect(agentRuntimes().map((adapter) => adapter.driver).sort()).toEqual(["claude", "codex"])
+    expect(agentRuntimes().map((adapter) => adapter.driver).sort()).toEqual(["acp", "claude", "codex"])
+    expect(agentRuntime("acp").capabilities).toMatchObject({
+      interrupt: true,
+      multipleThreadsPerRuntime: false,
+      resume: true,
+      resumeAfterRestart: true,
+      steer: false,
+    })
     expect(agentRuntime("codex").capabilities).toMatchObject({
       interrupt: true,
       multipleThreadsPerRuntime: true,
@@ -515,6 +522,310 @@ describe("agent runtime supervisor", () => {
         frame: { type: "assistant", message: { id: "msg_1", content: [{ type: "text", text: "hello" }] } },
       }),
     ).toEqual([{ type: "text", text: "hello" }])
+  })
+})
+
+describe("ACP client agent runtime", () => {
+  test("initializes, opens a new session, sets model, and sends session/prompt + session/cancel", async () => {
+    const adapter = agentRuntime("acp")
+    const calls: Array<{ method: string; params: unknown; driver: string }> = []
+    const sent: unknown[] = []
+    const mockWire = {
+      request: async (method: string, params: unknown, driver: string) => {
+        calls.push({ method, params, driver })
+        if (method === "initialize") {
+          return {
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+            agentInfo: { name: "mock-acp", version: "0.1.0" },
+          }
+        }
+        if (method === "session/new") {
+          return {
+            sessionId: "acp-sess-1",
+            models: { currentModelId: "default-model" },
+            modes: { availableModes: [{ id: "plan", name: "Plan" }] },
+          }
+        }
+        return {}
+      },
+      send: (frame: unknown) => sent.push(frame),
+    } as unknown as Wire
+
+    const acpRun = {
+      ...run("acp"),
+      id: "acp-run-1",
+      nativeID: undefined,
+      model: "custom-model",
+      permissionMode: "plan" as const,
+    }
+    await adapter.initialize({ appVersion: "1.0.0", directory: acpRun.directory, run: acpRun, wire: mockWire })
+    const opened = await adapter.open({ appVersion: "1.0.0", directory: acpRun.directory, run: acpRun, wire: mockWire })
+    expect(opened).toEqual({ nativeID: "acp-sess-1", effectiveModel: "custom-model" })
+    expect(calls.map((call) => call.method)).toEqual([
+      "initialize",
+      "session/new",
+      "session/set_model",
+      "session/set_mode",
+    ])
+    expect(calls.every((call) => call.driver === "acp")).toBeTrue()
+
+    const prompted = await adapter.prompt({
+      prompt: { id: "p-1", text: "Fix the bug" },
+      run: { ...acpRun, nativeID: "acp-sess-1" },
+      steer: false,
+      turn: "",
+      wire: mockWire,
+    })
+    expect(prompted.turn).toBeTruthy()
+    expect(sent[0]).toMatchObject({
+      jsonrpc: "2.0",
+      id: prompted.turn,
+      method: "session/prompt",
+      params: {
+        sessionId: "acp-sess-1",
+        prompt: [{ type: "text", text: "Fix the bug" }],
+      },
+    })
+
+    await adapter.interrupt({ run: { ...acpRun, nativeID: "acp-sess-1" }, turn: prompted.turn ?? "", wire: mockWire })
+    expect(sent[1]).toEqual({
+      jsonrpc: "2.0",
+      method: "session/cancel",
+      params: { sessionId: "acp-sess-1" },
+    })
+    adapter.cleanup?.(acpRun.id)
+  })
+
+  test("suppresses replay notifications during session/load and fails honestly when unsupported", async () => {
+    const adapter = agentRuntime("acp")
+    const acpRun = { ...run("acp"), id: "acp-load-run", nativeID: "existing-session" }
+    let acceptedDuringLoad = true
+
+    const loadWire = {
+      request: async (method: string) => {
+        if (method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } }
+        if (method === "session/load") {
+          acceptedDuringLoad = adapter.accepts({
+            run: acpRun,
+            turn: "",
+            frame: {
+              method: "session/update",
+              params: {
+                sessionId: "existing-session",
+                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "replayed" } },
+              },
+            },
+          })
+          return { models: { currentModelId: "loaded-model" } }
+        }
+        return {}
+      },
+      send: () => {},
+    } as unknown as Wire
+
+    await adapter.initialize({ appVersion: "1.0.0", directory: acpRun.directory, run: acpRun, wire: loadWire })
+    const resumed = await adapter.open({ appVersion: "1.0.0", directory: acpRun.directory, run: acpRun, wire: loadWire })
+    expect(acceptedDuringLoad).toBeFalse()
+    expect(resumed).toEqual({ nativeID: "existing-session", effectiveModel: "loaded-model" })
+    adapter.cleanup?.(acpRun.id)
+
+    const noLoadWire = {
+      request: async () => ({ protocolVersion: 1, agentCapabilities: {} }),
+      send: () => {},
+    } as unknown as Wire
+    await adapter.initialize({ appVersion: "1.0.0", directory: acpRun.directory, run: acpRun, wire: noLoadWire })
+    await expect(
+      adapter.open({ appVersion: "1.0.0", directory: acpRun.directory, run: acpRun, wire: noLoadWire }),
+    ).rejects.toThrow("does not support resuming or loading")
+    adapter.cleanup?.(acpRun.id)
+  })
+
+  test("normalizes ACP updates, permissions, tool results, plan, and turn completion", () => {
+    const adapter = agentRuntime("acp")
+    const acpRun = { ...run("acp"), id: "acp-events-run", nativeID: "sess-1" }
+
+    expect(
+      adapter.accepts({
+        run: acpRun,
+        turn: "turn-1",
+        frame: { method: "session/update", params: { sessionId: "foreign-sess", update: {} } },
+      }),
+    ).toBeFalse()
+
+    expect(
+      adapter.events({
+        run: acpRun,
+        turn: "turn-1",
+        frame: {
+          method: "session/update",
+          params: {
+            sessionId: "sess-1",
+            update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking" } },
+          },
+        },
+      }),
+    ).toEqual([{ type: "reasoning", text: "thinking" }])
+
+    expect(
+      adapter.events({
+        run: acpRun,
+        turn: "turn-1",
+        frame: {
+          method: "session/update",
+          params: {
+            sessionId: "sess-1",
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } },
+          },
+        },
+      }),
+    ).toEqual([{ type: "text", text: "hello" }])
+
+    expect(
+      adapter.events({
+        run: acpRun,
+        turn: "turn-1",
+        frame: {
+          method: "session/update",
+          params: {
+            sessionId: "sess-1",
+            update: {
+              sessionUpdate: "plan",
+              entries: [
+                { content: "Inspect tests", priority: "high", status: "in_progress" },
+                { content: "Ship fix", priority: "medium", status: "pending" },
+              ],
+            },
+          },
+        },
+      }),
+    ).toEqual([
+      {
+        type: "todos",
+        todos: [
+          { id: "1", content: "Inspect tests", status: "in_progress" },
+          { id: "2", content: "Ship fix", status: "pending" },
+        ],
+      },
+    ])
+
+    expect(
+      adapter.events({
+        run: acpRun,
+        turn: "turn-1",
+        frame: {
+          method: "session/update",
+          params: {
+            sessionId: "sess-1",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "tc-1",
+              name: "shell",
+              title: "Run tests",
+              status: "in_progress",
+            },
+          },
+        },
+      }),
+    ).toEqual([{ type: "tool", id: "tc-1", name: "shell", title: "Run tests" }])
+
+    expect(
+      adapter.events({
+        run: acpRun,
+        turn: "turn-1",
+        frame: {
+          method: "session/update",
+          params: {
+            sessionId: "sess-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "tc-1",
+              status: "completed",
+              content: [{ type: "content", content: { type: "text", text: "ok" } }],
+            },
+          },
+        },
+      }),
+    ).toEqual([{ type: "tool.result", id: "tc-1", status: "succeeded", output: "ok" }])
+
+    const permissionFrame = {
+      jsonrpc: "2.0",
+      id: 42,
+      method: "session/request_permission",
+      params: {
+        sessionId: "sess-1",
+        toolCall: { toolCallId: "tc-2", title: "Write file", locations: [{ path: "/workspace/a.ts" }] },
+        options: [
+          { optionId: "once", kind: "allow_once", name: "Allow once" },
+          { optionId: "always", kind: "allow_always", name: "Always allow" },
+          { optionId: "reject", kind: "reject_once", name: "Reject" },
+        ],
+      },
+    }
+    const permEvents = adapter.events({ run: acpRun, turn: "turn-1", frame: permissionFrame })
+    expect(permEvents).toEqual([
+      {
+        type: "request",
+        frame: permissionFrame,
+        key: "42",
+        title: "Write file",
+        detail: "/workspace/a.ts",
+        questions: [],
+        session: true,
+        supported: true,
+      },
+    ])
+
+    const replies: unknown[] = []
+    const replyWire = { send: (frame: unknown) => replies.push(frame) } as unknown as Wire
+    adapter.answer({
+      answer: { request: "42", allow: true, session: true, answers: {} },
+      item: {
+        frame: permissionFrame,
+        request: { id: "42", kind: "permission", title: "Write file", detail: "", questions: [], session: true },
+      },
+      wire: replyWire,
+    })
+    adapter.answer({
+      answer: { request: "42", allow: false, answers: {} },
+      item: {
+        frame: permissionFrame,
+        request: { id: "42", kind: "permission", title: "Write file", detail: "", questions: [], session: true },
+      },
+      wire: replyWire,
+    })
+    expect(replies).toEqual([
+      { jsonrpc: "2.0", id: 42, result: { outcome: { outcome: "selected", optionId: "always" } } },
+      { jsonrpc: "2.0", id: 42, result: { outcome: { outcome: "selected", optionId: "reject" } } },
+    ])
+
+    expect(
+      adapter.events({
+        run: acpRun,
+        turn: "turn-1",
+        frame: {
+          jsonrpc: "2.0",
+          id: "turn-1",
+          result: { stopReason: "end_turn", usage: { inputTokens: 120, outputTokens: 45, cachedReadTokens: 20 } },
+        },
+      }),
+    ).toEqual([
+      {
+        type: "completed",
+        outcome: "completed",
+        detail: undefined,
+        metrics: [
+          {
+            identity: "turn:turn-1",
+            tokens: { input: 120, output: 45, reasoning: null, cache: { read: 20, write: null } },
+            cost: null,
+            scope: "interaction",
+            status: "succeeded",
+          },
+        ],
+      },
+    ])
+    adapter.cleanup?.(acpRun.id)
   })
 })
 

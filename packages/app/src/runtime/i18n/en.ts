@@ -853,8 +853,10 @@ export const dict = {
     "Run installed coding agents on this host. Executables, sign-in and native sessions belong to the execution machine. Host administration is required.",
   "harness.unavailable":
     "Harness management is unavailable. Check the host connection, version and infrastructure permissions.",
+  "harness.driver.acp": "ACP",
   "harness.driver.claude": "Claude",
   "harness.driver.codex": "Codex",
+  "harness.executor.acp": "ACP Agent",
   "harness.executor.claude": "Claude Code CLI",
   "harness.executor.codex": "Codex CLI",
   "harness.chatgpt.managed": "Sign in with ChatGPT · managed in OpenAI provider settings",

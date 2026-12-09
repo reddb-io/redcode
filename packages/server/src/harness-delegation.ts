@@ -6,7 +6,7 @@ import { z } from "zod"
 const Input = z
   .object({
     requestID: z.string().min(1).max(200),
-    driver: z.enum(["codex", "claude", "redcode"]),
+    driver: z.enum(["codex", "claude", "acp", "redcode"]),
     task: z.string().trim().min(1),
   })
   .strict()

@@ -6,7 +6,7 @@ import { Capability } from "./capability.js"
 import { ExecutionCapability } from "./execution-capability.js"
 import { Base64 } from "./prompt.js"
 
-export const Driver = Schema.Literals(["claude", "codex"]).annotate({ identifier: "Harness.Driver" })
+export const Driver = Schema.Literals(["claude", "codex", "acp"]).annotate({ identifier: "Harness.Driver" })
 export type Driver = typeof Driver.Type
 export const Config = Schema.Struct({
   id: optional(Schema.NonEmptyString),
