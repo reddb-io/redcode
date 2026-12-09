@@ -97,6 +97,8 @@ import { McpAppPlugin } from "../tool/plugin/mcp-app.js"
 import { MonitorTool } from "../tool/plugin/monitor.js"
 import { OpenCodeTools } from "../tool/plugin/opencode.js"
 import { FormTool } from "../tool/plugin/form.js"
+import { PresentViewTool } from "../tool/plugin/present-view.js"
+import { CheckpointTool } from "../tool/plugin/checkpoint.js"
 import { QuestionTool } from "../tool/plugin/question.js"
 import { VaultRequestTool } from "../tool/plugin/vault-request.js"
 import { ReadToolFileSystem } from "../tool/read-filesystem.js"
@@ -363,6 +365,8 @@ const pre = [
   MonitorTool.Plugin,
   QuestionTool.Plugin,
   FormTool.Plugin,
+  PresentViewTool.Plugin,
+  CheckpointTool.Plugin,
   VaultRequestTool.Plugin,
   DesignReadTool.Plugin,
   DesignDetectTool.Plugin,

@@ -196,6 +196,7 @@ function SessionSurfaceState(props: SessionPreviewProps & { onReset: () => void 
   const region = {
     state: {
       questionRequest: () => (state.request?.type === "question" ? state.request.value : undefined),
+      checkpointRequest: () => undefined,
       // The vault dock replies through the live server data, so the local-only story never opens it.
       vaultRequest: () => undefined,
       mcpRequest: () => undefined,

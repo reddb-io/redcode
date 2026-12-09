@@ -1801,3 +1801,26 @@
 
   color: var(--reddb-color-ink-muted);
 }
+
+[data-component="present-view-frame"] {
+  margin-top: var(--reddb-spatial-gap-sm);
+  border: 1px solid var(--reddb-color-elevation-base-border);
+  border-radius: var(--reddb-radius-md);
+  overflow: hidden;
+  background-color: var(--reddb-color-elevation-raised-surface);
+}
+
+[data-slot="checkpoint-checklist"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--reddb-spatial-gap-xs, 4px);
+  font-size: 12px;
+  color: var(--reddb-color-ink-muted);
+}
+
+[data-slot="checkpoint-checklist-item"] {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}

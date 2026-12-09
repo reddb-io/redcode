@@ -22,6 +22,7 @@ import stripAnsi from "strip-ansi"
 import { createTwoFilesPatch, diffLines } from "diff"
 import { Dynamic } from "solid-js/web"
 import { McpAppView } from "./mcp-app-view"
+import { PresentViewFrame, type InlineWidget } from "./present-view"
 import { type SessionSummary, useData } from "../context"
 import { useFileComponent } from "@opencode/ui/context/file"
 import { type UiI18n, useI18n } from "@opencode/ui/context/i18n"
@@ -2617,6 +2618,132 @@ ToolRegistry.register({
                 )
               }}
             </For>
+          </div>
+        </Show>
+      </BasicTool>
+    )
+  },
+})
+
+ToolRegistry.register({
+  name: "present_view",
+  render(props) {
+    const widget = createMemo((): InlineWidget | undefined => {
+      const raw = record(props.metadata.widget) ? props.metadata.widget : undefined
+      if (!raw || typeof raw.html !== "string" || typeof raw.title !== "string") return undefined
+      const height =
+        typeof raw.height === "number" && Number.isFinite(raw.height)
+          ? Math.max(120, Math.min(900, Math.round(raw.height)))
+          : 320
+      return {
+        title: raw.title,
+        summary: typeof raw.summary === "string" && raw.summary.trim() ? raw.summary.trim() : undefined,
+        html: raw.html,
+        height,
+        data: raw.data,
+      }
+    })
+    const title = createMemo(
+      () =>
+        widget()?.title ??
+        (typeof props.input.title === "string" && props.input.title.trim() ? props.input.title.trim() : "Inline view"),
+    )
+    const summary = createMemo(
+      () =>
+        widget()?.summary ??
+        (typeof props.input.summary === "string" && props.input.summary.trim() ? props.input.summary.trim() : ""),
+    )
+
+    return (
+      <BasicTool
+        {...props}
+        defaultOpen={widget() !== undefined}
+        icon="window-cursor"
+        trigger={{
+          title: title(),
+          subtitle: summary(),
+        }}
+      >
+        <Show when={widget()} keyed>
+          {(item) => <PresentViewFrame widget={item} input={props.input} output={props.output ?? ""} />}
+        </Show>
+      </BasicTool>
+    )
+  },
+})
+
+ToolRegistry.register({
+  name: "checkpoint",
+  render(props) {
+    const title = createMemo(() =>
+      typeof props.metadata.title === "string" && props.metadata.title.trim()
+        ? props.metadata.title.trim()
+        : typeof props.input.title === "string" && props.input.title.trim()
+          ? props.input.title.trim()
+          : "Checkpoint",
+    )
+    const decision = createMemo(() => {
+      const value = props.metadata.decision
+      return value === "approve" || value === "request_changes" || value === "reject" ? value : undefined
+    })
+    const note = createMemo(() =>
+      typeof props.metadata.note === "string" && props.metadata.note.trim() ? props.metadata.note.trim() : undefined,
+    )
+    const checklist = createMemo(() => {
+      const source = Array.isArray(props.metadata.checklist)
+        ? props.metadata.checklist
+        : Array.isArray(props.input.checklist)
+          ? props.input.checklist
+          : []
+      return source.flatMap((entry): Array<{ label: string; status: string }> => {
+        if (!record(entry) || typeof entry.label !== "string" || !entry.label.trim()) return []
+        return [{ label: entry.label.trim(), status: typeof entry.status === "string" ? entry.status : "pending" }]
+      })
+    })
+    const badge = createMemo(() => {
+      const value = decision()
+      if (value === "approve") return "✓ Approved"
+      if (value === "request_changes") return "↺ Changes requested"
+      if (value === "reject") return "✕ Rejected"
+      return "Awaiting review"
+    })
+
+    return (
+      <BasicTool
+        {...props}
+        defaultOpen={decision() !== undefined}
+        icon="checklist"
+        trigger={{
+          title: title(),
+          subtitle: badge(),
+        }}
+      >
+        <Show when={decision() !== undefined}>
+          <div data-component="question-answers">
+            <div data-slot="question-answer-item">
+              <div data-slot="question-receipt-head">
+                <span data-slot="question-header-pill">Checkpoint</span>
+                <div data-slot="question-text">{title()}</div>
+              </div>
+              <div data-slot="answer-text">
+                <span data-slot="answer-chip">{badge()}</span>
+              </div>
+              <Show when={note()}>
+                {(text) => <div data-slot="question-text">{text()}</div>}
+              </Show>
+              <Show when={checklist().length > 0}>
+                <div data-slot="checkpoint-checklist">
+                  <For each={checklist()}>
+                    {(item) => (
+                      <div data-slot="checkpoint-checklist-item">
+                        <span>{item.status === "done" ? "✓" : item.status === "warning" ? "!" : "•"}</span>
+                        <span>{item.label}</span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </div>
           </div>
         </Show>
       </BasicTool>

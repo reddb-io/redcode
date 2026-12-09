@@ -18,8 +18,11 @@ type SelectField = Form.StringField | Form.MultiselectField
 
 const QuestionKind = "question"
 const FormKind = "form"
+const CheckpointKind = "checkpoint"
 // Form mode must not collect secrets; elicit only flows known to be credential-free.
-const ElicitedKind = Schema.Struct({ kind: Schema.Literals([QuestionKind, FormKind, "websearch.provider"]) })
+const ElicitedKind = Schema.Struct({
+  kind: Schema.Literals([QuestionKind, FormKind, CheckpointKind, "websearch.provider"]),
+})
 const Credential = /password|passphrase|secret|token|api[_ -]?key|credential|private[_ -]?key/i
 const ToolSource = Schema.Struct({ tool: Schema.Struct({ id: Schema.String }) })
 
@@ -70,7 +73,11 @@ export function cancelUnshown(client: OpenCodeClient, form: Form.Info) {
   return cancel(
     client,
     form,
-    form.metadata?.kind === QuestionKind || form.metadata?.kind === FormKind ? UnshownQuestionMessage : undefined,
+    form.metadata?.kind === QuestionKind ||
+    form.metadata?.kind === FormKind ||
+    form.metadata?.kind === CheckpointKind
+      ? UnshownQuestionMessage
+      : undefined,
   ).pipe(Effect.uninterruptible)
 }
 

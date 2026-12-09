@@ -2,6 +2,7 @@ import { Show, type JSX } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { SessionPermissionDock } from "@/session/requests/session-permission-dock"
 import { SessionQuestionDock } from "@/session/requests/session-question-dock"
+import { SessionCheckpointDock } from "@/session/requests/session-checkpoint-dock"
 import { SessionMcpDock } from "@/session/requests/session-mcp-dock"
 import { SessionVaultDock } from "@/session/requests/session-vault-dock"
 import { SessionWebSearchDock } from "@/session/requests/session-websearch-dock"
@@ -11,6 +12,7 @@ import type { SessionComposerRegionController } from "./session-composer-region-
 type SessionComposerRegionState = Pick<
   SessionComposerRegionController["state"],
   | "questionRequest"
+  | "checkpointRequest"
   | "mcpRequest"
   | "vaultRequest"
   | "websearch"
@@ -48,6 +50,9 @@ export function SessionComposerRegion(props: {
               <SessionQuestionDock request={request} onSubmit={controller.onResponseSubmit} />
             </Show>
           )}
+        </Show>
+        <Show when={controller.state.checkpointRequest()} keyed>
+          {(request) => <SessionCheckpointDock request={request} onSubmit={controller.onResponseSubmit} />}
         </Show>
         <Show when={controller.state.mcpRequest()} keyed>
           {(request) => <SessionMcpDock request={request} onSubmit={controller.onResponseSubmit} />}

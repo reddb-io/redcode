@@ -24,3 +24,12 @@ test("the host network policy precedes the resource markup", () => {
   expect(doc.indexOf("Content-Security-Policy")).toBeLessThan(doc.indexOf("<p>"))
   expect(doc).toContain("connect-src 'none'")
 })
+
+test("clamps ui/notifications/size-changed heights within safe inline bounds", () => {
+  const heights: number[] = []
+  const receive = readOnlyBridge({}, "", undefined, () => {}, (height) => heights.push(height))
+  receive({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 40 } })
+  receive({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 480 } })
+  receive({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 5000 } })
+  expect(heights).toEqual([120, 480, 900])
+})

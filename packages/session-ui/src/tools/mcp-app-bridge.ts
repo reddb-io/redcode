@@ -12,12 +12,21 @@ export function readOnlyBridge(
   output: string,
   structured: unknown,
   send: (message: object) => void,
+  onResize?: (height: number) => void,
 ) {
   let state: "new" | "initializing" | "ready" = "new"
   return (value: unknown) => {
     if (!value || typeof value !== "object" || !("jsonrpc" in value) || value.jsonrpc !== "2.0" || !("method" in value))
       return
     if (!("id" in value)) {
+      if (value.method === "ui/notifications/size-changed" && onResize && "params" in value) {
+        const params = value.params
+        if (params && typeof params === "object" && "height" in params && typeof params.height === "number") {
+          const clamped = Math.max(120, Math.min(900, Math.round(params.height)))
+          if (Number.isFinite(clamped)) onResize(clamped)
+        }
+        return
+      }
       if (value.method !== "ui/notifications/initialized" || state !== "initializing") return
       state = "ready"
       send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: input } })

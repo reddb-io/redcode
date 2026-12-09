@@ -85,6 +85,10 @@ export function createSessionRequestModel() {
 
     return form?.metadata?.kind === "question" ? form : undefined
   })
+  const checkpointRequest = createMemo(() => {
+    const form = formRequest()
+    return form?.metadata?.kind === "checkpoint" ? form : undefined
+  })
   const mcpRequest = createMemo(() => {
     const form = formRequest()
     return form?.metadata?.kind === "mcp-elicitation" || form?.metadata?.kind === "form" ? form : undefined
@@ -101,7 +105,14 @@ export function createSessionRequestModel() {
     const id = params.id
 
     if (!id) return false
-    return !!permissionRequest() || !!questionRequest() || !!mcpRequest() || !!vaultRequest() || !!websearch.request()
+    return (
+      !!permissionRequest() ||
+      !!questionRequest() ||
+      !!checkpointRequest() ||
+      !!mcpRequest() ||
+      !!vaultRequest() ||
+      !!websearch.request()
+    )
   })
 
   const primary = () => {
@@ -186,6 +197,7 @@ export function createSessionRequestModel() {
   return {
     blocked,
     questionRequest,
+    checkpointRequest,
     mcpRequest,
     vaultRequest,
     websearch,
