@@ -18,6 +18,7 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./guidance": "./src/guidance.ts",
     "./rpc": "./src/rpc.ts",
     "./proxy": "./src/proxy.ts",
     "./stream-mux": "./src/stream-mux.ts",

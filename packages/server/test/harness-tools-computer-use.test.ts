@@ -2,9 +2,17 @@ import { expect, test } from "bun:test"
 import {
   createHarnessTools,
   encodeComputerUseToolName,
+  nativeToolFailed,
   type ComputerUseBridge,
 } from "../src/harness-tools"
 import type { Frame } from "../src/harness-wire"
+
+test("both harnesses mark MCP error results as failed and preserve successful observations", () => {
+  for (const name of ["observe_page", encodeComputerUseToolName("observe_page")]) {
+    expect(nativeToolFailed(name, { isError: true, content: [{ type: "text", text: "Panel disconnected" }] })).toBeTrue()
+    expect(nativeToolFailed(name, { isError: false, content: [{ type: "text", text: "2 results" }] })).toBeFalse()
+  }
+})
 
 const bridge = (call: ComputerUseBridge["call"]): ComputerUseBridge => ({
   tools: [

@@ -1,4 +1,5 @@
 import type { Harness } from "@opencode/schema/harness"
+import { browserWorkflow } from "@opencode/plugin-browser/guidance"
 import { z } from "zod"
 import type { createHarnessTasks } from "./harness-tasks"
 import type { Frame } from "./harness-wire"
@@ -18,6 +19,7 @@ export type ComputerUseBridge = {
 export type HarnessMcpServer = "redcode_wait" | "redcode" | "redcode_computer_use"
 
 export function nativeToolFailed(name: string, result: unknown) {
+  if (typeof result === "object" && result !== null && "isError" in result && result.isError === true) return true
   return name === "redcode_background_wait" &&
     !(typeof result === "object" && result !== null && "state" in result && result.state === "settled")
 }
@@ -305,10 +307,13 @@ export function decodeComputerUseToolName(name: string) {
 }
 
 export function computerUseDynamicTools(bridge?: ComputerUseBridge) {
-  return (bridge?.tools ?? []).map((tool) => ({
+  return (bridge?.tools ?? []).map((tool, index) => ({
     type: "function" as const,
     name: encodeComputerUseToolName(tool.name),
-    description: tool.description ?? `Run ${tool.name} on the explicitly bound Computer Use host.`,
+    description: [
+      `${tool.name}: ${tool.description ?? "Operate the explicitly bound host."}`,
+      ...(index === 0 ? [browserWorkflow] : []),
+    ].join("\n"),
     inputSchema: tool.inputSchema,
   }))
 }

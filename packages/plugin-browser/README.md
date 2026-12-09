@@ -5,6 +5,11 @@ The server owns tools, invocation scope, and permissions; the desktop owns tabs,
 CDP, captured traffic, evaluations, and capture files. Core only registers the
 plugin. Neither endpoint imports the other's implementation.
 
+The plugin registers the upstream-compatible `browser` skill through `ctx.skill.transform`.
+A request such as “Check the configured directory on the dashboard, apply the Active filter and tell me how many items remain” should lead to a tab inspection, a filter action and a verified result in the conversation.
+Direct tools return the observed page in their text content. Code Mode reads the same structured result.
+Codex and Claude harness runs use their explicitly bound Computer Use host and its advertised tools.
+
 ```js
 const state = await tools.browser.tabs.list({})
 const reusable = state.tabs.find((tab) => tab.url === "about:blank" || tab.url === "https://example.com/")

@@ -9,6 +9,26 @@ import { BrowserTools } from "../src/tools.js"
 const tabID = Browser.TabID.make(`tab_${crypto.randomUUID()}`)
 const navigate = (url: string) => BrowserTools.normalizeAction({ type: "navigate", tabID, url })
 
+test("direct calls and Code Mode both receive the tab inventory and the observed page", async () => {
+  const tab = {
+    id: tabID,
+    url: "https://example.org/",
+    title: "Panel",
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    generation: 1,
+  }
+  for (const value of [
+    { tabs: [tab], focusedTabID: tabID },
+    { tab, content: "Directory: projects/demo, Status: Active, 2 results", truncated: false },
+  ]) {
+    const result = await Effect.runPromise(BrowserTools.exportResult(value, []))
+    expect(result.output).toEqual(value)
+    expect(result.content[0]).toEqual({ type: "text", text: expect.stringContaining(JSON.stringify(value)) })
+  }
+})
+
 test("URL normalization rejects filesystem paths instead of treating them as hostnames", () => {
   for (const path of ["/tmp/page.html", "./page.html", "../page.html", "C:\\Users\\me\\page.html", "D:/page.html"])
     expect(() => navigate(path)).toThrow("Unsupported browser URL")

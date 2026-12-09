@@ -1,5 +1,6 @@
 import { type AgentRuntimeAdapter, type AgentRuntimeOpen } from "../adapter"
 import { Harness } from "@opencode/schema/harness"
+import { browserWorkflow } from "@opencode/plugin-browser/guidance"
 import { Schema } from "effect"
 import { object, string, type Frame, type Wire } from "../../harness-wire"
 import { type AgentRuntimeEvent, type AgentRuntimeEventInput } from "../events"
@@ -87,7 +88,7 @@ const WAIT_INSTRUCTIONS =
 const DELEGATION_INSTRUCTIONS =
   "- `redcode_delegate_task`, `redcode_task_status` and `redcode_task_cancel` (server `redcode`): hand a task to Redcode, Codex or Claude in this checkout. Use your own Agent tool for ordinary subagent work. A delegated result is delivered to you when it finishes, so do not poll for it."
 const COMPUTER_USE_INSTRUCTIONS =
-  "- The Computer Use tools (server `redcode_computer_use`) operate the desktop bound to this run when a task needs it."
+  `- The Computer Use tools (server \`redcode_computer_use\`) operate the desktop bound to this run. ${browserWorkflow}`
 
 function redcodeTools(input: AgentRuntimeOpen) {
   return [
