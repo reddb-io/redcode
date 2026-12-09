@@ -54,7 +54,6 @@
     "@vitejs/plugin-react": "6.1.2"
   },
   "dependencies": {
-    "@a2ui/web_core": "0.17.0",
     "@corvu/drawer": "catalog:",
     "@dnd-kit/abstract": "0.5.0",
     "@dnd-kit/dom": "0.5.0",

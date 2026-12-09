@@ -1,13 +1,14 @@
 import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable"
 import type { OpenCodeClient } from "@opencode/client/effect"
 import type { SessionMessage } from "@opencode/schema/session-message"
-import { Effect, Option, Stream } from "effect"
+import { Effect, Option, Ref, Stream } from "effect"
 import type { Capabilities } from "./capabilities"
 import { ACPClient } from "./client"
 import { ACPCompaction } from "./compaction"
 import type { ACPConnection } from "./connection"
 import { partsToContentChunks } from "./content"
 import { ACPPermission } from "./permission"
+import { ACPPlan } from "./plan"
 import type { Attached } from "./sessions"
 import { ACPTranslate } from "./translate"
 import { completedToolUpdate, errorToolUpdate, pendingToolCall, runningToolUpdate } from "./tool"
@@ -37,6 +38,8 @@ export function history(
         { discard: true },
       ),
     ),
+    Effect.andThen(Ref.get(attached.selection)),
+    Effect.flatMap((selection) => ACPPlan.replay(client, connection, attached, selection.modeID)),
   )
 }
 

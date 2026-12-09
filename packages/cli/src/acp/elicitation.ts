@@ -17,8 +17,9 @@ type InputField = Exclude<Form.Field, Form.ExternalField>
 type SelectField = Form.StringField | Form.MultiselectField
 
 const QuestionKind = "question"
+const FormKind = "form"
 // Form mode must not collect secrets; elicit only flows known to be credential-free.
-const ElicitedKind = Schema.Struct({ kind: Schema.Literals([QuestionKind, "websearch.provider"]) })
+const ElicitedKind = Schema.Struct({ kind: Schema.Literals([QuestionKind, FormKind, "websearch.provider"]) })
 const Credential = /password|passphrase|secret|token|api[_ -]?key|credential|private[_ -]?key/i
 const ToolSource = Schema.Struct({ tool: Schema.Struct({ id: Schema.String }) })
 
@@ -66,9 +67,11 @@ export function requestedSchema(form: AskedForm, capabilities: Capabilities): El
 
 // The question tool returns the message to the model, so the turn continues instead of ending as interrupted.
 export function cancelUnshown(client: OpenCodeClient, form: Form.Info) {
-  return cancel(client, form, form.metadata?.kind === QuestionKind ? UnshownQuestionMessage : undefined).pipe(
-    Effect.uninterruptible,
-  )
+  return cancel(
+    client,
+    form,
+    form.metadata?.kind === QuestionKind || form.metadata?.kind === FormKind ? UnshownQuestionMessage : undefined,
+  ).pipe(Effect.uninterruptible)
 }
 
 function answer(form: AskedForm, response: CreateElicitationResponse): Form.Answer | undefined {

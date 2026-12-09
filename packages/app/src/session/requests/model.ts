@@ -87,7 +87,7 @@ export function createSessionRequestModel() {
   })
   const mcpRequest = createMemo(() => {
     const form = formRequest()
-    return form?.metadata?.kind === "mcp-elicitation" ? form : undefined
+    return form?.metadata?.kind === "mcp-elicitation" || form?.metadata?.kind === "form" ? form : undefined
   })
 
   const permissionRequest = createMemo((): PermissionRequest | undefined => {

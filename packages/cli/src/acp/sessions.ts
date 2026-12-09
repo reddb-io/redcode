@@ -9,6 +9,7 @@ import { ACPClient } from "./client"
 import { availableCommands, configOptions, type Change, type Selection } from "./config-option"
 import type { ACPChild } from "./child"
 import { ACPConnection } from "./connection"
+import { ACPContext } from "./context"
 import { ACPError } from "./error"
 
 export type SupportedMcpServer = Exclude<McpServer, { readonly type: "acp" | "sse" }>
@@ -153,6 +154,7 @@ export const make = Effect.fnUntraced(function* (input: {
       yield* Effect.gen(function* () {
         yield* responded
         yield* sendCommands(session.id, current)
+        yield* ACPContext.publish(input.client, input.connection, entry.attached)
         yield* Stream.merge(
           input.catalog.changes(cwd).pipe(Stream.map((catalog) => ({ catalog, patch: {} }))),
           Stream.fromQueue(entry.selected).pipe(Stream.map((patch) => ({ catalog: undefined, patch }))),

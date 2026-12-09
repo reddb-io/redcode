@@ -4420,6 +4420,15 @@ export type TodoGraph = {
 
 export type TodoIntegrationPreparation = { task: Todo; candidate: WorktreeIntegrationCandidate }
 
+export type TodoUpdated = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "todo.updated"
+  location?: LocationRef
+  data: { sessionID: string; todos: Array<Todo> }
+}
+
 export type TodoReconciliationInput = {
   task: Todo
   acceptance: "accepted" | "pending" | "blocked" | "cancelled" | "stale" | "unverified"
@@ -4979,6 +4988,7 @@ export type V2Event =
   | FormCreated
   | FormReplied
   | FormCancelled
+  | TodoUpdated
   | WebsearchUpdated
   | MonitorStarted
   | MonitorProgress

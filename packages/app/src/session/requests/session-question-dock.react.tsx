@@ -1,5 +1,6 @@
 /** @jsxImportSource react */
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react"
+import { Badge } from "@reddb-io/design-system/base/Badge"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { Textarea } from "@reddb-io/design-system/base/Textarea"
 import { Tooltip } from "@reddb-io/design-system/base/Tooltip"
@@ -132,6 +133,25 @@ export function SessionQuestionDockView(props: { services: Services }) {
             >
               {view.question}
             </div>
+            {!view.minimized && view.rationale && (
+              <div data-slot="question-rationale" className="text-[12px] text-[var(--reddb-color-ink-muted)]">
+                {view.rationale}
+              </div>
+            )}
+            {!view.minimized && view.evidence.length > 0 && (
+              <div data-slot="question-evidence" className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {view.evidence.map((item, idx) => (
+                  <Badge
+                    key={`${item.label}-${idx}`}
+                    tone="neutral"
+                    variant="outline"
+                    title={[item.path, item.detail].filter(Boolean).join(" · ") || undefined}
+                  >
+                    {item.path ? `${item.label} · ${item.path}` : item.label}
+                  </Badge>
+                ))}
+              </div>
+            )}
             {!view.minimized && (
               <div data-slot="question-hint">
                 {language.t(view.multiple ? "ui.question.multiHint" : "ui.question.singleHint")}
@@ -164,8 +184,20 @@ export function SessionQuestionDockView(props: { services: Services }) {
                   onClick={() => services.selectOption(index)}
                 >
                   <span data-slot="question-option-main">
-                    <span data-slot="option-label">{option.label}</span>
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span data-slot="option-label">{option.displayLabel}</span>
+                      {option.recommended && (
+                        <Badge tone="info" variant="tinted">
+                          Recommended
+                        </Badge>
+                      )}
+                    </span>
                     {option.description && <span data-slot="option-description">{option.description}</span>}
+                    {option.tradeoff && (
+                      <span data-slot="option-tradeoff" className="text-[12px] text-[var(--reddb-color-ink-muted)]">
+                        Trade-off: {option.tradeoff}
+                      </span>
+                    )}
                   </span>
                 </ListRow>
               ))}

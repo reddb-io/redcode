@@ -29,6 +29,7 @@ import type { Plugin } from "@opencode/schema/plugin"
 import type { Session } from "@opencode/schema/session"
 import type { SessionBudget } from "@opencode/schema/session-budget"
 import type { SessionMessage } from "@opencode/schema/session-message"
+import type { SessionTodo } from "@opencode/schema/session-todo"
 import type { TokenUsage } from "@opencode/schema/token-usage"
 import type { BunRequest } from "bun"
 import { createTwoFilesPatch } from "diff"
@@ -599,6 +600,7 @@ function startServer(options: WireOptions, changed: () => void) {
     sessions: new Map<string, SessionInfo>(),
     budgets: new Map<string, typeof SessionBudget.View.Encoded>(),
     messages: new Map<string, SessionMessageInfo[]>(),
+    todos: new Map<string, Array<typeof SessionTodo.Info.Encoded>>(),
     submissions,
     get prompts() {
       return submissions.filter((item): item is PromptSubmission => item.kind === "prompt")
@@ -802,6 +804,9 @@ function startServer(options: WireOptions, changed: () => void) {
       },
       "/api/session/:sessionID/message": {
         GET: route((req, query) => Response.json(page(fake.messages.get(req.params.sessionID) ?? [], query, 200))),
+      },
+      "/api/session/:sessionID/todo": {
+        GET: route((req) => Response.json({ data: fake.todos.get(req.params.sessionID) ?? [] })),
       },
       "/api/session/:sessionID/prompt": {
         POST: body(PromptBody, async (req, input) => {

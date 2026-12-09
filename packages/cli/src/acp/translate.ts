@@ -8,6 +8,7 @@ import { TokenUsage } from "@opencode/schema/token-usage"
 import { ACPChild } from "./child"
 import { ACPCompaction } from "./compaction"
 import { ACPError } from "./error"
+import { ACPPlan } from "./plan"
 import {
   completedToolUpdate,
   errorToolUpdate,
@@ -386,6 +387,10 @@ function sessionEvent(
         state: { ...state, retries: new Map(state.retries).set(sessionID, retry) },
         outputs: send({ sessionUpdate: "session_info_update", _meta: { [RetryMeta]: retry } }),
       }
+    }
+    case "todo.updated": {
+      if (child && ctx.childRouting === "parent") return { state, outputs: [] }
+      return { state, outputs: send(ACPPlan.update(event.data.todos)) }
     }
     case "session.compaction.started":
     case "session.compaction.ended":

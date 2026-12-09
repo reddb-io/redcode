@@ -18,7 +18,7 @@ export const description = `Use this tool when you need to ask the user question
 Usage notes:
 - A "Type your own answer" option is added automatically; don't include a separate option for free form answers
 - Set \`multiple: true\` to allow selecting more than one option
-- If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label`
+- If you recommend a specific option, make that the first option in the list and set \`recommended: true\` (you may also include a concise \`tradeoff\` per option, plus \`rationale\` and \`evidence\` on the question when comparing technical directions)`
 
 export const Input = Schema.Struct({
   questions: Schema.Array(Question.Prompt).check(Schema.isNonEmpty()).annotate({ description: "Questions to ask" }),
@@ -78,6 +78,7 @@ export const Plugin = {
                       metadata: {
                         kind: "question",
                         tool: { messageID: context.messageID, id: context.id },
+                        decisions: input.questions,
                       },
                       fields: [
                         toField(input.questions[0], 0),
@@ -104,7 +105,7 @@ export const Plugin = {
                   return Effect.succeed({
                     output,
                     content: toModelContent(input.questions, output.answers),
-                    metadata: { answers: output.answers },
+                    metadata: { answers: output.answers, decisions: input.questions },
                   })
                 }),
               ),

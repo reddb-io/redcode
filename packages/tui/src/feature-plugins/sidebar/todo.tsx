@@ -62,6 +62,7 @@ export function SidebarTodo(props: { context: Plugin.Context; sessionID: string 
       }, 150)
     }
     const unsubs = [
+      onEvent("todo.updated", (event) => schedule(event.data.sessionID)),
       onEvent("session.tool.success", (event) => schedule(event.data.sessionID)),
       onEvent("session.tool.failed", (event) => schedule(event.data.sessionID)),
       onEvent("session.step.ended", (event) => schedule(event.data.sessionID)),

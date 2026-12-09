@@ -105,7 +105,7 @@ interface Diagnostic {
   severity?: number
 }
 
-type QuestionInfo = { question: string }
+type QuestionInfo = { question: string; header?: string; rationale?: string }
 
 type QuestionAnswer = string[]
 
@@ -427,6 +427,7 @@ export function getToolInfo(
         title: i18n.t("ui.tool.todos"),
       }
     case "question":
+    case "ask_form":
       return {
         icon: "bubble-5",
         title: i18n.t("ui.tool.questions"),
@@ -1429,7 +1430,9 @@ export function ToolDisplay(
   const i18n = useI18n()
 
   if (props.tool === "todowrite") return null
-  const hideQuestion = () => props.tool === "question" && (props.status === "streaming" || props.status === "running")
+  const hideQuestion = () =>
+    (props.tool === "question" || props.tool === "ask_form") &&
+    (props.status === "streaming" || props.status === "running")
 
   const taskId = createMemo(() => {
     if (props.tool !== "subagent") return undefined
@@ -2518,8 +2521,98 @@ ToolRegistry.register({
 
                 return (
                   <div data-slot="question-answer-item">
-                    <div data-slot="question-text">{q.question}</div>
-                    <div data-slot="answer-text">{answer().join(", ") || i18n.t("ui.question.answer.none")}</div>
+                    <div data-slot="question-receipt-head">
+                      <Show when={typeof q.header === "string" && q.header.trim()}>
+                        <span data-slot="question-header-pill">{q.header}</span>
+                      </Show>
+                      <div data-slot="question-text">{q.question}</div>
+                    </div>
+                    <div data-slot="answer-text">
+                      <Show
+                        when={answer().length > 0}
+                        fallback={<span data-slot="answer-empty">{i18n.t("ui.question.answer.none")}</span>}
+                      >
+                        <For each={answer()}>
+                          {(choice) => <span data-slot="answer-chip">✓ {choice}</span>}
+                        </For>
+                      </Show>
+                    </div>
+                  </div>
+                )
+              }}
+            </For>
+          </div>
+        </Show>
+      </BasicTool>
+    )
+  },
+})
+
+ToolRegistry.register({
+  name: "ask_form",
+  render(props) {
+    const i18n = useI18n()
+
+    const title = createMemo(() =>
+      typeof props.metadata.title === "string" && props.metadata.title.trim()
+        ? props.metadata.title.trim()
+        : typeof props.input.title === "string" && props.input.title.trim()
+          ? props.input.title.trim()
+          : i18n.t("ui.tool.questions"),
+    )
+
+    const fields = createMemo(() => {
+      const source = Array.isArray(props.metadata.fields)
+        ? props.metadata.fields
+        : Array.isArray(props.input.fields)
+          ? props.input.fields
+          : []
+      return source.flatMap((entry): Array<{ key: string; title: string }> => {
+        if (!record(entry) || typeof entry.key !== "string") return []
+        const label = typeof entry.title === "string" && entry.title.trim() ? entry.title.trim() : entry.key
+        return [{ key: entry.key, title: label }]
+      })
+    })
+
+    const answers = createMemo(() => (record(props.metadata.answers) ? props.metadata.answers : undefined))
+    const completed = createMemo(() => answers() !== undefined)
+
+    return (
+      <BasicTool
+        {...props}
+        defaultOpen={completed()}
+        icon="bubble-5"
+        trigger={{
+          title: title(),
+          subtitle: fields().length > 0 ? `${fields().length} ${fields().length === 1 ? "field" : "fields"}` : "",
+        }}
+      >
+        <Show when={completed()}>
+          <div data-component="question-answers">
+            <For each={fields()}>
+              {(field) => {
+                const raw = () => answers()?.[field.key]
+                const values = () => {
+                  const value = raw()
+                  if (value === undefined) return []
+                  if (Array.isArray(value)) return value.map((item) => String(item))
+                  return [String(value)]
+                }
+
+                return (
+                  <div data-slot="question-answer-item">
+                    <div data-slot="question-receipt-head">
+                      <span data-slot="question-header-pill">{field.key}</span>
+                      <div data-slot="question-text">{field.title}</div>
+                    </div>
+                    <div data-slot="answer-text">
+                      <Show
+                        when={values().length > 0}
+                        fallback={<span data-slot="answer-empty">{i18n.t("ui.question.answer.none")}</span>}
+                      >
+                        <For each={values()}>{(choice) => <span data-slot="answer-chip">✓ {choice}</span>}</For>
+                      </Show>
+                    </div>
                   </div>
                 )
               }}

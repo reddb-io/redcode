@@ -19,6 +19,67 @@ const IS_MAC = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(na
 
 type QuestionField = FormStringField | FormMultiselectField
 
+type DecisionOptionMeta = {
+  readonly label?: string
+  readonly recommended?: boolean
+  readonly tradeoff?: string
+}
+
+type DecisionEvidenceMeta = {
+  readonly label: string
+  readonly path?: string
+  readonly detail?: string
+}
+
+type DecisionPromptMeta = {
+  readonly rationale?: string
+  readonly evidence?: readonly DecisionEvidenceMeta[]
+  readonly options?: readonly DecisionOptionMeta[]
+}
+
+const RECOMMENDED_SUFFIX = /\s*\(recommended\)\s*$/i
+
+function decisionMetadata(metadata: FormInfo["metadata"]): readonly DecisionPromptMeta[] {
+  const raw = metadata?.decisions
+  if (!Array.isArray(raw)) return []
+  return raw.map((item): DecisionPromptMeta => {
+    if (!item || typeof item !== "object") return {}
+    const entry = item as Record<string, unknown>
+    const evidence = Array.isArray(entry.evidence)
+      ? entry.evidence.flatMap((ref): DecisionEvidenceMeta[] => {
+          if (!ref || typeof ref !== "object") return []
+          const record = ref as Record<string, unknown>
+          if (typeof record.label !== "string" || !record.label.trim()) return []
+          return [
+            {
+              label: record.label.trim(),
+              ...(typeof record.path === "string" && record.path.trim() ? { path: record.path.trim() } : {}),
+              ...(typeof record.detail === "string" && record.detail.trim() ? { detail: record.detail.trim() } : {}),
+            },
+          ]
+        })
+      : undefined
+    const options = Array.isArray(entry.options)
+      ? entry.options.map((option): DecisionOptionMeta => {
+          if (!option || typeof option !== "object") return {}
+          const record = option as Record<string, unknown>
+          return {
+            ...(typeof record.label === "string" ? { label: record.label } : {}),
+            ...(record.recommended === true ? { recommended: true } : {}),
+            ...(typeof record.tradeoff === "string" && record.tradeoff.trim()
+              ? { tradeoff: record.tradeoff.trim() }
+              : {}),
+          }
+        })
+      : undefined
+    return {
+      ...(typeof entry.rationale === "string" && entry.rationale.trim() ? { rationale: entry.rationale.trim() } : {}),
+      ...(evidence?.length ? { evidence } : {}),
+      ...(options?.length ? { options } : {}),
+    }
+  })
+}
+
 function questionField(field: FormInfo["fields"][number]): field is QuestionField {
   return field.type === "string" || field.type === "multiselect"
 }
@@ -38,14 +99,32 @@ export function createSessionQuestionServices(props: {
     ? `${props.cacheScope}\0${props.request.id}`
     : ScopedKey.from(serverSDK.scope, props.request.id)
 
+  const decisions = createMemo(() => decisionMetadata(props.request.metadata))
+
   const questions = createMemo(() =>
-    props.request.fields.filter(questionField).map((field) => ({
-      field,
-      header: field.title ?? "",
-      question: field.description ?? field.title ?? "",
-      options: field.type === "string" ? (field.options ?? []) : field.options,
-      multiple: field.type === "multiselect",
-    })),
+    props.request.fields.filter(questionField).map((field, index) => {
+      const meta = decisions()[index]
+      const rawOptions = field.type === "string" ? (field.options ?? []) : field.options
+      return {
+        field,
+        header: field.title ?? "",
+        question: field.description ?? field.title ?? "",
+        rationale: meta?.rationale,
+        evidence: meta?.evidence ?? [],
+        options: rawOptions.map((option, optIndex) => {
+          const optMeta = meta?.options?.[optIndex]
+          const hasLegacySuffix = RECOMMENDED_SUFFIX.test(option.label)
+          const recommended = optMeta?.recommended === true || hasLegacySuffix
+          return {
+            ...option,
+            displayLabel: hasLegacySuffix ? option.label.replace(RECOMMENDED_SUFFIX, "") : option.label,
+            recommended,
+            tradeoff: optMeta?.tradeoff,
+          }
+        }),
+        multiple: field.type === "multiselect",
+      }
+    }),
   )
 
   const total = createMemo(() => questions().length)
@@ -334,6 +413,16 @@ export function createSessionQuestionServices(props: {
 
     if (event.altKey || event.ctrlKey || event.metaKey) return
 
+    if (/^[1-9]$/.test(event.key)) {
+      const idx = Number(event.key) - 1
+      if (idx < options().length) {
+        event.preventDefault()
+        focus(idx)
+        selectOption(idx)
+        return
+      }
+    }
+
     if (event.key === "ArrowDown" || event.key === "ArrowRight") {
       event.preventDefault()
       move(1)
@@ -457,7 +546,10 @@ export function createSessionQuestionServices(props: {
     snapshot: sharedSource(() => ({
       language: sharedLanguage(language),
       summary: summary(),
+      header: question()?.header,
       question: question()?.question,
+      rationale: question()?.rationale,
+      evidence: question()?.evidence ?? [],
       progress: questions().map((_, index) => ({
         label: language.t("ui.tool.questions.numbered", { number: index + 1 }),
         answered: answered(index),
