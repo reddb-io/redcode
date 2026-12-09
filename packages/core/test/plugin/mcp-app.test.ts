@@ -40,6 +40,11 @@ it.effect("opening an MCP App checks session location, current tool binding and 
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(Session.Service, {
+            revert: {
+              stage: () => Effect.die("Unexpected revert.stage"),
+              clear: () => Effect.die("Unexpected revert.clear"),
+              commit: () => Effect.die("Unexpected revert.commit"),
+            },
             get: (key) =>
               Effect.succeed(
                 key === id
