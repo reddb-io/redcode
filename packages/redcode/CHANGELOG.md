@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.16
+
+### Patch Changes
+
+- Create new managed worktrees in dated, per-repository directories under ~/.red/worktrees. Run `redcode worktrees list --all` from any directory to inspect linked checkouts, last activity and estimated reclaimable space across local projects.
+
 ## 0.92.15
 
 ### Patch Changes
