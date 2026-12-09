@@ -1,5 +1,11 @@
 # @reddb-io/redcode
 
+## 0.92.14
+
+### Patch Changes
+
+- Teach agents to inspect dashboard settings and verify filtered results. Include the actual browser response in direct tool calls and preserve tool failures for Codex and Claude.
+
 ## 0.92.13
 
 ### Patch Changes
