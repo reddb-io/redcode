@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { descriptor } from "../src/mcp-app"
+import { descriptor } from "../src/mcp-app.js"
 
 test("only MCP UI resources are views and app-only tools stay hidden from the model", () => {
   expect(descriptor({ "ui/resourceUri": "ui://old/view" })).toEqual({ uri: "ui://old/view", model: true })
