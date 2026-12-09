@@ -1,6 +1,6 @@
 export * as WorktreeInventory from "./inventory.js"
 
-import { lstat, readdir, realpath, stat } from "node:fs/promises"
+import { lstat, opendir, readdir, realpath, stat } from "node:fs/promises"
 import path from "node:path"
 import { temporary } from "./placement.js"
 
@@ -41,6 +41,17 @@ export type Session = {
   readonly updated: number
 }
 
+type Registration = { readonly directory: string; readonly strategy?: string }
+
+async function gitEntriesAt(directory: string) {
+  if (!Bun.which("git")) return []
+  const result = await git(directory, ["worktree", "list", "--porcelain", "-z"])
+  if (result.exit !== 0) return []
+  return Promise.all(
+    parse(result.output).map(async (entry) => ({ ...entry, directory: await canonical(entry.directory) })),
+  )
+}
+
 /**
  * Collects every registered or Git-listed worktree of the repository containing `cwd`, with its size,
  * pending changes, divergence from the default branch, merge state, last activity and sessions.
@@ -50,72 +61,225 @@ export async function collect(input: {
   readonly registered: ReadonlyArray<{ readonly directory: string; readonly strategy?: string }>
   readonly sessions: ReadonlyArray<Session>
 }) {
-  const worktrees = Bun.which("git") ? await git(input.cwd, ["worktree", "list", "--porcelain"]) : undefined
-  const gitEntries = await Promise.all(
-    (worktrees?.exit === 0 ? parse(worktrees.output) : []).map(async (entry) => ({
-      ...entry,
-      directory: await canonical(entry.directory),
-    })),
-  )
+  return inspect(input, await gitEntriesAt(input.cwd))
+}
+
+async function inspect(
+  input: {
+    readonly cwd: string
+    readonly registered: ReadonlyArray<Registration>
+    readonly sessions: ReadonlyArray<Session>
+  },
+  gitEntries: GitEntry[],
+  globalDirectories?: ReadonlySet<string>,
+  active?: ReadonlySet<string>,
+) {
   const root = gitEntries[0]?.directory
   const base = root ? await defaultBranch(root) : undefined
-  const gone = root ? await goneBranches(root) : new Set<string>()
-  const mergedPRs = root ? await mergedPullRequests(root) : new Set<string>()
+  const gone = root && !globalDirectories ? await goneBranches(root) : new Set<string>()
+  const mergedPRs = root && !globalDirectories ? await mergedPullRequests(root) : new Set<string>()
   const directories = [
     ...new Set([...input.registered.map((entry) => entry.directory), ...gitEntries.map((entry) => entry.directory)]),
   ]
-  const owner = (sessionDirectory: string) =>
-    directories.filter((item) => contains(item, sessionDirectory)).toSorted((a, b) => b.length - a.length)[0]
-  const deadline = Date.now() + 2_000
-  const entries = await Promise.all(
-    directories.map(async (directory): Promise<Entry> => {
-      const stored = input.registered.find((entry) => entry.directory === directory)
-      const found = gitEntries.find((entry) => entry.directory === directory)
-      const current =
-        owner(input.cwd) === directory ||
-        input.sessions.some(
-          (session) => Date.now() - session.updated < 3_600_000 && owner(session.directory) === directory,
-        )
-      const primary = root === directory
-      const relative = root ? path.relative(root, directory) : undefined
-      const shared = {
-        directory,
-        path: directory,
-        relative: root && relative && contains(root, directory) ? relative.split(path.sep).join("/") : undefined,
-        head: found?.head ?? "",
-        branch: found?.branch,
-        locked: found?.locked ?? false,
-        prunable: found?.prunable ?? false,
-        strategy: stored?.strategy,
-        registered: Boolean(stored),
-        primary,
-        current,
-        temporary: temporary(directory),
-        sessions: input.sessions
-          .filter((session) => owner(session.directory) === directory)
-          .map((session) => ({ id: session.id, title: session.title, updated: session.updated })),
-      }
-      if (!found || found.prunable) return { ...shared, size: 0, sizePartial: false }
-      const [size, changes, divergence, contained, activity] = await Promise.all([
-        measure(directory, deadline, new Set(primary ? gitEntries.slice(1).map((item) => item.directory) : [])),
-        pending(directory),
-        base && !primary ? diverge(directory, base) : undefined,
-        base && !primary ? git(directory, ["merge-base", "--is-ancestor", "HEAD", base]) : undefined,
-        lastActivity(directory),
-      ])
-      return {
-        ...shared,
-        ...size,
-        changes,
-        ...divergence,
-        merged:
-          !primary &&
-          Boolean(contained?.exit === 0 || (found.branch && (gone.has(found.branch) || mergedPRs.has(found.branch)))),
-        activity,
-      }
-    }),
-  )
+  const ordered = directories.toSorted((a, b) => b.length - a.length)
+  const owner = (directory: string) => ordered.find((item) => contains(item, directory))
+  const currentDirectory = owner(input.cwd)
+  const sessionsByDirectory = new Map<string, Entry["sessions"]>()
+  for (const session of input.sessions) {
+    const directory = owner(session.directory)
+    if (!directory) continue
+    const sessions = sessionsByDirectory.get(directory) ?? []
+    sessions.push({ id: session.id, title: session.title, updated: session.updated })
+    sessionsByDirectory.set(directory, sessions)
+  }
+  const skip = globalDirectories ?? new Set(gitEntries.map((item) => item.directory))
+  let remaining = 2_000
+  let unmeasured = gitEntries.filter(
+    (entry) => !entry.prunable && (!globalDirectories || entry.directory !== root),
+  ).length
+  const entries: Entry[] = []
+  for (const directory of directories) {
+    if (globalDirectories && directory === root) continue
+    const stored = input.registered.find((entry) => entry.directory === directory)
+    const found = gitEntries.find((entry) => entry.directory === directory)
+    const sessions = sessionsByDirectory.get(directory) ?? []
+    const sessionActivity = sessions.reduce((latest, session) => Math.max(latest, session.updated), 0)
+    const current =
+      currentDirectory === directory ||
+      Date.now() - sessionActivity < 3_600_000 ||
+      sessions.some((session) => active?.has(session.id))
+    const primary = root === directory
+    const relative = root ? path.relative(root, directory) : undefined
+    const shared = {
+      directory,
+      path: directory,
+      relative: root && relative && contains(root, directory) ? relative.split(path.sep).join("/") : undefined,
+      head: found?.head ?? "",
+      branch: found?.branch,
+      locked: found?.locked ?? false,
+      prunable: found?.prunable ?? false,
+      strategy: stored?.strategy,
+      registered: Boolean(stored),
+      primary,
+      current,
+      temporary: temporary(directory),
+      sessions,
+    }
+    if (!found || found.prunable) {
+      entries.push({ ...shared, size: 0, sizePartial: !found, activity: sessionActivity || undefined })
+      continue
+    }
+    const budget = Math.ceil(remaining / Math.max(1, unmeasured--))
+    const start = Date.now()
+    const [size, changes, divergence, contained, activity] = await Promise.all([
+      measure(directory, start + budget, skip).then((result) => {
+        remaining = Math.max(0, remaining - (Date.now() - start))
+        return result
+      }),
+      pending(directory),
+      base && !primary ? diverge(directory, base) : undefined,
+      base && !primary ? git(directory, ["merge-base", "--is-ancestor", "HEAD", base]) : undefined,
+      lastActivity(directory),
+    ])
+    entries.push({
+      ...shared,
+      ...size,
+      changes,
+      ...divergence,
+      merged:
+        !primary &&
+        Boolean(contained?.exit === 0 || (found.branch && (gone.has(found.branch) || mergedPRs.has(found.branch)))),
+      activity: Math.max(activity ?? 0, sessionActivity) || undefined,
+    })
+  }
   return { root, base, worktrees: entries }
+}
+
+/** Inventory for this machine, seeded from server registrations and the two-level managed directory. */
+export async function collectAll(input: {
+  cwd: string
+  home: string
+  data: string
+  active: ReadonlySet<string> | undefined
+  projects: ReadonlyArray<{
+    canonical: string
+    sandboxes: ReadonlyArray<string>
+    registered: ReadonlyArray<Registration>
+  }>
+  sessions: ReadonlyArray<Session>
+}) {
+  const seeds = new Set<string>()
+  const registrations = new Map<string, Registration>()
+  const fallback = new Map<string, string>()
+  for (const project of input.projects) {
+    const repository = await canonical(project.canonical)
+    seeds.add(repository)
+    for (const directory of project.sandboxes) seeds.add(directory)
+    for (const entry of project.registered) {
+      const directory = await canonical(entry.directory)
+      seeds.add(directory)
+      if (!registrations.get(directory)?.strategy) registrations.set(directory, { ...entry, directory })
+      fallback.set(directory, repository)
+    }
+  }
+
+  const warnings: string[] = []
+  async function children(directory: string) {
+    try {
+      return (await readdir(directory, { withFileTypes: true })).filter((entry) => entry.isDirectory())
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+        warnings.push(`Could not read ${directory}`)
+      return []
+    }
+  }
+  for (const managed of [path.join(input.home, ".red", "worktrees"), path.join(input.data, "worktree")]) {
+    for (const repo of await children(managed)) {
+      const bucket = path.join(managed, repo.name)
+      for (const tree of await children(bucket)) seeds.add(path.join(bucket, tree.name))
+    }
+  }
+
+  const groups = new Map<string, GitEntry[]>()
+  const owners = new Map<string, string>()
+  const search = async (directory: string) => {
+    if (owners.has(directory)) return
+    const entries = await gitEntriesAt(directory)
+    if (!entries.length) return
+    const root = entries[0].directory
+    groups.set(root, entries)
+    for (const entry of entries) owners.set(entry.directory, root)
+  }
+  for (const directory of seeds) await search(directory)
+  // Sessions can outlive project registration. Probe their distinct directories only when
+  // they aren't already accounted for by a known checkout.
+  const checkoutOf = (directory: string) => {
+    for (let current = directory; ; current = path.dirname(current)) {
+      if (owners.has(current)) return current
+      if (current === path.dirname(current)) return undefined
+    }
+  }
+  const sessionPaths = new Map<string, string>()
+  for (const directory of new Set(input.sessions.map((session) => session.directory))) {
+    const resolved = await canonical(directory)
+    sessionPaths.set(directory, resolved)
+    if (!checkoutOf(resolved)) await search(resolved)
+  }
+
+  const registeredByRoot = new Map<string, Registration[]>()
+  for (const [directory, entry] of registrations) {
+    const root = owners.get(directory) ?? fallback.get(directory)!
+    // The primary checkout isn't reclaimable, even if the repository is currently offline.
+    if (directory === root || (!owners.has(directory) && !entry.strategy)) continue
+    const registered = registeredByRoot.get(root) ?? []
+    registered.push(entry)
+    registeredByRoot.set(root, registered)
+    if (!groups.has(root)) groups.set(root, [])
+    owners.set(directory, root)
+  }
+  const directories = [...owners.keys()].sort((a, b) => b.length - a.length)
+  const sessionsByRoot = new Map<string, Session[]>()
+  for (const session of input.sessions) {
+    const directory = sessionPaths.get(session.directory)!
+    const checkout = checkoutOf(directory)
+    if (!checkout) continue
+    const root = owners.get(checkout)!
+    const sessions = sessionsByRoot.get(root) ?? []
+    sessions.push({ ...session, directory })
+    sessionsByRoot.set(root, sessions)
+  }
+
+  const cwd = await canonical(input.cwd)
+  const skip = new Set(directories)
+  const worktrees = []
+  let reclaimableBytes = 0
+  let reclaimablePartial = false
+  for (const [repository, gitEntries] of groups) {
+    const result = await inspect(
+      {
+        cwd,
+        registered: registeredByRoot.get(repository) ?? [],
+        sessions: sessionsByRoot.get(repository) ?? [],
+      },
+      gitEntries,
+      skip,
+      input.active,
+    )
+    for (const entry of result.worktrees) {
+      // A parent folder containing another checkout cannot be reclaimed independently.
+      const candidate =
+        input.active !== undefined &&
+        removable(entry, { merged: true }) &&
+        !directories.some((other) => other !== entry.directory && contains(entry.directory, other))
+      if (candidate) {
+        reclaimableBytes += entry.size
+        reclaimablePartial ||= entry.sizePartial
+      }
+      worktrees.push({ ...entry, repository, reclaimable: candidate })
+    }
+  }
+  if (!input.active) warnings.push("Live session activity is unavailable; reclaimable space could not be estimated.")
+  return { worktrees, reclaimableBytes: input.active ? reclaimableBytes : null, reclaimablePartial, warnings }
 }
 
 /**
@@ -221,8 +385,8 @@ export function age(elapsed: number) {
 
 export function parse(output: string): GitEntry[] {
   return output
-    .split(/\r?\n\r?\n/)
-    .map((record) => record.split(/\r?\n/))
+    .split(output.includes("\0") ? "\0\0" : /\r?\n\r?\n/)
+    .map((record) => record.split(output.includes("\0") ? "\0" : /\r?\n/))
     .filter((lines) => lines[0]?.startsWith("worktree "))
     .map((lines) => {
       const value = (key: string) => lines.find((line) => line.startsWith(`${key} `))?.slice(key.length + 1)
@@ -307,25 +471,29 @@ async function measure(
   deadline: number,
   skip: ReadonlySet<string>,
 ): Promise<{ size: number; sizePartial: boolean }> {
-  if (Date.now() > deadline) return { size: 0, sizePartial: true }
-  const children = await readdir(directory, { withFileTypes: true }).catch(() => [])
-  const parts = await Promise.all(
-    children.map(async (child) => {
-      const target = path.join(directory, child.name)
-      if (skip.has(target)) return { size: 0, sizePartial: false }
-      if (child.isDirectory()) return measure(target, deadline, skip)
-      return {
-        size: await lstat(target)
-          .then((info) => info.size)
-          .catch(() => 0),
-        sizePartial: false,
+  let size = 0
+  let sizePartial = false
+  const pending = [directory]
+  while (pending.length) {
+    if (Date.now() >= deadline) return { size, sizePartial: true }
+    const current = pending.pop()!
+    try {
+      for await (const child of await opendir(current)) {
+        if (Date.now() >= deadline) return { size, sizePartial: true }
+        const target = path.join(current, child.name)
+        if (skip.has(target)) continue
+        if (child.isDirectory()) pending.push(target)
+        else {
+          const info = await lstat(target).catch(() => undefined)
+          if (!info) sizePartial = true
+          else if (info.nlink === 1) size += info.size
+        }
       }
-    }),
-  )
-  return {
-    size: parts.reduce((total, item) => total + item.size, 0),
-    sizePartial: parts.some((item) => item.sizePartial),
+    } catch {
+      sizePartial = true
+    }
   }
+  return { size, sizePartial }
 }
 
 export function contains(parent: string, child: string) {

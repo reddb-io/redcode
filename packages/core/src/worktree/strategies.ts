@@ -1,7 +1,7 @@
 export * as WorktreeStrategies from "./strategies.js"
 
 import { Context, Effect, Layer } from "effect"
-import path from "path"
+import { WorktreePlacement } from "./placement.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { Worktree } from "@opencode/schema/worktree"
@@ -31,6 +31,7 @@ export interface Editor {
 export interface Interface extends State.Transformable<Editor> {
   readonly directory: AbsolutePath
   readonly get: () => {
+    readonly centralDirectory: AbsolutePath
     readonly directory: AbsolutePath
     readonly strategies: ReadonlyMap<Worktree.StrategyID, Strategy>
     readonly selected: Worktree.StrategyID
@@ -45,10 +46,12 @@ const layer = Layer.effect(
     const location = yield* Location.Service
     const global = yield* Global.Service
     const git = yield* WorktreeGit.make
+    const centralDirectory = AbsolutePath.make(WorktreePlacement.centralParent(location.project.canonical, global.home))
     const state = State.create({
       name: "worktree",
       initial: () => ({
-        directory: AbsolutePath.make(path.join(global.data, "worktree", location.project.id.slice(0, 6))),
+        directory: centralDirectory,
+        centralDirectory,
         strategies: new Map<Worktree.StrategyID, Strategy>([[git.id, git]]),
         selected: git.id,
       }),

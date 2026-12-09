@@ -19,6 +19,7 @@ import { AbsolutePath } from "../../schema.js"
 import { Session } from "../../session.js"
 import { SessionTaskFacts } from "../../session/task-facts.js"
 import { Worktree } from "../../worktree.js"
+import { Global } from "@opencode/util/global"
 import { WorktreePlacement } from "../../worktree/placement.js"
 import { SessionEvidence } from "../session-evidence.js"
 
@@ -32,6 +33,7 @@ export const Plugin = {
   effect: Effect.fn("WorktreePrepareTool.Plugin")(function* (ctx: Context) {
     const bus = yield* Bus.Service
     const config = yield* Config.Service
+    const global = yield* Global.Service
     const fs = yield* FSUtil.Service
     const git = yield* Git.Service
     const location = yield* Location.Service
@@ -118,7 +120,7 @@ export const Plugin = {
                     source: { type: "tool", messageID: context.messageID, id: context.id },
                   })
                   const parent = AbsolutePath.make(
-                    WorktreePlacement.parent({ root: repository.worktree, settings, environment }),
+                    WorktreePlacement.parent({ root: repository.worktree, home: global.home, settings, environment }),
                   )
                   // Worktrees prepared before ownership markers used this branch name.
                   const legacy = `redcode-${SessionEvidence.hash(root.id).slice(0, 12)}`
@@ -166,27 +168,21 @@ export const Plugin = {
                   const prepared = existing
                     ? { directory: existing.directory, branch: existing.branch ?? path.basename(existing.directory) }
                     : yield* Effect.gen(function* () {
-                        const name = WorktreePlacement.slug(root.title || input.name || "")
-                        // Worktree.create suffixes a taken directory; the branch sharing its name must also be new.
-                        // Only this name and its numbered variants can collide, so the branch listing stays small.
-                        const branches = new Set(
-                          (yield* run(repository.worktree, [
-                            "for-each-ref",
-                            "--format=%(refname:short)",
-                            `refs/heads/${name}`,
-                            `refs/heads/${name}-*`,
-                          ]))
-                            .split("\n")
-                            .map((line) => line.trim()),
-                        )
                         const created = yield* worktrees.create({
                           projectID: session.projectID,
                           from: repository.worktree,
-                          name: WorktreePlacement.nextName(name, branches),
+                          name: WorktreePlacement.slug(root.title || input.name || ""),
                           directory: parent,
                         })
-                        // The branch takes the directory's name, suffixed only if that branch already exists.
-                        const branch = WorktreePlacement.nextName(path.basename(created.directory), branches)
+                        // Use the allocated directory name, including its date and collision suffix.
+                        const name = path.basename(created.directory)
+                        const branches = (yield* run(repository.worktree, [
+                          "for-each-ref",
+                          "--format=%(refname:short)",
+                          `refs/heads/${name}`,
+                          `refs/heads/${name}-*`,
+                        ])).split("\n")
+                        const branch = WorktreePlacement.nextName(name, new Set(branches))
                         yield* run(created.directory, ["switch", "-c", branch])
                         const linked = yield* git.repo.discover(created.directory)
                         if (!linked)

@@ -34,12 +34,12 @@ export function automatic(settings: ConfigWorktree.Info | undefined, environment
   return settings?.auto !== false && value("AUTO_WORKTREE", environment) !== "0"
 }
 
-/** `--tmp` and `REDCODE_WORKTREE_LOCATION` override `worktree.location`; the default is the repository. */
+/** `--tmp` and `REDCODE_WORKTREE_LOCATION` override `worktree.location`; the default is the per-repository folder in the user home. */
 export function location(settings: ConfigWorktree.Info | undefined, environment: Environment) {
   return (
     [value("WORKTREE_LOCATION", environment), settings?.location].find(
       (item): item is "repo" | "tmp" => item === "repo" || item === "tmp",
-    ) ?? "repo"
+    ) ?? "home"
   )
 }
 
@@ -52,16 +52,32 @@ export function temporaryParent(root: string, tmpdir: string) {
   )
 }
 
+/** Group clones by their canonical checkout, even when their remotes and basenames match. */
+export function centralParent(root: string, home: string) {
+  const canonical = path.resolve(root)
+  const key = process.platform === "win32" ? canonical.toLowerCase() : canonical
+  const hash = createHash("sha256").update(key).digest("hex").slice(0, 12)
+  return path.join(home, ".red", "worktrees", `${path.basename(canonical) || "repo"}-${hash}`)
+}
+
+export function datedName(name: string, today = new Date()) {
+  return `${today.toISOString().slice(0, 10)}-${name}`
+}
+
 /** The directory that receives a repository's automatic session worktrees. */
 export function parent(input: {
   readonly root: string
+  readonly home: string
   readonly settings?: ConfigWorktree.Info
   readonly environment: Environment
 }) {
   if (location(input.settings, input.environment) === "tmp")
     return temporaryParent(input.root, input.settings?.tmpdir || os.tmpdir())
-  if (input.settings?.directory) return path.resolve(input.root, input.settings.directory)
-  return path.join(input.root, ".red", "worktrees")
+  const directory = input.settings?.directory
+  if (directory?.startsWith("~/")) return path.join(input.home, directory.slice(2))
+  if (directory) return path.resolve(input.root, directory)
+  if (location(input.settings, input.environment) === "repo") return path.join(input.root, ".red", "worktrees")
+  return centralParent(input.root, input.home)
 }
 
 /** Whether `directory` is a temporary session worktree or lies inside one. */

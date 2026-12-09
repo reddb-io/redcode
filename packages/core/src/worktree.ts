@@ -5,6 +5,7 @@ import type { SqlError } from "effect/unstable/sql/SqlError"
 import { and, asc, desc, eq, gte, isNotNull, isNull, or, sql } from "drizzle-orm"
 import path from "path"
 import { AbsolutePath } from "./schema.js"
+import { Global } from "@opencode/util/global"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Git } from "./git.js"
 import { Node } from "@opencode/util/effect/app-node"
@@ -19,6 +20,7 @@ import { Project } from "./project.js"
 import { Worktree } from "@opencode/schema/worktree"
 import { WorktreeTable } from "./worktree/sql.js"
 import { canonical, DirectoryUnavailableError } from "./worktree/directory.js"
+import { WorktreePlacement } from "./worktree/placement.js"
 import { WorktreeGit } from "./worktree/git.js"
 import type { EffectDrizzleSqlite } from "./database/drizzle.js"
 import { ProjectTable } from "./project/sql.js"
@@ -109,6 +111,7 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Wo
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
+    const global = yield* Global.Service
     const fs = yield* FSUtil.Service
     const database = yield* Database.Service
     const db = database.db
@@ -209,10 +212,21 @@ const layer = Layer.effect(
       const row = yield* project(input.projectID)
       const settings = yield* load(row.worktree, current)
       const selected = yield* getStrategy(settings.selected, settings.strategies)
-      const directory = input.directory ?? settings.directory
       const sourceDirectory = yield* source(input.projectID, input.from ?? row.worktree)
+      let directory = input.directory ?? settings.directory
+      const central = path.relative(path.dirname(settings.centralDirectory), path.dirname(directory)) === ""
+      if (central && !input.directory && sourceDirectory !== row.worktree && selected.id === "git") {
+        const entries = yield* gitStrategy.list(sourceDirectory).pipe(
+          Effect.mapError((error) => operationError(selected.id, "list", error)),
+        )
+        const primary = entries.find((entry) => entry.type === "root")
+        if (primary) directory = AbsolutePath.make(WorktreePlacement.centralParent(primary.directory, global.home))
+      }
       yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.orDie)
-      const name = input.name ?? Slug.create()
+      const label = input.name ?? Slug.create()
+      if (central && (path.basename(label) !== label || !label || label === "." || label === ".."))
+        return yield* new InvalidDirectoryError({ directory })
+      const name = central ? WorktreePlacement.datedName(label) : label
       let suffix = 1
       let worktreeDirectory = AbsolutePath.make(path.join(directory, name))
       while (yield* fs.existsSafe(worktreeDirectory)) {
@@ -361,7 +375,7 @@ const layer = Layer.effect(
 export const node: LayerNode.Provider<Service, SqlError, typeof Node.tags.values.global> = Node.makeGlobalNode({
   service: Service,
   layer,
-  deps: [FSUtil.node, Git.node, Bus.node, Database.node, AppProcess.node, LocationServiceMap.node],
+  deps: [Global.node, FSUtil.node, Git.node, Bus.node, Database.node, AppProcess.node, LocationServiceMap.node],
 })
 
 function operationError(strategy: StrategyID, operation: string, error: unknown) {

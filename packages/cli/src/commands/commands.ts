@@ -54,7 +54,7 @@ const PermissionParams = {
 const WorktreeParams = {
   tmp: Flag.boolean("tmp").pipe(
     Flag.withDescription(
-      "Put automatic session worktrees in the temporary directory instead of <repository>/.red/worktrees",
+      "Put automatic session worktrees in the temporary directory instead of the managed worktrees directory",
     ),
     Flag.withDefault(false),
   ),
@@ -788,7 +788,10 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       commands: [
         Spec.make("list", {
           description: "List worktrees with size, changes, branches, and sessions",
-          params: { json: Flag.boolean("json").pipe(Flag.withDefault(false)) },
+          params: {
+            json: Flag.boolean("json").pipe(Flag.withDefault(false)),
+            all: Flag.boolean("all").pipe(Flag.withDefault(false), Flag.withDescription("List linked checkouts across known local repositories")),
+          },
         }),
         Spec.make("clean", {
           description: "Remove clean merged or stale worktrees",

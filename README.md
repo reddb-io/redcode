@@ -301,7 +301,7 @@ Summary compaction can use a separately configured model; an explicit S2 transfo
 <img src="docs/features/worktrees.svg" alt="Git worktrees and the background agent service" width="100%" />
 
 **CLI/TUI · agent server.** `redcode --tmp` starts in a temporary Git worktree; `/worktrees` or
-`redcode worktrees` manages checkouts. The background server retains sessions when the terminal closes.
+`redcode worktrees` manages checkouts. New managed checkouts use `~/.red/worktrees/<repository>-<clone-hash>/<YYYY-MM-DD>-<name>` on the server host (UTC creation date). Existing worktrees keep their paths. Explicit directories and `--tmp` still take precedence. Run `redcode worktrees list --all` from any folder for a read-only inventory of local repositories, including older Git-linked checkouts. Add `--json` for machine-readable paths, activity timestamps and space estimates. The reclaimable estimate counts registered, clean, merged Git checkouts with no running or recently used session. It sums logical file sizes, skipping shared hard links. A partial measurement is marked with ≥. The background server retains sessions when the terminal closes.
 Inspect it with `redcode service`. [Worktrees and service](docs/agent-features.md#worktrees-and-the-background-service).
 
 Agents can also create, list and remove worktrees through their tools, subject to permissions.

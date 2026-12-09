@@ -64,7 +64,7 @@ function worktreeLayer(
     [
       Database.node.replace(Layer.succeed(Database.Service, database)),
       Bus.node.replace(Layer.succeed(Bus.Service, bus)),
-      Global.node.replace(Global.layerWith({ data })),
+      Global.node.replace(Global.layerWith({ data, home: data })),
       Location.node.replace(
         Layer.succeed(
           Location.Service,
@@ -253,7 +253,7 @@ describe("Worktree", () => {
       const input = yield* setup()
       const worktree = yield* fixtureWorktree()
       const global = yield* Global.Service
-      const parent = path.join(global.data, "worktree", "worktr")
+      const parent = WorktreePlacement.centralParent(input.sourceDirectory, global.home)
 
       const created = yield* worktree.create({
         from: input.sourceDirectory,
@@ -264,8 +264,8 @@ describe("Worktree", () => {
         name: "task",
       })
 
-      expect(created.directory).toBe(abs(path.join(parent, "task")))
-      expect(duplicate.directory).toBe(abs(path.join(parent, "task-2")))
+      expect(created.directory).toBe(abs(path.join(parent, WorktreePlacement.datedName("task"))))
+      expect(duplicate.directory).toBe(abs(path.join(parent, WorktreePlacement.datedName("task-2"))))
       expect(yield* Effect.promise(() => Bun.file(path.join(created.directory, ".git")).exists())).toBe(true)
       yield* worktree.remove({ directory: created.directory, force: false })
       yield* worktree.remove({ directory: duplicate.directory, force: false })
@@ -753,7 +753,7 @@ describe("Worktree", () => {
       yield* registration.dispose
       const fallback = yield* worktrees.create({ name: "default" })
       expect(fallback.directory).toBe(
-        abs(path.join(input.root.path, "worktree", input.projectID.slice(0, 6), "default")),
+        abs(path.join(WorktreePlacement.centralParent(input.sourceDirectory, input.root.path), WorktreePlacement.datedName("default"))),
       )
     }),
   )
@@ -957,7 +957,7 @@ describe("Worktree", () => {
       yield* bus.publish(Event.Updated, {})
       yield* Queue.take(reloaded)
       const third = yield* worktrees.create({ name: "three" })
-      expect(third.directory).toBe(abs(path.join(input.root.path, "worktree", input.projectID.slice(0, 6), "three")))
+      expect(third.directory).toBe(abs(path.join(WorktreePlacement.centralParent(input.sourceDirectory, input.root.path), WorktreePlacement.datedName("three"))))
     }),
   )
   ;["relative", "absolute", "home"].forEach((mode) => {

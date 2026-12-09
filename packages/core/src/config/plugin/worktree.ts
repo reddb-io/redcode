@@ -2,7 +2,6 @@ export * as ConfigWorktreePlugin from "./worktree.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import { Effect } from "effect"
-import os from "os"
 import path from "path"
 import { Config } from "../../config.js"
 import { Global } from "@opencode/util/global"
@@ -21,10 +20,12 @@ export const Plugin = define({
     const worktrees = yield* WorktreeStrategies.Service
     const loaded = yield* ConfigEntryObserver.observe(config, ctx.event, worktrees.reload())
     yield* worktrees.transform((editor) => {
+      let hasDirectory = false
       for (const entry of loaded.entries) {
         if (entry.type !== "document" || !entry.info.worktree) continue
         const directory = entry.info.worktree.directory
         if (!directory) continue
+        hasDirectory = true
         editor.configure({
           directory: AbsolutePath.make(
             directory.startsWith("~/")
@@ -36,10 +37,16 @@ export const Plugin = define({
       // A temporary location wins over `worktree.directory`, as it does for Session worktrees. Without a
       // Session, the server's own environment (`--tmp`, `REDCODE_WORKTREE_LOCATION`) applies.
       const settings = Config.latest(loaded.entries, "worktree")
-      if (WorktreePlacement.location(settings, process.env) !== "tmp") return
+      const placement = WorktreePlacement.location(settings, process.env)
+      if (placement === "home" || (placement === "repo" && hasDirectory)) return
       editor.configure({
         directory: AbsolutePath.make(
-          WorktreePlacement.temporaryParent(location.project.canonical, settings?.tmpdir || os.tmpdir()),
+          WorktreePlacement.parent({
+            root: location.project.canonical,
+            home: global.home,
+            settings,
+            environment: process.env,
+          }),
         ),
       })
     })

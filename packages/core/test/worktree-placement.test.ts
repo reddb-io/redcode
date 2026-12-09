@@ -7,8 +7,8 @@ import { initRepo } from "./fixture/git"
 import { tmpdir } from "./fixture/tmpdir"
 
 describe("worktree placement precedence", () => {
-  test("defaults to the repository and follows worktree.location", () => {
-    expect(WorktreePlacement.location(undefined, {})).toBe("repo")
+  test("defaults to the managed directory and follows worktree.location", () => {
+    expect(WorktreePlacement.location(undefined, {})).toBe("home")
     expect(WorktreePlacement.location({ location: "tmp" }, {})).toBe("tmp")
     expect(WorktreePlacement.location({ location: "repo" }, {})).toBe("repo")
   })
@@ -30,7 +30,7 @@ describe("worktree placement precedence", () => {
   test("a Session's client environment replaces the server's", () => {
     const server = { REDCODE_WORKTREE_LOCATION: "tmp", REDCODE_AUTO_WORKTREE: "0" }
     const client = { HOME: "/home/user" }
-    expect(WorktreePlacement.location(undefined, WorktreePlacement.environment(client, server))).toBe("repo")
+    expect(WorktreePlacement.location(undefined, WorktreePlacement.environment(client, server))).toBe("home")
     expect(WorktreePlacement.automatic(undefined, WorktreePlacement.environment(client, server))).toBe(true)
     expect(WorktreePlacement.location(undefined, WorktreePlacement.environment(undefined, server))).toBe("tmp")
     expect(WorktreePlacement.automatic(undefined, WorktreePlacement.environment(undefined, server))).toBe(false)
@@ -48,21 +48,28 @@ describe("worktree placement precedence", () => {
 
 describe("worktree placement paths", () => {
   const root = path.join(path.sep, "work", "repo")
+  const home = path.resolve("test-home")
 
-  test("puts repository worktrees under .red/worktrees", () => {
-    expect(WorktreePlacement.parent({ root, environment: {} })).toBe(path.join(root, ".red", "worktrees"))
+  test("uses a distinct home bucket per clone and preserves explicit repository placement", () => {
+    const parent = WorktreePlacement.parent({ root, home, environment: {} })
+    expect(path.dirname(parent)).toBe(path.join(home, ".red", "worktrees"))
+    expect(path.basename(parent)).toMatch(/^repo-[0-9a-f]{12}$/)
+    expect(WorktreePlacement.centralParent(path.resolve("another", "repo"), home)).not.toBe(parent)
+    expect(WorktreePlacement.parent({ root, home, settings: { location: "repo" }, environment: {} })).toBe(path.join(root, ".red", "worktrees"))
+    expect(WorktreePlacement.parent({ root, home, settings: { directory: "~/custom" }, environment: {} })).toBe(path.join(home, "custom"))
+    expect(WorktreePlacement.datedName("fix-login", new Date("2026-12-09T04:00:00Z"))).toBe("2026-12-09-fix-login")
   })
 
   test("puts temporary worktrees under <tmpdir>/redcode-worktrees/<repository>-<hash>", () => {
     const tmp = path.join(path.sep, "scratch")
     const parent = WorktreePlacement.parent({
-      root,
+      root, home,
       settings: { tmpdir: tmp },
       environment: { REDCODE_WORKTREE_LOCATION: "tmp" },
     })
     expect(path.dirname(parent)).toBe(path.join(tmp, "redcode-worktrees"))
     expect(path.basename(parent)).toMatch(/^repo-[0-9a-f]{8}$/)
-    expect(WorktreePlacement.parent({ root, settings: { location: "tmp", tmpdir: tmp }, environment: {} })).toBe(parent)
+    expect(WorktreePlacement.parent({ root, home, settings: { location: "tmp", tmpdir: tmp }, environment: {} })).toBe(parent)
     expect(WorktreePlacement.temporaryParent(path.join(path.sep, "other", "repo"), tmp)).not.toBe(parent)
     expect(WorktreePlacement.temporary(path.join(parent, "fix-login"))).toBe(true)
     expect(WorktreePlacement.temporary(path.join(root, ".red", "worktrees", "fix-login"))).toBe(false)
@@ -70,8 +77,8 @@ describe("worktree placement paths", () => {
 
   test("a temporary location wins over worktree.directory, which serves the repository location", () => {
     const settings = { directory: "../trees", tmpdir: path.join(path.sep, "scratch") }
-    expect(WorktreePlacement.parent({ root, settings, environment: {} })).toBe(path.resolve(root, "../trees"))
-    expect(WorktreePlacement.parent({ root, settings: { ...settings, location: "tmp" }, environment: {} })).toBe(
+    expect(WorktreePlacement.parent({ root, home, settings, environment: {} })).toBe(path.resolve(root, "../trees"))
+    expect(WorktreePlacement.parent({ root, home, settings: { ...settings, location: "tmp" }, environment: {} })).toBe(
       WorktreePlacement.temporaryParent(root, settings.tmpdir),
     )
   })
@@ -112,7 +119,7 @@ describe("temporary worktrees in a real repository", () => {
       .text()
       .catch(() => "")
     const parent = WorktreePlacement.parent({
-      root: repository,
+      root: repository, home: dir.path,
       settings: { tmpdir: path.join(dir.path, "tmp") },
       environment: { REDCODE_WORKTREE_LOCATION: "tmp" },
     })
