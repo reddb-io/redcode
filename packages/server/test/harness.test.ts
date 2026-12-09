@@ -727,6 +727,19 @@ for (const driver of ["codex", "claude"] as const)
     } finally {
       await restarted.dispose()
     }
+    // Both receipts survived a second restart. A parent re-subscribing sees the existing
+    // child answers and cannot wake again for either the stale attempt or the accepted one.
+    const reloaded = await createHarnesses(directory, app, {
+      deliver: async (session, id, result) => { deliveries.push({ session, id, result }) },
+    })
+    try {
+      expect(reloaded.sessionDelegationStatus(parent, "attempt-1")).toMatchObject({ childID: cancelled, status: "interrupted" })
+      expect(reloaded.sessionDelegationStatus(parent, second.requestID)).toMatchObject({ childID: replacement, status: "completed" })
+      expect(reloaded.sessionDelegationResponse(parent, second.requestID)?.text).toContain("fixture response")
+    } finally {
+      await reloaded.dispose()
+    }
+    expect(deliveries.map((entry) => entry.id)).toEqual(["attempt-1", second.requestID])
   }, 30_000)
 
 test("native parent receives a durable external result and retries failed delivery after restart", async () => {

@@ -3,6 +3,7 @@ export * as McpTool from "./mcp.js"
 import { ToolFailure } from "@opencode/ai"
 import { isDeepStrictEqual } from "node:util"
 import { McpEvent } from "@opencode/schema/mcp-event"
+import { descriptor } from "@opencode/schema/mcp-app"
 import { Context, Effect, Fiber, type JsonSchema, Layer, PubSub, Semaphore, Stream } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
@@ -47,6 +48,8 @@ export const layer = Layer.effect(
           discovered = yield* mcp.tools({ waitForStartup: true })
           yield* tools.transform((editor) => {
             for (const tool of discovered) {
+              const view = descriptor(tool._meta)
+              if (!view.model) continue
               editor.add({
                 name: tool.name,
                 options: { namespace: namespace(tool.server), codemode: tool.codemode !== false },
@@ -156,6 +159,8 @@ export const layer = Layer.effect(
                           },
                     )
                     const text = content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
+                    if (view.uri && content.length === 0 && result.structured !== undefined)
+                      content.push({ type: "text", text: JSON.stringify(result.structured) })
                     const output = () => {
                       if (result.structured !== undefined) return result.structured
                       if (text === "") return null
@@ -171,6 +176,12 @@ export const layer = Layer.effect(
                     const noted = note ? [...content, { type: "text" as const, text: note }] : content
                     return {
                       output: output(),
+                      ...(view.uri ? {
+                        metadata: {
+                          mcpApp: { server: tool.server, tool: tool.name, uri: view.uri },
+                          ...(result.structured === undefined ? {} : { mcpStructured: result.structured }),
+                        },
+                      } : {}),
                       ...(noted.length === 0 ? {} : { content: noted }),
                     }
                   }).pipe(

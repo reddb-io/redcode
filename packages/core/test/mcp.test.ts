@@ -2265,6 +2265,36 @@ for (const status of [400, 404]) {
   )
 }
 
+testEffect(Layer.empty).live("a concurrent session expiry never replays an already dispatched MCP write", () =>
+  Effect.gen(function* () {
+    const dispatched = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    let writes = 0
+    const server = yield* resourceServer({
+      respond: async (request) => {
+        if (request.method !== "POST") return
+        const body = await request.clone().json()
+        if (body.method !== "tools/call" || body.params?.arguments?.action !== "write") return
+        writes += 1
+        dispatched.resolve()
+        await finish.promise
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [] } })
+      },
+    })
+    yield* Effect.gen(function* () {
+      const service = yield* Mcp.Service
+      const write = yield* service.callTool({ server: "resources", name: "echo", args: { action: "write" } })
+        .pipe(Effect.exit, Effect.forkChild)
+      yield* Effect.promise(() => dispatched.promise)
+      yield* Effect.promise(server.restart)
+      yield* service.readResource({ server: "resources", uri: "docs://readme" })
+      const result = yield* Fiber.join(write)
+      expect(Exit.isFailure(result)).toBe(true)
+      expect(writes).toBe(1)
+    }).pipe(Effect.provide(resourceMcpLayer(server.url)), Effect.ensuring(Effect.sync(() => finish.resolve())), Effect.timeout("8 seconds"))
+  }),
+)
+
 test("reconnects and retries a tool call after the MCP session expires", async () => {
   await Effect.runPromise(
     Effect.scoped(

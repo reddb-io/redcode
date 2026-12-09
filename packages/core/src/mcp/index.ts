@@ -421,7 +421,7 @@ export const layer = (options?: Options) =>
         run(connection).pipe(
           Effect.catchIf(
             // The client module is loaded lazily, so match the tagged error by tag rather than class.
-            (error) => "_tag" in error && error._tag === "MCP.SessionExpiredError",
+            (error) => "_tag" in error && (error._tag === "MCP.SessionExpiredError" || error._tag === "MCP.RequestInterruptedError"),
             (error) =>
               recover(name, entry, connection).pipe(
                 Effect.flatMap(() => (entry.client ? run(entry.client) : Effect.fail(error))),
@@ -913,7 +913,13 @@ export const layer = (options?: Options) =>
               message: unavailable(target.name, target.entry.status),
             })
           const result = yield* recovering(target.name, target.entry, target.entry.client, (connection) =>
-            connection.callTool({ name: input.name, args: input.args, sessionID: input.sessionID }),
+            connection.callTool({ name: input.name, args: input.args, sessionID: input.sessionID }).pipe(
+              Effect.mapError((error) =>
+                "_tag" in error && error._tag === "MCP.RequestInterruptedError"
+                  ? new Error("The connection was replaced after dispatch. The tool may already have run. Check its result before retrying.")
+                  : error,
+              ),
+            ),
           ).pipe(
             Effect.mapError(
               (error) =>

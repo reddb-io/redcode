@@ -93,6 +93,7 @@ import { GoalTool } from "../tool/plugin/goal.js"
 import { GrepTool } from "../tool/plugin/grep.js"
 import { LSPTool } from "../tool/plugin/lsp.js"
 import { McpResourceTools } from "../tool/plugin/mcp-resource.js"
+import { McpAppPlugin } from "../tool/plugin/mcp-app.js"
 import { MonitorTool } from "../tool/plugin/monitor.js"
 import { OpenCodeTools } from "../tool/plugin/opencode.js"
 import { QuestionTool } from "../tool/plugin/question.js"
@@ -357,6 +358,7 @@ const pre = [
   LSPTool.Plugin,
   OpenCodeTools.Plugin,
   McpResourceTools.Plugin,
+  McpAppPlugin,
   MonitorTool.Plugin,
   QuestionTool.Plugin,
   VaultRequestTool.Plugin,

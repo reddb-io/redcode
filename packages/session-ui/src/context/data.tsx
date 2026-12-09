@@ -38,6 +38,8 @@ type Data = {
 
 export type NavigateToSessionFn = (sessionID: string) => void
 
+export type ReadMcpApp = (view: { server: string; tool: string; uri: string; sessionID: string }, signal: AbortSignal) => Promise<string>
+
 export type SessionHrefFn = (sessionID: string) => string
 
 export type ReadMediaUrlFn = (uri: string, mime: string, signal?: AbortSignal) => Promise<string | undefined>
@@ -52,6 +54,7 @@ export const { use: useData, provider: DataProvider } = createSimpleContext({
     shellRunning?: (id: string) => boolean
     shellOutput?: (input: ShellOutputInput) => Promise<ShellOutputOutput>
     readMedia?: ReadMediaUrlFn
+    readMcpApp?: ReadMcpApp
     peekMedia?: PeekMediaUrlFn
     onNavigateToSession?: NavigateToSessionFn
     onSessionHref?: SessionHrefFn
@@ -71,6 +74,7 @@ export const { use: useData, provider: DataProvider } = createSimpleContext({
       shellRunning: props.shellRunning,
       shellOutput: props.shellOutput,
       readMedia: props.readMedia,
+      readMcpApp: props.readMcpApp,
       peekMedia: props.peekMedia,
     }
   },

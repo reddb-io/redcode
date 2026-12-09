@@ -566,6 +566,25 @@ export function isConnectionDisposed(state: ConnectionState) {
   return state.status === "disposed"
 }
 
+/** Describe only this session's attachment. Page content and tab titles are untrusted. */
+export function contextHint(state: ConnectionState, sessionID: Session.ID) {
+  const entry = state.status === "active" ? state.sessions.get(sessionID) : undefined
+  if (entry?.status === "attaching")
+    return "The desktop browser is connecting to this conversation. Wait for it to attach before using a browser tool."
+  if (entry?.status !== "attached")
+    return "No desktop browser is attached to this conversation. If the task needs a page, ask the user to open this conversation's Browser pane in Redcode Desktop."
+  if (entry.browserState.tabs.length === 0)
+    return "The desktop browser is attached to this conversation but has no open tabs. If a page is needed, use the supplied URL or ask for it."
+  const focused = entry.browserState.tabs.find((tab) => tab.id === entry.browserState.focusedTabID)
+  if (focused?.loadError) {
+    // The desktop supplied the error string. Put only known network causes in trusted context.
+    if (/ERR_(?:TUNNEL_CONNECTION_FAILED|PROXY_CONNECTION_FAILED|NO_SUPPORTED_PROXIES)/.test(focused.loadError))
+      return "The focused tab failed to load through the browser proxy or tunnel. The desktop is attached. Report the network failure before attempting to interact with that page."
+    return "The focused tab reported a page load failure. Check the intended tab and report its load error before attempting a page interaction."
+  }
+  return undefined
+}
+
 /** The attempt the next `attach` gets; the driver keys its handle by it before dispatching `attach.started`. */
 export function selectNextAttempt(state: ConnectionState) {
   return state.nextAttempt

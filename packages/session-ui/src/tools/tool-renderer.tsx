@@ -21,6 +21,7 @@ import { createResizeObserver } from "@solid-primitives/resize-observer"
 import stripAnsi from "strip-ansi"
 import { createTwoFilesPatch, diffLines } from "diff"
 import { Dynamic } from "solid-js/web"
+import { McpAppView } from "./mcp-app-view"
 import { type SessionSummary, useData } from "../context"
 import { useFileComponent } from "@opencode/ui/context/file"
 import { type UiI18n, useI18n } from "@opencode/ui/context/i18n"
@@ -1498,6 +1499,9 @@ export function ToolDisplay(
           </Match>
           <Match when={true}>
             <Dynamic component={render()} {...props} />
+            <Show when={props.status === "completed" && data.readMcpApp && props.metadata.mcpApp}>
+              <McpAppView {...props} />
+            </Show>
           </Match>
         </Switch>
       </div>

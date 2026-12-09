@@ -5,7 +5,7 @@ on:
       suite:
         type: choice
         description: Quality suite to run
-        options: [checks, unit, browser, browser-tunnel, browser-profile, desktop-quit, desktop-handoff, windows, coverage, workers, all]
+        options: [checks, unit, browser, browser-tunnel, browser-profile, desktop-tool-views, desktop-quit, desktop-handoff, windows, coverage, workers, all]
         default: checks
       browser_filter:
         type: string
@@ -315,7 +315,7 @@ jobs:
 
   desktop-quit:
     name: packaged ${{ inputs.suite }} (${{ matrix.name }})
-    if: ${{ !inputs.preview_platforms && (inputs.suite == 'desktop-quit' || inputs.suite == 'browser-profile') && needs.platforms.outputs.enabled_tests == 'true' }}
+    if: ${{ !inputs.preview_platforms && (inputs.suite == 'desktop-quit' || inputs.suite == 'browser-profile' || inputs.suite == 'desktop-tool-views') && needs.platforms.outputs.enabled_tests == 'true' }}
     needs: [plan, platforms]
     strategy:
       fail-fast: false

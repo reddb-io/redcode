@@ -2,6 +2,7 @@ export * as McpClient from "./client.js"
 
 import path from "node:path"
 import { AsyncLocalStorage } from "node:async_hooks"
+import { mime } from "@opencode/schema/mcp-app"
 import { pathToFileURL } from "node:url"
 import {
   Client,
@@ -109,6 +110,14 @@ export class SessionExpiredError extends Schema.TaggedError<SessionExpiredError>
 }) {
   override get message() {
     return `MCP server session expired: ${this.server}`
+  }
+}
+
+export class RequestInterruptedError extends Schema.TaggedError<RequestInterruptedError>()("MCP.RequestInterruptedError", {
+  server: Schema.String,
+}) {
+  override get message() {
+    return `The connection to MCP server "${this.server}" was replaced during the request.`
   }
 }
 
@@ -251,7 +260,11 @@ export const connect = Effect.fnUntraced(function* (
         // Legacy era only: roots are deprecated as of 2026-07-28 and modern servers cannot request them.
         // Some legacy servers refuse to run without one (https://github.com/anomalyco/opencode/issues/2308).
         ...(pooled ? {} : { roots: {} }),
-        extensions: { [McpEvents.extension]: {}, ...(skillExtension ? { [skillExtension.SKILLS_EXTENSION_ID]: {} } : {}) },
+        extensions: {
+          [McpEvents.extension]: {},
+          "io.modelcontextprotocol/ui": { mimeTypes: [mime] },
+          ...(skillExtension ? { [skillExtension.SKILLS_EXTENSION_ID]: {} } : {}),
+        },
       },
       versionNegotiation: negotiation(protocol),
       listChanged: {
@@ -329,6 +342,8 @@ export const connect = Effect.fnUntraced(function* (
     reported: false,
   }
   const failure = (error: unknown) => {
+    if (session.reported && error instanceof SdkError && error.code === SdkErrorCode.ConnectionClosed)
+      return new RequestInterruptedError({ server })
     if (!(error instanceof SdkHttpError) || session.transport?.sessionId === undefined) return new Error(explain(error))
     const expired =
       error.status === 404 ||

@@ -313,6 +313,12 @@ export const make = Effect.fn("BrowserConnection.make")(function* (
     ),
     Effect.forkScoped({ startImmediately: true }),
   )
+  yield* ctx.session.hook("context", (event) =>
+    Effect.sync(() => {
+      const hint = BrowserMachine.contextHint(machine.state, event.sessionID)
+      if (hint) event.system.push({ type: "text", text: hint })
+    }),
+  )
   // Registered last, so it runs first: attachments close and revokes drain while the RPC and `work` are still open.
   yield* Effect.addFinalizer(() => dispatch({ type: "disposed" }).pipe(Effect.andThen(Deferred.await(drained))))
 

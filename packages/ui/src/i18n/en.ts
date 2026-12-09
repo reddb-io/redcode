@@ -316,6 +316,10 @@ const source = {
 
   "ui.basicTool.called": "Called `{{tool}}`",
   "ui.toolErrorCard.failed": "Failed",
+  "ui.mcpApp.open": "Open tool view",
+  "ui.mcpApp.close": "Close view",
+  "ui.mcpApp.loading": "Loading view…",
+  "ui.mcpApp.unavailable": "Unable to load this MCP App.",
   "ui.toolErrorCard.copyError": "Copy error",
 
   "ui.common.file.one": "file",

@@ -11,6 +11,8 @@ import { useServerSDK } from "@/runtime/server/client"
 import { useTabs } from "@/shell/tabs/tabs"
 import { readLocalImage } from "@/runtime/server/image"
 import { useLanguage } from "@/runtime/i18n/language"
+import { definition } from "@opencode/schema/mcp-app"
+import { usePlatform } from "@/runtime/platform/platform"
 import { showToast } from "@/shell/notifications/toast"
 
 export function SessionUIProvider(
@@ -25,6 +27,7 @@ export function SessionUIProvider(
   const serverSDK = useServerSDK()
   const tabs = useTabs()
   const language = useLanguage()
+  const platform = usePlatform()
   const directory = () => props.directory
 
   const readImage = createMemo<ReadMarkdownImage>(() => {
@@ -89,6 +92,13 @@ export function SessionUIProvider(
       shellRunning={(id) => !!data.shell.get(id)}
       shellOutput={(input) => serverSDK.api.shell.output(input)}
       readMedia={(uri, mime, signal) => serverSDK.media.load(uri, mime, signal)}
+      readMcpApp={platform.platform === "desktop" ? async (input, signal) => {
+        const result = await serverSDK.api.rpc.call({
+          rpcID: definition.id, method: "document", input, location: { directory: directory() },
+        }, { signal })
+        if (typeof result.output !== "string") throw new Error(language.t("common.requestFailed"))
+        return result.output
+      } : undefined}
       peekMedia={(uri) => serverSDK.media.peek(uri)}
       onNavigateToSession={navigateToSession}
       onSessionHref={href}

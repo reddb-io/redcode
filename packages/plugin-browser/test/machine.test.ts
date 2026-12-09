@@ -81,6 +81,26 @@ function started(requestID: string, connectionID = "conn_1"): Event {
   return { type: "request.started", sessionID, connectionID, requestID, command }
 }
 
+test("prompt guidance distinguishes detached, connecting and empty panes without exposing another session", () => {
+  const initial = BrowserMachine.createConnectionState()
+  const started = run(initial, attach(initial, "conn_1"))
+  expect(BrowserMachine.contextHint(initial, sessionID)).toContain("No desktop browser")
+  expect(BrowserMachine.contextHint(started.state, sessionID)).toContain("connecting")
+  const connected = attached()
+  expect(BrowserMachine.contextHint(connected, sessionID)).toContain("no open tabs")
+  const ready = run(connected, {
+    type: "state.updated", sessionID, connectionID: "conn_1", browserState: { tabs: [tab], focusedTabID: tabID },
+  }).state
+  expect(BrowserMachine.contextHint(ready, sessionID)).toBeUndefined()
+  const failed = run(ready, {
+    type: "state.updated", sessionID, connectionID: "conn_1",
+    browserState: { tabs: [{ ...tab, loadError: "ERR_TUNNEL_CONNECTION_FAILED" }], focusedTabID: tabID },
+  }).state
+  expect(BrowserMachine.contextHint(failed, sessionID)).toContain("proxy or tunnel")
+  expect(BrowserMachine.contextHint(ready, Session.ID.make("ses_other"))).toContain("No desktop browser")
+  expect(BrowserMachine.contextHint(run(ready, { type: "attach.closed", sessionID, attempt: 1 }).state, sessionID)).toContain("No desktop browser")
+})
+
 describe("attachment replace", () => {
   test("a replaced attachment never revokes its replacement's grant", () => {
     const first = attached()
