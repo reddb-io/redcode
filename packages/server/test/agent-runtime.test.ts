@@ -494,6 +494,28 @@ describe("agent runtime supervisor", () => {
     await until(() => supervisor.snapshot().length === 0, () => JSON.stringify(supervisor.snapshot()))
     await supervisor.dispose()
   })
+
+  test("clears Claude streamed message tracking on run cleanup after abnormal exit", () => {
+    const claude = agentRuntime("claude")
+    const current = { ...run("claude"), id: "run-cleanup-test" }
+    claude.events({
+      run: current,
+      frame: { type: "stream_event", event: { type: "message_start", message: { id: "msg_1" } } },
+    })
+    expect(
+      claude.events({
+        run: current,
+        frame: { type: "assistant", message: { id: "msg_1", content: [{ type: "text", text: "hello" }] } },
+      }),
+    ).toEqual([])
+    claude.cleanup?.(current.id)
+    expect(
+      claude.events({
+        run: current,
+        frame: { type: "assistant", message: { id: "msg_1", content: [{ type: "text", text: "hello" }] } },
+      }),
+    ).toEqual([{ type: "text", text: "hello" }])
+  })
 })
 
 async function until(check: () => boolean, detail: () => string) {

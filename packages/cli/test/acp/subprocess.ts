@@ -186,7 +186,7 @@ function verifierConfig(llmUrl: string) {
 }
 
 function spawnAcp(input: { readonly env: Record<string, string | undefined> }): AcpProcess {
-  const child = Bun.spawn([process.execPath, "run", "src/index.ts", "acp"], {
+  const child = Bun.spawn([process.execPath, "run", "src/index.ts", "acp", "--standalone"], {
     cwd: path.join(import.meta.dir, "../.."),
     env: input.env,
     stdin: "pipe",

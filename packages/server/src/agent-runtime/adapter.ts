@@ -43,6 +43,7 @@ export type AgentRuntimeAdapter = {
   answer(input: { answer: Harness.Answer; item: AgentRuntimeRequest; wire: Wire }): void
   accepts(input: AgentRuntimeEventInput): boolean
   capabilities: AgentRuntimeCapabilities
+  cleanup?(runID: string): void
   driver: Harness.Driver
   // The permission modes the provider can honor; others are refused when a run opens.
   permissionModes: readonly Harness.PermissionMode[]

@@ -880,6 +880,7 @@ export async function createHarnesses(
         exit: (detail) => {
           if (live.get(run.id)?.wire !== handle.wire) return
           live.delete(run.id)
+          adapter.cleanup?.(run.id)
           if (lifetime.closed) return
           tasks.unavailable(run.id)
           abandonTools(run.id)
@@ -949,6 +950,7 @@ export async function createHarnesses(
     } catch (error) {
       update(run.id, { state: "failed", detail: error instanceof Error ? error.message : String(error) })
       live.delete(run.id)
+      adapter.cleanup?.(run.id)
       await handle.release()
       await computerUse?.close()
       throw error
@@ -1035,6 +1037,7 @@ export async function createHarnesses(
     )
       return
     live.delete(id)
+    agentRuntime(run.driver).cleanup?.(id)
     const stopping = connection
       .release()
       .then(() => {
@@ -1552,6 +1555,7 @@ export async function createHarnesses(
       db.query("UPDATE prompt SET status='cancelled', images=NULL WHERE run=? AND status='queued'").run(id)
       await live.get(id)?.release()
       live.delete(id)
+      agentRuntime(read(id).driver).cleanup?.(id)
     },
     computerUseTicket(id: string, hostID: string): Harness.ComputerUseTicket {
       const run = read(id)
@@ -1608,6 +1612,7 @@ export async function createHarnesses(
       live.forEach((_connection, id) => {
         tasks.unavailable(id)
         abandonTools(id)
+        agentRuntime(read(id).driver).cleanup?.(id)
       })
       lifetime.closed = true
       watchers.forEach((listeners) => listeners.forEach((listener) => listener()))

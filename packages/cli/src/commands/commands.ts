@@ -185,6 +185,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
     Spec.make("acp", {
       description: "Start an Agent Client Protocol server",
       params: {
+        ...ServerParams,
         login: Flag.boolean("login").pipe(
           Flag.withDescription("Run auth login instead of starting the server"),
           Flag.withDefault(false),

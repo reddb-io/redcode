@@ -8,7 +8,7 @@ import { Writable } from "node:stream"
 import { ACP } from "../../acp/agent"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
-import { Standalone } from "../../services/standalone"
+import { ServerConnection } from "../../services/server-connection"
 
 export default Runtime.handler(
   Commands.commands.acp,
@@ -19,40 +19,48 @@ export default Runtime.handler(
         target: Option.none(),
         method: Option.none(),
         answer: [],
-        server: Option.none(),
-        standalone: false,
+        server: input.server,
+        standalone: input.standalone,
       })
     }
     process.env.OPENCODE_CLIENT = "acp"
-    const endpoint = yield* Standalone.start()
-    const client = yield* OpenCode.make({ baseUrl: endpoint.url }).pipe(
+    const server = yield* ServerConnection.resolve({
+      server: Option.getOrUndefined(input.server),
+      standalone: input.standalone,
+    })
+    const client = yield* OpenCode.make({ baseUrl: server.endpoint.url }).pipe(
       Effect.provideServiceEffect(
         HttpClient.HttpClient,
         HttpClient.HttpClient.pipe(
-          Effect.map(HttpClient.mapRequest(HttpClientRequest.setHeaders(Service.headers(endpoint) ?? {}))),
+          Effect.map(HttpClient.mapRequest(HttpClientRequest.setHeaders(Service.headers(server.endpoint) ?? {}))),
         ),
       ),
       Effect.provide(FetchHttpClient.layer),
     )
     const connection = yield* ACP.connect(client, ndJsonStream(Writable.toWeb(process.stdout), Bun.stdin.stream()))
-    const failure = yield* Effect.raceFirst(
-      Effect.promise(() => connection.closed).pipe(
-        Effect.map(() =>
-          connection.signal.reason instanceof MessageTooLargeError
-            ? `incoming message exceeded the ${connection.signal.reason.maxMessageBytes / 1024 / 1024} MiB limit`
-            : undefined,
-        ),
-      ),
-      endpoint.exited.pipe(
-        Effect.match({
-          onSuccess: (code) => `code ${code}`,
-          onFailure: (error) =>
-            error.cause instanceof CrossSpawnSpawner.KilledBySignal ? `signal ${error.cause.signal}` : error.message,
-        }),
-        Effect.map((reason) => `server exited unexpectedly (${reason})`),
+    const closed = Effect.promise(() => connection.closed).pipe(
+      Effect.map(() =>
+        connection.signal.reason instanceof MessageTooLargeError
+          ? `incoming message exceeded the ${connection.signal.reason.maxMessageBytes / 1024 / 1024} MiB limit`
+          : undefined,
       ),
     )
-    // Exit directly: closing the scope would wait on the server's graceful shutdown, and its lease pipe ends it anyway.
+    const failure = server.exited
+      ? yield* Effect.raceFirst(
+          closed,
+          server.exited.pipe(
+            Effect.match({
+              onSuccess: (code) => `code ${code}`,
+              onFailure: (error) =>
+                error.cause instanceof CrossSpawnSpawner.KilledBySignal
+                  ? `signal ${error.cause.signal}`
+                  : error.message,
+            }),
+            Effect.map((reason) => `server exited unexpectedly (${reason})`),
+          ),
+        )
+      : yield* closed
+    // Exit directly: managed daemons remain running for other clients, and standalone servers end on stdin EOF.
     yield* Effect.sync(() => {
       if (failure) process.stderr.write(`redcode acp: ${failure}\n`)
       process.exit(failure ? 1 : 0)

@@ -1,7 +1,7 @@
 import { readTaskAnswer, taskReview, type AnswerRef, type ReviewRow } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin/tui"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
-import { createResource, createSignal, onCleanup, Show } from "solid-js"
+import { createEffect, createResource, createSignal, onCleanup, Show } from "solid-js"
 import { DialogHeading } from "../../ui/dialog-message"
 import { DialogSelect } from "../../ui/dialog-select"
 import { errorMessage } from "../../util/error"
@@ -34,9 +34,36 @@ export function TaskReview(props: { context: Plugin.Context; sessionID: string; 
       return { error: errorMessage(error) }
     }
   })
+  createEffect(() => {
+    const onEvent = ctx.data.on
+    if (!onEvent) return
+    const sessionID = props.sessionID
+    let pending: ReturnType<typeof setTimeout> | undefined
+    const belongs = (id: string) => id === sessionID || (ctx.data.session.family?.(sessionID).includes(id) ?? false)
+    const schedule = (id: string) => {
+      if (selected() || !belongs(id) || pending) return
+      pending = setTimeout(() => {
+        pending = undefined
+        if (!selected() && !report.loading) void refetch()
+      }, 150)
+    }
+    const unsubs = [
+      onEvent("session.tool.success", (event) => schedule(event.data.sessionID)),
+      onEvent("session.tool.failed", (event) => schedule(event.data.sessionID)),
+      onEvent("session.subagent.updated", (event) => schedule(event.data.sessionID)),
+      onEvent("session.execution.succeeded", (event) => schedule(event.data.sessionID)),
+      onEvent("session.execution.failed", (event) => schedule(event.data.sessionID)),
+      onEvent("session.execution.interrupted", (event) => schedule(event.data.sessionID)),
+      onEvent("session.settled", (event) => schedule(event.data.sessionID)),
+    ]
+    onCleanup(() => {
+      if (pending) clearTimeout(pending)
+      for (const unsub of unsubs) unsub()
+    })
+  })
   const timer = setInterval(() => {
-    if (!selected() && !report.loading) void refetch()
-  }, 5_000)
+    if (!selected() && !report.loading && ctx.data.session.status?.(props.sessionID) === "running") void refetch()
+  }, 15_000)
   onCleanup(() => {
     clearInterval(timer)
     controller.abort()

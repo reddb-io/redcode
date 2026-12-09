@@ -5,7 +5,7 @@ import { designRoundSummary, outcomeTally } from "@opencode/util/design-round-su
 import { taskTree } from "@opencode/util/task-tree"
 import type { RGBA } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
-import { createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js"
 import { errorMessage } from "../../util/error"
 import { Locale } from "../../util/locale"
 import { showTaskReview } from "./task-review"
@@ -45,10 +45,45 @@ export function SidebarTodo(props: { context: Plugin.Context; sessionID: string 
         (error: unknown) => ({ data: [], error: errorMessage(error) }),
       ),
   )
+  createEffect(() => {
+    const onEvent = props.context.data.on
+    if (!onEvent) return
+    const sessionID = props.sessionID
+    let pending: ReturnType<typeof setTimeout> | undefined
+    const belongs = (id: string) =>
+      id === sessionID || (props.context.data.session.family?.(sessionID).includes(id) ?? false)
+    const schedule = (id: string) => {
+      if (!belongs(id) || pending) return
+      pending = setTimeout(() => {
+        pending = undefined
+        setClock(Date.now())
+        if (!tasks.loading) void refetch()
+        if (!designs.loading && (agent() === "design" || designs()?.data.length)) void designList.refetch()
+      }, 150)
+    }
+    const unsubs = [
+      onEvent("session.tool.success", (event) => schedule(event.data.sessionID)),
+      onEvent("session.tool.failed", (event) => schedule(event.data.sessionID)),
+      onEvent("session.step.ended", (event) => schedule(event.data.sessionID)),
+      onEvent("session.execution.started", (event) => schedule(event.data.sessionID)),
+      onEvent("session.execution.succeeded", (event) => schedule(event.data.sessionID)),
+      onEvent("session.execution.failed", (event) => schedule(event.data.sessionID)),
+      onEvent("session.execution.interrupted", (event) => schedule(event.data.sessionID)),
+      onEvent("session.subagent.updated", (event) => schedule(event.data.sessionID)),
+      onEvent("session.settled", (event) => schedule(event.data.sessionID)),
+      onEvent("session.agent.selected", (event) => schedule(event.data.sessionID)),
+      onEvent("session.inbox.delivered", (event) => schedule(event.data.sessionID)),
+    ]
+    onCleanup(() => {
+      if (pending) clearTimeout(pending)
+      for (const unsub of unsubs) unsub()
+    })
+  })
+  // External standalone Design browser notes arrive outside session tool events; only poll while a review is active.
   const timer = setInterval(() => {
-    setClock(Date.now())
-    if (!tasks.loading) void refetch()
-    if (!designs.loading && (agent() === "design" || designs()?.data.length)) void designList.refetch()
+    if (tasks()?.data.some((item) => item.closedAt !== undefined)) setClock(Date.now())
+    if (!designs.loading && (agent() === "design" || designs()?.data.some((item) => !item.ended)))
+      void designList.refetch()
   }, 5_000)
   onCleanup(() => clearInterval(timer))
   const visible = createMemo(() =>

@@ -247,26 +247,40 @@ const layer = Layer.effect(
               .pipe(Effect.orDie)
           }),
         ),
-      enter: (sessionID, fence) =>
-        transaction(() =>
-          Effect.gen(function* () {
-            const assignment = yield* db
-              .select()
-              .from(WorkerAssignmentTable)
-              .where(
-                sql`${WorkerAssignmentTable.session_id} in (
+      enter: (sessionID, fence) => {
+        const lookupAssignment = () =>
+          db
+            .select()
+            .from(WorkerAssignmentTable)
+            .where(
+              sql`${WorkerAssignmentTable.session_id} in (
         with recursive lineage(id, parent_id) as (
           select id, parent_id from session_v2 where id = ${sessionID}
           union all select s.id, s.parent_id from session_v2 s join lineage l on s.id = l.parent_id
         ) select id from lineage union select ${sessionID}
       )`,
-              )
+            )
+            .get()
+            .pipe(Effect.orDie)
+        // Unfenced requests never mutate worker_lease; skip the write transaction and CTE when no assignments exist.
+        if (!fence) {
+          return Effect.gen(function* () {
+            const any = yield* db
+              .select({ session_id: WorkerAssignmentTable.session_id })
+              .from(WorkerAssignmentTable)
+              .limit(1)
               .get()
               .pipe(Effect.orDie)
-            if (!assignment) {
-              if (fence) return yield* conflict()
-              return
-            }
+            if (!any) return
+            const assignment = yield* lookupAssignment()
+            if (assignment) return yield* conflict()
+            return
+          })
+        }
+        return transaction(() =>
+          Effect.gen(function* () {
+            const assignment = yield* lookupAssignment()
+            if (!assignment) return yield* conflict()
             const row = yield* db
               .select()
               .from(WorkerLeaseTable)
@@ -275,7 +289,6 @@ const layer = Layer.effect(
               .pipe(Effect.orDie)
             if (
               !row ||
-              !fence ||
               !matches(row, fence) ||
               row.generation !== assignment.generation ||
               row.session_id !== assignment.session_id ||
@@ -291,7 +304,8 @@ const layer = Layer.effect(
               .pipe(Effect.orDie)
             return operation
           }),
-        ),
+        )
+      },
       leave: (operation) =>
         operation === undefined
           ? Effect.void

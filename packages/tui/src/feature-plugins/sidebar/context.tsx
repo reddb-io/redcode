@@ -21,10 +21,32 @@ export function SidebarContext(props: { context: Plugin.Context; sessionID: stri
     (sessionID) => props.context.client.session.goal.get({ sessionID }).catch(() => undefined),
   )
   createEffect(on(usage, () => void refetch(), { defer: true }))
-  const timer = setInterval(() => {
-    if (!budget.loading) void refetch()
-  }, 5_000)
-  onCleanup(() => clearInterval(timer))
+  createEffect(() => {
+    const onEvent = props.context.data.on
+    if (!onEvent) return
+    const sessionID = props.sessionID
+    let pending: ReturnType<typeof setTimeout> | undefined
+    const schedule = (id: string) => {
+      if (id !== sessionID || pending) return
+      pending = setTimeout(() => {
+        pending = undefined
+        if (!budget.loading) void refetch()
+      }, 150)
+    }
+    const unsubs = [
+      onEvent("session.execution.started", (event) => schedule(event.data.sessionID)),
+      onEvent("session.execution.succeeded", (event) => schedule(event.data.sessionID)),
+      onEvent("session.execution.failed", (event) => schedule(event.data.sessionID)),
+      onEvent("session.execution.interrupted", (event) => schedule(event.data.sessionID)),
+      onEvent("session.step.ended", (event) => schedule(event.data.sessionID)),
+      onEvent("session.settled", (event) => schedule(event.data.sessionID)),
+      onEvent("session.guard.tripped", (event) => schedule(event.data.sessionID)),
+    ]
+    onCleanup(() => {
+      if (pending) clearTimeout(pending)
+      for (const unsub of unsubs) unsub()
+    })
+  })
   const sessionBudget = createMemo(() => {
     const current = spend()
     return current && Budget.hasLimits(current.limits) ? Budget.lines(current.limits, current.spent) : []

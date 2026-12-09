@@ -16,6 +16,7 @@ export type Args = {
 export type Resolved = {
   readonly endpoint: Endpoint
   readonly service?: ReturnType<typeof managedService>
+  readonly exited?: Effect.Success<ReturnType<typeof Standalone.start>>["exited"]
 }
 
 export const resolve = Effect.fn("cli.server-connection.resolve")(function* (args: Args) {
@@ -39,7 +40,8 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
     return { endpoint } satisfies Resolved
   }
   if (args.standalone || (yield* ServiceConfig.read()).disabled === true) {
-    return { endpoint: yield* Standalone.start() } satisfies Resolved
+    const standalone = yield* Standalone.start()
+    return { endpoint: standalone, exited: standalone.exited } satisfies Resolved
   }
 
   const mismatch = args.mismatch ?? "ignore"

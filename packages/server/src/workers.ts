@@ -110,7 +110,11 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
       const config = path.join(root, "workers.json")
       const batches = path.join(root, "batches")
       const abort = new AbortController()
-      const state = { busy: false, error: undefined as string | undefined }
+      const state = {
+        busy: false,
+        active: undefined as Promise<void> | undefined,
+        error: undefined as string | undefined,
+      }
       const coordinator = randomUUID()
       const connections = new Map<string, Worker.Status>()
       const failures = new Map<string, string>()
@@ -233,7 +237,7 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
       const pump = async () => {
         if (state.error || state.busy || abort.signal.aborted || (local && !local.ready())) return
         state.busy = true
-        try {
+        const current = (async () => {
           const pending = (await all())
             .filter((item) => !terminal(item.report))
             .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
@@ -249,7 +253,12 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
             )
             if (metadata.credentialID) await run(credential.remove(Credential.ID.make(metadata.credentialID)))
           }
+        })()
+        state.active = current
+        try {
+          await current
         } finally {
+          if (state.active === current) state.active = undefined
           state.busy = false
         }
       }
@@ -614,6 +623,7 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
         recover: (id, task, scope) =>
           mutate(async () => {
             await authorizedBatch(id, scope)
+            if (state.active) await Promise.race([state.active.catch(() => undefined), Bun.sleep(2_000)])
             if (state.busy) throw new Error("The coordinator is observing this batch; try again shortly")
             state.busy = true
             try {

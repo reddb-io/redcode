@@ -625,4 +625,7 @@ export const ClaudeAgentRuntime: AgentRuntimeAdapter = {
   async interrupt(input) {
     await input.wire.request("interrupt", {}, input.run.driver)
   },
+  cleanup(runID) {
+    streamed.delete(runID)
+  },
 }
