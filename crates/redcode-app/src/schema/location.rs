@@ -1,6 +1,8 @@
-//! Types-first placeholder for `packages/schema/src/location.ts` (full port pending).
+//! 1:1 port of `packages/schema/src/location.ts`.
 
+use crate::schema::project_id::ProjectID;
 use crate::schema::schema::AbsolutePath;
+use crate::schema::workspace_id::WorkspaceID;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -8,8 +10,42 @@ use serde::{Deserialize, Serialize};
 pub struct Ref {
     pub directory: AbsolutePath,
     #[serde(rename = "workspaceID", skip_serializing_if = "Option::is_none")]
-    pub workspace_id: Option<String>,
+    pub workspace_id: Option<WorkspaceID>,
 }
 
-/// Types-first namespace marker until `packages/schema/src/location.ts` is ported in full.
-pub type Location = Ref;
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicRef {
+    pub directory: AbsolutePath,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRef {
+    pub id: ProjectID,
+    pub directory: AbsolutePath,
+    pub canonical: AbsolutePath,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Info {
+    pub directory: AbsolutePath,
+    #[serde(rename = "workspaceID", skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<WorkspaceID>,
+    pub project: ProjectRef,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicInfo {
+    pub directory: AbsolutePath,
+    pub project: ProjectRef,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocationResponse<T> {
+    pub location: PublicRef,
+    pub data: T,
+}
+
+pub fn response<T>(location: PublicRef, data: T) -> LocationResponse<T> {
+    LocationResponse { location, data }
+}
