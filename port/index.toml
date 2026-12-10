@@ -90,6 +90,21 @@ Info = "redcode_app::schema::agent::Info"
 Name = "redcode_app::schema::agent::Name"
 
 [[module]]
+ts = "packages/schema/src/attention.ts"
+status = "ported"
+rust = "schema/attention.rs"
+module = "redcode_app::schema::attention"
+ported_at = "2026-12-10T15:09:54Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/attention.ts" = "08de0d88245870e0d36206eb0ae1fcac5e6a9e32"
+
+[module.symbols]
+Entry = "redcode_app::schema::attention::Entry"
+Snapshot = "redcode_app::schema::attention::Snapshot"
+
+[[module]]
 ts = "packages/schema/src/automation.ts"
 status = "ported"
 rust = "schema/automation.rs"
@@ -216,6 +231,93 @@ ID = "redcode_app::schema::credential::ID"
 Key = "redcode_app::schema::credential::Key"
 OAuth = "redcode_app::schema::credential::OAuth"
 Value = "redcode_app::schema::credential::Value"
+
+[[module]]
+ts = "packages/schema/src/design.ts"
+status = "ported"
+rust = "schema/design.rs"
+module = "redcode_app::schema::design"
+ported_at = "2026-12-10T15:10:17Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/design.ts" = "aea05dd17f488c470f74c6d07d404d8f20b74ef6"
+
+[module.symbols]
+Approval = "redcode_app::schema::design::Approval"
+ApprovalNotice = "redcode_app::schema::design::ApprovalNotice"
+Approve = "redcode_app::schema::design::Approve"
+Artboard = "redcode_app::schema::design::Artboard"
+Assessment = "redcode_app::schema::design::Assessment"
+Asset = "redcode_app::schema::design::Asset"
+Audit = "redcode_app::schema::design::Audit"
+AuditCapture = "redcode_app::schema::design::AuditCapture"
+AuditCheck = "redcode_app::schema::design::AuditCheck"
+AuditReuse = "redcode_app::schema::design::AuditReuse"
+AuditSignature = "redcode_app::schema::design::AuditSignature"
+Brief = "redcode_app::schema::design::Brief"
+Collaborate = "redcode_app::schema::design::Collaborate"
+Collaboration = "redcode_app::schema::design::Collaboration"
+Component = "redcode_app::schema::design::Component"
+Conversation = "redcode_app::schema::design::Conversation"
+Create = "redcode_app::schema::design::Create"
+CreateWithMaterial = "redcode_app::schema::design::CreateWithMaterial"
+CreativeRole = "redcode_app::schema::design::CreativeRole"
+Decision = "redcode_app::schema::design::Decision"
+DefineDelivery = "redcode_app::schema::design::DefineDelivery"
+DeliveryContract = "redcode_app::schema::design::DeliveryContract"
+DeviceState = "redcode_app::schema::design::DeviceState"
+Engine = "redcode_app::schema::design::Engine"
+Error = "redcode_app::schema::design::Error"
+FeedEvent = "redcode_app::schema::design::FeedEvent"
+Feedback = "redcode_app::schema::design::Feedback"
+FeedbackItem = "redcode_app::schema::design::FeedbackItem"
+FeedbackNotice = "redcode_app::schema::design::FeedbackNotice"
+HandoffDelivery = "redcode_app::schema::design::HandoffDelivery"
+ID = "redcode_app::schema::design::ID"
+ImportAsset = "redcode_app::schema::design::ImportAsset"
+Info = "redcode_app::schema::design::Info"
+Job = "redcode_app::schema::design::Job"
+Journey = "redcode_app::schema::design::Journey"
+Kind = "redcode_app::schema::design::Kind"
+Live = "redcode_app::schema::design::Live"
+LiveDecide = "redcode_app::schema::design::LiveDecide"
+LiveTranscribe = "redcode_app::schema::design::LiveTranscribe"
+Note = "redcode_app::schema::design::Note"
+NoteAddressed = "redcode_app::schema::design::NoteAddressed"
+NoteClaim = "redcode_app::schema::design::NoteClaim"
+NoteEvidence = "redcode_app::schema::design::NoteEvidence"
+NoteRecorder = "redcode_app::schema::design::NoteRecorder"
+NoteStatus = "redcode_app::schema::design::NoteStatus"
+NoteUpdate = "redcode_app::schema::design::NoteUpdate"
+ParamComponent = "redcode_app::schema::design::ParamComponent"
+ParamContext = "redcode_app::schema::design::ParamContext"
+ParamField = "redcode_app::schema::design::ParamField"
+ParamPreset = "redcode_app::schema::design::ParamPreset"
+ParamValues = "redcode_app::schema::design::ParamValues"
+Platform = "redcode_app::schema::design::Platform"
+Receipt = "redcode_app::schema::design::Receipt"
+Render = "redcode_app::schema::design::Render"
+Revision = "redcode_app::schema::design::Revision"
+Round = "redcode_app::schema::design::Round"
+Scenario = "redcode_app::schema::design::Scenario"
+Source = "redcode_app::schema::design::Source"
+Surface = "redcode_app::schema::design::Surface"
+System = "redcode_app::schema::design::System"
+SystemDescription = "redcode_app::schema::design::SystemDescription"
+Target = "redcode_app::schema::design::Target"
+Tweaks = "redcode_app::schema::design::Tweaks"
+Update = "redcode_app::schema::design::Update"
+Variant = "redcode_app::schema::design::Variant"
+VariantOperation = "redcode_app::schema::design::VariantOperation"
+VariantOperationKind = "redcode_app::schema::design::VariantOperationKind"
+Verify = "redcode_app::schema::design::Verify"
+VerifyDelta = "redcode_app::schema::design::VerifyDelta"
+VerifyNote = "redcode_app::schema::design::VerifyNote"
+describeSystem = "redcode_app::schema::design::describe_system"
+exportFile = "redcode_app::schema::design::export_file"
+notesOf = "redcode_app::schema::design::notes_of"
+variantOperationProblem = "redcode_app::schema::design::variant_operation_problem"
 
 [[module]]
 ts = "packages/schema/src/event.ts"
@@ -1359,6 +1461,20 @@ label = "redcode_app::schema::session_todo::label"
 phase = "redcode_app::schema::session_todo::phase"
 
 [[module]]
+ts = "packages/schema/src/session-transfer.ts"
+status = "ported"
+rust = "schema/session_transfer.rs"
+module = "redcode_app::schema::session_transfer"
+ported_at = "2026-12-10T15:10:10Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/session-transfer.ts" = "d06e6f634420eecafa44e6cfa6d8dc7cc9f16719"
+
+[module.symbols]
+Data = "redcode_app::schema::session_transfer::Data"
+
+[[module]]
 ts = "packages/schema/src/session.ts"
 status = "ported"
 rust = "schema/session.rs"
@@ -1568,6 +1684,24 @@ ModelsInput = "redcode_app::schema::voice::ModelsInput"
 RealtimeAccess = "redcode_app::schema::voice::RealtimeAccess"
 SavedConnection = "redcode_app::schema::voice::SavedConnection"
 Settings = "redcode_app::schema::voice::Settings"
+
+[[module]]
+ts = "packages/schema/src/worker-lease.ts"
+status = "ported"
+rust = "schema/worker_lease.rs"
+module = "redcode_app::schema::worker_lease"
+ported_at = "2026-12-10T15:10:01Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/worker-lease.ts" = "1f8aef6d17460bb61a87f98524dff8979f92452a"
+
+[module.symbols]
+Acquire = "redcode_app::schema::worker_lease::Acquire"
+Claim = "redcode_app::schema::worker_lease::Claim"
+Fence = "redcode_app::schema::worker_lease::Fence"
+Info = "redcode_app::schema::worker_lease::Info"
+Result = "redcode_app::schema::worker_lease::Result"
 
 [[module]]
 ts = "packages/schema/src/workspace-id.ts"
