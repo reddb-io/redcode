@@ -8,4 +8,5 @@ pub mod refcount;
 pub mod registry;
 pub mod request_queue_machine;
 pub mod scope;
+pub mod server_sync;
 pub mod types;

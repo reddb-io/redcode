@@ -42,6 +42,24 @@ parseCommentNote = "redcode_app::composer::comment_note::parse_comment_note"
 readPromptPresentation = "redcode_app::composer::comment_note::read_prompt_presentation"
 
 [[module]]
+ts = "packages/app/src/composer/editor/dom.ts"
+status = "ported"
+rust = "composer/editor/dom.rs"
+module = "redcode_app::composer::editor::dom"
+ported_at = "2026-12-10T17:30:36Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/editor/dom.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/editor/dom.test.ts" = "f22987c4751942a5bdc275a21ff09c37e5bcdc0f"
+"packages/app/src/composer/editor/dom.ts" = "c13ee46fd18642b139285e2df80475ae79f03434"
+
+[module.symbols]
+getCursorPosition = "redcode_app::composer::editor::dom::get_cursor_position"
+getTextLength = "redcode_app::composer::editor::dom::get_text_length"
+setCursorPosition = "redcode_app::composer::editor::dom::set_cursor_position"
+
+[[module]]
 ts = "packages/app/src/composer/reload-machine.ts"
 status = "ported"
 rust = "composer/reload_machine.rs"
@@ -670,6 +688,63 @@ SessionRouteKey = "redcode_app::runtime::server::scope::SessionRouteKey"
 SessionStateKey = "redcode_app::runtime::server::scope::SessionStateKey"
 
 [[module]]
+ts = "packages/app/src/runtime/server/server-sync/connection.ts"
+status = "ported"
+rust = "runtime/server/server_sync/connection.rs"
+module = "redcode_app::runtime::server::server_sync::connection"
+ported_at = "2026-12-10T17:30:28Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/server-sync/connection.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/server-sync/connection.test.ts" = "06762bc15badcc0002728d5ef60d86138f1a2f00"
+"packages/app/src/runtime/server/server-sync/connection.ts" = "31dea7791db2d0f3f1636085221f7290979e8a5c"
+
+[module.symbols]
+createConnectionSync = "redcode_app::runtime::server::server_sync::connection::create_connection_sync"
+reconnectOrder = "redcode_app::runtime::server::server_sync::connection::reconnect_order"
+
+[[module]]
+ts = "packages/app/src/runtime/server/server-sync/endpoint-machine.ts"
+status = "ported"
+rust = "runtime/server/server_sync/endpoint_machine.rs"
+module = "redcode_app::runtime::server::server_sync::endpoint_machine"
+ported_at = "2026-12-10T17:30:19Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/server-sync/endpoint-machine.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/server-sync/endpoint-machine.test.ts" = "55f3feafe763cba990ca3016e27fa9de8fe4bca1"
+"packages/app/src/runtime/server/server-sync/endpoint-machine.ts" = "022377c9841505c2569219d33bd4432b26bbeeca"
+
+[module.symbols]
+EndpointSyncEffect = "redcode_app::runtime::server::server_sync::endpoint_machine::EndpointSyncEffect"
+EndpointSyncEvent = "redcode_app::runtime::server::server_sync::endpoint_machine::EndpointSyncEvent"
+EndpointSyncState = "redcode_app::runtime::server::server_sync::endpoint_machine::EndpointSyncState"
+createEndpointSyncState = "redcode_app::runtime::server::server_sync::endpoint_machine::create_endpoint_sync_state"
+transitionEndpointSync = "redcode_app::runtime::server::server_sync::endpoint_machine::transition_endpoint_sync"
+
+[[module]]
+ts = "packages/app/src/runtime/server/server-sync/machine.ts"
+status = "ported"
+rust = "runtime/server/server_sync/machine.rs"
+module = "redcode_app::runtime::server::server_sync::machine"
+ported_at = "2026-12-10T17:30:10Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/server-sync/machine.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/server-sync/machine.test.ts" = "13f9acfa8115c9fc59d5c32572ec10285f019ed3"
+"packages/app/src/runtime/server/server-sync/machine.ts" = "69320e8bbc9bb4da17f225278dc4dc2bd5ce5c8c"
+
+[module.symbols]
+ConnectionSyncEffect = "redcode_app::runtime::server::server_sync::machine::ConnectionSyncEffect"
+ConnectionSyncEvent = "redcode_app::runtime::server::server_sync::machine::ConnectionSyncEvent"
+ConnectionSyncState = "redcode_app::runtime::server::server_sync::machine::ConnectionSyncState"
+ConnectionSyncTransition = "redcode_app::runtime::server::server_sync::machine::ConnectionSyncTransition"
+transitionConnectionSync = "redcode_app::runtime::server::server_sync::machine::transition_connection_sync"
+
+[[module]]
 ts = "packages/app/src/runtime/server/types.ts"
 status = "ported"
 rust = "runtime/server/types.rs"
@@ -1169,6 +1244,25 @@ backPath = "redcode_app::shell::titlebar::history::back_path"
 forwardPath = "redcode_app::shell::titlebar::history::forward_path"
 pushPath = "redcode_app::shell::titlebar::history::push_path"
 trimHistory = "redcode_app::shell::titlebar::history::trim_history"
+
+[[module]]
+ts = "packages/app/src/shell/titlebar/right-slot.tsx"
+status = "ported"
+rust = "shell/titlebar/right_slot.rs"
+module = "redcode_app::shell::titlebar::right_slot"
+ported_at = "2026-12-10T17:30:46Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/titlebar/right-slot.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/titlebar/right-slot.test.ts" = "b879b379e44366aff06ba109d48370911e518fdc"
+"packages/app/src/shell/titlebar/right-slot.tsx" = "05cf680fe7dea6b05c13e8749becdb703bf675f1"
+
+[module.symbols]
+TitlebarRight = "redcode_app::shell::titlebar::right_slot::TitlebarRight"
+TitlebarRightMount = "redcode_app::shell::titlebar::right_slot::TitlebarRightMount"
+TitlebarRightProvider = "redcode_app::shell::titlebar::right_slot::TitlebarRightProvider"
+createTitlebarRightSlot = "redcode_app::shell::titlebar::right_slot::create_titlebar_right_slot"
 
 [[module]]
 ts = "packages/app/src/shell/titlebar/session-events.ts"
@@ -3522,6 +3616,98 @@ INITIAL_HOVER_COMMENT_STATE = "redcode_app::session_ui::pierre::comment_hover_ma
 selectHoverActive = "redcode_app::session_ui::pierre::comment_hover_machine::select_hover_active"
 selectHoverLine = "redcode_app::session_ui::pierre::comment_hover_machine::select_hover_line"
 transitionHoverComment = "redcode_app::session_ui::pierre::comment_hover_machine::transition_hover_comment"
+
+[[module]]
+ts = "packages/session-ui/src/pierre/comment-hover.ts"
+status = "ported"
+rust = "session_ui/pierre/comment_hover.rs"
+module = "redcode_app::session_ui::pierre::comment_hover"
+ported_at = "2026-12-10T17:30:56Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/pierre/comment-hover.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/pierre/comment-hover.test.ts" = "4cf0b675b5f759aeba6526ae7aff34254baa8477"
+"packages/session-ui/src/pierre/comment-hover.ts" = "d0f3d4326d555a8d92e5212be889edbcea6720f0"
+
+[module.symbols]
+HoverComment = "redcode_app::session_ui::pierre::comment_hover::HoverComment"
+HoverCommentLine = "redcode_app::session_ui::pierre::comment_hover::HoverCommentLine"
+createHoverComment = "redcode_app::session_ui::pierre::comment_hover::create_hover_comment"
+
+[[module]]
+ts = "packages/session-ui/src/pierre/diff-selection.ts"
+status = "ported"
+rust = "session_ui/pierre/diff_selection.rs"
+module = "redcode_app::session_ui::pierre::diff_selection"
+ported_at = "2026-12-10T17:31:05Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/pierre/diff-selection.ts" = "50be271d5304af8e9041cecfa885ce891b92d20a"
+
+[module.symbols]
+DiffSelectionSide = "redcode_app::session_ui::pierre::diff_selection::DiffSelectionSide"
+diffLineIndex = "redcode_app::session_ui::pierre::diff_selection::diff_line_index"
+diffRowIndex = "redcode_app::session_ui::pierre::diff_selection::diff_row_index"
+findDiffSide = "redcode_app::session_ui::pierre::diff_selection::find_diff_side"
+fixDiffSelection = "redcode_app::session_ui::pierre::diff_selection::fix_diff_selection"
+
+[[module]]
+ts = "packages/session-ui/src/pierre/file-runtime.ts"
+status = "ported"
+rust = "session_ui/pierre/file_runtime.rs"
+module = "redcode_app::session_ui::pierre::file_runtime"
+ported_at = "2026-12-10T17:31:05Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/pierre/file-runtime.ts" = "85f36ff44801cb6a076e5027017f1157fe2c9550"
+
+[module.symbols]
+applyViewerScheme = "redcode_app::session_ui::pierre::file_runtime::apply_viewer_scheme"
+clearReadyWatcher = "redcode_app::session_ui::pierre::file_runtime::clear_ready_watcher"
+createReadyWatcher = "redcode_app::session_ui::pierre::file_runtime::create_ready_watcher"
+getViewerHost = "redcode_app::session_ui::pierre::file_runtime::get_viewer_host"
+getViewerRoot = "redcode_app::session_ui::pierre::file_runtime::get_viewer_root"
+notifyShadowReady = "redcode_app::session_ui::pierre::file_runtime::notify_shadow_ready"
+observeViewerScheme = "redcode_app::session_ui::pierre::file_runtime::observe_viewer_scheme"
+
+[[module]]
+ts = "packages/session-ui/src/pierre/selection-bridge.ts"
+status = "ported"
+rust = "session_ui/pierre/selection_bridge.rs"
+module = "redcode_app::session_ui::pierre::selection_bridge"
+ported_at = "2026-12-10T17:31:05Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/pierre/selection-bridge.ts" = "2279dc5ae787156c001cc304d1007d6a3beb3e6e"
+
+[module.symbols]
+cloneSelectedLineRange = "redcode_app::session_ui::pierre::selection_bridge::clone_selected_line_range"
+createLineNumberSelectionBridge = "redcode_app::session_ui::pierre::selection_bridge::create_line_number_selection_bridge"
+formatSelectedLineLabel = "redcode_app::session_ui::pierre::selection_bridge::format_selected_line_label"
+isSingleLineSelection = "redcode_app::session_ui::pierre::selection_bridge::is_single_line_selection"
+lineInSelectedRange = "redcode_app::session_ui::pierre::selection_bridge::line_in_selected_range"
+previewSelectedLines = "redcode_app::session_ui::pierre::selection_bridge::preview_selected_lines"
+restoreShadowTextSelection = "redcode_app::session_ui::pierre::selection_bridge::restore_shadow_text_selection"
+toRange = "redcode_app::session_ui::pierre::selection_bridge::to_range"
+
+[[module]]
+ts = "packages/session-ui/src/pierre/virtualizer.ts"
+status = "ported"
+rust = "session_ui/pierre/virtualizer.rs"
+module = "redcode_app::session_ui::pierre::virtualizer"
+ported_at = "2026-12-10T17:31:14Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/pierre/virtualizer.ts" = "649d76f35a473dca7188c305f5f1ba6866ce9a43"
+
+[module.symbols]
+acquireVirtualizer = "redcode_app::session_ui::pierre::virtualizer::acquire_virtualizer"
+virtualMetrics = "session_ui::pierre::virtualizer::VIRTUAL_METRICS"
 
 [[module]]
 ts = "packages/session-ui/src/timeline/detail.ts"
