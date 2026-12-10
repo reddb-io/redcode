@@ -16,7 +16,7 @@ use redcode_client::{
     WorkerInvitation, WorkerSnapshot, WorktreeInfo,
 };
 use serde_json::Value;
-use reddb_design_system_gpui::app::{ApplicationWorkspace, SidebarRail, Toolbar};
+use reddb_design_system_gpui::app::ApplicationWorkspace;
 use reddb_design_system_gpui::base::MenuAction;
 use reddb_design_system_gpui::gpui::{
     component::input::{InputState, TextareaState},
@@ -56,8 +56,6 @@ pub struct RedcodeDesktop {
     pub runtime: Arc<Runtime>,
     pub client: RedcodeClient,
     pub workspace: ApplicationWorkspace,
-    pub rail: SidebarRail,
-    pub thread_toolbar: Toolbar,
     pub inspector_divider: FocusHandle,
     pub page: Page,
     pub sidebar_open: bool,
@@ -67,6 +65,11 @@ pub struct RedcodeDesktop {
     pub inspector_width: Pixels,
     pub inspector_tab: InspectorTab,
     pub open_inspector_tabs: Vec<InspectorTab>,
+    pub workbench_launcher_open: bool,
+    pub workbench_expanded: bool,
+    pub workbench_split_open: bool,
+    pub workbench_bottom_tab: InspectorTab,
+    pub creator_subtab: usize,
     pub agents_view: AgentsView,
     pub settings_section: SettingsSection,
     pub open_tabs: Vec<String>,
@@ -285,10 +288,8 @@ impl RedcodeDesktop {
             if parsed.is_empty() {
                 vec![
                     InspectorTab::Review,
-                    InspectorTab::Terminal,
-                    InspectorTab::File,
-                    InspectorTab::Context,
-                    InspectorTab::Execution,
+                    InspectorTab::Creator,
+                    InspectorTab::Design,
                 ]
             } else {
                 parsed
@@ -296,25 +297,26 @@ impl RedcodeDesktop {
         };
 
         let workspace = ApplicationWorkspace::new("redcode-workspace", "Redcode", "Sessions", cx);
-        let rail = SidebarRail::new("redcode-rail", "Primary navigation", px(60.));
-        let thread_toolbar = Toolbar::new("thread-toolbar", "Session actions");
 
         let mut app = Self {
             skin,
             runtime,
             client: RedcodeClient::new(endpoint),
             workspace,
-            rail,
-            thread_toolbar,
             inspector_divider: cx.focus_handle(),
             page: Page::Threads,
             sidebar_open: prefs.sidebar_open,
             sidebar_width: px(prefs.sidebar_width.clamp(210.0, 420.0)),
             sidebar_mode: SidebarMode::ByProject,
             inspector_open: prefs.inspector_open,
-            inspector_width: px(prefs.inspector_width.clamp(300.0, 720.0)),
+            inspector_width: px(prefs.inspector_width.clamp(300.0, 760.0)),
             inspector_tab: prefs.parsed_inspector_tab(),
             open_inspector_tabs,
+            workbench_launcher_open: false,
+            workbench_expanded: prefs.inspector_width >= 640.0,
+            workbench_split_open: false,
+            workbench_bottom_tab: InspectorTab::Terminal,
+            creator_subtab: 0,
             agents_view: AgentsView::Sessions,
             settings_section: SettingsSection::General,
             open_tabs: prefs.open_tabs,
@@ -575,7 +577,57 @@ impl RedcodeDesktop {
 
     pub fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector_open = !self.inspector_open;
+        if !self.inspector_open {
+            self.workbench_launcher_open = false;
+        }
         self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn toggle_workbench_expanded(&mut self, cx: &mut Context<Self>) {
+        self.workbench_expanded = !self.workbench_expanded;
+        self.inspector_width = if self.workbench_expanded {
+            px(680.)
+        } else {
+            px(460.)
+        };
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn toggle_workbench_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.workbench_split_open = !self.workbench_split_open;
+        if self.workbench_split_open {
+            let bottom = self.workbench_bottom_tab;
+            self.load_inspector_tab_data(bottom, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn move_active_workbench_tab_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.inspector_tab;
+        self.workbench_bottom_tab = current;
+        self.workbench_split_open = true;
+        if let Some(&other) = self.open_inspector_tabs.iter().find(|&&t| t != current) {
+            self.inspector_tab = other;
+            self.load_inspector_tab_data(other, window, cx);
+        }
+        self.load_inspector_tab_data(current, window, cx);
+        cx.notify();
+    }
+
+    pub fn open_active_directory_in_os(&mut self, cx: &mut Context<Self>) {
+        let dir = self.active_directory(cx);
+        #[cfg(target_os = "windows")]
+        let spawn = std::process::Command::new("explorer").arg(&dir).spawn();
+        #[cfg(target_os = "macos")]
+        let spawn = std::process::Command::new("open").arg(&dir).spawn();
+        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+        let spawn = std::process::Command::new("xdg-open").arg(&dir).spawn();
+        match spawn {
+            Ok(_) => self.status_banner = Some(format!("Opened {dir}")),
+            Err(err) => self.status_banner = Some(format!("Could not open folder: {err}")),
+        }
         cx.notify();
     }
 

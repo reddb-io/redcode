@@ -231,7 +231,31 @@ fn headless_gpui_renders_all_18_extensions_12_agents_views_16_settings_pages_and
         .expect("render settings section frame");
     }
 
-    // 4. Verify live Scheme::Light and Density transitions render cleanly
+    // 4. Verify Extension Launcher, Vertical Split, Creator Plugins sub-tab, and Attention mode
+    app.update_window(handle, |_, window, cx| {
+        entity.update(cx, |desktop, cx| {
+            desktop.page = Page::Threads;
+            desktop.sidebar_mode = crate::state::SidebarMode::Attention;
+            desktop.inspector_open = true;
+            desktop.workbench_launcher_open = true;
+            desktop.workbench_split_open = true;
+            desktop.workbench_bottom_tab = InspectorTab::Terminal;
+            desktop.workbench_expanded = true;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        entity.update(cx, |desktop, cx| {
+            desktop.workbench_launcher_open = false;
+            desktop.inspector_tab = InspectorTab::Creator;
+            desktop.creator_subtab = 1;
+            desktop.sidebar_mode = crate::state::SidebarMode::ByProject;
+            cx.notify();
+        });
+        window.render_frame(cx);
+    })
+    .expect("render workbench launcher, split, and creator plugins");
+
+    // 5. Verify live Scheme::Light and Density transitions render cleanly
     app.update_window(handle, |_, window, cx| {
         entity.update(cx, |desktop, cx| {
             desktop.page = Page::Threads;

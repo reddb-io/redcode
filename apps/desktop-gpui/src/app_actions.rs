@@ -401,9 +401,25 @@ impl RedcodeDesktop {
         }
         self.inspector_open = true;
         self.inspector_tab = tab;
+        self.workbench_launcher_open = false;
         self.persist_prefs();
         self.load_inspector_tab_data(tab, window, cx);
         cx.notify();
+    }
+
+    pub fn toggle_inspector_ext(
+        &mut self,
+        tab: InspectorTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.inspector_open && !self.workbench_launcher_open && self.inspector_tab == tab {
+            self.inspector_open = false;
+            self.persist_prefs();
+            cx.notify();
+        } else {
+            self.open_inspector_ext(tab, window, cx);
+        }
     }
 
     pub fn close_inspector_ext(&mut self, tab: InspectorTab, cx: &mut Context<Self>) {

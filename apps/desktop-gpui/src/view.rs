@@ -1,41 +1,33 @@
-﻿//! Canonical `@reddb-io/design-system` GPUI view for Redcode Desktop (M0–M8: zero hardcoded
-//! colors, powered by `ApplicationWorkspace`, `SidebarRail`, `SidebarPanel`, `WorkspaceTabs`,
-//! `SplitView`, `Toolbar`, `CommandPalette`, and DS spatial/palette tokens).
+﻿//! Canonical `@reddb-io/design-system` GPUI view for Redcode Desktop — 1:1 visual, chrome,
+//! and icon parity with `packages/app/src/` using zero hardcoded colors.
 
 use crate::app::{
     InterruptSession, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop, RefreshAll,
     ReopenClosedTab, SendPrompt, ToggleThreadSearch,
 };
 use crate::composer::{ComposerPopup, detect_composer_popup, filter_mentions, filter_slash_commands};
+use crate::icons::{RcIcon, icon_button, icon_button_with_count};
 use crate::markdown::render_markdown_body;
 use crate::state::{
-    AgentsView, ConnectionState, InspectorTab, Page, SidebarMode, TimelineEntry,
+    AgentsView, ConnectionState, InspectorTab, Page, SettingsSection, SidebarMode, TimelineEntry,
     compute_context_percent, directory_basename, format_relative_age, group_sessions_by_project,
     monogram, online_worker_count, project_timeline, session_display_title, summarize_todos,
     truncate_chars,
 };
 use redcode_client::{ModelRef, PromptDelivery};
 use reddb_design_system_gpui::{
-    Appearance, ButtonStyle, ControlSize, IconName, Scheme, TextRole,
-    app::{
-        CommandPalette, OpenCommandPalette, SidebarPanel, SidebarRailItem, SplitView, ToolbarItem,
-        WorkspaceDocuments, WorkspaceTab, WorkspaceTabEvent,
-    },
+    Appearance, ControlSize, Scheme, TextRole,
+    app::{CommandPalette, OpenCommandPalette, SidebarPanel, SplitView},
     base::{
         Alert, Badge, Button, ButtonVariant, Card, DropdownMenu, EmptyState, Eyebrow, MenuAction,
         StatusIndicator, Text, Tone,
     },
     gpui::{
-        component::{TitleBar, input::Textarea},
+        component::{TitleBar, input::Textarea, tooltip::Tooltip},
         prelude::FluentBuilder as _,
         *,
     },
 };
-
-const RAIL_HOME: usize = 0;
-const RAIL_SERVER: usize = 1;
-const RAIL_AGENTS: usize = 2;
-const RAIL_SETTINGS: usize = 3;
 
 impl Render for RedcodeDesktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -113,98 +105,265 @@ impl Render for RedcodeDesktop {
 impl RedcodeDesktop {
     fn render_titlebar(&self, a: &Appearance, cx: &mut Context<Self>) -> TitleBar {
         let p = a.palette();
-        let s = a.spatial();
-        let scheme_label = match a.scheme() {
-            Scheme::Dark => "Light",
-            Scheme::Light => "Dark",
+        let scheme_tip = match a.scheme() {
+            Scheme::Dark => "Switch to Light theme",
+            Scheme::Light => "Switch to Dark theme",
         };
         let back_disabled = !self.can_go_back();
         let fwd_disabled = !self.can_go_forward();
 
+        // Build titlebar session tabs directly in the top bar (1:1 with RedCode Desktop).
+        let tab_ids: Vec<String> = self
+            .open_tabs
+            .iter()
+            .filter(|id| self.sessions.iter().any(|s| &s.id == *id))
+            .cloned()
+            .collect();
+
+        let mut tab_strip = div()
+            .flex_1()
+            .min_w_0()
+            .ml(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .overflow_hidden();
+
+        for (idx, id) in tab_ids.iter().enumerate() {
+            let Some(session) = self.sessions.iter().find(|s| &s.id == id) else {
+                continue;
+            };
+            let active =
+                self.page == Page::Threads && self.selected_session_id.as_deref() == Some(id.as_str());
+            let busy = self.active_sessions.contains(id)
+                || (self.selected_session_id.as_deref() == Some(id.as_str())
+                    && self.active_session.sending);
+            let title = truncate_chars(&session_display_title(session), 22);
+            let proj_mono = monogram(&directory_basename(&session.location.directory));
+            let sid_select = id.clone();
+            let sid_close = id.clone();
+
+            tab_strip = tab_strip.child(
+                div()
+                    .id(SharedString::from(format!("tb-tab-{idx}")))
+                    .h(px(28.))
+                    .max_w(px(188.))
+                    .min_w(px(72.))
+                    .px(px(8.))
+                    .rounded(a.radius())
+                    .border_1()
+                    .border_color(if active {
+                        p.border.gpui()
+                    } else {
+                        transparent_black()
+                    })
+                    .bg(if active {
+                        p.canvas.gpui()
+                    } else {
+                        transparent_black()
+                    })
+                    .hover(move |st| {
+                        st.bg(if active {
+                            p.canvas.gpui()
+                        } else {
+                            p.hover.gpui()
+                        })
+                    })
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.page = Page::Threads;
+                        app.select_session(sid_select.clone(), window, cx);
+                    }))
+                    .child(
+                        div()
+                            .size(px(16.))
+                            .flex_none()
+                            .rounded(px(3.))
+                            .bg(p.raised.gpui())
+                            .border_1()
+                            .border_color(p.border.gpui())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .text_size(px(9.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if active {
+                                        p.ink.gpui()
+                                    } else {
+                                        p.muted.gpui()
+                                    })
+                                    .child(proj_mono),
+                            ),
+                    )
+                    .when(busy, |row| {
+                        row.child(div().size(px(5.)).flex_none().rounded_full().bg(p.success.gpui()))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_size(px(12.))
+                            .font_weight(if active {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if active {
+                                p.ink.gpui()
+                            } else {
+                                p.muted.gpui()
+                            })
+                            .whitespace_nowrap()
+                            .child(title),
+                    )
+                    .when(active, |row| {
+                        row.child(
+                            div()
+                                .id(SharedString::from(format!("tb-tab-close-{idx}")))
+                                .size(px(16.))
+                                .flex_none()
+                                .rounded(px(3.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(p.muted.gpui())
+                                .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    cx.stop_propagation();
+                                    app.close_tab(&sid_close, window, cx);
+                                }))
+                                .child(RcIcon::Close.render(px(11.))),
+                        )
+                    }),
+            );
+        }
+
+        tab_strip = tab_strip
+            .child(icon_button(
+                a,
+                "tb-new-session",
+                RcIcon::Plus,
+                "New session",
+                false,
+                false,
+                cx.listener(|app, _, window, cx| {
+                    app.page = Page::Threads;
+                    app.create_session_in(None, None, window, cx);
+                }),
+            ))
+            .when(!self.closed_tabs.is_empty(), |row| {
+                row.child(icon_button(
+                    a,
+                    "tb-reopen-tab",
+                    RcIcon::ChevronDown,
+                    "Reopen recently closed tab (Ctrl+Shift+T)",
+                    false,
+                    false,
+                    cx.listener(|app, _, window, cx| {
+                        app.reopen_closed_tab(window, cx);
+                    }),
+                ))
+            });
+
         TitleBar::new()
-            .h(px(34.))
+            .h(px(38.))
             .bg(p.sunken.gpui())
             .border_color(p.border.gpui())
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(s.gap_sm())
-                    .child(a.brand_mark())
-                    .child(
-                        Button::new(a, "tb-sidebar", "Sidebar")
-                            .variant(if self.sidebar_open {
-                                ButtonVariant::Secondary
-                            } else {
-                                ButtonVariant::Ghost
-                            })
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.toggle_sidebar(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new(a, "tb-back", "←")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .disabled(back_disabled)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.navigate_back(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new(a, "tb-forward", "→")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .disabled(fwd_disabled)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.navigate_forward(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new(a, "tb-new-session", "+ New")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.create_session_in(None, None, window, cx);
-                            })),
-                    ),
+                    .gap(px(2.))
+                    .child(div().px(px(6.)).flex_none().child(a.brand_mark()))
+                    .child(icon_button(
+                        a,
+                        "tb-sidebar",
+                        if self.sidebar_open {
+                            RcIcon::LayoutLeftFull
+                        } else {
+                            RcIcon::LayoutLeft
+                        },
+                        "Toggle sidebar",
+                        self.sidebar_open,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.toggle_sidebar(cx);
+                        }),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "tb-back",
+                        RcIcon::ArrowLeft,
+                        "Navigate back",
+                        false,
+                        back_disabled,
+                        cx.listener(|app, _, window, cx| {
+                            app.navigate_back(window, cx);
+                        }),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "tb-forward",
+                        RcIcon::ArrowRight,
+                        "Navigate forward",
+                        false,
+                        fwd_disabled,
+                        cx.listener(|app, _, window, cx| {
+                            app.navigate_forward(window, cx);
+                        }),
+                    ))
+                    .child(tab_strip),
             )
             .child(
                 div()
+                    .flex_none()
                     .mr_2()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .child(
-                        Button::new(a, "tb-palette", "Ctrl+K")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.palette_open = true;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new(a, "tb-inspector", "Inspector")
-                            .variant(if self.inspector_open {
-                                ButtonVariant::Secondary
-                            } else {
-                                ButtonVariant::Ghost
-                            })
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.toggle_inspector(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new(a, "tb-scheme", scheme_label)
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.toggle_scheme(cx);
-                            })),
-                    ),
+                    .gap(px(2.))
+                    .child(icon_button(
+                        a,
+                        "tb-palette",
+                        RcIcon::Search,
+                        "Command palette (Ctrl+K)",
+                        self.palette_open,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.palette_open = true;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "tb-refresh",
+                        RcIcon::Refresh,
+                        "Refresh (Ctrl+R)",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.refresh_all(window, cx);
+                        }),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "tb-scheme",
+                        RcIcon::Theme,
+                        scheme_tip,
+                        false,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.toggle_scheme(cx);
+                        }),
+                    )),
             )
     }
 
@@ -273,68 +432,220 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
+    fn render_rail_tile(
+        a: &Appearance,
+        id: &'static str,
+        label: &'static str,
+        icon: RcIcon,
+        active: bool,
+        badge_count: usize,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let p = a.palette();
+        let fg = if active { p.ink.gpui() } else { p.muted.gpui() };
+        div()
+            .id(id)
+            .relative()
+            .w(px(46.))
+            .py(px(6.))
+            .rounded(a.radius())
+            .bg(if active {
+                p.selected.gpui()
+            } else {
+                transparent_black()
+            })
+            .text_color(fg)
+            .hover(move |st| {
+                st.bg(if active {
+                    p.selected.gpui()
+                } else {
+                    p.hover.gpui()
+                })
+                .text_color(p.ink.gpui())
+            })
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(3.))
+            .cursor_pointer()
+            .on_click(on_click)
+            .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            .when(active, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(6.))
+                        .bottom(px(6.))
+                        .w(px(2.))
+                        .rounded_full()
+                        .bg(p.ink.gpui()),
+                )
+            })
+            .child(icon.render(px(16.)))
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .font_weight(if active {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .child(label),
+            )
+            .when(badge_count > 0, |el| {
+                let txt = if badge_count > 99 {
+                    "99+".to_owned()
+                } else {
+                    badge_count.to_string()
+                };
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(2.))
+                        .right(px(2.))
+                        .px(px(4.))
+                        .h(px(13.))
+                        .rounded_full()
+                        .bg(p.primary.gpui())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .text_size(px(9.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.on_primary.gpui())
+                                .child(txt),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_primary_rail(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let p = a.palette();
+        let pending_count =
+            self.active_session.permissions.len() + self.active_session.forms.len();
+        let online_workers = self.workers.as_ref().map_or(0, online_worker_count);
+        let running_agents = self.active_sessions.len();
+        let is_help = self.page == Page::Connection
+            && matches!(
+                self.settings_section,
+                SettingsSection::Shortcuts | SettingsSection::About
+            );
+        let is_settings = self.page == Page::Connection && !is_help;
+
+        div()
+            .id("redcode-primary-rail")
+            .w(px(54.))
+            .h_full()
+            .flex_none()
+            .bg(p.sunken.gpui())
+            .border_r_1()
+            .border_color(p.border.gpui())
+            .py(px(6.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(Self::render_rail_tile(
+                        a,
+                        "rail-home",
+                        "Home",
+                        RcIcon::Home,
+                        self.page == Page::Threads,
+                        pending_count,
+                        cx.listener(|app, _, _, cx| {
+                            app.page = Page::Threads;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(Self::render_rail_tile(
+                        a,
+                        "rail-server",
+                        "Server",
+                        RcIcon::Server,
+                        self.page == Page::Workers,
+                        online_workers,
+                        cx.listener(|app, _, window, cx| {
+                            app.page = Page::Workers;
+                            app.select_agents_view(AgentsView::Servers, window, cx);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(Self::render_rail_tile(
+                        a,
+                        "rail-agents",
+                        "Agents",
+                        RcIcon::Activity,
+                        self.page == Page::Harnesses,
+                        running_agents,
+                        cx.listener(|app, _, window, cx| {
+                            app.page = Page::Harnesses;
+                            let v = app.agents_view;
+                            app.load_agents_view_data(v, window, cx);
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(Self::render_rail_tile(
+                        a,
+                        "rail-settings",
+                        "Settings",
+                        RcIcon::Settings,
+                        is_settings,
+                        0,
+                        cx.listener(|app, _, window, cx| {
+                            app.page = Page::Connection;
+                            if matches!(
+                                app.settings_section,
+                                SettingsSection::Shortcuts | SettingsSection::About
+                            ) {
+                                app.settings_section = SettingsSection::General;
+                            }
+                            let s = app.settings_section;
+                            app.load_settings_section_data(s, window, cx);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(Self::render_rail_tile(
+                        a,
+                        "rail-help",
+                        "Help",
+                        RcIcon::Help,
+                        is_help,
+                        0,
+                        cx.listener(|app, _, window, cx| {
+                            app.page = Page::Connection;
+                            app.select_settings_section(SettingsSection::Shortcuts, window, cx);
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .into_any_element()
+    }
+
     fn render_application_workspace(
         &mut self,
         a: &Appearance,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let icon_size = a.spatial().icon_size_sm();
-        let pending_count =
-            self.active_session.permissions.len() + self.active_session.forms.len();
-        let online_workers = self.workers.as_ref().map_or(0, online_worker_count);
-
-        let mut home_item =
-            SidebarRailItem::new(RAIL_HOME, "Home", IconName::Code.render(icon_size));
-        if pending_count > 0 {
-            home_item = home_item.badge(pending_count, "Pending session approvals");
-        }
-        let mut server_item =
-            SidebarRailItem::new(RAIL_SERVER, "Server", IconName::Database.render(icon_size));
-        if online_workers > 0 {
-            server_item = server_item.badge(online_workers, "Online workers");
-        }
-        let agents_item =
-            SidebarRailItem::new(RAIL_AGENTS, "Agents", IconName::Play.render(icon_size));
-        let settings_item =
-            SidebarRailItem::new(RAIL_SETTINGS, "Settings", IconName::Plug.render(icon_size));
-
-        let selected_rail = match self.page {
-            Page::Threads => Some(RAIL_HOME),
-            Page::Workers => Some(RAIL_SERVER),
-            Page::Harnesses => Some(RAIL_AGENTS),
-            Page::Connection => Some(RAIL_SETTINGS),
-        };
-        let rail_weak = cx.entity().downgrade();
-        let rail_view = self.rail.render(
-            a,
-            vec![home_item, server_item, agents_item, settings_item],
-            selected_rail,
-            move |id, window, cx| {
-                let _ = rail_weak.update(cx, |app, cx| {
-                    match id {
-                        RAIL_HOME => app.page = Page::Threads,
-                        RAIL_SERVER => {
-                            app.page = Page::Workers;
-                            app.select_agents_view(AgentsView::Servers, window, cx);
-                        }
-                        RAIL_AGENTS => {
-                            app.page = Page::Harnesses;
-                            let v = app.agents_view;
-                            app.load_agents_view_data(v, window, cx);
-                        }
-                        _ => {
-                            app.page = Page::Connection;
-                            let s = app.settings_section;
-                            app.load_settings_section_data(s, window, cx);
-                        }
-                    }
-                    cx.notify();
-                });
-            },
-            cx,
-        );
-
+        let rail_view = self.render_primary_rail(a, cx);
         let sidebar_view = if self.page == Page::Threads && self.sidebar_open {
             Some(self.render_sessions_sidebar_panel(a, cx))
         } else {
@@ -345,68 +656,36 @@ impl RedcodeDesktop {
 
         match self.page {
             Page::Threads => {
-                // Build canonical `WorkspaceTab` list from `self.open_tabs`.
-                let tab_ids: Vec<String> = self
-                    .open_tabs
-                    .iter()
-                    .filter(|id| self.sessions.iter().any(|s| &s.id == *id))
-                    .cloned()
-                    .collect();
-                let tabs: Vec<WorkspaceTab> = tab_ids
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, id)| {
-                        let session = self.sessions.iter().find(|s| &s.id == id)?;
-                        let mut tab = WorkspaceTab::new(
-                            idx,
-                            truncate_chars(&session_display_title(session), 26),
-                        );
-                        tab.busy = self.active_sessions.contains(id)
-                            || (self.selected_session_id.as_deref() == Some(id.as_str())
-                                && self.active_session.sending);
-                        Some(tab)
-                    })
-                    .collect();
-                let selected_idx = self
-                    .selected_session_id
-                    .as_deref()
-                    .and_then(|sid| tab_ids.iter().position(|id| id == sid));
-
-                let active_panel = selected_idx.map(|idx| {
-                    let content = self.render_thread_with_inspector(a, window, cx);
-                    (idx, content)
-                });
-                let empty = div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        EmptyState::new(a, "workspace-empty-sessions", "No session open")
-                            .description(
-                                "Pick a session from the sidebar, press + New, or open a folder.",
-                            ),
-                    );
-
-                let tab_weak = cx.entity().downgrade();
-                let tab_ids_cb = tab_ids.clone();
-                let mut docs = WorkspaceDocuments::new(&tabs, selected_idx, empty, move |ev, w, cx| {
-                    let _ = tab_weak.update(cx, |app, cx| match ev {
-                        WorkspaceTabEvent::Select(idx) => {
-                            if let Some(sid) = tab_ids_cb.get(idx).cloned() {
-                                app.select_session(sid, w, cx);
-                            }
-                        }
-                        WorkspaceTabEvent::Close(idx) => {
-                            if let Some(sid) = tab_ids_cb.get(idx).cloned() {
-                                app.close_tab(&sid, w, cx);
-                            }
-                        }
-                    });
-                });
-                if let Some((idx, panel)) = active_panel {
-                    docs = docs.panel(idx, panel);
-                }
+                let content = if self.selected_session_id.is_some() {
+                    self.render_thread_with_inspector(a, window, cx)
+                } else {
+                    div()
+                        .size_full()
+                        .bg(a.palette().sunken.gpui())
+                        .p(px(6.))
+                        .child(
+                            div()
+                                .size_full()
+                                .rounded(a.panel_radius())
+                                .bg(a.palette().canvas.gpui())
+                                .border_1()
+                                .border_color(a.palette().border.gpui())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    EmptyState::new(
+                                        a,
+                                        "workspace-empty-sessions",
+                                        "No session open",
+                                    )
+                                    .description(
+                                        "Pick a session from the sidebar, press +, or open a project folder.",
+                                    ),
+                                ),
+                        )
+                        .into_any_element()
+                };
 
                 let mut frame = self.workspace.frame(a).rail(rail_view);
                 if let Some(nav) = sidebar_view {
@@ -423,7 +702,7 @@ impl RedcodeDesktop {
                         },
                     );
                 }
-                frame.documents(docs, a, cx)
+                frame.content(content)
             }
             Page::Workers | Page::Harnesses => {
                 let content = self.render_agents_hub_page(a, cx);
@@ -447,59 +726,93 @@ impl RedcodeDesktop {
         let groups = group_sessions_by_project(&self.sessions, &filter);
 
         let header = div()
-            .p(s.inset_sm())
+            .px(s.inset_sm())
+            .pt(s.inset_sm())
+            .pb(px(4.))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(4.))
             .child(div().flex_1().min_w_0().child(a.field(
                 "sidebar-filter-sessions",
                 &self.session_filter_input,
                 "Filter sessions",
             )))
-            .child(
-                Button::new(a, "sidebar-open-folder", "+")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.choose_project_folder(window, cx);
-                    })),
-            );
+            .child(icon_button(
+                a,
+                "sidebar-search-btn",
+                RcIcon::Search,
+                "Search in conversation (Ctrl+F)",
+                self.thread_search_open,
+                false,
+                cx.listener(|app, _, _, cx| {
+                    app.thread_search_open = !app.thread_search_open;
+                    cx.notify();
+                }),
+            ))
+            .child(icon_button(
+                a,
+                "sidebar-new-session",
+                RcIcon::Plus,
+                "New session",
+                false,
+                false,
+                cx.listener(|app, _, window, cx| {
+                    app.create_session_in(None, None, window, cx);
+                }),
+            ));
 
+        let att_active = self.sidebar_mode == SidebarMode::Attention;
+        let proj_active = self.sidebar_mode == SidebarMode::ByProject;
         let controls = div()
             .px(s.inset_sm())
-            .pb(s.gap_sm())
             .border_b_1()
             .border_color(p.border.gpui())
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(12.))
             .child(
-                a.button(
-                    "mode-attention",
-                    "By attention",
-                    ButtonStyle::Segment {
-                        selected: self.sidebar_mode == SidebarMode::Attention,
-                    },
-                    None,
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.sidebar_mode = SidebarMode::Attention;
-                    cx.notify();
-                })),
+                div()
+                    .id("mode-attention")
+                    .py(px(6.))
+                    .border_b_2()
+                    .border_color(if att_active {
+                        p.ink.gpui()
+                    } else {
+                        transparent_black()
+                    })
+                    .cursor_pointer()
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.sidebar_mode = SidebarMode::Attention;
+                        cx.notify();
+                    }))
+                    .child(
+                        Text::new(a, "By attention")
+                            .role(TextRole::Caption)
+                            .medium(att_active)
+                            .muted(!att_active),
+                    ),
             )
             .child(
-                a.button(
-                    "mode-project",
-                    "By project",
-                    ButtonStyle::Segment {
-                        selected: self.sidebar_mode == SidebarMode::ByProject,
-                    },
-                    None,
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.sidebar_mode = SidebarMode::ByProject;
-                    cx.notify();
-                })),
+                div()
+                    .id("mode-project")
+                    .py(px(6.))
+                    .border_b_2()
+                    .border_color(if proj_active {
+                        p.ink.gpui()
+                    } else {
+                        transparent_black()
+                    })
+                    .cursor_pointer()
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.sidebar_mode = SidebarMode::ByProject;
+                        cx.notify();
+                    }))
+                    .child(
+                        Text::new(a, "By project")
+                            .role(TextRole::Caption)
+                            .medium(proj_active)
+                            .muted(!proj_active),
+                    ),
             );
 
         let mut list = div()
@@ -515,7 +828,25 @@ impl RedcodeDesktop {
                     .muted(true),
             );
         } else if self.sidebar_mode == SidebarMode::ByProject {
-            list = list.child(Eyebrow::new(a, "Projects"));
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(4.))
+                    .child(Eyebrow::new(a, "Projects"))
+                    .child(icon_button(
+                        a,
+                        "sidebar-open-folder",
+                        RcIcon::FolderAdd,
+                        "Open project folder",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.choose_project_folder(window, cx);
+                        }),
+                    )),
+            );
             let primary_count = groups
                 .iter()
                 .filter(|g| g.sessions.len() > 1)
@@ -553,9 +884,13 @@ impl RedcodeDesktop {
                                 .items_center()
                                 .gap(px(6.))
                                 .child(
-                                    Text::new(a, if collapsed { "›" } else { "⌄" })
-                                        .role(TextRole::Caption)
-                                        .muted(true),
+                                    div()
+                                        .text_color(p.muted.gpui())
+                                        .child(if collapsed {
+                                            RcIcon::ChevronRight.render(px(12.))
+                                        } else {
+                                            RcIcon::ChevronDown.render(px(12.))
+                                        }),
                                 )
                                 .child(
                                     div()
@@ -907,14 +1242,43 @@ impl RedcodeDesktop {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let thread = self.render_thread_pane(a, cx);
+        let p = a.palette();
+        let thread = div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .rounded(a.panel_radius())
+            .bg(p.canvas.gpui())
+            .border_1()
+            .border_color(p.border.gpui())
+            .overflow_hidden()
+            .child(self.render_thread_pane(a, cx))
+            .into_any_element();
+
         if !self.inspector_open {
-            return thread;
+            return div()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .bg(p.sunken.gpui())
+                .p(px(6.))
+                .child(thread)
+                .into_any_element();
         }
-        let inspector = self.render_workbench_pane(a, cx);
+        let inspector = div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .rounded(a.panel_radius())
+            .bg(p.canvas.gpui())
+            .border_1()
+            .border_color(p.border.gpui())
+            .overflow_hidden()
+            .child(self.render_workbench_pane(a, cx))
+            .into_any_element();
 
         let viewport_w = window.viewport_size().width;
-        let reserved = px(64.) + if self.sidebar_open { self.sidebar_width } else { px(0.) };
+        let reserved = px(58.) + if self.sidebar_open { self.sidebar_width } else { px(0.) };
         let available = (viewport_w - reserved).max(px(640.));
         let min_thread = px(380.);
         let max_thread = (available - px(280.)).max(min_thread);
@@ -922,21 +1286,29 @@ impl RedcodeDesktop {
         let avail_for_cb = available;
         let weak = cx.entity().downgrade();
 
-        SplitView::new(
-            "thread-inspector-split",
-            "Resize inspector panel",
-            Axis::Horizontal,
-            thread_extent,
-            min_thread..=max_thread,
-            self.inspector_divider.clone(),
-        )
-        .render(thread, inspector, move |new_thread_w, _, cx| {
-            let new_insp = (avail_for_cb - new_thread_w).clamp(px(280.), px(720.));
-            let _ = weak.update(cx, |app, cx| {
-                app.set_inspector_width(new_insp, cx);
-            });
-        })
-        .into_any_element()
+        div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(p.sunken.gpui())
+            .p(px(6.))
+            .child(
+                SplitView::new(
+                    "thread-inspector-split",
+                    "Resize workbench panel",
+                    Axis::Horizontal,
+                    thread_extent,
+                    min_thread..=max_thread,
+                    self.inspector_divider.clone(),
+                )
+                .render(thread, inspector, move |new_thread_w, _, cx| {
+                    let new_insp = (avail_for_cb - new_thread_w).clamp(px(280.), px(760.));
+                    let _ = weak.update(cx, |app, cx| {
+                        app.set_inspector_width(new_insp, cx);
+                    });
+                }),
+            )
+            .into_any_element()
     }
 
     fn render_thread_pane(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
@@ -1044,53 +1416,22 @@ impl RedcodeDesktop {
             }),
         ];
 
-        let toolbar_items = vec![
-            ToolbarItem::new(
-                1,
-                a.button(
-                    "tb-review",
-                    if diff_count > 0 {
-                        format!("Review ({diff_count})")
-                    } else {
-                        "Review".into()
-                    },
-                    ButtonStyle::Segment {
-                        selected: self.inspector_open && self.inspector_tab == InspectorTab::Review,
-                    },
-                    None,
-                )
-                .on_click(cx.listener(|app, _, window, cx| {
-                    app.open_inspector_ext(InspectorTab::Review, window, cx);
-                })),
-            ),
-            ToolbarItem::new(
-                2,
-                a.button(
-                    "tb-term",
-                    "Terminal",
-                    ButtonStyle::Segment {
-                        selected: self.inspector_open
-                            && self.inspector_tab == InspectorTab::Terminal,
-                    },
-                    None,
-                )
-                .on_click(cx.listener(|app, _, window, cx| {
-                    app.open_inspector_ext(InspectorTab::Terminal, window, cx);
-                })),
-            ),
-            ToolbarItem::new(
-                3,
-                a.button("tb-stop", "Stop", ButtonStyle::Outline, None).on_click(
-                    cx.listener(|app, _, window, cx| {
-                        app.interrupt_active_session(window, cx);
-                    }),
-                ),
-            ),
-        ];
+        let term_active = self.inspector_open
+            && !self.workbench_launcher_open
+            && self.inspector_tab == InspectorTab::Terminal;
+        let review_active = self.inspector_open
+            && !self.workbench_launcher_open
+            && self.inspector_tab == InspectorTab::Review;
+        let browser_active = self.inspector_open
+            && !self.workbench_launcher_open
+            && self.inspector_tab == InspectorTab::Browser;
+        let file_active = self.inspector_open
+            && !self.workbench_launcher_open
+            && self.inspector_tab == InspectorTab::File;
 
         let header = div()
             .flex_none()
-            .px(s.inset_md())
+            .px(s.inset_sm())
             .py(px(6.))
             .border_b_1()
             .border_color(p.border.gpui())
@@ -1100,37 +1441,72 @@ impl RedcodeDesktop {
             .gap(px(6.))
             .child(
                 div()
+                    .h(px(32.))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(s.gap_md())
+                    .gap(px(8.))
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
                             .flex()
                             .items_center()
-                            .gap(s.gap_sm())
+                            .gap(px(6.))
+                            .child(icon_button(
+                                a,
+                                "hdr-project-btn",
+                                RcIcon::Monitor,
+                                format!("Open folder: {}", session.location.directory),
+                                false,
+                                false,
+                                cx.listener(|app, _, _, cx| {
+                                    app.open_active_directory_in_os(cx);
+                                }),
+                            ))
                             .child(
-                                Text::new(a, agent.clone())
+                                div().min_w_0().overflow_hidden().child(
+                                    Text::new(
+                                        a,
+                                        truncate_chars(&session_display_title(session), 26),
+                                    )
                                     .role(TextRole::Caption)
                                     .medium(true),
+                                ),
                             )
                             .when_some(context_pct, |row, pct| {
-                                let tone = if pct >= 85 {
-                                    Tone::Danger
+                                let pct_color = if pct >= 85 {
+                                    p.danger.gpui()
                                 } else if pct >= 65 {
-                                    Tone::Warning
+                                    p.primary.gpui()
                                 } else {
-                                    Tone::Neutral
+                                    p.muted.gpui()
                                 };
                                 row.child(
-                                    Badge::new(a, "session-ctx-pct", format!("{pct}% ctx"))
-                                        .tone(tone),
+                                    div()
+                                        .id("session-ctx-pct")
+                                        .px(px(5.))
+                                        .py(px(2.))
+                                        .rounded(a.radius())
+                                        .hover(|st| st.bg(p.hover.gpui()))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.open_inspector_ext(
+                                                InspectorTab::Context,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(pct_color)
+                                                .child(format!("{pct}%")),
+                                        ),
                                 )
                             })
                             .when_some(cost_label, |row, cost| {
-                                row.child(Text::new(a, cost).role(TextRole::Caption).muted(true))
+                                row.child(Text::new(a, format!("· {cost}")).role(TextRole::Caption).muted(true))
                             })
                             .when(is_running, |row| {
                                 row.child(StatusIndicator::new(a, "Running").tone(Tone::Success))
@@ -1140,23 +1516,168 @@ impl RedcodeDesktop {
                                     StatusIndicator::new(a, "Waiting approval").tone(Tone::Warning),
                                 )
                             })
-                            .child(
-                                div().flex_1().min_w_0().overflow_hidden().child(
-                                    Text::new(
-                                        a,
-                                        truncate_chars(&session_display_title(session), 34),
-                                    )
-                                    .role(TextRole::Caption)
-                                    .muted(true),
-                                ),
-                            ),
+                            .when(!is_running && !has_pending_requests, |row| {
+                                row.child(
+                                    div()
+                                        .id("hdr-install-plugin")
+                                        .h(px(24.))
+                                        .px(px(8.))
+                                        .rounded(a.radius())
+                                        .border_1()
+                                        .border_color(p.border.gpui())
+                                        .bg(p.raised.gpui())
+                                        .hover(|st| st.bg(p.hover.gpui()))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.))
+                                        .cursor_pointer()
+                                        .text_color(p.ink.gpui())
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.creator_subtab = 1;
+                                            app.open_inspector_ext(
+                                                InspectorTab::Creator,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .child(RcIcon::Extensions.render(px(12.)))
+                                        .child(
+                                            Text::new(a, "Install plugin")
+                                                .role(TextRole::Caption)
+                                                .medium(true),
+                                        ),
+                                )
+                            }),
                     )
                     .child(
                         div()
+                            .flex_none()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
-                            .child(self.thread_toolbar.render(a, toolbar_items, cx))
+                            .gap(px(2.))
+                            .child(icon_button(
+                                a,
+                                "tb-fork",
+                                RcIcon::BranchOut,
+                                "Fork session",
+                                false,
+                                false,
+                                cx.listener(|app, _, window, cx| {
+                                    app.fork_active_session(window, cx);
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "tb-copy-id",
+                                RcIcon::Copy,
+                                "Copy session ID",
+                                false,
+                                false,
+                                cx.listener(|app, _, _, cx| {
+                                    app.copy_active_session_id(cx);
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "tb-search",
+                                RcIcon::Search,
+                                "Search in conversation (Ctrl+F)",
+                                self.thread_search_open,
+                                false,
+                                cx.listener(|app, _, _, cx| {
+                                    app.thread_search_open = !app.thread_search_open;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "tb-term",
+                                if term_active {
+                                    RcIcon::TerminalActive
+                                } else {
+                                    RcIcon::Terminal
+                                },
+                                "Toggle terminal",
+                                term_active,
+                                false,
+                                cx.listener(|app, _, window, cx| {
+                                    app.toggle_inspector_ext(InspectorTab::Terminal, window, cx);
+                                }),
+                            ))
+                            .child(icon_button_with_count(
+                                a,
+                                "tb-review",
+                                if review_active {
+                                    RcIcon::ReviewActive
+                                } else {
+                                    RcIcon::Review
+                                },
+                                "Toggle review & changes",
+                                diff_count,
+                                review_active,
+                                cx.listener(|app, _, window, cx| {
+                                    app.toggle_inspector_ext(InspectorTab::Review, window, cx);
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "tb-browser",
+                                RcIcon::Globe,
+                                "Toggle browser panel",
+                                browser_active,
+                                false,
+                                cx.listener(|app, _, window, cx| {
+                                    app.toggle_inspector_ext(InspectorTab::Browser, window, cx);
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "tb-files",
+                                if file_active {
+                                    RcIcon::FileTreeActive
+                                } else {
+                                    RcIcon::FileTree
+                                },
+                                "Toggle file tree",
+                                file_active,
+                                false,
+                                cx.listener(|app, _, window, cx| {
+                                    app.toggle_inspector_ext(InspectorTab::File, window, cx);
+                                }),
+                            ))
+                            .child(div().mx(px(3.)).w(px(1.)).h(px(16.)).bg(p.border.gpui()))
+                            .child(icon_button(
+                                a,
+                                "tb-sidebar-right",
+                                RcIcon::SidebarRight,
+                                "Toggle workbench panel",
+                                self.inspector_open,
+                                false,
+                                cx.listener(|app, _, _, cx| {
+                                    app.toggle_inspector(cx);
+                                }),
+                            ))
+                            .when(is_running, |row| {
+                                row.child(
+                                    div()
+                                        .id("tb-stop")
+                                        .size(px(28.))
+                                        .rounded(a.radius())
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_color(p.danger.gpui())
+                                        .hover(|st| st.bg(p.hover.gpui()))
+                                        .cursor_pointer()
+                                        .tooltip(|w, cx| {
+                                            Tooltip::new("Stop generation (Esc)").build(w, cx)
+                                        })
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.interrupt_active_session(window, cx);
+                                        }))
+                                        .child(RcIcon::Stop.render(px(14.))),
+                                )
+                            })
                             .child(DropdownMenu::new(
                                 a,
                                 "session-actions-menu",
@@ -1606,43 +2127,42 @@ impl RedcodeDesktop {
                                     .flex_wrap()
                                     .items_center()
                                     .justify_between()
-                                    .gap(s.gap_sm())
+                                    .gap(px(6.))
                                     .child(
                                         div()
                                             .flex()
                                             .flex_wrap()
                                             .items_center()
-                                            .gap(px(6.))
-                                            .child(
-                                                Button::new(a, "composer-attach", "+ Attach")
-                                                    .variant(ButtonVariant::Ghost)
-                                                    .size(ControlSize::Sm)
-                                                    .on_click(cx.listener(|app, _, window, cx| {
-                                                        app.pick_composer_attachments(window, cx);
-                                                    })),
-                                            )
-                                            .child(
-                                                Button::new(a, "composer-goal-btn", "/goal")
-                                                    .variant(if self.goal_dialog_open {
-                                                        ButtonVariant::Secondary
-                                                    } else {
-                                                        ButtonVariant::Ghost
-                                                    })
-                                                    .size(ControlSize::Sm)
-                                                    .on_click(cx.listener(|app, _, window, cx| {
-                                                        app.goal_dialog_open =
-                                                            !app.goal_dialog_open;
-                                                        if app.goal_dialog_open
-                                                            && let Some(sid) =
-                                                                app.selected_session_id.clone()
-                                                        {
-                                                            app.reload_session_goal(
-                                                                sid, window, cx,
-                                                            );
-                                                        }
-                                                        cx.notify();
-                                                    })),
-                                            )
+                                            .gap(px(4.))
+                                            .child(icon_button(
+                                                a,
+                                                "composer-attach",
+                                                RcIcon::Plus,
+                                                "Attach files",
+                                                false,
+                                                false,
+                                                cx.listener(|app, _, window, cx| {
+                                                    app.pick_composer_attachments(window, cx);
+                                                }),
+                                            ))
+                                            .child(icon_button(
+                                                a,
+                                                "composer-goal-btn",
+                                                RcIcon::GridPlus,
+                                                "Autonomous /goal mode",
+                                                self.goal_dialog_open,
+                                                false,
+                                                cx.listener(|app, _, window, cx| {
+                                                    app.goal_dialog_open = !app.goal_dialog_open;
+                                                    if app.goal_dialog_open
+                                                        && let Some(sid) =
+                                                            app.selected_session_id.clone()
+                                                    {
+                                                        app.reload_session_goal(sid, window, cx);
+                                                    }
+                                                    cx.notify();
+                                                }),
+                                            ))
                                             .child(DropdownMenu::new(
                                                 a,
                                                 "composer-agent-select",
@@ -1653,15 +2173,26 @@ impl RedcodeDesktop {
                                                 row.child(DropdownMenu::new(
                                                     a,
                                                     "composer-model-select",
-                                                    truncate_chars(&model_label, 22),
+                                                    truncate_chars(&model_label, 20),
                                                     model_menu_actions,
                                                 ))
                                             })
                                             .when(self.models.is_empty(), |row| {
                                                 row.child(
-                                                    Text::new(a, truncate_chars(&model_label, 22))
-                                                        .role(TextRole::Caption)
-                                                        .muted(true),
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(4.))
+                                                        .text_color(p.muted.gpui())
+                                                        .child(RcIcon::Models.render(px(13.)))
+                                                        .child(
+                                                            Text::new(
+                                                                a,
+                                                                truncate_chars(&model_label, 20),
+                                                            )
+                                                            .role(TextRole::Caption)
+                                                            .muted(true),
+                                                        ),
                                                 )
                                             })
                                             .when(!variant_menu_actions.is_empty(), |row| {
@@ -1675,68 +2206,151 @@ impl RedcodeDesktop {
                                                 ))
                                             })
                                             .child(
-                                                a.button(
-                                                    "composer-auto-approve",
-                                                    if self.auto_approve {
-                                                        "Auto-approve"
-                                                    } else {
-                                                        "Ask"
-                                                    },
-                                                    ButtonStyle::Segment {
-                                                        selected: self.auto_approve,
-                                                    },
-                                                    None,
+                                                Text::new(
+                                                    a,
+                                                    format!(
+                                                        "Redcode · {}",
+                                                        truncate_chars(&project_name, 14)
+                                                    ),
                                                 )
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.toggle_auto_approve(window, cx);
-                                                })),
+                                                .role(TextRole::Caption)
+                                                .muted(true),
+                                            )
+                                            .child(icon_button(
+                                                a,
+                                                "composer-voice-btn",
+                                                RcIcon::Microphone,
+                                                if self.voice_enabled {
+                                                    "Voice input enabled"
+                                                } else {
+                                                    "Enable voice input"
+                                                },
+                                                self.voice_enabled,
+                                                false,
+                                                cx.listener(|app, _, _, cx| {
+                                                    app.voice_enabled = !app.voice_enabled;
+                                                    app.persist_prefs();
+                                                    cx.notify();
+                                                }),
+                                            ))
+                                            .child(
+                                                div()
+                                                    .id("composer-auto-approve")
+                                                    .h(px(26.))
+                                                    .px(px(7.))
+                                                    .rounded(a.radius())
+                                                    .bg(if self.auto_approve {
+                                                        p.selected.gpui()
+                                                    } else {
+                                                        transparent_black()
+                                                    })
+                                                    .hover(|st| st.bg(p.hover.gpui()))
+                                                    .text_color(if self.auto_approve {
+                                                        p.ink.gpui()
+                                                    } else {
+                                                        p.muted.gpui()
+                                                    })
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(4.))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|app, _, window, cx| {
+                                                        app.toggle_auto_approve(window, cx);
+                                                    }))
+                                                    .child(RcIcon::Shield.render(px(13.)))
+                                                    .child(
+                                                        Text::new(
+                                                            a,
+                                                            if self.auto_approve {
+                                                                "Auto-approve"
+                                                            } else {
+                                                                "Ask"
+                                                            },
+                                                        )
+                                                        .role(TextRole::Caption)
+                                                        .medium(self.auto_approve)
+                                                        .muted(!self.auto_approve),
+                                                    )
+                                                    .child(RcIcon::ChevronDown.render(px(11.))),
                                             )
                                             .when(is_running, |row| {
                                                 row.child(
-                                                    a.button(
-                                                        "composer-delivery-mode",
+                                                    div()
+                                                        .id("composer-delivery-mode")
+                                                        .h(px(26.))
+                                                        .px(px(7.))
+                                                        .rounded(a.radius())
+                                                        .bg(p.selected.gpui())
+                                                        .hover(|st| st.bg(p.hover.gpui()))
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(4.))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.toggle_delivery_mode(cx);
+                                                        }))
+                                                        .child(
+                                                            Text::new(
+                                                                a,
+                                                                match self.delivery_mode {
+                                                                    PromptDelivery::Steer => "Steer",
+                                                                    PromptDelivery::Queue => "Queue",
+                                                                },
+                                                            )
+                                                            .role(TextRole::Caption)
+                                                            .medium(true),
+                                                        ),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                Text::new(
+                                                    a,
+                                                    if self.active_session.sending {
+                                                        "Sending…"
+                                                    } else if is_running {
                                                         match self.delivery_mode {
                                                             PromptDelivery::Steer => "Steer",
                                                             PromptDelivery::Queue => "Queue",
-                                                        },
-                                                        ButtonStyle::Segment {
-                                                            selected: self.delivery_mode
-                                                                == PromptDelivery::Steer,
-                                                        },
-                                                        None,
-                                                    )
-                                                    .on_click(cx.listener(|app, _, _, cx| {
-                                                        app.toggle_delivery_mode(cx);
-                                                    })),
+                                                        }
+                                                    } else {
+                                                        "Send"
+                                                    },
                                                 )
-                                            })
+                                                .role(TextRole::Caption)
+                                                .muted(true),
+                                            )
                                             .child(
-                                                Text::new(a, project_name)
-                                                    .role(TextRole::Caption)
-                                                    .muted(true),
+                                                div()
+                                                    .id("btn-send-prompt")
+                                                    .size(px(28.))
+                                                    .rounded(a.radius())
+                                                    .bg(p.primary.gpui())
+                                                    .text_color(p.on_primary.gpui())
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .when(self.active_session.sending, |el| {
+                                                        el.opacity(0.5)
+                                                    })
+                                                    .when(!self.active_session.sending, |el| {
+                                                        el.cursor_pointer().on_click(cx.listener(
+                                                            |app, _, window, cx| {
+                                                                app.send_prompt(window, cx);
+                                                            },
+                                                        ))
+                                                    })
+                                                    .tooltip(|w, cx| {
+                                                        Tooltip::new("Send prompt (Ctrl+Enter)")
+                                                            .build(w, cx)
+                                                    })
+                                                    .child(RcIcon::ArrowUp.render(px(15.))),
                                             ),
-                                    )
-                                    .child(
-                                        Button::new(
-                                            a,
-                                            "btn-send-prompt",
-                                            if self.active_session.sending {
-                                                "Sending…"
-                                            } else if is_running {
-                                                match self.delivery_mode {
-                                                    PromptDelivery::Steer => "Steer ↑",
-                                                    PromptDelivery::Queue => "Queue ↑",
-                                                }
-                                            } else {
-                                                "Send ↑"
-                                            },
-                                        )
-                                        .variant(ButtonVariant::Primary)
-                                        .size(ControlSize::Sm)
-                                        .disabled(self.active_session.sending)
-                                        .on_click(cx.listener(|app, _, window, cx| {
-                                            app.send_prompt(window, cx);
-                                        })),
                                     ),
                             ),
                     ),

@@ -1,0 +1,214 @@
+//! Official RedCode SVG icon catalog for GPUI (1:1 artwork from `packages/ui/src/icons/`),
+//! rendered through `gpui_kit::component::Icon` and tinted strictly via `@reddb-io/design-system`
+//! `Appearance::palette()` tokens (zero hardcoded colors).
+
+use reddb_design_system_gpui::{
+    Appearance,
+    gpui::{
+        component::{Icon, Sizable, tooltip::Tooltip},
+        prelude::FluentBuilder as _,
+        *,
+    },
+};
+
+/// Official RedCode UI icon identifiers matching `packages/ui/src/icons/catalog.ts`
+/// and `packages/ui/src/icons/icon/additional-icons.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RcIcon {
+    Home,
+    Server,
+    Activity,
+    Settings,
+    Help,
+    LayoutLeft,
+    LayoutLeftFull,
+    ArrowLeft,
+    ArrowRight,
+    ArrowUp,
+    ArrowDownToLine,
+    Plus,
+    Close,
+    Search,
+    Folder,
+    FolderAdd,
+    Monitor,
+    BranchOut,
+    Copy,
+    Terminal,
+    TerminalActive,
+    Review,
+    ReviewActive,
+    Globe,
+    FileTree,
+    FileTreeActive,
+    SidebarRight,
+    LayoutRightFull,
+    LayoutRightPartial,
+    LayoutBottom,
+    Stop,
+    Microphone,
+    Shield,
+    Models,
+    Refresh,
+    Theme,
+    ChevronDown,
+    ChevronRight,
+    GridPlus,
+    Extensions,
+    Sliders,
+    Check,
+}
+
+impl RcIcon {
+    pub fn svg_bytes(self) -> &'static [u8] {
+        match self {
+            Self::Home => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square" stroke-linejoin="miter"><path d="M2.5 7.25L8 2.5L13.5 7.25V13.5H9.75V9.5H6.25V13.5H2.5V7.25Z"/></svg>"#,
+            Self::Server => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke-width="1.4"><rect x="3.35" y="1.93" width="13.3" height="16.14" stroke="currentColor"/><rect x="3.35" y="11.93" width="13.3" height="6.14" stroke="currentColor"/><rect x="12.85" y="14.28" width="1.43" height="1.43" fill="currentColor"/><rect x="10" y="14.28" width="1.43" height="1.43" fill="currentColor"/></svg>"#,
+            Self::Activity => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square" stroke-linejoin="miter"><path d="M1.5 8H4.2L6.2 3L9.6 13L11.8 8H14.5"/></svg>"#,
+            Self::Settings => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M8 1.33L14 4.67V11.33L8 14.67L2 11.33V4.67L8 1.33Z"/><circle cx="8" cy="8" r="2"/></svg>"#,
+            Self::Help => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M6.33 6.33V5H9.67V7L8 8V9.67M8.27 11.68H7.72"/><circle cx="8" cy="8" r="6.44"/></svg>"#,
+            Self::LayoutLeft => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><rect x="2.9" y="2.9" width="14.2" height="14.2"/><path d="M7.9 2.9V17.1"/></svg>"#,
+            Self::LayoutLeftFull => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke-width="1.4" stroke-linecap="square"><rect x="2.9" y="2.9" width="5" height="14.2" fill="currentColor" fill-opacity="0.35"/><rect x="2.9" y="2.9" width="14.2" height="14.2" stroke="currentColor"/><path d="M7.9 2.9V17.1" stroke="currentColor"/></svg>"#,
+            Self::ArrowLeft => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M2.44 8H13.56M6.22 4.22L2.44 8L6.22 11.78"/></svg>"#,
+            Self::ArrowRight => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M13.56 8H2.44M9.78 11.78L13.56 8L9.78 4.22"/></svg>"#,
+            Self::ArrowUp => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none"><path fill-rule="evenodd" clip-rule="evenodd" d="M10 2.24L16.09 8.33L15.21 9.22L10.62 4.63V17.5H9.38V4.63L4.79 9.22L3.91 8.33L10 2.24Z" fill="currentColor"/></svg>"#,
+            Self::ArrowDownToLine => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M15.2 11.67L10 16.87L4.8 11.67M10 16.25V3.12"/></svg>"#,
+            Self::Plus => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M8 2.89V13.11M2.89 8H13.11"/></svg>"#,
+            Self::Close => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4.25 11.75L11.75 4.25M11.75 11.75L4.25 4.25"/></svg>"#,
+            Self::Search => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M14 14L10.35 10.35"/><circle cx="6.89" cy="6.89" r="4.89"/></svg>"#,
+            Self::Folder => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M1.33 2V13.33H14.67V4H8.67L6.67 2H1.33Z"/></svg>"#,
+            Self::FolderAdd => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M7.5 13.33H1.5V2H6.83L8.83 4H14.83V6M10.17 11.33H15.5M12.83 8.67V14"/></svg>"#,
+            Self::Monitor => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><rect x="1.5" y="2.4" width="13" height="8.9"/><path d="M5.1 11.3V13.6H10.9V11.3"/></svg>"#,
+            Self::BranchOut => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M10.42 3.35L12.9 5.83L10.42 8.31"/><path d="M1.5 12.28H4.23C4.9 12.28 5.52 11.95 5.89 11.39L8.9 6.72C9.3 6.17 9.95 5.83 10.67 5.83H12.9"/><path d="M8.5 12.28H14"/></svg>"#,
+            Self::Copy => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M4.15 11.01H1.76V1.52H9.1V2.56"/><rect x="6.75" y="5" width="7.47" height="9.49"/></svg>"#,
+            Self::Terminal => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M6.5 8L8.64 10L6.5 12M10.93 12H13.5"/><rect x="2.5" y="2.5" width="15" height="15"/></svg>"#,
+            Self::TerminalActive => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke-width="1.4" stroke-linecap="square"><rect x="2.5" y="2.5" width="15" height="15" fill="currentColor" fill-opacity="0.16" stroke="currentColor"/><path d="M6.5 8L8.64 10L6.5 12M10.93 12H13.5" stroke="currentColor"/></svg>"#,
+            Self::Review => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><rect x="2.5" y="2.5" width="15" height="15"/><path d="M7 14.5H13M7 8H13M10 5V11"/></svg>"#,
+            Self::ReviewActive => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke-width="1.4" stroke-linecap="square"><rect x="2.5" y="2.5" width="15" height="15" fill="currentColor" fill-opacity="0.16" stroke="currentColor"/><path d="M7 14.5H13M7 8H13M10 5V11" stroke="currentColor"/></svg>"#,
+            Self::Globe => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6.2"/><ellipse cx="8" cy="8" rx="2.6" ry="6.2"/><path d="M2 6H14M2 10H14"/></svg>"#,
+            Self::FileTree => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M17.5 17.5V5.5H9.5L7.5 2.5H2.5V17.5H17.5ZM5.5 17.5V9H17.5"/></svg>"#,
+            Self::FileTreeActive => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke-width="1.4" stroke-linecap="square"><path d="M2.5 2.5V17.5H5.5L6.8 9H17.5V5.5H9.5L7.5 2.5H2.5Z" fill="currentColor" fill-opacity="0.18"/><path d="M17.5 17.5V5.5H9.5L7.5 2.5H2.5V17.5H17.5ZM5.5 17.5V9H17.5" stroke="currentColor"/></svg>"#,
+            Self::SidebarRight => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><rect x="2.9" y="2.9" width="14.2" height="14.2"/><path d="M12.1 2.9V17.1"/></svg>"#,
+            Self::LayoutRightFull => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke-width="1.4" stroke-linecap="square"><rect x="7" y="2.9" width="10.1" height="14.2" fill="currentColor" fill-opacity="0.35"/><rect x="2.9" y="2.9" width="14.2" height="14.2" stroke="currentColor"/><path d="M7 2.9V17.1" stroke="currentColor"/></svg>"#,
+            Self::LayoutRightPartial => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke-width="1.4" stroke-linecap="square"><rect x="12.1" y="2.9" width="5" height="14.2" fill="currentColor" fill-opacity="0.22"/><rect x="2.9" y="2.9" width="14.2" height="14.2" stroke="currentColor"/><path d="M12.1 2.9V17.1" stroke="currentColor"/></svg>"#,
+            Self::LayoutBottom => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><rect x="2.9" y="2.9" width="14.2" height="14.2"/><path d="M2.9 12.1H17.1"/></svg>"#,
+            Self::Stop => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><rect x="5" y="5" width="10" height="10" rx="1"/></svg>"#,
+            Self::Microphone => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3.5 7.5A4.5 4.5 0 0 0 12.5 7.5M8 12V14.5M5.5 14.5H10.5"/></svg>"#,
+            Self::Shield => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M7.5 9.37L9.17 11.04L12.5 7.71M10 2.08L17.08 4.37V9.93C17.08 14.07 13.33 16.25 10 18.05C6.67 16.25 2.92 14.07 2.92 9.93V4.37L10 2.08Z"/></svg>"#,
+            Self::Models => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M14 8C9.83 8 8 9.83 8 14C8 9.83 6.17 8 2 8C6.17 8 8 6.17 8 2C8 6.17 9.83 8 14 8Z"/></svg>"#,
+            Self::Refresh => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square" stroke-linejoin="round"><path d="M14 8A6 6 0 1 1 12.4 3.9L14 5.3M10.8 5.3H14V2.1"/></svg>"#,
+            Self::Theme => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M2 14L14 2M2 8.35L8.35 2M7.65 14L14 7.65"/></svg>"#,
+            Self::ChevronDown => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M5 6.5L8 9.5L11 6.5"/></svg>"#,
+            Self::ChevronRight => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M6.5 5L9.5 8L6.5 11"/></svg>"#,
+            Self::GridPlus => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M14 11.67H9.33M11.66 9.33V14"/><rect x="2" y="9.33" width="4.67" height="4.67"/><rect x="2" y="2" width="4.67" height="4.67"/><rect x="9.33" y="2" width="4.67" height="4.67"/></svg>"#,
+            Self::Extensions => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><rect x="1.5" y="2.5" width="13" height="11"/><path d="M5.33 6.75V9.25M8 6.75V9.25M10.67 6.75V9.25"/></svg>"#,
+            Self::Sliders => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M11.8 4.67H14.4M1.56 4.67H7.78M4.22 11.33H1.56M14.44 11.33H8.22"/><circle cx="9.78" cy="4.67" r="2"/><circle cx="6.22" cy="11.33" r="2"/></svg>"#,
+            Self::Check => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"><path d="M3.5 8.2L6.4 11.75L12.5 4.25"/></svg>"#,
+        }
+    }
+
+    pub fn render(self, size: Pixels) -> Icon {
+        Icon::default().data(self.svg_bytes()).with_size(size)
+    }
+}
+
+/// Crisp borderless `28×28` icon-only toolbar button matching RedCode's `IconButton variant="ghost-muted"`
+/// (100% DS palette tokens, native GPUI tooltip, pressed/active state, disabled state).
+pub fn icon_button(
+    a: &Appearance,
+    id: impl Into<ElementId>,
+    icon: RcIcon,
+    tooltip: impl Into<SharedString>,
+    active: bool,
+    disabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let p = a.palette();
+    let tip = tooltip.into();
+    let fg = if active { p.ink.gpui() } else { p.muted.gpui() };
+    div()
+        .id(id)
+        .size(px(28.))
+        .flex_none()
+        .rounded(a.radius())
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(fg)
+        .bg(if active {
+            p.selected.gpui()
+        } else {
+            transparent_black()
+        })
+        .when(disabled, |el| el.opacity(0.4))
+        .when(!disabled, |el| {
+            el.cursor_pointer()
+                .hover(move |st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
+                .on_click(on_click)
+        })
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .child(icon.render(px(15.)))
+}
+
+/// Same crisp `28×28` ghost icon button with an optional tiny count indicator (e.g. diff count on Review).
+#[allow(clippy::too_many_arguments)]
+pub fn icon_button_with_count(
+    a: &Appearance,
+    id: impl Into<ElementId>,
+    icon: RcIcon,
+    tooltip: impl Into<SharedString>,
+    count: usize,
+    active: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let p = a.palette();
+    let tip = tooltip.into();
+    let fg = if active { p.ink.gpui() } else { p.muted.gpui() };
+    div()
+        .id(id)
+        .relative()
+        .size(px(28.))
+        .flex_none()
+        .rounded(a.radius())
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(fg)
+        .bg(if active {
+            p.selected.gpui()
+        } else {
+            transparent_black()
+        })
+        .cursor_pointer()
+        .hover(move |st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
+        .on_click(on_click)
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .child(icon.render(px(15.)))
+        .when(count > 0, |el| {
+            let label = if count > 99 {
+                "99+".to_owned()
+            } else {
+                count.to_string()
+            };
+            el.child(
+                div()
+                    .absolute()
+                    .top(px(1.))
+                    .right(px(1.))
+                    .px(px(3.))
+                    .h(px(12.))
+                    .rounded_full()
+                    .bg(p.primary.gpui())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_size(px(9.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.on_primary.gpui())
+                            .child(label),
+                    ),
+            )
+        })
+}

@@ -4,6 +4,7 @@
 use crate::app::RedcodeDesktop;
 use crate::daemon::format_terminal_lines;
 use crate::diff::parse_unified_patch;
+use crate::icons::{RcIcon, icon_button};
 use crate::state::{
     InspectorTab, compute_context_breakdown, compute_context_percent, directory_basename,
     session_display_title, truncate_chars,
@@ -12,104 +13,67 @@ use reddb_design_system_gpui::{
     Appearance, ButtonStyle, ControlSize, TextRole,
     app::{Diff, PropertyPanel, UsageMeter},
     base::{
-        Badge, Button, ButtonVariant, Card, CodeBlock, DropdownMenu, EmptyState, Eyebrow, Heading,
-        MenuAction, StatusIndicator, Text, Tone,
+        Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, Heading,
+        StatusIndicator, Text, Tone,
     },
     data::TerminalSession,
     gpui::{prelude::FluentBuilder as _, *},
 };
 
+fn extension_icon(tab: InspectorTab) -> RcIcon {
+    match tab {
+        InspectorTab::Review => RcIcon::Review,
+        InspectorTab::Terminal => RcIcon::Terminal,
+        InspectorTab::File => RcIcon::FileTree,
+        InspectorTab::Context => RcIcon::Activity,
+        InspectorTab::Details => RcIcon::Sliders,
+        InspectorTab::Execution => RcIcon::Activity,
+        InspectorTab::Delivery => RcIcon::BranchOut,
+        InspectorTab::Btw => RcIcon::Help,
+        InspectorTab::Debug => RcIcon::Terminal,
+        InspectorTab::Creator => RcIcon::Extensions,
+        InspectorTab::Design => RcIcon::Models,
+        InspectorTab::Browser => RcIcon::Globe,
+        InspectorTab::Pairing => RcIcon::Server,
+        InspectorTab::Import => RcIcon::FolderAdd,
+        InspectorTab::Ssh => RcIcon::Server,
+        InspectorTab::Wsl => RcIcon::Terminal,
+        InspectorTab::Updater => RcIcon::Refresh,
+        InspectorTab::Office => RcIcon::Folder,
+    }
+}
+
+fn extension_summary(tab: InspectorTab) -> &'static str {
+    match tab {
+        InspectorTab::Review => "Unified diffs, snapshots, and inline review comments",
+        InspectorTab::Terminal => "Interactive PTY sessions and shell runner",
+        InspectorTab::File => "Browse project files and preview source code",
+        InspectorTab::Context => "Token usage, context window budget, and compaction",
+        InspectorTab::Details => "Session metadata, artifacts, and model info",
+        InspectorTab::Execution => "Live execution graph, subagents, and monitors",
+        InspectorTab::Delivery => "Git branch status, worktrees, and PR review",
+        InspectorTab::Btw => "Parallel side questions without mutating the thread",
+        InspectorTab::Debug => "Live SSE event stream inspector and raw JSON",
+        InspectorTab::Creator => "Visual components and project plugins",
+        InspectorTab::Design => "Visual design revisions and live preview links",
+        InspectorTab::Browser => "Web search and browser inspection tools",
+        InspectorTab::Pairing => "Remote access pairing codes and mobile clients",
+        InspectorTab::Import => "Import sessions from Claude Code, Codex, or Cursor",
+        InspectorTab::Ssh => "Remote SSH host sessions and daemon forwarding",
+        InspectorTab::Wsl => "Windows Subsystem for Linux workspace environments",
+        InspectorTab::Updater => "Release channel and binary version status",
+        InspectorTab::Office => "Microsoft Office document and spreadsheet tools",
+    }
+}
+
 impl RedcodeDesktop {
-    pub fn render_workbench_pane(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        let p = a.palette();
-        let s = a.spatial();
-
-        let weak = cx.entity().downgrade();
-        let add_actions: Vec<MenuAction> = InspectorTab::ALL
-            .iter()
-            .filter(|tab| !self.disabled_extensions.contains(tab.id()))
-            .map(|&tab| {
-                let w = weak.clone();
-                let open_mark = if self.open_inspector_tabs.contains(&tab) {
-                    "✓ "
-                } else {
-                    ""
-                };
-                MenuAction::new(format!("{open_mark}{}", tab.label()), move |window, cx| {
-                    let _ = w.update(cx, |app, cx| {
-                        app.open_inspector_ext(tab, window, cx);
-                    });
-                })
-            })
-            .collect();
-
-        let mut tab_bar = div()
-            .flex_none()
-            .px(s.inset_sm())
-            .py(px(6.))
-            .border_b_1()
-            .border_color(p.border.gpui())
-            .bg(p.canvas.gpui())
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(4.));
-
-        let mut tabs_row = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(4.));
-
-        for &tab in &self.open_inspector_tabs {
-            let selected = self.inspector_tab == tab;
-            let label = if tab == InspectorTab::Review && !self.active_session.diffs.is_empty() {
-                format!("Review ({})", self.active_session.diffs.len())
-            } else if tab == InspectorTab::Debug && !self.sse_debug_log.is_empty() {
-                format!("Debug ({})", self.sse_debug_log.len())
-            } else {
-                tab.label().to_owned()
-            };
-            tabs_row = tabs_row.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(
-                        a.button(
-                            SharedString::from(format!("wb-tab-{}", tab.id())),
-                            label,
-                            ButtonStyle::Segment { selected },
-                            None,
-                        )
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.open_inspector_ext(tab, window, cx);
-                        })),
-                    )
-                    .when(self.open_inspector_tabs.len() > 1 && selected, |row| {
-                        row.child(
-                            Button::new(
-                                a,
-                                SharedString::from(format!("wb-close-{}", tab.id())),
-                                "×",
-                            )
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.close_inspector_ext(tab, cx);
-                            })),
-                        )
-                    }),
-            );
-        }
-
-        tab_bar = tab_bar
-            .child(tabs_row)
-            .child(DropdownMenu::new(a, "wb-add-ext", "+ Ext", add_actions));
-
-        let body = match self.inspector_tab {
+    fn render_extension_body(
+        &self,
+        tab: InspectorTab,
+        a: &Appearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match tab {
             InspectorTab::Review => self.render_ext_review(a, cx),
             InspectorTab::Terminal => self.render_ext_terminal(a, cx),
             InspectorTab::File => self.render_ext_file(a, cx),
@@ -128,18 +92,368 @@ impl RedcodeDesktop {
             InspectorTab::Wsl => self.render_ext_wsl(a, cx),
             InspectorTab::Updater => self.render_ext_updater(a),
             InspectorTab::Office => self.render_ext_office(a, cx),
-        };
+        }
+    }
+
+    fn render_workbench_launcher(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let p = a.palette();
+        let s = a.spatial();
+        let mut grid = div().flex().flex_wrap().gap(s.gap_sm());
+
+        for tab in InspectorTab::ALL {
+            if self.disabled_extensions.contains(tab.id()) {
+                continue;
+            }
+            let is_open = self.open_inspector_tabs.contains(&tab);
+            grid = grid.child(
+                div()
+                    .id(SharedString::from(format!("wb-launch-{}", tab.id())))
+                    .w(px(196.))
+                    .p(s.inset_sm())
+                    .rounded(a.radius())
+                    .border_1()
+                    .border_color(if is_open {
+                        p.ink.gpui()
+                    } else {
+                        p.border.gpui()
+                    })
+                    .bg(p.raised.gpui())
+                    .hover(|st| st.bg(p.hover.gpui()))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.open_inspector_ext(tab, window, cx);
+                    }))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .text_color(p.ink.gpui())
+                                    .child(extension_icon(tab).render(px(14.)))
+                                    .child(
+                                        Text::new(a, tab.label())
+                                            .role(TextRole::Caption)
+                                            .medium(true),
+                                    ),
+                            )
+                            .when(is_open, |r| {
+                                r.child(
+                                    div()
+                                        .text_color(p.success.gpui())
+                                        .child(RcIcon::Check.render(px(12.))),
+                                )
+                            }),
+                    )
+                    .child(
+                        Text::new(a, extension_summary(tab))
+                            .role(TextRole::Caption)
+                            .muted(true),
+                    ),
+            );
+        }
 
         div()
+            .id("wb-launcher-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .p(s.inset_md())
+            .flex()
+            .flex_col()
+            .gap(s.gap_md())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(Heading::new(a, "Workbench Extensions").level(3))
+                            .child(
+                                Text::new(a, "Open any built-in RedCode panel in this workbench.")
+                                    .role(TextRole::Caption)
+                                    .muted(true),
+                            ),
+                    )
+                    .child(icon_button(
+                        a,
+                        "wb-launcher-close",
+                        RcIcon::Close,
+                        "Close launcher",
+                        false,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.workbench_launcher_open = false;
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(grid)
+            .into_any_element()
+    }
+
+    pub fn render_workbench_pane(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let p = a.palette();
+        let s = a.spatial();
+
+        let mut tabs_row = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .overflow_hidden();
+
+        for &tab in &self.open_inspector_tabs {
+            let selected = !self.workbench_launcher_open && self.inspector_tab == tab;
+            let label = if tab == InspectorTab::Review && !self.active_session.diffs.is_empty() {
+                format!("Review ({})", self.active_session.diffs.len())
+            } else if tab == InspectorTab::Creator {
+                "Creator components".to_owned()
+            } else if tab == InspectorTab::Debug && !self.sse_debug_log.is_empty() {
+                format!("Debug ({})", self.sse_debug_log.len())
+            } else {
+                tab.label().to_owned()
+            };
+            tabs_row = tabs_row.child(
+                div()
+                    .id(SharedString::from(format!("wb-tab-{}", tab.id())))
+                    .h_full()
+                    .px(px(8.))
+                    .border_b_2()
+                    .border_color(if selected {
+                        p.ink.gpui()
+                    } else {
+                        transparent_black()
+                    })
+                    .hover(|st| st.bg(p.hover.gpui()))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.open_inspector_ext(tab, window, cx);
+                    }))
+                    .child(
+                        Text::new(a, label)
+                            .role(TextRole::Caption)
+                            .medium(selected)
+                            .muted(!selected),
+                    )
+                    .when(self.open_inspector_tabs.len() > 1 && selected, |row| {
+                        row.child(
+                            div()
+                                .id(SharedString::from(format!("wb-close-{}", tab.id())))
+                                .size(px(16.))
+                                .rounded(px(3.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(p.muted.gpui())
+                                .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.close_inspector_ext(tab, cx);
+                                }))
+                                .child(RcIcon::Close.render(px(11.))),
+                        )
+                    }),
+            );
+        }
+
+        tabs_row = tabs_row.child(icon_button(
+            a,
+            "wb-add-ext",
+            RcIcon::Plus,
+            "Open extension launcher",
+            self.workbench_launcher_open,
+            false,
+            cx.listener(|app, _, _, cx| {
+                app.workbench_launcher_open = !app.workbench_launcher_open;
+                cx.notify();
+            }),
+        ));
+
+        let right_actions = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(icon_button(
+                a,
+                "wb-open-folder",
+                RcIcon::Folder,
+                "Open project directory",
+                false,
+                false,
+                cx.listener(|app, _, _, cx| {
+                    app.open_active_directory_in_os(cx);
+                }),
+            ))
+            .child(icon_button(
+                a,
+                "wb-move-down",
+                RcIcon::ArrowDownToLine,
+                "Move active tab to bottom split",
+                self.workbench_split_open,
+                false,
+                cx.listener(|app, _, window, cx| {
+                    app.move_active_workbench_tab_down(window, cx);
+                }),
+            ))
+            .child(icon_button(
+                a,
+                "wb-split-bottom",
+                RcIcon::LayoutBottom,
+                "Toggle bottom split pane",
+                self.workbench_split_open,
+                false,
+                cx.listener(|app, _, window, cx| {
+                    app.toggle_workbench_split(window, cx);
+                }),
+            ))
+            .child(icon_button(
+                a,
+                "wb-expand-toggle",
+                if self.workbench_expanded {
+                    RcIcon::LayoutRightPartial
+                } else {
+                    RcIcon::LayoutRightFull
+                },
+                if self.workbench_expanded {
+                    "Restore workbench width"
+                } else {
+                    "Expand workbench width"
+                },
+                self.workbench_expanded,
+                false,
+                cx.listener(|app, _, _, cx| {
+                    app.toggle_workbench_expanded(cx);
+                }),
+            ));
+
+        let tab_bar = div()
+            .flex_none()
+            .h(px(44.))
+            .px(s.inset_sm())
+            .border_b_1()
+            .border_color(p.border.gpui())
+            .bg(p.canvas.gpui())
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.))
+            .child(tabs_row)
+            .child(right_actions);
+
+        let top_body = if self.workbench_launcher_open {
+            self.render_workbench_launcher(a, cx)
+        } else {
+            self.render_extension_body(self.inspector_tab, a, cx)
+        };
+
+        let mut root = div()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(p.sunken.gpui())
+            .bg(p.canvas.gpui())
             .flex()
             .flex_col()
             .child(tab_bar)
-            .child(div().flex_1().min_h_0().overflow_hidden().child(body))
-            .into_any_element()
+            .child(div().flex_1().min_h_0().overflow_hidden().child(top_body));
+
+        if self.workbench_split_open {
+            let quick_bottom_tabs = [
+                InspectorTab::Terminal,
+                InspectorTab::Review,
+                InspectorTab::Execution,
+                InspectorTab::Btw,
+                InspectorTab::Debug,
+            ];
+            let mut bottom_tabs_row = div().flex().items_center().gap(px(4.));
+            for tab in quick_bottom_tabs {
+                let sel = self.workbench_bottom_tab == tab;
+                bottom_tabs_row = bottom_tabs_row.child(
+                    div()
+                        .id(SharedString::from(format!("wb-bot-tab-{}", tab.id())))
+                        .h(px(34.))
+                        .px(px(8.))
+                        .border_b_2()
+                        .border_color(if sel {
+                            p.ink.gpui()
+                        } else {
+                            transparent_black()
+                        })
+                        .hover(|st| st.bg(p.hover.gpui()))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.workbench_bottom_tab = tab;
+                            app.load_inspector_tab_data(tab, window, cx);
+                            cx.notify();
+                        }))
+                        .child(
+                            Text::new(a, tab.label())
+                                .role(TextRole::Caption)
+                                .medium(sel)
+                                .muted(!sel),
+                        ),
+                );
+            }
+
+            let bottom_body = self.render_extension_body(self.workbench_bottom_tab, a, cx);
+            root = root.child(
+                div()
+                    .flex_1()
+                    .min_h(px(200.))
+                    .border_t_1()
+                    .border_color(p.border.gpui())
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex_none()
+                            .h(px(34.))
+                            .px(s.inset_sm())
+                            .border_b_1()
+                            .border_color(p.border.gpui())
+                            .bg(p.canvas.gpui())
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(bottom_tabs_row)
+                            .child(icon_button(
+                                a,
+                                "wb-bot-close",
+                                RcIcon::Close,
+                                "Close bottom split",
+                                false,
+                                false,
+                                cx.listener(|app, _, _, cx| {
+                                    app.workbench_split_open = false;
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .child(div().flex_1().min_h_0().overflow_hidden().child(bottom_body)),
+            );
+        }
+
+        root.into_any_element()
     }
 
     // ---------- 1. review (Diff + file tree + inline review comments -> composer) ----------
@@ -1172,69 +1486,199 @@ impl RedcodeDesktop {
         root.into_any_element()
     }
 
-    // ---------- 10. creator (Visual Components & Plugins) ----------
+    // ---------- 10. creator (Visual Components & Plugins — 1:1 with RedCode right pane) ----------
     fn render_ext_creator(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let p = a.palette();
         let s = a.spatial();
-        let mut root = div()
-            .id("ext-creator-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .p(s.inset_md())
+        let visual_active = self.creator_subtab == 0;
+        let plugins_active = self.creator_subtab == 1;
+        let project_name = self
+            .selected_session_id
+            .as_deref()
+            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
+            .map(|s| directory_basename(&s.location.directory))
+            .unwrap_or_else(|| "project".into());
+
+        let sub_header = div()
+            .flex_none()
+            .px(s.inset_md())
+            .border_b_1()
+            .border_color(p.border.gpui())
             .flex()
-            .flex_col()
-            .gap(s.gap_md())
+            .items_center()
+            .justify_between()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .child(Heading::new(a, "Creator Components & Plugins").level(3))
+                    .gap(px(14.))
                     .child(
-                        Button::new(a, "btn-refresh-creator", "Refresh")
+                        div()
+                            .id("creator-sub-visual")
+                            .py(px(8.))
+                            .border_b_2()
+                            .border_color(if visual_active {
+                                p.ink.gpui()
+                            } else {
+                                transparent_black()
+                            })
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.creator_subtab = 0;
+                                cx.notify();
+                            }))
+                            .child(
+                                Text::new(a, "Visual")
+                                    .role(TextRole::Caption)
+                                    .medium(visual_active)
+                                    .muted(!visual_active),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("creator-sub-plugins")
+                            .py(px(8.))
+                            .border_b_2()
+                            .border_color(if plugins_active {
+                                p.ink.gpui()
+                            } else {
+                                transparent_black()
+                            })
+                            .cursor_pointer()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.creator_subtab = 1;
+                                cx.notify();
+                            }))
+                            .child(
+                                Text::new(a, "Plugins")
+                                    .role(TextRole::Caption)
+                                    .medium(plugins_active)
+                                    .muted(!plugins_active),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(icon_button(
+                        a,
+                        "btn-refresh-creator",
+                        RcIcon::Refresh,
+                        "Refresh Creator components & plugins",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_inspector_tab_data(InspectorTab::Creator, window, cx);
+                        }),
+                    ))
+                    .child(
+                        Button::new(a, "btn-creator-create", "+ Create")
                             .variant(ButtonVariant::Secondary)
                             .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_inspector_tab_data(InspectorTab::Creator, window, cx);
+                                app.switch_agent("creator".into(), window, cx);
                             })),
                     ),
             );
 
-        root = root.child(Eyebrow::new(a, "Visual Components"));
-        if self.active_session.creator_components.is_empty() {
-            root = root.child(
-                Text::new(
+        let project_bar = div()
+            .flex_none()
+            .px(s.inset_md())
+            .py(px(8.))
+            .border_b_1()
+            .border_color(p.border.gpui())
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(Text::new(a, project_name).role(TextRole::Caption).muted(true))
+            .child(
+                Button::new(
                     a,
-                    "No components installed in this project. Ask Creator to build an interactive artifact.",
+                    "btn-creator-install",
+                    if visual_active {
+                        "Install component"
+                    } else {
+                        "Install plugin"
+                    },
                 )
-                .role(TextRole::Caption)
-                .muted(true),
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Sm)
+                .on_click(cx.listener(|app, _, window, cx| {
+                    app.load_inspector_tab_data(InspectorTab::Creator, window, cx);
+                })),
             );
-        } else {
-            for comp in &self.active_session.creator_components {
-                root = root.child(
-                    Card::new(a)
+
+        let mut content = div()
+            .id("ext-creator-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(s.inset_md())
+            .flex()
+            .flex_col()
+            .gap(s.gap_sm());
+
+        if visual_active {
+            if self.active_session.creator_components.is_empty() {
+                content = content.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
                         .child(
-                            Text::new(a, comp.name.clone().unwrap_or_else(|| comp.id.clone()))
+                            Text::new(a, "No components installed in this project")
                                 .role(TextRole::Body)
                                 .medium(true),
                         )
-                        .when_some(comp.description.clone(), |c, d| {
-                            c.child(Text::new(a, d).role(TextRole::Caption).muted(true))
-                        }),
+                        .child(
+                            Text::new(
+                                a,
+                                "Ask Creator to build an interactive artifact, then install a published revision here or through its component tool.",
+                            )
+                            .role(TextRole::Caption)
+                            .muted(true),
+                        ),
                 );
+            } else {
+                for comp in &self.active_session.creator_components {
+                    content = content.child(
+                        Card::new(a)
+                            .child(
+                                Text::new(a, comp.name.clone().unwrap_or_else(|| comp.id.clone()))
+                                    .role(TextRole::Body)
+                                    .medium(true),
+                            )
+                            .when_some(comp.description.clone(), |c, d| {
+                                c.child(Text::new(a, d).role(TextRole::Caption).muted(true))
+                            }),
+                    );
+                }
             }
-        }
-
-        root = root.child(Eyebrow::new(a, "Project Plugins"));
-        if self.active_session.creator_plugins.is_empty() {
-            root = root.child(
-                Text::new(a, "No Creator plugins installed.")
-                    .role(TextRole::Caption)
-                    .muted(true),
+        } else if self.active_session.creator_plugins.is_empty() {
+            content = content.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        Text::new(a, "No plugins installed in this project")
+                            .role(TextRole::Body)
+                            .medium(true),
+                    )
+                    .child(
+                        Text::new(
+                            a,
+                            "Ask Creator to package a plugin or install a published revision for this workspace.",
+                        )
+                        .role(TextRole::Caption)
+                        .muted(true),
+                    ),
             );
         } else {
             for (idx, plug) in self.active_session.creator_plugins.iter().enumerate() {
-                root = root.child(
+                content = content.child(
                     Card::new(a).child(
                         div()
                             .flex()
@@ -1257,7 +1701,14 @@ impl RedcodeDesktop {
             }
         }
 
-        root.into_any_element()
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(sub_header)
+            .child(project_bar)
+            .child(content)
+            .into_any_element()
     }
 
     // ---------- 11. design (Design Mode sessions & browser preview) ----------

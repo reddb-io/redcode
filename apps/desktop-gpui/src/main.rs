@@ -8,6 +8,7 @@ mod daemon;
 mod diff;
 mod docks;
 mod forms;
+mod icons;
 mod markdown;
 mod persistence;
 mod settings;
