@@ -1772,6 +1772,63 @@ recordHistory = "redcode_app::shell::navigation::resource_history::record_histor
 setHistoryRetention = "redcode_app::shell::navigation::resource_history::set_history_retention"
 
 [[module]]
+ts = "packages/app/src/shell/notifications/coordinator.ts"
+status = "ported"
+rust = "shell/notifications/coordinator.rs"
+module = "redcode_app::shell::notifications::coordinator"
+ported_at = "2026-12-10T20:22:09Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/shell/notifications/coordinator.ts" = "24e6d42df56bc0e47893a23c5ce848825946ac37"
+
+[module.symbols]
+createNotificationCoordinator = "redcode_app::shell::notifications::coordinator::create_notification_coordinator"
+
+[[module]]
+ts = "packages/app/src/shell/notifications/notification.tsx"
+status = "ported"
+rust = "shell/notifications/notification.rs"
+module = "redcode_app::shell::notifications::notification"
+ported_at = "2026-12-10T20:22:24Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = [
+    "packages/app/src/shell/notifications/notification.test.ts",
+    "packages/app/src/shell/notifications/notification-alert.test.ts",
+]
+
+[module.ts_blobs]
+"packages/app/src/shell/notifications/notification-alert.test.ts" = "b3d1fdff8cfd9f6061d3dead2e4ff42de9db10d7"
+"packages/app/src/shell/notifications/notification.test.ts" = "d14f6d574404da3e4c716cd683dcc138c9cfae6d"
+"packages/app/src/shell/notifications/notification.tsx" = "1ab68f08c5abe99752514c39b66149314cb9cfad"
+
+[module.symbols]
+Notification = "redcode_app::shell::notifications::notification::Notification"
+NotificationStore = "redcode_app::shell::notifications::notification::NotificationStore"
+createServerNotificationState = "redcode_app::shell::notifications::notification::create_server_notification_state"
+openNotificationSession = "redcode_app::shell::notifications::notification::open_notification_session"
+useNotification = "shell::notifications::notification::create_server_notification_state"
+
+[[module]]
+ts = "packages/app/src/shell/notifications/sound.ts"
+status = "ported"
+rust = "shell/notifications/sound.rs"
+module = "redcode_app::shell::notifications::sound"
+ported_at = "2026-12-10T20:22:17Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/shell/notifications/sound.ts" = "f97c7403da486a00c3e2ad289fd99cb205f451b2"
+
+[module.symbols]
+SOUND_OPTIONS = "redcode_app::shell::notifications::sound::SOUND_OPTIONS"
+SoundID = "redcode_app::shell::notifications::sound::SoundID"
+SoundOption = "redcode_app::shell::notifications::sound::SoundOption"
+playSound = "redcode_app::shell::notifications::sound::play_sound"
+playSoundById = "redcode_app::shell::notifications::sound::play_sound_by_id"
+soundSrc = "redcode_app::shell::notifications::sound::sound_src"
+
+[[module]]
 ts = "packages/app/src/shell/routes/session.ts"
 status = "ported"
 rust = "shell/routes/session.rs"
@@ -2180,6 +2237,63 @@ workspaceDefaultSelection = "redcode_app::workspaces::paths::workspace_default_s
 workspaceDirectories = "redcode_app::workspaces::paths::workspace_directories"
 workspaceInventory = "redcode_app::workspaces::paths::workspace_inventory"
 workspaceSelectionDestination = "redcode_app::workspaces::paths::workspace_selection_destination"
+
+[[module]]
+ts = "packages/app/src/workspaces/selection/domain.ts"
+status = "ported"
+rust = "workspaces/selection/domain.rs"
+module = "redcode_app::workspaces::selection::domain"
+ported_at = "2026-12-10T20:22:02Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/workspaces/selection/domain.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/workspaces/selection/domain.test.ts" = "b8d87df4f02789f7c1c4d9fb5883a3e32218afc7"
+"packages/app/src/workspaces/selection/domain.ts" = "1a565984bd69f515496e8346a2386677c6c28be5"
+
+[module.symbols]
+absoluteTreePath = "redcode_app::workspaces::selection::domain::absolute_tree_path"
+activeTreeNavigation = "redcode_app::workspaces::selection::domain::active_tree_navigation"
+advanceTreePreload = "redcode_app::workspaces::selection::domain::advance_tree_preload"
+canonicalPickerPath = "redcode_app::workspaces::selection::domain::canonical_picker_path"
+cleanPickerInput = "redcode_app::workspaces::selection::domain::clean_picker_input"
+createDirectorySearch = "redcode_app::workspaces::selection::domain::create_directory_search"
+createPriorityTaskQueue = "redcode_app::workspaces::selection::domain::create_priority_task_queue"
+currentPickerSuggestions = "redcode_app::workspaces::selection::domain::current_picker_suggestions"
+displayPickerPath = "redcode_app::workspaces::selection::domain::display_picker_path"
+joinPickerPath = "redcode_app::workspaces::selection::domain::join_picker_path"
+listPickerDirectory = "redcode_app::workspaces::selection::domain::list_picker_directory"
+nativePickerPath = "redcode_app::workspaces::selection::domain::native_picker_path"
+nextSuggestionIndex = "redcode_app::workspaces::selection::domain::next_suggestion_index"
+nextTreeScrollTop = "redcode_app::workspaces::selection::domain::next_tree_scroll_top"
+normalizePickerDrive = "redcode_app::workspaces::selection::domain::normalize_picker_drive"
+normalizePickerPath = "redcode_app::workspaces::selection::domain::normalize_picker_path"
+pickerAbsoluteInput = "redcode_app::workspaces::selection::domain::picker_absolute_input"
+pickerAbsolutePath = "redcode_app::workspaces::selection::domain::picker_absolute_path"
+pickerFileSearchQuery = "redcode_app::workspaces::selection::domain::picker_file_search_query"
+pickerMode = "redcode_app::workspaces::selection::domain::picker_mode"
+pickerParent = "redcode_app::workspaces::selection::domain::picker_parent"
+pickerRelativePath = "redcode_app::workspaces::selection::domain::picker_relative_path"
+pickerRoot = "redcode_app::workspaces::selection::domain::picker_root"
+preloadTreeDirectories = "redcode_app::workspaces::selection::domain::preload_tree_directories"
+selectedTreePath = "redcode_app::workspaces::selection::domain::selected_tree_path"
+treeEntries = "redcode_app::workspaces::selection::domain::tree_entries"
+treePathWithin = "redcode_app::workspaces::selection::domain::tree_path_within"
+trimPickerPath = "redcode_app::workspaces::selection::domain::trim_picker_path"
+
+[[module]]
+ts = "packages/app/src/workspaces/selection/policy.ts"
+status = "ported"
+rust = "workspaces/selection/policy.rs"
+module = "redcode_app::workspaces::selection::policy"
+ported_at = "2026-12-10T20:21:55Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/workspaces/selection/policy.ts" = "b92a2828ffcf5da13996952102819b267683ff81"
+
+[module.symbols]
+directoryPickerKind = "redcode_app::workspaces::selection::policy::directory_picker_kind"
 
 [[module]]
 ts = "packages/gui-extensions/src/browser/address.ts"

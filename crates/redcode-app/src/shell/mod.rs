@@ -1,6 +1,7 @@
 pub mod errors;
 pub mod layout;
 pub mod navigation;
+pub mod notifications;
 pub mod routes;
 pub mod state;
 pub mod tabs;
