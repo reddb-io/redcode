@@ -1,0 +1,120 @@
+# Port progress. Maintained by `rustify start|done|skip`; edit notes by hand.
+
+[[module]]
+ts = "packages/util/src/base64.ts"
+status = "ported"
+rust = "util/base64.rs"
+module = "redcode_app::util::base64"
+ported_at = "2026-12-10T13:00:57Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/base64.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/base64.test.ts" = "36520474eafce7d4ec9213318c94b857ae7fedbc"
+"packages/util/src/base64.ts" = "b7df040e3db10f3ca2e4e84d453485597e50ac90"
+
+[module.symbols]
+base64ToBytes = "redcode_app::util::base64::base64_to_bytes"
+bytesToBase64 = "redcode_app::util::base64::bytes_to_base64"
+
+[[module]]
+ts = "packages/util/src/encode.ts"
+status = "ported"
+rust = "util/encode.rs"
+module = "redcode_app::util::encode"
+ported_at = "2026-12-10T13:00:32Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/encode.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/encode.test.ts" = "77e3e71716ccb281fa2cf6e741838dbc3983f0b6"
+"packages/util/src/encode.ts" = "33718bc07511b63df2d9f335985b64e2dff0e045"
+
+[module.symbols]
+base64Decode = "redcode_app::util::encode::base64_decode"
+base64Encode = "redcode_app::util::encode::base64_encode"
+checksum = "redcode_app::util::encode::checksum"
+sampledChecksum = "redcode_app::util::encode::sampled_checksum"
+
+[[module]]
+ts = "packages/util/src/integration-connections.ts"
+status = "ported"
+rust = "util/integration_connections.rs"
+module = "redcode_app::util::integration_connections"
+ported_at = "2026-12-10T13:01:45Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/test/integration-connections.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/integration-connections.ts" = "4310d2693c402b240930e4ab9e097e51f1eecfbd"
+"packages/util/test/integration-connections.test.ts" = "343933a62cde6e16d4105096aabc56479df525b4"
+
+[module.symbols]
+connectMethods = "redcode_app::util::integration_connections::connect_methods"
+connectionSummary = "redcode_app::util::integration_connections::connection_summary"
+credentialConnections = "redcode_app::util::integration_connections::credential_connections"
+executorAccountLabel = "redcode_app::util::integration_connections::executor_account_label"
+modelAccountLabel = "redcode_app::util::integration_connections::model_account_label"
+modelAuthRoute = "redcode_app::util::integration_connections::model_auth_route"
+modelAuthRouteDescription = "redcode_app::util::integration_connections::ModelAuthRoute::description"
+
+[[module]]
+ts = "packages/util/src/path.ts"
+status = "ported"
+rust = "util/path.rs"
+module = "redcode_app::util::path"
+ported_at = "2026-12-10T13:00:00Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/path.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/path.test.ts" = "1330485d3f8b08d6d51ecf06cebe5bb8cca091f3"
+"packages/util/src/path.ts" = "ce81034a0668bd18d382fb3c5b3ec10ad71f2845"
+
+[module.symbols]
+comparablePath = "redcode_app::util::path::comparable_path"
+containsDirectory = "redcode_app::util::path::contains_directory"
+encodeFilePath = "redcode_app::util::path::encode_file_path"
+getDirectory = "redcode_app::util::path::get_directory"
+getFilename = "redcode_app::util::path::get_filename"
+getFilenameTruncated = "redcode_app::util::path::get_filename_truncated"
+isLineRangeHash = "redcode_app::util::path::is_line_range_hash"
+owningWorktree = "redcode_app::util::path::owning_worktree"
+parsePathLineSuffix = "redcode_app::util::path::parse_path_line_suffix"
+sameDirectory = "redcode_app::util::path::same_directory"
+truncateMiddle = "redcode_app::util::path::truncate_middle"
+
+[[module]]
+ts = "packages/util/src/session-title-fallback.ts"
+status = "ported"
+rust = "util/session_title_fallback.rs"
+module = "redcode_app::util::session_title_fallback"
+ported_at = "2026-12-10T13:02:07Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/test/session-title-fallback.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/session-title-fallback.ts" = "30b9249bb31b2163b9baf195b4677066dbcc36db"
+"packages/util/test/session-title-fallback.test.ts" = "d55f109905784a6c47eeebcb1ec7bcead7b1c7b0"
+
+[module.symbols]
+displayLabel = "redcode_app::util::session_title_fallback::display_label"
+isExactRootFallback = "redcode_app::util::session_title_fallback::is_exact_root_fallback"
+isFallbackTitle = "redcode_app::util::session_title_fallback::is_fallback_title"
+withTimestampedFallback = "redcode_app::util::session_title_fallback::with_timestamped_fallback"
+
+[[module]]
+ts = "packages/util/src/uuid.ts"
+status = "ported"
+rust = "util/uuid.rs"
+module = "redcode_app::util::uuid"
+ported_at = "2026-12-10T13:01:21Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/uuid.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/uuid.test.ts" = "4c193df031df1d54c3f7aceeb0707e8b4dfa0a47"
+"packages/util/src/uuid.ts" = "ba17a5feff51873edf951f3c447ec5fdffb0b426"
+
+[module.symbols]
+uuid = "redcode_app::util::uuid::uuid"

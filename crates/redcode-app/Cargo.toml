@@ -1,0 +1,10 @@
+[package]
+name = "redcode-app"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "1:1 rustify-tracked Rust port of @opencode/app (RedCode Desktop domain, composer, session, workbench, and extension models)"
+
+[dependencies]
+anyhow = "1"

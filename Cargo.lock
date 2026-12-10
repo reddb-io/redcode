@@ -5855,6 +5855,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "redcode-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "redcode-client"
 version = "0.1.0"
 dependencies = [

@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/redcode-client",
+  "crates/redcode-app",
   "apps/desktop-gpui",
 ]
 exclude = [

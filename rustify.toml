@@ -1,0 +1,37 @@
+# rustify configuration for RedCode Desktop (`@opencode/app` -> `crates/redcode-app`).
+# Every path below is relative to the git repository root.
+
+state_dir = "port"
+upstream = "origin/main"
+conventions = "port/PORTING.md"
+
+roots = ["packages/app/src"]
+packages_dir = "packages"
+primary_package = "@opencode/app"
+
+rust_crate = "crates/redcode-app"
+rust_crate_name = "redcode_app"
+
+exclude = [
+  "packages/app/e2e/**",
+  "packages/app/src/vite.icons.ts",
+  "packages/app/src/index.css",
+  "packages/app/happydom.ts",
+]
+
+extensions = ["ts", "tsx"]
+
+test_markers = ["/__tests__/", "/test-browser/", ".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"]
+binary_test_markers = ["/e2e/"]
+
+# Workspace packages already provided natively in Rust:
+# - `@reddb-io/design-system` -> `vendor/design-system-gpui/rust/reddb-io-design-system-gpui`
+# - `@opencode/client`        -> `crates/redcode-client`
+external_packages = [
+  "@reddb-io/design-system",
+  "@opencode/client",
+]
+
+[batch]
+max_files = 6
+max_lines = 800
