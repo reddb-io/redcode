@@ -351,6 +351,27 @@ createPhaseState = "redcode_app::new_session::phase_runner::create_phase_state"
 transitionPhase = "redcode_app::new_session::phase_runner::transition_phase"
 
 [[module]]
+ts = "packages/app/src/new-session/workspace/controller.ts"
+status = "ported"
+rust = "new_session/workspace/controller.rs"
+module = "redcode_app::new_session::workspace::controller"
+ported_at = "2026-12-10T20:01:16Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/new-session/workspace/controller.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/new-session/workspace/controller.test.ts" = "0e29cf7144d4f421cb8f9ea2bfeefaab8434bd98"
+"packages/app/src/new-session/workspace/controller.ts" = "060561f975d3bdaab4b695d01812766223f4f021"
+
+[module.symbols]
+NewSessionWorkspaceController = "redcode_app::new_session::workspace::controller::NewSessionWorkspaceController"
+createNewSessionWorkspaceController = "redcode_app::new_session::workspace::controller::create_new_session_workspace_controller"
+cycleNewSessionWorktree = "redcode_app::new_session::workspace::controller::cycle_new_session_worktree"
+resolveNewSessionBranch = "redcode_app::new_session::workspace::controller::resolve_new_session_branch"
+resolveNewSessionGit = "redcode_app::new_session::workspace::controller::resolve_new_session_git"
+resolveNewSessionWorktree = "redcode_app::new_session::workspace::controller::resolve_new_session_worktree"
+
+[[module]]
 ts = "packages/app/src/providers/catalog/connect-order.ts"
 status = "ported"
 rust = "providers/catalog/connect_order.rs"
@@ -742,6 +763,26 @@ isLocalSessionNotFoundError = "redcode_app::runtime::server::errors::is_local_se
 isSessionNotFoundError = "redcode_app::runtime::server::errors::is_session_not_found_error"
 parseReadableConfigInvalidError = "redcode_app::runtime::server::errors::parse_readable_config_invalid_error"
 sessionNotFoundError = "redcode_app::runtime::server::errors::session_not_found_error"
+
+[[module]]
+ts = "packages/app/src/runtime/server/global-sync/bootstrap.ts"
+status = "ported"
+rust = "runtime/server/global_sync/bootstrap.rs"
+module = "redcode_app::runtime::server::global_sync::bootstrap"
+ported_at = "2026-12-10T20:00:40Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/global-sync/bootstrap.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/global-sync/bootstrap.test.ts" = "46b0da9d132a81ea138a5d9d6b62caf8e451bcad"
+"packages/app/src/runtime/server/global-sync/bootstrap.ts" = "ac5641cb9dbc4e44130a909baf3a55f7624d45a0"
+
+[module.symbols]
+bootstrapDirectory = "redcode_app::runtime::server::global_sync::bootstrap::bootstrap_directory"
+bootstrapGlobal = "redcode_app::runtime::server::global_sync::bootstrap::bootstrap_global"
+loadLspQuery = "redcode_app::runtime::server::global_sync::bootstrap::load_lsp_query"
+loadPathQuery = "redcode_app::runtime::server::global_sync::bootstrap::load_path_query"
+loadProjectsQuery = "redcode_app::runtime::server::global_sync::bootstrap::load_projects_query"
 
 [[module]]
 ts = "packages/app/src/runtime/server/global-sync/eviction.ts"
@@ -1140,6 +1181,26 @@ forwardedPairingAddress = "redcode_app::servers::connect::share::forwarded_pairi
 pairingAddresses = "redcode_app::servers::connect::share::pairing_addresses"
 
 [[module]]
+ts = "packages/app/src/servers/registry/controller.ts"
+status = "ported"
+rust = "servers/registry/controller.rs"
+module = "redcode_app::servers::registry::controller"
+ported_at = "2026-12-10T20:00:32Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/servers/registry/controller.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/servers/registry/controller.test.ts" = "a1ec7f039e526b81d24b5454aeafb81f2403d84e"
+"packages/app/src/servers/registry/controller.ts" = "74f9805539334fe801dc65e9e0b51c1aee74b387"
+
+[module.symbols]
+ServerActionsController = "redcode_app::servers::registry::controller::ServerActionsController"
+ServerCollectionController = "redcode_app::servers::registry::controller::ServerCollectionController"
+sortServerConnections = "redcode_app::servers::registry::controller::sort_server_connections"
+useServerActionsController = "servers::registry::controller::ServerActionsController"
+useServerCollectionController = "servers::registry::controller::ServerCollectionController"
+
+[[module]]
 ts = "packages/app/src/servers/registry/management.ts"
 status = "ported"
 rust = "servers/registry/management.rs"
@@ -1430,6 +1491,25 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 sessionLabel = "redcode_app::session::title::session_label"
 sessionTitle = "redcode_app::session::title::session_title"
+
+[[module]]
+ts = "packages/app/src/settings/general/behavior.ts"
+status = "ported"
+rust = "settings/general/behavior.rs"
+module = "redcode_app::settings::general::behavior"
+ported_at = "2026-12-10T20:00:22Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/settings/general/controllers.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/settings/general/behavior.ts" = "d9dcad0a5b288d1acb5c997a278ef663a641f0cb"
+"packages/app/src/settings/general/controllers.test.ts" = "c69aff69881e5092ce0cf94a67e74336e075f241"
+
+[module.symbols]
+ShellOption = "redcode_app::settings::general::behavior::ShellOption"
+ShellSelectOption = "redcode_app::settings::general::behavior::ShellSelectOption"
+createShellOptions = "redcode_app::settings::general::behavior::create_shell_options"
+createSoundPreviewController = "redcode_app::settings::general::behavior::create_sound_preview_controller"
 
 [[module]]
 ts = "packages/app/src/settings/model-data.ts"
@@ -1935,6 +2015,27 @@ MAX_MEDIA_BYTES = "redcode_app::workspaces::files::artifact::MAX_MEDIA_BYTES"
 fileContentFromBytes = "redcode_app::workspaces::files::artifact::file_content_from_bytes"
 
 [[module]]
+ts = "packages/app/src/workspaces/files/content-cache.ts"
+status = "ported"
+rust = "workspaces/files/content_cache.rs"
+module = "redcode_app::workspaces::files::content_cache"
+ported_at = "2026-12-10T20:00:49Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/workspaces/files/content-cache-accounting.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/workspaces/files/content-cache-accounting.test.ts" = "0cb026031febb07d966fd09d3c2f4ca0287fbaa9"
+"packages/app/src/workspaces/files/content-cache.ts" = "10ea605e5aa3ad39a9e7d790055e677a3cad60af"
+
+[module.symbols]
+approxBytes = "redcode_app::workspaces::files::content_cache::approx_bytes"
+evictContentLru = "redcode_app::workspaces::files::content_cache::evict_content_lru"
+hasFileContent = "redcode_app::workspaces::files::content_cache::has_file_content"
+removeFileContentBytes = "redcode_app::workspaces::files::content_cache::remove_file_content_bytes"
+resetFileContentLru = "redcode_app::workspaces::files::content_cache::reset_file_content_lru"
+touchFileContent = "redcode_app::workspaces::files::content_cache::touch_file_content"
+
+[[module]]
 ts = "packages/app/src/workspaces/files/path.ts"
 status = "ported"
 rust = "workspaces/files/path.rs"
@@ -1955,6 +2056,20 @@ stripQueryAndHash = "redcode_app::workspaces::files::path::strip_query_and_hash"
 unquoteGitPath = "redcode_app::workspaces::files::path::unquote_git_path"
 
 [[module]]
+ts = "packages/app/src/workspaces/files/tree-store.ts"
+status = "ported"
+rust = "workspaces/files/tree_store.rs"
+module = "redcode_app::workspaces::files::tree_store"
+ported_at = "2026-12-10T20:01:07Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/workspaces/files/tree-store.ts" = "c34f37217d4e28edc115ee428aa0f86abd1fdf75"
+
+[module.symbols]
+createFileTreeStore = "redcode_app::workspaces::files::tree_store::create_file_tree_store"
+
+[[module]]
 ts = "packages/app/src/workspaces/files/types.ts"
 status = "ported"
 rust = "workspaces/files/types.rs"
@@ -1971,6 +2086,21 @@ FileState = "redcode_app::workspaces::files::types::FileState"
 FileViewState = "redcode_app::workspaces::files::types::FileViewState"
 SelectedLineRange = "redcode_app::workspaces::files::types::SelectedLineRange"
 selectionFromLines = "redcode_app::workspaces::files::types::selection_from_lines"
+
+[[module]]
+ts = "packages/app/src/workspaces/files/view-cache.ts"
+status = "ported"
+rust = "workspaces/files/view_cache.rs"
+module = "redcode_app::workspaces::files::view_cache"
+ported_at = "2026-12-10T20:00:58Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/workspaces/files/view-cache.ts" = "40ca247f8f50701370a5ab8c7204f96e728c640e"
+
+[module.symbols]
+FileViewsSchema = "redcode_app::workspaces::files::view_cache::FileViewsSchema"
+createFileViewCache = "redcode_app::workspaces::files::view_cache::create_file_view_cache"
 
 [[module]]
 ts = "packages/app/src/workspaces/files/watcher.ts"
