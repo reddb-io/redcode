@@ -138,6 +138,27 @@ Info = "redcode_app::schema::cost_assessment::Info"
 Summary = "redcode_app::schema::cost_assessment::Summary"
 
 [[module]]
+ts = "packages/schema/src/credential.ts"
+status = "ported"
+rust = "schema/credential.rs"
+module = "redcode_app::schema::credential"
+ported_at = "2026-12-10T14:24:25Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/credential.ts" = "8f5680a54c84c5cc3a26e5069bc67a6fc150ec3d"
+
+[module.symbols]
+CreateInput = "redcode_app::schema::credential::CreateInput"
+Entry = "redcode_app::schema::credential::Entry"
+Event = "redcode_app::schema::credential::Event"
+External = "redcode_app::schema::credential::External"
+ID = "redcode_app::schema::credential::ID"
+Key = "redcode_app::schema::credential::Key"
+OAuth = "redcode_app::schema::credential::OAuth"
+Value = "redcode_app::schema::credential::Value"
+
+[[module]]
 ts = "packages/schema/src/event.ts"
 status = "ported"
 rust = "schema/event.rs"
@@ -353,6 +374,42 @@ descriptor = "redcode_app::schema::mcp_app::descriptor"
 mime = "redcode_app::schema::mcp_app::MIME"
 
 [[module]]
+ts = "packages/schema/src/model-presentation.ts"
+status = "ported"
+rust = "schema/model_presentation.rs"
+module = "redcode_app::schema::model_presentation"
+ported_at = "2026-12-10T14:24:07Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/model-presentation.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/model-presentation.ts" = "14a7fdb2c9105db8df25d18e7691c6f72ae93c28"
+"packages/schema/test/model-presentation.test.ts" = "520169823daaf9282d33645a089912b09d3ab6e3"
+
+[module.symbols]
+ModelRef = "redcode_app::schema::model_presentation::ModelRef"
+Text = "redcode_app::schema::model_presentation::Text"
+catalogUpdateMessage = "redcode_app::schema::model_presentation::catalog_update_message"
+cycleModel = "redcode_app::schema::model_presentation::cycle_model"
+dollars = "redcode_app::schema::model_presentation::dollars"
+favoriteModels = "redcode_app::schema::model_presentation::favorite_models"
+free = "redcode_app::schema::model_presentation::free"
+integrationKeyRole = "redcode_app::schema::model_presentation::integration_key_role"
+integrationRouterProvider = "redcode_app::schema::model_presentation::integration_router_provider"
+keyRoleLabel = "redcode_app::schema::model_presentation::key_role_label"
+modelDescription = "redcode_app::schema::model_presentation::model_description"
+modelDetails = "redcode_app::schema::model_presentation::model_details"
+modelLabel = "redcode_app::schema::model_presentation::model_label"
+modelRoute = "redcode_app::schema::model_presentation::model_route"
+offerDetails = "redcode_app::schema::model_presentation::offer_details"
+offerPrice = "redcode_app::schema::model_presentation::offer_price"
+preferenceKey = "redcode_app::schema::model_presentation::preference_key"
+prioritizeFavorites = "redcode_app::schema::model_presentation::prioritize_favorites"
+recentModels = "redcode_app::schema::model_presentation::recent_models"
+sortModelOptions = "redcode_app::schema::model_presentation::sort_model_options"
+text = "redcode_app::schema::model_presentation::text"
+
+[[module]]
 ts = "packages/schema/src/models-dev.ts"
 status = "ported"
 rust = "schema/models_dev.rs"
@@ -382,6 +439,64 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 USD = "redcode_app::schema::money::USD"
 USDPerMillionTokens = "redcode_app::schema::money::USDPerMillionTokens"
+
+[[module]]
+ts = "packages/schema/src/monitor.ts"
+status = "ported"
+rust = "schema/monitor.rs"
+module = "redcode_app::schema::monitor"
+ported_at = "2026-12-10T14:24:34Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/monitor.ts" = "1116383b88743d3f50f57b5caf5fc085f41cbd37"
+
+[module.symbols]
+Control = "redcode_app::schema::monitor::Control"
+DEFAULT_DEADLINE_MS = "redcode_app::schema::monitor::DEFAULT_DEADLINE_MS"
+DEFAULT_INTERVAL_MS = "redcode_app::schema::monitor::DEFAULT_INTERVAL_MS"
+ENV_NAME = "redcode_app::schema::monitor::ENV_NAME"
+EVIDENCE_CHARS = "redcode_app::schema::monitor::EVIDENCE_CHARS"
+Event = "redcode_app::schema::monitor::Event"
+Evidence = "redcode_app::schema::monitor::Evidence"
+FINAL_MARGIN_MS = "redcode_app::schema::monitor::FINAL_MARGIN_MS"
+FileProbe = "redcode_app::schema::monitor::FileProbe"
+HttpProbe = "redcode_app::schema::monitor::HttpProbe"
+INITIAL_JITTER_MS = "redcode_app::schema::monitor::INITIAL_JITTER_MS"
+Info = "redcode_app::schema::monitor::Info"
+LIST_CHARS = "redcode_app::schema::monitor::LIST_CHARS"
+MIN_INTERVAL_MS = "redcode_app::schema::monitor::MIN_INTERVAL_MS"
+Options = "redcode_app::schema::monitor::Options"
+PARK_LIMIT_MS = "redcode_app::schema::monitor::PARK_LIMIT_MS"
+PROGRESS_INTERVAL_MS = "redcode_app::schema::monitor::PROGRESS_INTERVAL_MS"
+Probe = "redcode_app::schema::monitor::Probe"
+ProbeResult = "redcode_app::schema::monitor::ProbeResult"
+Process = "redcode_app::schema::monitor::Process"
+ProcessProbe = "redcode_app::schema::monitor::ProcessProbe"
+REGEX_INPUT_CHARS = "redcode_app::schema::monitor::REGEX_INPUT_CHARS"
+REGEX_MAX_LENGTH = "redcode_app::schema::monitor::REGEX_MAX_LENGTH"
+RegexOutcome = "redcode_app::schema::monitor::RegexOutcome"
+RegexOutcomes = "redcode_app::schema::monitor::RegexOutcomes"
+bounded = "redcode_app::schema::monitor::bounded"
+deadline = "redcode_app::schema::monitor::deadline"
+initialDelay = "redcode_app::schema::monitor::initial_delay"
+instructions = "redcode_app::schema::monitor::INSTRUCTIONS"
+jitterSpread = "redcode_app::schema::monitor::jitter_spread"
+jsonPath = "redcode_app::schema::monitor::json_path"
+nextDelay = "redcode_app::schema::monitor::next_delay"
+normalizeOutput = "redcode_app::schema::monitor::normalize_output"
+parks = "redcode_app::schema::monitor::parks"
+printable = "redcode_app::schema::monitor::printable"
+probeInstructions = "redcode_app::schema::monitor::probe_instructions"
+probeLabel = "redcode_app::schema::monitor::probe_label"
+probeProblem = "redcode_app::schema::monitor::probe_problem"
+redacted = "redcode_app::schema::monitor::redacted"
+regexProblem = "redcode_app::schema::monitor::regex_problem"
+render = "redcode_app::schema::monitor::render"
+renderList = "redcode_app::schema::monitor::render_list"
+schedule = "redcode_app::schema::monitor::schedule"
+summary = "redcode_app::schema::monitor::summary"
+verdict = "redcode_app::schema::monitor::verdict"
 
 [[module]]
 ts = "packages/schema/src/permission.ts"
@@ -461,6 +576,31 @@ Info = "redcode_app::schema::project::Info"
 Time = "redcode_app::schema::project::Time"
 UpdateInput = "redcode_app::schema::project::UpdateInput"
 Vcs = "redcode_app::schema::project::Vcs"
+
+[[module]]
+ts = "packages/schema/src/prompt.ts"
+status = "ported"
+rust = "schema/prompt.rs"
+module = "redcode_app::schema::prompt"
+ported_at = "2026-12-10T14:23:58Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/prompt.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/prompt.ts" = "20cb55b9874fa4b2630c174ceabe316069823b52"
+"packages/schema/test/prompt.test.ts" = "1852ad7ad9d33acced77fd7562d721e70c55d72a"
+
+[module.symbols]
+AgentAttachment = "redcode_app::schema::prompt::AgentAttachment"
+Attachment = "redcode_app::schema::prompt::Attachment"
+Base64 = "redcode_app::schema::prompt::Base64"
+FileAttachment = "redcode_app::schema::prompt::FileAttachment"
+FileSource = "redcode_app::schema::prompt::FileSource"
+MediaFileAttachment = "redcode_app::schema::prompt::MediaFileAttachment"
+MediaRef = "redcode_app::schema::prompt::MediaRef"
+Prompt = "redcode_app::schema::prompt::Prompt"
+PromptMention = "redcode_app::schema::prompt::PromptMention"
+SkillAttachment = "redcode_app::schema::prompt::SkillAttachment"
 
 [[module]]
 ts = "packages/schema/src/provider-removal.ts"
@@ -840,6 +980,40 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 
 [module.symbols]
 WorkspaceID = "redcode_app::schema::workspace_id::WorkspaceID"
+
+[[module]]
+ts = "packages/schema/src/worktree.ts"
+status = "ported"
+rust = "schema/worktree.rs"
+module = "redcode_app::schema::worktree"
+ported_at = "2026-12-10T14:24:16Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/worktree.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/worktree.ts" = "ae6eafd3dc6a75eeef75f7ad766fbd178c542c2b"
+"packages/schema/test/worktree.test.ts" = "dc9946d5ab86c2d852733972c24940e595a9d236"
+
+[module.symbols]
+ApplyIntegrationInput = "redcode_app::schema::worktree::ApplyIntegrationInput"
+Archive = "redcode_app::schema::worktree::Archive"
+ArchiveInput = "redcode_app::schema::worktree::ArchiveInput"
+CheckpointInput = "redcode_app::schema::worktree::CheckpointInput"
+CreateInput = "redcode_app::schema::worktree::CreateInput"
+Directory = "redcode_app::schema::worktree::Directory"
+Event = "redcode_app::schema::worktree::Event"
+Info = "redcode_app::schema::worktree::Info"
+InspectInput = "redcode_app::schema::worktree::InspectInput"
+IntegrateInput = "redcode_app::schema::worktree::IntegrateInput"
+IntegrationCandidate = "redcode_app::schema::worktree::IntegrationCandidate"
+List = "redcode_app::schema::worktree::List"
+ListEntry = "redcode_app::schema::worktree::ListEntry"
+OperationError = "redcode_app::schema::worktree::OperationError"
+PrepareIntegrationInput = "redcode_app::schema::worktree::PrepareIntegrationInput"
+RemoveInput = "redcode_app::schema::worktree::RemoveInput"
+Review = "redcode_app::schema::worktree::Review"
+StrategyID = "redcode_app::schema::worktree::StrategyID"
+adopt = "redcode_app::schema::worktree::adopt"
 
 [[module]]
 ts = "packages/ui/src/data-display/project-avatar/data.ts"
