@@ -60,6 +60,43 @@ getTextLength = "redcode_app::composer::editor::dom::get_text_length"
 setCursorPosition = "redcode_app::composer::editor::dom::set_cursor_position"
 
 [[module]]
+ts = "packages/app/src/composer/history/entry.ts"
+status = "ported"
+rust = "composer/history/entry.rs"
+module = "redcode_app::composer::history::entry"
+ported_at = "2026-12-10T17:53:45Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/history/entry.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/history/entry.test.ts" = "97a6dff67c8a98baf2ff11e7b76303be3eee56a2"
+"packages/app/src/composer/history/entry.ts" = "38af3197d2147579bbf6c62f8db1bebee4bd7209"
+
+[module.symbols]
+MAX_HISTORY = "redcode_app::composer::history::entry::MAX_HISTORY"
+PromptHistoryStoredEntry = "redcode_app::composer::history::entry::PromptHistoryStoredEntry"
+clonePromptHistoryComments = "redcode_app::composer::history::entry::clone_prompt_history_comments"
+prependHistoryEntry = "redcode_app::composer::history::entry::prepend_history_entry"
+removeHistoryEntry = "redcode_app::composer::history::entry::remove_history_entry"
+
+[[module]]
+ts = "packages/app/src/composer/prompt-parts.ts"
+status = "ported"
+rust = "composer/prompt_parts.rs"
+module = "redcode_app::composer::prompt_parts"
+ported_at = "2026-12-10T17:53:37Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/composer/prompt-parts.ts" = "2a965092cded636261d0650f8661b08a068e6c83"
+
+[module.symbols]
+appendPrompt = "redcode_app::composer::prompt_parts::append_prompt"
+clonePrompt = "redcode_app::composer::prompt_parts::clone_prompt"
+isAttachment = "redcode_app::composer::prompt_parts::is_attachment"
+promptLength = "redcode_app::composer::prompt_parts::prompt_length"
+
+[[module]]
 ts = "packages/app/src/composer/reload-machine.ts"
 status = "ported"
 rust = "composer/reload_machine.rs"
@@ -136,6 +173,51 @@ contextItemKey = "redcode_app::composer::schema::context_item_key"
 durableNote = "redcode_app::composer::schema::durable_note"
 
 [[module]]
+ts = "packages/app/src/composer/suggestions/machine.ts"
+status = "ported"
+rust = "composer/suggestions/machine.rs"
+module = "redcode_app::composer::suggestions::machine"
+ported_at = "2026-12-10T17:53:53Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/suggestions/machine.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/suggestions/machine.test.ts" = "f1501184dcf14580b6126ec97d68be3cf03dc525"
+"packages/app/src/composer/suggestions/machine.ts" = "ac2ca65c82b9d2153a3a324859b16117f18a4a53"
+
+[module.symbols]
+ComposerEditorTransition = "redcode_app::composer::suggestions::machine::ComposerEditorTransition"
+ComposerInteractionCommand = "redcode_app::composer::suggestions::machine::ComposerInteractionCommand"
+ComposerInteractionEvent = "redcode_app::composer::suggestions::machine::ComposerInteractionEvent"
+ComposerInteractionState = "redcode_app::composer::suggestions::machine::ComposerInteractionState"
+createComposerInteractionState = "redcode_app::composer::suggestions::machine::create_composer_interaction_state"
+transitionComposer = "redcode_app::composer::suggestions::machine::transition_composer"
+
+[[module]]
+ts = "packages/app/src/composer/types.ts"
+status = "ported"
+rust = "composer/types.rs"
+module = "redcode_app::composer::types"
+ported_at = "2026-12-10T17:53:37Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/composer/types.ts" = "5647fca629906a8fdd686dffa43008e59698a522"
+
+[module.symbols]
+ComposerAgentPart = "redcode_app::composer::types::ComposerAgentPart"
+ComposerAttachment = "redcode_app::composer::types::ComposerAttachment"
+ComposerComment = "redcode_app::composer::types::ComposerComment"
+ComposerFilePart = "redcode_app::composer::types::ComposerFilePart"
+ComposerHistory = "redcode_app::composer::types::ComposerHistory"
+ComposerHistoryEntry = "redcode_app::composer::types::ComposerHistoryEntry"
+ComposerOption = "redcode_app::composer::types::ComposerOption"
+ComposerPersistedState = "redcode_app::composer::types::ComposerPersistedState"
+ComposerPrompt = "redcode_app::composer::types::ComposerPrompt"
+ComposerSkillPart = "redcode_app::composer::types::ComposerSkillPart"
+ComposerSuggestion = "redcode_app::composer::types::ComposerSuggestion"
+
+[[module]]
 ts = "packages/app/src/home/sessions/archive.ts"
 status = "ported"
 rust = "home/sessions/archive.rs"
@@ -209,6 +291,65 @@ homeProjectForSession = "redcode_app::home::sessions::records::home_project_for_
 homeSessionLocation = "redcode_app::home::sessions::records::home_session_location"
 
 [[module]]
+ts = "packages/app/src/new-session/phase-runner.ts"
+status = "ported"
+rust = "new_session/phase_runner.rs"
+module = "redcode_app::new_session::phase_runner"
+ported_at = "2026-12-10T17:53:28Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/new-session/phase-runner.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/new-session/phase-runner.test.ts" = "4c661abfd45f6b0dc4bc3381af66773901dcff2d"
+"packages/app/src/new-session/phase-runner.ts" = "6766db857546c1689d587c75a639bbd127ff72c5"
+
+[module.symbols]
+NEW_SESSION_CREATE_TIMEOUT_MS = "redcode_app::new_session::phase_runner::NEW_SESSION_CREATE_TIMEOUT_MS"
+NEW_SESSION_MCP_TIMEOUT_MS = "redcode_app::new_session::phase_runner::NEW_SESSION_MCP_TIMEOUT_MS"
+NEW_SESSION_WORKTREE_TIMEOUT_MS = "redcode_app::new_session::phase_runner::NEW_SESSION_WORKTREE_TIMEOUT_MS"
+NewSessionPhase = "redcode_app::new_session::phase_runner::NewSessionPhase"
+NewSessionPhaseTimeoutError = "redcode_app::new_session::phase_runner::NewSessionPhaseTimeoutError"
+PhaseEvent = "redcode_app::new_session::phase_runner::PhaseEvent"
+PhaseState = "redcode_app::new_session::phase_runner::PhaseState"
+createNewSessionPhaseRunner = "redcode_app::new_session::phase_runner::create_new_session_phase_runner"
+createPhaseState = "redcode_app::new_session::phase_runner::create_phase_state"
+transitionPhase = "redcode_app::new_session::phase_runner::transition_phase"
+
+[[module]]
+ts = "packages/app/src/providers/catalog/connect-order.ts"
+status = "ported"
+rust = "providers/catalog/connect_order.rs"
+module = "redcode_app::providers::catalog::connect_order"
+ported_at = "2026-12-10T17:53:04Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/providers/catalog/connect-order.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/providers/catalog/connect-order.test.ts" = "2883224c9a2197de2b2b210ccd55272c99238653"
+"packages/app/src/providers/catalog/connect-order.ts" = "f25e072a4c651adcc5c5b7ef6e068b6a43ec9ad6"
+
+[module.symbols]
+connectOptions = "redcode_app::providers::catalog::connect_order::connect_options"
+connectedProviderID = "redcode_app::providers::catalog::connect_order::connected_provider_id"
+
+[[module]]
+ts = "packages/app/src/providers/catalog/console.ts"
+status = "ported"
+rust = "providers/catalog/console.rs"
+module = "redcode_app::providers::catalog::console"
+ported_at = "2026-12-10T17:53:12Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/providers/catalog/console.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/providers/catalog/console.test.ts" = "bac240d794f9d95d441b5f6c7acb703a2aa8cd0c"
+"packages/app/src/providers/catalog/console.ts" = "d243b7acfc2e12caa2d49b610f298d6a969086f5"
+
+[module.symbols]
+consoleProviderGroup = "redcode_app::providers::catalog::console::console_provider_group"
+consoleProviderName = "redcode_app::providers::catalog::console::console_provider_name"
+
+[[module]]
 ts = "packages/app/src/providers/models/agent.ts"
 status = "ported"
 rust = "providers/models/agent.rs"
@@ -242,6 +383,24 @@ tests = ["packages/app/src/providers/models/search.test.ts"]
 compactModelSearch = "redcode_app::providers::models::search::compact_model_search"
 matchesModelSearch = "redcode_app::providers::models::search::matches_model_search"
 normalizeModelSearch = "redcode_app::providers::models::search::normalize_model_search"
+
+[[module]]
+ts = "packages/app/src/providers/models/sections.ts"
+status = "ported"
+rust = "providers/models/sections.rs"
+module = "redcode_app::providers::models::sections"
+ported_at = "2026-12-10T17:53:20Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/providers/models/sections.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/providers/models/sections.test.ts" = "2e75e7745f95eac6f46ac9aa7672ee151e9f8972"
+"packages/app/src/providers/models/sections.ts" = "e6d5ff8c31ade59873d4efba1f347a45abe5f53e"
+
+[module.symbols]
+ModelOptionBase = "redcode_app::providers::models::sections::ModelOptionBase"
+ModelSection = "redcode_app::providers::models::sections::ModelSection"
+modelSections = "redcode_app::providers::models::sections::model_sections"
 
 [[module]]
 ts = "packages/app/src/providers/models/variant.ts"

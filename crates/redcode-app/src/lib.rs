@@ -3,6 +3,7 @@
 pub mod composer;
 pub mod gui_extensions;
 pub mod home;
+pub mod new_session;
 pub mod plugin_browser;
 pub mod providers;
 pub mod runtime;

@@ -1,6 +1,11 @@
 pub mod client_slash_command;
 pub mod comment_note;
 pub mod editor;
+pub mod history;
+pub mod prompt_parts;
 pub mod reload_machine;
 pub mod request;
 pub mod schema;
+pub mod state;
+pub mod suggestions;
+pub mod types;
