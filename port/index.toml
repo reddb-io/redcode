@@ -2814,6 +2814,24 @@ RenderedCodeState = "redcode_app::session_ui::components::markdown_code_state::R
 shouldResetCodeTokens = "redcode_app::session_ui::components::markdown_code_state::should_reset_code_tokens"
 
 [[module]]
+ts = "packages/session-ui/src/components/markdown-image.ts"
+status = "ported"
+rust = "session_ui/components/markdown_image.rs"
+module = "redcode_app::session_ui::components::markdown_image"
+ported_at = "2026-12-10T16:43:59Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/markdown-image.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-image.test.ts" = "e53e657b7d63ed20f52d2792ac321a2ff2ed5274"
+"packages/session-ui/src/components/markdown-image.ts" = "7a8291cf25b9adc87dfec7bf944695e036c7d438"
+
+[module.symbols]
+createMarkdownImages = "redcode_app::session_ui::components::markdown_image::create_markdown_images"
+localImagePath = "redcode_app::session_ui::components::markdown_image::local_image_path"
+localLinkPath = "redcode_app::session_ui::components::markdown_image::local_link_path"
+
+[[module]]
 ts = "packages/session-ui/src/components/markdown-inline-code-kind.ts"
 status = "ported"
 rust = "session_ui/components/markdown_inline_code_kind.rs"
@@ -2828,6 +2846,53 @@ tests = ["packages/session-ui/src/components/markdown-inline-code-kind.test.ts"]
 
 [module.symbols]
 inlineCodeKind = "redcode_app::session_ui::components::markdown_inline_code_kind::inline_code_kind"
+
+[[module]]
+ts = "packages/session-ui/src/components/markdown-projection.ts"
+status = "ported"
+rust = "session_ui/components/markdown_projection.rs"
+module = "redcode_app::session_ui::components::markdown_projection"
+ported_at = "2026-12-10T16:43:40Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-projection.ts" = "b37dff50716382ac26a1ee166d8113021e417a73"
+
+[module.symbols]
+canReusePendingBlock = "redcode_app::session_ui::components::markdown_projection::can_reuse_pending_block"
+completedProjection = "redcode_app::session_ui::components::markdown_projection::completed_projection"
+
+[[module]]
+ts = "packages/session-ui/src/components/markdown-worker-machine.ts"
+status = "ported"
+rust = "session_ui/components/markdown_worker_machine.rs"
+module = "redcode_app::session_ui::components::markdown_worker_machine"
+ported_at = "2026-12-10T16:43:49Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/markdown-worker-machine.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-worker-machine.test.ts" = "d95b8ffd0cc07a1e503ecb2daa2d8ab868e76e68"
+"packages/session-ui/src/components/markdown-worker-machine.ts" = "bef1d4be7d73820d9fdecd7faf0273a00e0d2ac8"
+
+[module.symbols]
+EMPTY_WORKER_EFFECTS = "redcode_app::session_ui::components::markdown_worker_machine::EMPTY_WORKER_EFFECTS"
+HIGHLIGHT_STREAM_LIMIT = "redcode_app::session_ui::components::markdown_worker_machine::HIGHLIGHT_STREAM_LIMIT"
+INITIAL_MARKDOWN_WORKER_STATE = "redcode_app::session_ui::components::markdown_worker_machine::INITIAL_MARKDOWN_WORKER_STATE"
+MarkdownWorkerEffect = "redcode_app::session_ui::components::markdown_worker_machine::MarkdownWorkerEffect"
+MarkdownWorkerEvent = "redcode_app::session_ui::components::markdown_worker_machine::MarkdownWorkerEvent"
+MarkdownWorkerMachineState = "redcode_app::session_ui::components::markdown_worker_machine::MarkdownWorkerMachineState"
+MarkdownWorkerReady = "redcode_app::session_ui::components::markdown_worker_machine::MarkdownWorkerReady"
+MarkdownWorkerTransition = "redcode_app::session_ui::components::markdown_worker_machine::MarkdownWorkerTransition"
+WORKER_BOOT_TIMEOUT_MS = "redcode_app::session_ui::components::markdown_worker_machine::WORKER_BOOT_TIMEOUT_MS"
+WORKER_HANG_TIMEOUT_MS = "redcode_app::session_ui::components::markdown_worker_machine::WORKER_HANG_TIMEOUT_MS"
+WORKER_RETRY_DELAY_MS = "redcode_app::session_ui::components::markdown_worker_machine::WORKER_RETRY_DELAY_MS"
+WORKER_RETRY_MAX_DELAY_MS = "redcode_app::session_ui::components::markdown_worker_machine::WORKER_RETRY_MAX_DELAY_MS"
+WorkerFailure = "redcode_app::session_ui::components::markdown_worker_machine::WorkerFailure"
+WorkerLane = "redcode_app::session_ui::components::markdown_worker_machine::WorkerLane"
+WorkerRejectReason = "redcode_app::session_ui::components::markdown_worker_machine::WorkerRejectReason"
+WorkerRequest = "redcode_app::session_ui::components::markdown_worker_machine::WorkerRequest"
+transitionMarkdownWorker = "redcode_app::session_ui::components::markdown_worker_machine::transition_markdown_worker"
 
 [[module]]
 ts = "packages/session-ui/src/components/markdown-worker-protocol.ts"
@@ -2962,6 +3027,28 @@ timelinePreset = "redcode_app::session_ui::timeline::detail::timeline_preset"
 timelinePresets = "redcode_app::session_ui::timeline::detail::TIMELINE_PRESETS"
 
 [[module]]
+ts = "packages/session-ui/src/timeline/outputs.ts"
+status = "ported"
+rust = "session_ui/timeline/outputs.rs"
+module = "redcode_app::session_ui::timeline::outputs"
+ported_at = "2026-12-10T16:44:31Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/timeline/outputs.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/timeline/outputs.test.ts" = "4d9666c7ddc393c5c7f9d63e473c870dd03d44d3"
+"packages/session-ui/src/timeline/outputs.ts" = "dd19cb83bf36017bf03a1d9515cf5706bdc5c458"
+
+[module.symbols]
+DesignOutput = "redcode_app::session_ui::timeline::outputs::DesignOutput"
+SessionOutputs = "redcode_app::session_ui::timeline::outputs::SessionOutputs"
+SubagentOutput = "redcode_app::session_ui::timeline::outputs::SubagentOutput"
+SubagentStatus = "redcode_app::session_ui::timeline::outputs::SubagentStatus"
+WebSource = "redcode_app::session_ui::timeline::outputs::WebSource"
+sessionOutputCounts = "redcode_app::session_ui::timeline::outputs::session_output_counts"
+sessionOutputs = "redcode_app::session_ui::timeline::outputs::session_outputs"
+
+[[module]]
 ts = "packages/session-ui/src/timeline/timeline-row.ts"
 status = "ported"
 rust = "session_ui/timeline/timeline_row.rs"
@@ -2991,6 +3078,35 @@ TurnSummary = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
 UserMessage = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
 equals = "redcode_app::session_ui::timeline::timeline_row::equals"
 key = "redcode_app::session_ui::timeline::timeline_row::key"
+
+[[module]]
+ts = "packages/session-ui/src/timeline/turn.ts"
+status = "ported"
+rust = "session_ui/timeline/turn.rs"
+module = "redcode_app::session_ui::timeline::turn"
+ported_at = "2026-12-10T16:45:22Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/timeline/turn.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/timeline/turn.test.ts" = "9e7783de946613636d60b46520abf93380be754e"
+"packages/session-ui/src/timeline/turn.ts" = "8ca492a674ebf4ff147cae621492e211a6074681"
+
+[module.symbols]
+FileChange = "redcode_app::session_ui::timeline::turn::FileChange"
+LiveActivityKind = "redcode_app::session_ui::timeline::turn::LiveActivityKind"
+StepCount = "redcode_app::session_ui::timeline::turn::StepCount"
+StepKind = "redcode_app::session_ui::timeline::turn::StepKind"
+countSteps = "redcode_app::session_ui::timeline::turn::count_steps"
+editedFiles = "redcode_app::session_ui::timeline::turn::edited_files"
+liveActivity = "redcode_app::session_ui::timeline::turn::live_activity"
+projectTurnRows = "redcode_app::session_ui::timeline::turn::project_turn_rows"
+stepKind = "redcode_app::session_ui::timeline::turn::step_kind"
+stepKinds = "session_ui::timeline::turn::STEP_KINDS"
+stepSummary = "redcode_app::session_ui::timeline::turn::step_summary"
+toolPaths = "redcode_app::session_ui::timeline::turn::tool_paths"
+turnEdited = "redcode_app::session_ui::timeline::turn::turn_edited"
+turnTools = "redcode_app::session_ui::timeline::turn::turn_tools"
 
 [[module]]
 ts = "packages/session-ui/src/tools/mcp-app-bridge.ts"
@@ -3026,6 +3142,22 @@ tests = ["packages/session-ui/src/tools/shell-output.test.ts"]
 [module.symbols]
 SHELL_OUTPUT_TAIL_BYTES = "redcode_app::session_ui::tools::shell_output::SHELL_OUTPUT_TAIL_BYTES"
 followShellOutput = "redcode_app::session_ui::tools::shell_output::follow_shell_output"
+
+[[module]]
+ts = "packages/session-ui/src/v2/components/session-review-file-preview-v2-virtualize.ts"
+status = "ported"
+rust = "session_ui/v2/components/session_review_file_preview_v2_virtualize.rs"
+module = "redcode_app::session_ui::v2::components::session_review_file_preview_v2_virtualize"
+ported_at = "2026-12-10T16:44:08Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/v2/components/session-review-file-preview-v2-virtualize.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/v2/components/session-review-file-preview-v2-virtualize.test.ts" = "3bbf173c8bbd8008d290a78d5c786f6ff7593885"
+"packages/session-ui/src/v2/components/session-review-file-preview-v2-virtualize.ts" = "7795a859619ff85a3a5b37d376450bd6b6d4741a"
+
+[module.symbols]
+shouldVirtualizeReviewDiff = "redcode_app::session_ui::v2::components::session_review_file_preview_v2_virtualize::should_virtualize_review_diff"
 
 [[module]]
 ts = "packages/ui/src/data-display/project-avatar/data.ts"
