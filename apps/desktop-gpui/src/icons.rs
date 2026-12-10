@@ -13,6 +13,7 @@ use reddb_design_system_gpui::{
 
 /// Official RedCode UI icon identifiers matching `packages/ui/src/icons/catalog.ts`
 /// and `packages/ui/src/icons/icon/additional-icons.ts`.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RcIcon {
     Home,
@@ -57,6 +58,18 @@ pub enum RcIcon {
     Extensions,
     Sliders,
     Check,
+    Brain,
+    Worktree,
+    Star,
+    StarFilled,
+    Undo,
+    Trash,
+    Lock,
+    Warning,
+    CircleCheck,
+    ArrowUndoDown,
+    Console,
+    Sparkles,
 }
 
 impl RcIcon {
@@ -104,6 +117,18 @@ impl RcIcon {
             Self::Extensions => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><rect x="1.5" y="2.5" width="13" height="11"/><path d="M5.33 6.75V9.25M8 6.75V9.25M10.67 6.75V9.25"/></svg>"#,
             Self::Sliders => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M11.8 4.67H14.4M1.56 4.67H7.78M4.22 11.33H1.56M14.44 11.33H8.22"/><circle cx="9.78" cy="4.67" r="2"/><circle cx="6.22" cy="11.33" r="2"/></svg>"#,
             Self::Check => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"><path d="M3.5 8.2L6.4 11.75L12.5 4.25"/></svg>"#,
+            Self::Brain => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M10 2.8V17.1M16 15C17.1 14.6 17.9 13.5 17.9 12.2C17.9 11.3 17.6 10.6 17 10C17.6 9.4 17.9 8.7 17.9 7.8C17.9 6.2 16.7 4.9 15.2 4.7C14.8 3.2 13.4 2.1 11.8 2.1C11.1 2.1 10.5 2.3 10 2.6C9.5 2.3 8.9 2.1 8.2 2.1C6.6 2.1 5.2 3.2 4.8 4.7C3.3 4.9 2.1 6.2 2.1 7.8C2.1 8.7 2.4 9.4 3 10C2.4 10.6 2.1 11.3 2.1 12.2C2.1 13.5 2.9 14.6 4 15C4.5 16.7 6 17.9 7.8 17.9C8.6 17.9 9.4 17.7 10 17.2C10.6 17.7 11.4 17.9 12.2 17.9C14 17.9 15.5 16.7 16 15Z"/></svg>"#,
+            Self::Worktree => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M12 3.1L14.4 5.5L12 7.9M14.5 5.5H10.1L5.1 11.8M14.5 11.7H8.5M5.5 11.7H1.5"/></svg>"#,
+            Self::Star => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M10 2.2L12.29 7.24L17.8 7.87L13.71 11.61L14.82 17.03L10 14.3L5.18 17.03L6.29 11.61L2.2 7.87L7.71 7.24Z"/></svg>"#,
+            Self::StarFilled => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M10 2.2L12.29 7.24L17.8 7.87L13.71 11.61L14.82 17.03L10 14.3L5.18 17.03L6.29 11.61L2.2 7.87L7.71 7.24Z"/></svg>"#,
+            Self::Undo => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M2 10L4.25 7.77C7.29 4.76 12.41 5.77 14.07 9.72M2 6V10H6"/></svg>"#,
+            Self::Trash => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M2.44 4.22H13.56M6 4.22V2.44H10V4.22M6.56 7.78L6.75 11.78M9.44 7.78L9.25 11.78M12.18 6.89L11.77 14.44H4.23L3.83 6.89"/></svg>"#,
+            Self::Lock => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="3.5" y="7" width="9" height="7" rx="1"/><path d="M5 7V5A3 3 0 0 1 11 5V7M8 10V11" stroke-linecap="round"/></svg>"#,
+            Self::Warning => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M10 7.9V11.7M10 13.7V13.8M10 2.5L1.88 16.25H18.12L10 2.5Z"/></svg>"#,
+            Self::CircleCheck => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M12.5 7.9L8.75 12.5L7.08 10.8"/><circle cx="10" cy="10" r="7.9"/></svg>"#,
+            Self::ArrowUndoDown => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="square"><path d="M4.08 11.09L1.75 8.75L4.08 6.42M2.33 8.75H12.54V3.21H7"/></svg>"#,
+            Self::Console => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3.75 5.42L8.33 10L3.75 14.58M10.42 14.58H16.25"/></svg>"#,
+            Self::Sparkles => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M8 1.5L9.5 6.5L14.5 8L9.5 9.5L8 14.5L6.5 9.5L1.5 8L6.5 6.5L8 1.5Z"/></svg>"#,
         }
     }
 

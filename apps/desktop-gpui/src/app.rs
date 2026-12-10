@@ -1,19 +1,24 @@
 //! Interactive GPUI root view state, persistent workspace preferences, and async daemon bridge.
 
-use crate::composer::PromptHistory;
+use crate::composer::{
+    ComposerCommentChip, ComposerMode, PromptHistory, ReasoningMode, cycle_primary_mode,
+    serialize_prompt_with_comments, strip_queue_prefix,
+};
 use crate::daemon::start_and_wait_local_daemon;
 use crate::forms::FormDraft;
+use crate::new_session::DraftWorkspaceTarget;
 use crate::persistence::{DesktopPrefs, SavedServer, save_prefs};
+use crate::workbench_deep::{DeliverySubtab, ReviewDiffMode};
 use crate::state::{
     ActiveSessionData, AgentsView, ConnectionState, InspectorTab, Page, SettingsSection,
     SidebarMode, SseDebugEntry, TerminalEntry, apply_sse_event, session_display_title,
 };
 use redcode_client::{
-    AgentInfo, AutomationInfo, CommandInfo, CredentialInfo, Endpoint, FormInfo, FsEntry,
-    HarnessSnapshot, McpServerInfo, McpToolInfo, MemoryCaptureInfo, ModelInfo, ModelRef,
+    AgentInfo, AutomationInfo, BranchInfo, CommandInfo, CredentialInfo, Endpoint, FormInfo,
+    FsEntry, HarnessSnapshot, McpServerInfo, McpToolInfo, MemoryCaptureInfo, ModelInfo, ModelRef,
     PermissionReply, PermissionRequest, ProjectInfo, PromptAttachment, PromptDelivery,
-    ProviderInfo, RedcodeClient, SavedPermissionInfo, SessionInfo, SessionMessage, SkillInfo,
-    WorkerInvitation, WorkerSnapshot, WorktreeInfo,
+    ProviderInfo, RedcodeClient, ReferenceInfo, SavedPermissionInfo, SessionInfo, SessionMessage,
+    SkillInfo, WorkerInvitation, WorkerSnapshot, WorktreeInfo,
 };
 use serde_json::Value;
 use reddb_design_system_gpui::app::ApplicationWorkspace;
@@ -34,12 +39,21 @@ actions!(
     redcode_desktop,
     [
         SendPrompt,
+        SendPromptAlternate,
         RefreshAll,
         InterruptSession,
         ReopenClosedTab,
         PromptHistoryPrev,
         PromptHistoryNext,
-        ToggleThreadSearch
+        ToggleThreadSearch,
+        EnterShellMode,
+        ExitShellMode,
+        CycleAgent,
+        CycleAgentReverse,
+        NewDraftSession,
+        ToggleAutoApprove,
+        ToggleSidebar,
+        ToggleWorkbench
     ]
 );
 
@@ -95,8 +109,28 @@ pub struct RedcodeDesktop {
     pub goal_dialog_open: bool,
     pub thread_search_open: bool,
     pub delivery_mode: PromptDelivery,
+    pub composer_mode: ComposerMode,
     pub composer_attachments: Vec<PromptAttachment>,
+    pub composer_comments: Vec<ComposerCommentChip>,
+    pub editing_queue_item_id: Option<String>,
     pub prompt_history: PromptHistory,
+    pub shell_history: PromptHistory,
+    pub agent_models: BTreeMap<String, ModelRef>,
+    pub favorite_models: BTreeSet<String>,
+    pub recent_models: Vec<String>,
+    pub recent_files: Vec<String>,
+    pub references: Vec<ReferenceInfo>,
+    pub reasoning_mode: ReasoningMode,
+    pub intelligence_status: Option<Value>,
+    pub intelligence_history: Option<Value>,
+    pub intelligence_dialog_open: bool,
+    pub draft_directory: Option<String>,
+    pub draft_workspace: DraftWorkspaceTarget,
+    pub draft_branch: Option<String>,
+    pub draft_branches: Vec<BranchInfo>,
+    pub draft_agent: String,
+    pub draft_model: Option<ModelRef>,
+    pub preparing_worktree: bool,
     pub timeline_scroll: ScrollHandle,
     pub timeline_pinned_bottom: bool,
     pub palette_open: bool,
@@ -171,6 +205,24 @@ pub struct RedcodeDesktop {
     pub automation_schedule_input: Entity<InputState>,
     pub automation_prompt_input: Entity<InputState>,
     pub worktree_name_input: Entity<InputState>,
+    pub outputs_card_expanded: bool,
+    pub minimized_forms: BTreeSet<String>,
+    pub websearch_providers: Vec<redcode_client::WebSearchProviderInfo>,
+    // Wave 3 Home & Deep Workbench state
+    pub home_project_scope: Option<String>,
+    pub home_drilldown: Option<String>,
+    pub delivery_subtab: DeliverySubtab,
+    pub review_diff_mode: ReviewDiffMode,
+    pub review_split_mode: bool,
+    pub workspace_hooks: Option<Value>,
+    pub session_automations: Vec<AutomationInfo>,
+    pub server_plugins: Vec<redcode_client::PluginInfo>,
+    pub debug_bar_open: bool,
+    pub file_tree_changes_only: bool,
+    // Waves 4 & 5 state
+    pub active_auth_attempt: Option<Value>,
+    pub wsl_distros: Vec<String>,
+    pub vault_secret_input: Entity<InputState>,
     pub provider_key_input: Entity<InputState>,
     pub generation: u64,
     pub sse_task: Option<Task<()>>,
@@ -198,7 +250,13 @@ impl RedcodeDesktop {
                 .soft_wrap(true)
                 .placeholder("Ask anything, / for commands, @ for context…")
         });
-        let _composer_observer = cx.observe(&composer_input, |_, _, cx| cx.notify());
+        let _composer_observer = cx.observe(&composer_input, |app, input, cx| {
+            // Typing `!` alone in normal mode enters Shell mode (1:1 with suggestions/machine.ts:110).
+            if app.composer_mode == ComposerMode::Normal && input.read(cx).value() == "!" {
+                app.composer_mode = ComposerMode::Shell;
+            }
+            cx.notify();
+        });
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Session title"));
         let session_filter_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Filter sessions")
@@ -273,6 +331,11 @@ impl RedcodeDesktop {
         });
         let worktree_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("New worktree branch/name"));
+        let vault_secret_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("Enter secret value (cleared immediately after send)…")
+        });
         let provider_key_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
@@ -342,8 +405,28 @@ impl RedcodeDesktop {
             goal_dialog_open: false,
             thread_search_open: false,
             delivery_mode: PromptDelivery::Queue,
+            composer_mode: ComposerMode::Normal,
             composer_attachments: Vec::new(),
+            composer_comments: Vec::new(),
+            editing_queue_item_id: None,
             prompt_history: PromptHistory::default(),
+            shell_history: PromptHistory::default(),
+            agent_models: BTreeMap::new(),
+            favorite_models: BTreeSet::new(),
+            recent_models: Vec::new(),
+            recent_files: Vec::new(),
+            references: Vec::new(),
+            reasoning_mode: ReasoningMode::Default,
+            intelligence_status: None,
+            intelligence_history: None,
+            intelligence_dialog_open: false,
+            draft_directory: None,
+            draft_workspace: DraftWorkspaceTarget::Local,
+            draft_branch: None,
+            draft_branches: Vec::new(),
+            draft_agent: "build".into(),
+            draft_model: None,
+            preparing_worktree: false,
             timeline_scroll: ScrollHandle::new(),
             timeline_pinned_bottom: true,
             palette_open: false,
@@ -416,6 +499,22 @@ impl RedcodeDesktop {
             automation_schedule_input,
             automation_prompt_input,
             worktree_name_input,
+            outputs_card_expanded: false,
+            minimized_forms: BTreeSet::new(),
+            websearch_providers: Vec::new(),
+            home_project_scope: None,
+            home_drilldown: None,
+            delivery_subtab: DeliverySubtab::Overview,
+            review_diff_mode: ReviewDiffMode::LastTurn,
+            review_split_mode: false,
+            workspace_hooks: None,
+            session_automations: Vec::new(),
+            server_plugins: Vec::new(),
+            debug_bar_open: false,
+            file_tree_changes_only: false,
+            active_auth_attempt: None,
+            wsl_distros: Vec::new(),
+            vault_secret_input,
             provider_key_input,
             generation: 0,
             sse_task: None,
@@ -1043,18 +1142,32 @@ impl RedcodeDesktop {
     }
 
     pub fn switch_agent(&mut self, agent_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::NewSession {
+            self.draft_agent = agent_id;
+            cx.notify();
+            return;
+        }
         let Some(session_id) = self.selected_session_id.clone() else {
             return;
         };
+        // Save current agent's model before switching, and restore remembered model for target agent.
+        if let Some(s) = self.sessions.iter().find(|s| s.id == session_id)
+            && let Some(prev_agent) = s.agent.clone()
+            && let Some(prev_model) = s.model.clone()
+        {
+            self.agent_models.insert(prev_agent, prev_model);
+        }
+        let remembered = self.agent_models.get(&agent_id).cloned();
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
             s.agent = Some(agent_id.clone());
         }
         cx.notify();
         let client = self.client.clone();
         let generation = self.generation;
+        let sid_clone = session_id.clone();
         let task = self
             .runtime
-            .spawn(async move { client.switch_agent(&session_id, &agent_id).await });
+            .spawn(async move { client.switch_agent(&sid_clone, &agent_id).await });
         cx.spawn_in(window, async move |owner, cx| {
             if let Ok(Err(err)) = task.await {
                 let _ = owner.update_in(cx, |app, _, cx| {
@@ -1066,13 +1179,45 @@ impl RedcodeDesktop {
             }
         })
         .detach();
+        if let Some(model) = remembered {
+            self.switch_model(model, window, cx);
+        }
+    }
+
+    pub fn cycle_active_agent(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::NewSession {
+            self.draft_agent = cycle_primary_mode(&self.draft_agent, &self.agents, reverse);
+            cx.notify();
+            return;
+        }
+        let current = self
+            .selected_session_id
+            .as_deref()
+            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
+            .and_then(|s| s.agent.clone())
+            .unwrap_or_else(|| "build".into());
+        let next = cycle_primary_mode(&current, &self.agents, reverse);
+        self.switch_agent(next, window, cx);
     }
 
     pub fn switch_model(&mut self, model: ModelRef, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(mid) = model.model_id.clone() {
+            self.recent_models.retain(|m| m != &mid);
+            self.recent_models.insert(0, mid);
+            self.recent_models.truncate(12);
+        }
+        if self.page == Page::NewSession {
+            self.draft_model = Some(model);
+            cx.notify();
+            return;
+        }
         let Some(session_id) = self.selected_session_id.clone() else {
             return;
         };
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
+            if let Some(ag) = s.agent.clone() {
+                self.agent_models.insert(ag, model.clone());
+            }
             s.model = Some(model.clone());
         }
         cx.notify();
@@ -1388,19 +1533,94 @@ impl RedcodeDesktop {
     }
 
     pub fn send_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_prompt_with_alternate(false, window, cx);
+    }
+
+    pub fn send_prompt_with_alternate(
+        &mut self,
+        alternate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.page == Page::NewSession {
+            self.submit_new_session_draft(window, cx);
+            return;
+        }
         let Some(session_id) = self.selected_session_id.clone() else {
             self.status_banner = Some("Select or create a session first.".into());
             cx.notify();
             return;
         };
-        let text = self.composer_input.read(cx).value().trim().to_owned();
-        if text.is_empty() || self.active_session.sending {
+        let raw_text = self.composer_input.read(cx).value().trim().to_owned();
+        if (raw_text.is_empty() && self.composer_comments.is_empty()) || self.active_session.sending
+        {
             return;
         }
-        self.prompt_history.push(text.clone());
 
-        // Handle built-in and daemon slash commands (`/goal`, `/compact`, `/fork`, `/review`, `/<cmd>`).
-        if let Some((cmd_name, cmd_args)) = crate::composer::parse_slash_submission(&text) {
+        // Shell mode (`!`): execute directly via POST /api/session/:id/shell (cannot be queued).
+        if self.composer_mode == ComposerMode::Shell {
+            let cmd = raw_text.trim_start_matches('!').trim().to_owned();
+            if cmd.is_empty() {
+                return;
+            }
+            self.shell_history.push(cmd.clone());
+            self.composer_input
+                .update(cx, |field, cx| field.set_value("", window, cx));
+            let client = self.client.clone();
+            let generation = self.generation;
+            let sid = session_id.clone();
+            let task = self
+                .runtime
+                .spawn(async move { client.session_shell(&sid, &cmd).await });
+            cx.spawn_in(window, async move |owner, cx| {
+                let res = task.await;
+                let _ = owner.update_in(cx, |app, w, cx| {
+                    if app.generation != generation {
+                        return;
+                    }
+                    match res {
+                        Ok(Ok(_)) => {
+                            app.status_banner = Some("Shell command executed.".into());
+                            if !app.sse_connected {
+                                app.reload_active_session(session_id, w, cx);
+                            }
+                        }
+                        Ok(Err(e)) => {
+                            app.status_banner = Some(format!("Shell command failed: {e}"));
+                        }
+                        Err(e) => {
+                            app.status_banner = Some(format!("Shell task stopped: {e}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
+
+        self.prompt_history.push(raw_text.clone());
+
+        // Special `/queue <text>` prefix forces queue delivery while running.
+        let mut forced_queue = false;
+        let text = if let Some(rest) = strip_queue_prefix(&raw_text, &self.commands) {
+            if rest.is_empty() {
+                self.composer_input
+                    .update(cx, |field, cx| field.set_value("", window, cx));
+                cx.notify();
+                return;
+            }
+            forced_queue = true;
+            rest
+        } else {
+            raw_text
+        };
+
+        // Handle all 16 client-side built-in slash commands + server custom commands.
+        if !forced_queue
+            && let Some((cmd_name, cmd_args)) = crate::composer::parse_slash_submission(&text)
+        {
             self.composer_input
                 .update(cx, |field, cx| field.set_value("", window, cx));
             match cmd_name.as_str() {
@@ -1414,12 +1634,87 @@ impl RedcodeDesktop {
                     cx.notify();
                     return;
                 }
+                "new" => {
+                    self.open_new_session_draft(window, cx);
+                    return;
+                }
+                "undo" => {
+                    self.undo_last_turn(window, cx);
+                    return;
+                }
+                "redo" => {
+                    self.redo_staged_revert(window, cx);
+                    return;
+                }
                 "compact" => {
                     self.compact_active_session(window, cx);
                     return;
                 }
                 "fork" => {
                     self.fork_active_session(window, cx);
+                    return;
+                }
+                "export" => {
+                    self.export_active_session(window, cx);
+                    return;
+                }
+                "open" => {
+                    self.open_inspector_ext(InspectorTab::File, window, cx);
+                    return;
+                }
+                "mcp" => {
+                    self.page = Page::Connection;
+                    self.select_settings_section(SettingsSection::Extensions, window, cx);
+                    cx.notify();
+                    return;
+                }
+                "model" => {
+                    self.page = Page::Connection;
+                    self.select_settings_section(SettingsSection::Models, window, cx);
+                    cx.notify();
+                    return;
+                }
+                "connect" => {
+                    self.page = Page::Connection;
+                    self.select_settings_section(SettingsSection::Providers, window, cx);
+                    cx.notify();
+                    return;
+                }
+                "reload" => {
+                    self.refresh_all(window, cx);
+                    return;
+                }
+                "agent" => {
+                    if cmd_args.is_empty() {
+                        self.cycle_active_agent(false, window, cx);
+                    } else {
+                        self.switch_agent(cmd_args, window, cx);
+                    }
+                    return;
+                }
+                "reasoning" => {
+                    let next = if cmd_args.is_empty() {
+                        match self.reasoning_mode {
+                            ReasoningMode::Default | ReasoningMode::Single => ReasoningMode::Dual,
+                            ReasoningMode::Dual => ReasoningMode::Observe,
+                            ReasoningMode::Observe => ReasoningMode::Single,
+                        }
+                    } else {
+                        ReasoningMode::from_api(&cmd_args)
+                    };
+                    self.set_reasoning_mode(next, window, cx);
+                    return;
+                }
+                "intelligence" => {
+                    self.open_intelligence_dialog(window, cx);
+                    return;
+                }
+                "btw" => {
+                    if !cmd_args.is_empty() {
+                        self.btw_input
+                            .update(cx, |f, cx| f.set_value(cmd_args, window, cx));
+                    }
+                    self.open_inspector_ext(InspectorTab::Btw, window, cx);
                     return;
                 }
                 "review" if cmd_args.is_empty() => {
@@ -1463,9 +1758,27 @@ impl RedcodeDesktop {
             }
         }
 
+        // If editing a queued item, cancel the previous queued entry before resubmitting.
+        if let Some(edit_id) = self.editing_queue_item_id.take() {
+            self.cancel_inbox_item(edit_id, window, cx);
+        }
+
+        let comments = std::mem::take(&mut self.composer_comments);
+        let final_text = serialize_prompt_with_comments(&text, &comments);
         let is_running = self.active_sessions.contains(&session_id);
-        let delivery = if is_running {
-            Some(self.delivery_mode)
+        let delivery = if forced_queue {
+            Some(PromptDelivery::Queue)
+        } else if is_running {
+            let base = self.delivery_mode;
+            let chosen = if alternate {
+                match base {
+                    PromptDelivery::Steer => PromptDelivery::Queue,
+                    PromptDelivery::Queue => PromptDelivery::Steer,
+                }
+            } else {
+                base
+            };
+            Some(chosen)
         } else {
             None
         };
@@ -1477,7 +1790,7 @@ impl RedcodeDesktop {
         if !is_running {
             self.active_session.messages.push(SessionMessage::User {
                 id: format!("local-{}", self.active_session.messages.len()),
-                text: text.clone(),
+                text: final_text.clone(),
             });
             self.timeline_pinned_bottom = true;
             self.timeline_scroll.scroll_to_bottom();
@@ -1489,7 +1802,7 @@ impl RedcodeDesktop {
         let sid = session_id.clone();
         let task = self.runtime.spawn(async move {
             client
-                .send_prompt_with_options(&sid, &text, delivery, &attachments)
+                .send_prompt_with_options(&sid, &final_text, delivery, &attachments)
                 .await
         });
 
@@ -1503,7 +1816,7 @@ impl RedcodeDesktop {
                 match result {
                     Ok(Ok(())) => {
                         app.status_banner = None;
-                        if is_running {
+                        if is_running || forced_queue {
                             app.reload_session_inbox(session_id.clone(), window, cx);
                         } else if !app.sse_connected {
                             app.reload_active_session(session_id, window, cx);

@@ -1,14 +1,15 @@
 //! Async HTTP + SSE client for communicating with a local or remote Redcode server.
 
 use crate::models::{
-    ActiveSessionInfo, AgentInfo, ArtifactInfo, AutomationInfo, CommandInfo, CreatorComponentInfo,
-    CreatorPluginInfo, CredentialInfo, DataEnvelope, DesignInfo, FileDiffInfo, ForeignSessionInfo,
-    ForeignSourceInfo, FormInfo, FsEntry, GoalState, HarnessSnapshot, InboxItem, McpServerInfo,
-    McpToolInfo, MemoryCaptureInfo, ModelInfo, ModelRef, MonitorInfo, PermissionReply,
-    PermissionRequest, ProjectInfo, PromptAttachment, PromptDelivery, ProviderInfo,
-    PtyConnectToken, PtyInfo, RemoteAccessInfo, SavedPermissionInfo, ServerInfo, SessionInfo,
-    SessionMessage, ShellInfo, ShellOutput, SkillInfo, TodoInfo, VcsInfo, WorkerInvitation,
-    WorkerSnapshot, WorktreeInfo,
+    ActiveSessionInfo, AgentInfo, ArtifactInfo, AutomationInfo, BranchInfo, CommandInfo,
+    CreatorComponentInfo, CreatorPluginInfo, CredentialInfo, DataEnvelope, DesignInfo,
+    FileDiffInfo, ForeignSessionInfo, ForeignSourceInfo, FormInfo, FsEntry, GoalState,
+    HarnessSnapshot, InboxItem, McpServerInfo, McpToolInfo, MemoryCaptureInfo, ModelInfo, ModelRef,
+    MonitorInfo, PermissionReply, PermissionRequest, PluginInfo, ProjectInfo, PromptAttachment,
+    PromptDelivery, ProviderInfo, PtyConnectToken, PtyInfo, ReferenceInfo, RemoteAccessInfo,
+    SavedPermissionInfo, ServerInfo, SessionInfo, SessionMessage, ShellInfo, ShellOutput,
+    SkillInfo, TodoInfo, VcsInfo, WebSearchProviderInfo, WorkerInvitation, WorkerSnapshot,
+    WorktreeInfo,
 };
 use crate::service::Endpoint;
 use crate::sse::{SseDecoder, SseEvent};
@@ -1179,6 +1180,675 @@ impl RedcodeClient {
                 .query(&[("directory", directory)]),
         )
         .await
+    }
+
+    // ---------- Waves 1–5 Deep Parity Endpoints ----------
+
+    /// Direct `!` shell command inside an active session (`POST /api/session/:id/shell`).
+    pub async fn session_shell(
+        &self,
+        session_id: &str,
+        command: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/shell");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .json(&json!({ "command": command })),
+        )
+        .await
+    }
+
+    /// Move a blocking foreground shell/subagent to background (`POST /api/session/:id/background`).
+    pub async fn session_background(&self, session_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/background");
+        self.send_empty(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    /// Stage a revert to a specific message (`POST /api/session/:id/revert/stage`).
+    pub async fn stage_revert(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        files: bool,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/revert/stage");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .json(&json!({ "messageID": message_id, "files": files })),
+        )
+        .await
+    }
+
+    /// Clear a staged revert / redo (`DELETE /api/session/:id/revert`).
+    pub async fn clear_revert(&self, session_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/revert");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    /// Commit a staged revert (`POST /api/session/:id/revert/commit`).
+    pub async fn commit_revert(&self, session_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/revert/commit");
+        self.send_empty(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    /// Move an idle session to another directory/worktree (`POST /api/session/:id/move`).
+    pub async fn move_session(
+        &self,
+        session_id: &str,
+        directory: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/move");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .json(&json!({ "directory": directory })),
+        )
+        .await
+    }
+
+    /// Load a workspace skill into an active session (`POST /api/experimental/session/:id/skill`).
+    pub async fn session_load_skill(
+        &self,
+        session_id: &str,
+        skill_name: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/experimental/session/{session_id}/skill");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .json(&json!({ "name": skill_name })),
+        )
+        .await
+    }
+
+    /// List VCS branches for New Session branch picker (`GET /api/vcs/branch`).
+    pub async fn list_vcs_branches(
+        &self,
+        directory: &str,
+        query: Option<&str>,
+    ) -> Result<Vec<BranchInfo>, ClientError> {
+        let mut req = self
+            .request(Method::GET, "/api/vcs/branch")
+            .query(&[("directory", directory)]);
+        if let Some(q) = query.filter(|s| !s.trim().is_empty()) {
+            req = req.query(&[("query", q)]);
+        }
+        let body: Value = self.send_json(req).await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        if let Ok(branches) = serde_json::from_value::<Vec<BranchInfo>>(arr.clone()) {
+            return Ok(branches);
+        }
+        if let Some(list) = arr.as_array() {
+            return Ok(list
+                .iter()
+                .filter_map(|v| {
+                    v.as_str().map(|name| BranchInfo {
+                        name: name.to_owned(),
+                        current: false,
+                        remote: None,
+                    })
+                })
+                .collect());
+        }
+        Ok(Vec::new())
+    }
+
+    /// Initialize Git in a project directory (`POST /api/vcs/init`).
+    pub async fn vcs_init(&self, directory: &str) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/vcs/init")
+                .query(&[("directory", directory)])
+                .json(&json!({})),
+        )
+        .await
+    }
+
+    /// Get VCS diff (`git` or `branch` mode, `GET /api/vcs/diff`).
+    pub async fn vcs_diff(
+        &self,
+        directory: &str,
+        mode: &str,
+    ) -> Result<Vec<FileDiffInfo>, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/vcs/diff")
+                    .query(&[("directory", directory), ("mode", mode)]),
+            )
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    /// List workspace reference directories (`GET /api/reference`).
+    pub async fn list_references(
+        &self,
+        directory: &str,
+    ) -> Result<Vec<ReferenceInfo>, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/reference")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    /// Dual-reasoning System 1 / System 2 status (`GET /api/experimental/intelligence`).
+    pub async fn intelligence_status(
+        &self,
+        session_id: Option<&str>,
+    ) -> Result<Value, ClientError> {
+        let mut req = self.request(Method::GET, "/api/experimental/intelligence");
+        if let Some(sid) = session_id {
+            req = req.query(&[("sessionID", sid)]);
+        }
+        self.send_json(req).await
+    }
+
+    /// Dual-reasoning evaluation history (`GET /api/experimental/intelligence/history`).
+    pub async fn intelligence_history(
+        &self,
+        session_id: Option<&str>,
+    ) -> Result<Value, ClientError> {
+        let mut req = self.request(Method::GET, "/api/experimental/intelligence/history");
+        if let Some(sid) = session_id {
+            req = req.query(&[("sessionID", sid)]);
+        }
+        self.send_json(req).await
+    }
+
+    /// Set per-session dual-reasoning mode (`default|single|observe|dual`).
+    pub async fn set_session_reasoning_mode(
+        &self,
+        session_id: &str,
+        mode: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/experimental/intelligence/session/{session_id}");
+        self.send_json(
+            self.request(Method::PUT, &path)
+                .json(&json!({ "mode": mode })),
+        )
+        .await
+    }
+
+    /// Save global S1/S2 intelligence configuration (`PUT /api/experimental/intelligence`).
+    pub async fn save_intelligence(&self, payload: Value) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::PUT, "/api/experimental/intelligence")
+                .json(&payload),
+        )
+        .await
+    }
+
+    /// Discover evaluator models (`POST /api/experimental/intelligence/models`).
+    pub async fn discover_intelligence_models(
+        &self,
+        payload: Value,
+    ) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/experimental/intelligence/models")
+                .json(&payload),
+        )
+        .await
+    }
+
+    /// Probe S1/S2 evaluator (`POST /api/experimental/intelligence/probe`).
+    pub async fn probe_intelligence(&self, payload: Value) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/experimental/intelligence/probe")
+                .json(&payload),
+        )
+        .await
+    }
+
+    /// List available WebSearch providers for consent dock (`GET /api/websearch/provider`).
+    pub async fn websearch_providers(&self) -> Result<Vec<WebSearchProviderInfo>, ClientError> {
+        let body: Value = self
+            .send_json(self.request(Method::GET, "/api/websearch/provider"))
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    /// Session budget (`GET /api/session/:id/budget`).
+    pub async fn session_budget(&self, session_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/budget");
+        self.send_json(self.request(Method::GET, &path)).await
+    }
+
+    /// Server runtime performance metrics for Home dashboard (`GET /api/performance`).
+    pub async fn server_performance(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/performance"))
+            .await
+    }
+
+    /// Hooks status, trust, revoke & import (`GET/POST/DELETE /api/hook`).
+    pub async fn list_hooks(&self, directory: &str) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::GET, "/api/hook")
+                .query(&[("directory", directory)]),
+        )
+        .await
+    }
+
+    pub async fn trust_hook(&self, directory: &str) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/hook/trust")
+                .query(&[("directory", directory)])
+                .json(&json!({})),
+        )
+        .await
+    }
+
+    pub async fn revoke_hook(&self, directory: &str) -> Result<(), ClientError> {
+        self.send_empty(
+            self.request(Method::DELETE, "/api/hook/trust")
+                .query(&[("directory", directory)]),
+        )
+        .await
+    }
+
+    /// Session-scoped automations (`GET/POST/DELETE /api/session/:id/automation`).
+    pub async fn list_session_automations(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<AutomationInfo>, ClientError> {
+        let path = format!("/api/session/{session_id}/automation");
+        let body: Value = self.send_json(self.request(Method::GET, &path)).await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn control_session_automation(
+        &self,
+        session_id: &str,
+        automation_id: &str,
+        enabled: bool,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/automation/{automation_id}/control");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .json(&json!({ "enabled": enabled })),
+        )
+        .await
+    }
+
+    pub async fn remove_session_automation(
+        &self,
+        session_id: &str,
+        automation_id: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/automation/{automation_id}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    /// Creator plugin candidates & control (`GET/POST /api/creator/...`).
+    pub async fn creator_plugin_candidates(&self, directory: &str) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::GET, "/api/creator/plugin/candidates")
+                .query(&[("directory", directory)]),
+        )
+        .await
+    }
+
+    pub async fn creator_component_control(
+        &self,
+        directory: &str,
+        component_id: &str,
+        enabled: bool,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/creator/component/{component_id}/control");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .query(&[("directory", directory)])
+                .json(&json!({ "enabled": enabled })),
+        )
+        .await
+    }
+
+    pub async fn creator_plugin_control(
+        &self,
+        directory: &str,
+        plugin_id: &str,
+        enabled: bool,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/creator/plugin/{plugin_id}/control");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .query(&[("directory", directory)])
+                .json(&json!({ "enabled": enabled })),
+        )
+        .await
+    }
+
+    /// Design approve & reopen (`POST /api/experimental/session/:id/design/:did/approve|reopen`).
+    pub async fn design_approve(
+        &self,
+        session_id: &str,
+        design_id: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/experimental/session/{session_id}/design/{design_id}/approve");
+        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    pub async fn design_reopen(
+        &self,
+        session_id: &str,
+        design_id: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/experimental/session/{session_id}/design/{design_id}/reopen");
+        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    /// Plugins & Model Catalog refresh.
+    pub async fn list_plugins(&self, directory: &str) -> Result<Vec<PluginInfo>, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/plugin")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn check_plugins(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::POST, "/api/plugin/check").json(&json!({})))
+            .await
+    }
+
+    pub async fn refresh_model_catalog(&self) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/model-catalog/refresh")
+                .json(&json!({})),
+        )
+        .await
+    }
+
+    /// 5-flow Provider Auth & Multi-Account Credential Management.
+    pub async fn get_integration(&self, integration_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/integration/{integration_id}");
+        self.send_json(self.request(Method::GET, &path)).await
+    }
+
+    pub async fn oauth_connect(
+        &self,
+        integration_id: &str,
+        payload: Value,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/integration/{integration_id}/connect/oauth");
+        self.send_json(self.request(Method::POST, &path).json(&payload))
+            .await
+    }
+
+    pub async fn oauth_status(
+        &self,
+        integration_id: &str,
+        attempt_id: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/integration/{integration_id}/connect/oauth/{attempt_id}");
+        self.send_json(self.request(Method::GET, &path)).await
+    }
+
+    pub async fn oauth_complete(
+        &self,
+        integration_id: &str,
+        attempt_id: &str,
+        code: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/integration/{integration_id}/connect/oauth/{attempt_id}/complete");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .json(&json!({ "code": code })),
+        )
+        .await
+    }
+
+    pub async fn oauth_cancel(
+        &self,
+        integration_id: &str,
+        attempt_id: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/integration/{integration_id}/connect/oauth/{attempt_id}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn command_auth_connect(
+        &self,
+        integration_id: &str,
+        payload: Value,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/integration/{integration_id}/connect/command");
+        self.send_json(self.request(Method::POST, &path).json(&payload))
+            .await
+    }
+
+    pub async fn command_auth_status(
+        &self,
+        integration_id: &str,
+        attempt_id: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/integration/{integration_id}/connect/command/{attempt_id}");
+        self.send_json(self.request(Method::GET, &path)).await
+    }
+
+    pub async fn check_integration(&self, integration_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/integration/{integration_id}/check");
+        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    pub async fn activate_credential(&self, credential_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/credential/{credential_id}/activate");
+        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    pub async fn update_credential(
+        &self,
+        credential_id: &str,
+        label: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/credential/{credential_id}");
+        self.send_json(
+            self.request(Method::PATCH, &path)
+                .json(&json!({ "label": label })),
+        )
+        .await
+    }
+
+    pub async fn remove_credential(&self, credential_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/credential/{credential_id}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn remove_provider(
+        &self,
+        provider_id: &str,
+        dry_run: bool,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/experimental/provider/{provider_id}/remove");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .json(&json!({ "dryRun": dry_run })),
+        )
+        .await
+    }
+
+    pub async fn refresh_provider(&self, provider_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/provider/{provider_id}/refresh");
+        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    /// Remote Access HTTPS Tunnel & Pairing management.
+    pub async fn configure_remote_access(
+        &self,
+        relay: &str,
+        accept_exposure: bool,
+    ) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/remote-access")
+                .json(&json!({ "relay": relay, "acceptExposure": accept_exposure })),
+        )
+        .await
+    }
+
+    pub async fn disable_remote_access(&self) -> Result<(), ClientError> {
+        self.send_empty(self.request(Method::DELETE, "/api/remote-access"))
+            .await
+    }
+
+    pub async fn cancel_pairing_code(&self, code: &str) -> Result<(), ClientError> {
+        let path = format!("/api/pair/{code}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    /// Usage Reporter, Agent Tools, Config, Projects, Worktrees & Harnesses.
+    pub async fn configure_usage_reporter(&self, payload: Value) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::PUT, "/api/usage-reporter")
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn retry_usage_delivery(
+        &self,
+        delivery_id: &str,
+        current_destination: bool,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/usage-reporter/deliveries/{delivery_id}/retry");
+        let body = if current_destination {
+            json!({ "destination": "current" })
+        } else {
+            json!({})
+        };
+        self.send_json(self.request(Method::POST, &path).json(&body))
+            .await
+    }
+
+    pub async fn configure_agent_tool(&self, payload: Value) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/agent-tools/config")
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn install_agent_tool(&self, id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/agent-tools/{id}/install");
+        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    pub async fn probe_agent_tool(&self, id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/agent-tools/{id}/probe");
+        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    pub async fn update_config(
+        &self,
+        directory: &str,
+        patch: Value,
+    ) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::PATCH, "/api/experimental/config")
+                .query(&[("directory", directory)])
+                .json(&patch),
+        )
+        .await
+    }
+
+    pub async fn list_config_shells(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/config/shell"))
+            .await
+    }
+
+    pub async fn update_project(
+        &self,
+        project_id: &str,
+        payload: Value,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/project/{project_id}");
+        self.send_json(self.request(Method::PATCH, &path).json(&payload))
+            .await
+    }
+
+    pub async fn remove_worktree(&self, directory: &str) -> Result<(), ClientError> {
+        self.send_empty(
+            self.request(Method::DELETE, "/api/worktree")
+                .query(&[("directory", directory)]),
+        )
+        .await
+    }
+
+    pub async fn open_harness_run(&self, payload: Value) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/harness/runs")
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn read_harness_run(&self, run_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/harness/runs/{run_id}");
+        self.send_json(self.request(Method::GET, &path)).await
+    }
+
+    pub async fn prompt_harness_run(
+        &self,
+        run_id: &str,
+        text: &str,
+        delivery: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/harness/runs/{run_id}/prompt");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .json(&json!({ "text": text, "delivery": delivery })),
+        )
+        .await
+    }
+
+    pub async fn configure_harness(&self, payload: Value) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/harness/config")
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn prepare_todo_integration(
+        &self,
+        session_id: &str,
+        task_id: &str,
+        target_worktree: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/todo/{task_id}/integration");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .json(&json!({ "targetWorktree": target_worktree })),
+        )
+        .await
+    }
+
+    pub async fn apply_todo_integration(
+        &self,
+        session_id: &str,
+        task_id: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/todo/{task_id}/integration/apply");
+        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    pub async fn list_voice_connections(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/voice/connections"))
+            .await
     }
 
     /// Streams live Server-Sent Events from `GET /api/event` into `sender` until closed or cancelled.

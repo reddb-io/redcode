@@ -8,20 +8,29 @@ mod daemon;
 mod diff;
 mod docks;
 mod forms;
+mod home;
 mod icons;
+mod intelligence;
 mod markdown;
+mod new_session;
 mod persistence;
 mod settings;
+mod settings_deep;
 mod state;
 #[cfg(test)]
 mod tests_headless;
+mod timeline_tools;
 mod view;
+mod vt100;
 mod workbench;
+mod workbench_deep;
 
 use anyhow::Result;
 use app::{
-    InterruptSession, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop, RefreshAll,
-    ReopenClosedTab, SendPrompt, ToggleThreadSearch,
+    CycleAgent, CycleAgentReverse, EnterShellMode, ExitShellMode, InterruptSession,
+    NewDraftSession, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop, RefreshAll,
+    ReopenClosedTab, SendPrompt, SendPromptAlternate, ToggleAutoApprove, ToggleSidebar,
+    ToggleThreadSearch, ToggleWorkbench,
 };
 use persistence::load_prefs;
 use reddb_design_system_gpui::app::OpenCommandPalette;
@@ -63,10 +72,27 @@ fn main() -> Result<()> {
         cx.bind_keys([
             KeyBinding::new("ctrl-enter", SendPrompt, None),
             KeyBinding::new("cmd-enter", SendPrompt, None),
+            KeyBinding::new("alt-enter", SendPromptAlternate, None),
             KeyBinding::new("ctrl-r", RefreshAll, None),
             KeyBinding::new("cmd-r", RefreshAll, None),
             KeyBinding::new("ctrl-k", OpenCommandPalette, None),
             KeyBinding::new("cmd-k", OpenCommandPalette, None),
+            KeyBinding::new("ctrl-n", NewDraftSession, None),
+            KeyBinding::new("cmd-n", NewDraftSession, None),
+            KeyBinding::new("ctrl-b", ToggleSidebar, None),
+            KeyBinding::new("cmd-b", ToggleSidebar, None),
+            KeyBinding::new("ctrl-shift-r", ToggleWorkbench, None),
+            KeyBinding::new("cmd-shift-r", ToggleWorkbench, None),
+            KeyBinding::new("ctrl-shift-a", ToggleAutoApprove, None),
+            KeyBinding::new("cmd-shift-a", ToggleAutoApprove, None),
+            KeyBinding::new("ctrl-shift-x", EnterShellMode, None),
+            KeyBinding::new("cmd-shift-x", EnterShellMode, None),
+            KeyBinding::new("ctrl-shift-e", ExitShellMode, None),
+            KeyBinding::new("cmd-shift-e", ExitShellMode, None),
+            KeyBinding::new("ctrl-.", CycleAgent, None),
+            KeyBinding::new("cmd-.", CycleAgent, None),
+            KeyBinding::new("ctrl-shift-.", CycleAgentReverse, None),
+            KeyBinding::new("cmd-shift-.", CycleAgentReverse, None),
             KeyBinding::new("ctrl-shift-t", ReopenClosedTab, None),
             KeyBinding::new("cmd-shift-t", ReopenClosedTab, None),
             KeyBinding::new("ctrl-f", ToggleThreadSearch, None),

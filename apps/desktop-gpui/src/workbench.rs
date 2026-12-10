@@ -74,13 +74,13 @@ impl RedcodeDesktop {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match tab {
-            InspectorTab::Review => self.render_ext_review(a, cx),
+            InspectorTab::Review => self.render_review_deep(a, cx),
             InspectorTab::Terminal => self.render_ext_terminal(a, cx),
             InspectorTab::File => self.render_ext_file(a, cx),
             InspectorTab::Context => self.render_ext_context(a, cx),
-            InspectorTab::Details => self.render_ext_details(a, cx),
+            InspectorTab::Details => self.render_details_deep(a, cx),
             InspectorTab::Execution => self.render_ext_execution(a, cx),
-            InspectorTab::Delivery => self.render_ext_delivery(a, cx),
+            InspectorTab::Delivery => self.render_delivery_deep(a, cx),
             InspectorTab::Btw => self.render_ext_btw(a, cx),
             InspectorTab::Debug => self.render_ext_debug(a, cx),
             InspectorTab::Creator => self.render_ext_creator(a, cx),
@@ -292,6 +292,7 @@ impl RedcodeDesktop {
             .flex()
             .items_center()
             .gap(px(2.))
+            .child(self.render_open_in_app_menu(a, cx))
             .child(icon_button(
                 a,
                 "wb-open-folder",
@@ -456,7 +457,8 @@ impl RedcodeDesktop {
         root.into_any_element()
     }
 
-    // ---------- 1. review (Diff + file tree + inline review comments -> composer) ----------
+    // ---------- 1. review (legacy stub kept for reference; superseded by render_review_deep) ----------
+    #[allow(dead_code)]
     fn render_ext_review(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let p = a.palette();
         let s = a.spatial();
@@ -694,17 +696,10 @@ impl RedcodeDesktop {
             .and_then(|id| self.active_session.ptys.iter().find(|p| p.info.id == id))
             .or_else(|| self.active_session.ptys.first())
         {
-            let lines: Vec<SharedString> = format_terminal_lines(&active_pty.output, 160)
-                .into_iter()
-                .map(SharedString::from)
-                .collect();
-            let title = active_pty
-                .info
-                .title
-                .clone()
-                .unwrap_or_else(|| active_pty.info.id.clone());
-            let session_view = TerminalSession::new(a, "pty-live-output", title, lines);
-            root = root.child(session_view).child(
+            let vt_block = self.render_vt100_terminal_block(a, &active_pty.output);
+            let pty_id_sig = active_pty.info.id.clone();
+            let pty_id_eof = active_pty.info.id.clone();
+            root = root.child(vt_block).child(
                 div()
                     .flex()
                     .items_center()
@@ -720,6 +715,40 @@ impl RedcodeDesktop {
                             .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.send_active_pty_line(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(a, "btn-pty-ctrlc", "Ctrl+C")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                if let Some(p) = app
+                                    .active_session
+                                    .ptys
+                                    .iter()
+                                    .find(|p| p.info.id == pty_id_sig)
+                                    && let Some(tx) = p.stdin_tx.as_ref()
+                                {
+                                    let _ = tx.send("\x03".into());
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new(a, "btn-pty-ctrld", "Ctrl+D")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                if let Some(p) = app
+                                    .active_session
+                                    .ptys
+                                    .iter()
+                                    .find(|p| p.info.id == pty_id_eof)
+                                    && let Some(tx) = p.stdin_tx.as_ref()
+                                {
+                                    let _ = tx.send("\x04".into());
+                                }
+                                cx.notify();
                             })),
                     ),
             );
@@ -842,6 +871,27 @@ impl RedcodeDesktop {
                                 )
                             })
                             .child(
+                                Button::new(
+                                    a,
+                                    "fs-toggle-changes",
+                                    if self.file_tree_changes_only {
+                                        "Changes Only"
+                                    } else {
+                                        "All Files"
+                                    },
+                                )
+                                .variant(if self.file_tree_changes_only {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Ghost
+                                })
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.file_tree_changes_only = !app.file_tree_changes_only;
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
                                 Button::new(a, "fs-refresh", "Refresh")
                                     .variant(ButtonVariant::Secondary)
                                     .size(ControlSize::Sm)
@@ -924,7 +974,7 @@ impl RedcodeDesktop {
         ) {
             root = root
                 .child(Eyebrow::new(a, path.clone()))
-                .child(CodeBlock::new(a, "fs-code-preview", content.clone()));
+                .child(self.render_rich_file_preview(a, path, content));
         }
 
         root.into_any_element()
@@ -1010,6 +1060,7 @@ impl RedcodeDesktop {
     }
 
     // ---------- 5. details (Session metadata, Artifacts, Export & Share) ----------
+    #[allow(dead_code)]
     fn render_ext_details(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
         let current = self
@@ -1269,6 +1320,7 @@ impl RedcodeDesktop {
     }
 
     // ---------- 7. delivery (Git VCS, PR Review, Worktrees) ----------
+    #[allow(dead_code)]
     fn render_ext_delivery(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
         let vcs = self.active_session.vcs.as_ref();
@@ -1414,13 +1466,36 @@ impl RedcodeDesktop {
                         format!("SSE Event Stream ({} buffered)", self.sse_debug_log.len()),
                     ))
                     .child(
-                        Button::new(a, "btn-clear-debug", "Clear")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.sse_debug_log.clear();
-                                cx.notify();
-                            })),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                Button::new(
+                                    a,
+                                    "btn-toggle-debug-bar",
+                                    if self.debug_bar_open {
+                                        "Hide Bottom Bar"
+                                    } else {
+                                        "Show Bottom Bar"
+                                    },
+                                )
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.debug_bar_open = !app.debug_bar_open;
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                Button::new(a, "btn-clear-debug", "Clear")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.sse_debug_log.clear();
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             );
 
@@ -1770,20 +1845,84 @@ impl RedcodeDesktop {
                                     .role(TextRole::Caption)
                                     .muted(true),
                                 )
-                                .when_some(url, |row, u| {
-                                    row.child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("design-open-{idx}")),
-                                            "Open Preview",
-                                        )
-                                        .variant(ButtonVariant::Secondary)
-                                        .size(ControlSize::Sm)
-                                        .on_click(move |_, _, cx| {
-                                            cx.open_url(&u);
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .child({
+                                            let did_approve = d.id.clone();
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("design-app-{idx}")),
+                                                "Approve → Plan",
+                                            )
+                                            .variant(ButtonVariant::Primary)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                if let Some(sid) = app.selected_session_id.clone() {
+                                                    let client = app.client.clone();
+                                                    let did = did_approve.clone();
+                                                    app.runtime.spawn(async move {
+                                                        let _ = client
+                                                            .design_approve(&sid, &did)
+                                                            .await;
+                                                    });
+                                                    app.status_banner = Some(
+                                                        "Design approved — handing off to plan."
+                                                            .into(),
+                                                    );
+                                                    app.load_inspector_tab_data(
+                                                        InspectorTab::Design,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
+                                            }))
+                                        })
+                                        .child({
+                                            let did_reopen = d.id.clone();
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("design-reop-{idx}")),
+                                                "Reopen",
+                                            )
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                if let Some(sid) = app.selected_session_id.clone() {
+                                                    let client = app.client.clone();
+                                                    let did = did_reopen.clone();
+                                                    app.runtime.spawn(async move {
+                                                        let _ = client
+                                                            .design_reopen(&sid, &did)
+                                                            .await;
+                                                    });
+                                                    app.load_inspector_tab_data(
+                                                        InspectorTab::Design,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
+                                            }))
+                                        })
+                                        .when_some(url, |row, u| {
+                                            row.child(
+                                                Button::new(
+                                                    a,
+                                                    SharedString::from(format!(
+                                                        "design-open-{idx}"
+                                                    )),
+                                                    "Open Preview",
+                                                )
+                                                .variant(ButtonVariant::Secondary)
+                                                .size(ControlSize::Sm)
+                                                .on_click(move |_, _, cx| {
+                                                    cx.open_url(&u);
+                                                }),
+                                            )
                                         }),
-                                    )
-                                }),
+                                ),
                         ),
                 );
             }
@@ -1855,6 +1994,7 @@ impl RedcodeDesktop {
             .flex_col()
             .gap(s.gap_md())
             .child(props)
+            .child(self.render_https_tunnel_card(a, cx))
             .child(
                 Button::new(a, "btn-create-pair-code", "Generate Pairing Code (/api/pair)")
                     .variant(ButtonVariant::Primary)
@@ -2057,6 +2197,7 @@ impl RedcodeDesktop {
             .flex()
             .flex_col()
             .gap(s.gap_md())
+            .child(self.render_wsl_native_card(a, cx))
             .child(Heading::new(a, "Windows WSL Bridge").level(3))
             .child(
                 PropertyPanel::new(a)

@@ -3,14 +3,16 @@
 
 use crate::app::RedcodeDesktop;
 use crate::forms::{extract_checkpoint_details, option_is_recommended};
-use crate::state::{session_display_title, truncate_chars};
-use redcode_client::{FormField, FormInfo, PermissionReply};
+use crate::icons::RcIcon;
+use crate::state::{session_display_title, session_tree_ids, truncate_chars};
+use redcode_client::{FormField, FormInfo, PermissionReply, PermissionRequest};
 use reddb_design_system_gpui::{
     Appearance, ButtonStyle, ControlSize, TextRole,
     app::ApprovalPrompt,
     base::{Badge, Button, ButtonVariant, Card, Eyebrow, Heading, StatusIndicator, Text, Tone},
     gpui::{prelude::FluentBuilder as _, *},
 };
+use serde_json::json;
 
 impl RedcodeDesktop {
     /// Renders inline Subagent child-session cards directly in the timeline whenever
@@ -108,24 +110,45 @@ impl RedcodeDesktop {
         strip.into_any_element()
     }
 
-    /// Renders all pending Human-in-the-Loop docks above the composer:
-    /// Permission prompts, Checkpoints, Plan Approvals, Decision Cards (`tradeoff`, `evidence`, `1..9`),
-    /// MCP Elicitation/OAuth external links, and Vault/WebSearch quick triggers.
+    /// Renders all 7 Human-in-the-Loop docks above the composer (including BFS bubbling from
+    /// descendant subagents via `session_tree_ids`):
+    /// 1. Permission (with protected bypass badge)  2. Question / Decision Card (minimize + progress + 1..9)
+    /// 3. Plan Approval  4. Checkpoint  5. Vault Secret  6. WebSearch Consent  7. MCP Schema Elicitation.
     pub fn render_full_interaction_dock(
         &self,
         a: &Appearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let p = a.palette();
         let s = a.spatial();
         let mut stack = div().w_full().flex().flex_col().gap(s.gap_sm());
 
-        for perm in &self.active_session.permissions {
+        // Collect BFS session tree (active session + child/grandchild subagents)
+        let tree_ids: Vec<String> = self
+            .selected_session_id
+            .as_deref()
+            .map(|id| session_tree_ids(&self.sessions, id))
+            .unwrap_or_default();
+
+        // Merge active session permissions + any descendant subagent permissions from global_permissions
+        let mut perms: Vec<&PermissionRequest> = self.active_session.permissions.iter().collect();
+        for gp in &self.global_permissions {
+            if tree_ids.iter().any(|tid| tid == &gp.session_id)
+                && !perms.iter().any(|existing| existing.id == gp.id)
+            {
+                perms.push(gp);
+            }
+        }
+
+        for perm in perms {
             let sid = perm.session_id.clone();
             let rid_once = perm.id.clone();
             let rid_always = perm.id.clone();
             let rid_reject = perm.id.clone();
             let sid_always = sid.clone();
             let sid_reject = sid.clone();
+            let from_subagent = self.selected_session_id.as_deref() != Some(sid.as_str());
+            let is_protected = perm.metadata.contains_key("protected");
 
             let mut summary = perm
                 .message
@@ -133,6 +156,34 @@ impl RedcodeDesktop {
                 .unwrap_or_else(|| format!("Allow tool `{}`?", perm.action));
             if !perm.resources.is_empty() {
                 summary.push_str(&format!(" ({})", perm.resources.join(", ")));
+            }
+            if from_subagent {
+                let sub_title = self
+                    .sessions
+                    .iter()
+                    .find(|s| s.id == sid)
+                    .map(session_display_title)
+                    .unwrap_or_else(|| sid.clone());
+                summary = format!("[Subagent: {sub_title}] {summary}");
+            }
+
+            if is_protected {
+                stack = stack.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_color(p.danger.gpui())
+                        .child(RcIcon::Lock.render(px(13.)))
+                        .child(
+                            Badge::new(
+                                a,
+                                SharedString::from(format!("perm-prot-{}", perm.id)),
+                                "Protected permission · manual approval required",
+                            )
+                            .tone(Tone::Danger),
+                        ),
+                );
             }
 
             stack = stack.child(
@@ -183,7 +234,17 @@ impl RedcodeDesktop {
             );
         }
 
-        for form in &self.active_session.forms {
+        // Merge active session forms + bubbled descendant subagent forms
+        let mut forms: Vec<&FormInfo> = self.active_session.forms.iter().collect();
+        for gf in &self.global_forms {
+            if tree_ids.iter().any(|tid| tid == &gf.session_id)
+                && !forms.iter().any(|existing| existing.id == gf.id)
+            {
+                forms.push(gf);
+            }
+        }
+
+        for form in forms {
             stack = stack.child(self.render_rich_form_card(a, form, cx));
         }
 
@@ -199,9 +260,212 @@ impl RedcodeDesktop {
         let p = a.palette();
         let s = a.spatial();
         let kind = form.kind().unwrap_or("form");
+        let is_vault = kind.contains("vault");
+        let is_websearch = kind == "websearch.provider";
         let is_plan = kind == "plan" || form.title.to_lowercase().contains("plan");
         let is_checkpoint = form.is_checkpoint();
         let is_mcp_oauth = kind.contains("oauth") || kind.contains("mcp");
+        let minimized = self.minimized_forms.contains(&form.id);
+        let fid_min = form.id.clone();
+
+        // 5. SessionVaultDock — masked secret entry cleared immediately before RPC reply
+        if is_vault {
+            let fid_store = form.id.clone();
+            let fid_decline = form.id.clone();
+            let sid_store = form.session_id.clone();
+            let sid_decline = form.session_id.clone();
+            let secret_name = form
+                .metadata
+                .get("secret")
+                .and_then(|s| s.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(&form.title)
+                .to_owned();
+            let purpose = form
+                .metadata
+                .get("secret")
+                .and_then(|s| s.get("purpose"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Secret is stored in the server vault and never echoed in transcripts or logs.")
+                .to_owned();
+            let field_key = form
+                .fields
+                .first()
+                .and_then(|f| f.key().map(str::to_owned))
+                .unwrap_or_else(|| "value".into());
+
+            return Card::new(a)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .text_color(p.ink.gpui())
+                                .child(RcIcon::Lock.render(px(14.)))
+                                .child(Eyebrow::new(a, "VAULT SECRET REQUEST")),
+                        )
+                        .child(
+                            Badge::new(a, SharedString::from(format!("vault-{}", form.id)), secret_name)
+                                .tone(Tone::Warning),
+                        ),
+                )
+                .child(Text::new(a, purpose).role(TextRole::Caption).muted(true))
+                .child(a.field("vault-secret-field", &self.vault_secret_input, "Secret value"))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(s.gap_sm())
+                        .child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("vault-decline-{}", form.id)),
+                                "Decline",
+                            )
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.vault_secret_input
+                                    .update(cx, |f, cx| f.set_value("", window, cx));
+                                let client = app.client.clone();
+                                let sid = sid_decline.clone();
+                                let fid = fid_decline.clone();
+                                app.runtime.spawn(async move {
+                                    let _ = client.cancel_form(&sid, &fid, None).await;
+                                });
+                                app.reload_active_session(sid_decline.clone(), window, cx);
+                            })),
+                        )
+                        .child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("vault-store-{}", form.id)),
+                                "Store securely",
+                            )
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                let value = app.vault_secret_input.read(cx).value().to_string();
+                                // Clear immediately before RPC so secret never lingers in UI state
+                                app.vault_secret_input
+                                    .update(cx, |f, cx| f.set_value("", window, cx));
+                                if value.trim().is_empty() {
+                                    return;
+                                }
+                                let mut ans = std::collections::BTreeMap::new();
+                                ans.insert(field_key.clone(), json!(value));
+                                let client = app.client.clone();
+                                let sid = sid_store.clone();
+                                let fid = fid_store.clone();
+                                app.runtime.spawn(async move {
+                                    let _ = client.reply_form(&sid, &fid, &ans).await;
+                                });
+                                app.status_banner = Some("Secret delivered to vault.".into());
+                                app.reload_active_session(sid_store.clone(), window, cx);
+                            })),
+                        ),
+                )
+                .into_any_element();
+        }
+
+        // 6. SessionWebSearchDock — consent & provider selection (`websearch.provider`)
+        if is_websearch {
+            let fid_allow = form.id.clone();
+            let fid_disable = form.id.clone();
+            let sid_allow = form.session_id.clone();
+            let sid_disable = form.session_id.clone();
+            let mut provider_row = div().flex().flex_wrap().gap(px(4.));
+            for (idx, prov) in self.websearch_providers.iter().enumerate() {
+                let pid = prov.id.clone();
+                let fid_p = form.id.clone();
+                let sid_p = form.session_id.clone();
+                provider_row = provider_row.child(
+                    Button::new(
+                        a,
+                        SharedString::from(format!("ws-prov-{idx}")),
+                        prov.name.clone().unwrap_or_else(|| prov.id.clone()),
+                    )
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        let mut ans = std::collections::BTreeMap::new();
+                        ans.insert("provider".into(), json!(pid.clone()));
+                        let client = app.client.clone();
+                        let sid = sid_p.clone();
+                        let fid = fid_p.clone();
+                        app.runtime.spawn(async move {
+                            let _ = client.reply_form(&sid, &fid, &ans).await;
+                        });
+                        app.reload_active_session(sid_p.clone(), window, cx);
+                    })),
+                );
+            }
+
+            return Card::new(a)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_color(p.ink.gpui())
+                        .child(RcIcon::Globe.render(px(14.)))
+                        .child(Eyebrow::new(a, "WEB SEARCH CONSENT")),
+                )
+                .child(Heading::new(a, form.title.clone()).level(4))
+                .when(!self.websearch_providers.is_empty(), |c| c.child(provider_row))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(s.gap_sm())
+                        .child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("ws-disable-{}", form.id)),
+                                "Disable",
+                            )
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                let mut ans = std::collections::BTreeMap::new();
+                                ans.insert("choice".into(), json!("disable"));
+                                let client = app.client.clone();
+                                let sid = sid_disable.clone();
+                                let fid = fid_disable.clone();
+                                app.runtime.spawn(async move {
+                                    let _ = client.reply_form(&sid, &fid, &ans).await;
+                                });
+                                app.reload_active_session(sid_disable.clone(), window, cx);
+                            })),
+                        )
+                        .child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("ws-allow-{}", form.id)),
+                                "Allow (Any provider)",
+                            )
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                let mut ans = std::collections::BTreeMap::new();
+                                ans.insert("choice".into(), json!("allow"));
+                                let client = app.client.clone();
+                                let sid = sid_allow.clone();
+                                let fid = fid_allow.clone();
+                                app.runtime.spawn(async move {
+                                    let _ = client.reply_form(&sid, &fid, &ans).await;
+                                });
+                                app.reload_active_session(sid_allow.clone(), window, cx);
+                            })),
+                        ),
+                )
+                .into_any_element();
+        }
 
         let eyebrow_label = if is_checkpoint {
             "CHECKPOINT GATE"
@@ -221,19 +485,44 @@ impl RedcodeDesktop {
                     .justify_between()
                     .child(Eyebrow::new(a, eyebrow_label))
                     .child(
-                        Badge::new(
-                            a,
-                            SharedString::from(format!("form-kind-{}", form.id)),
-                            kind.to_owned(),
-                        )
-                        .tone(if is_checkpoint || is_plan {
-                            Tone::Warning
-                        } else {
-                            Tone::Info
-                        }),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                Badge::new(
+                                    a,
+                                    SharedString::from(format!("form-kind-{}", form.id)),
+                                    kind.to_owned(),
+                                )
+                                .tone(if is_checkpoint || is_plan {
+                                    Tone::Warning
+                                } else {
+                                    Tone::Info
+                                }),
+                            )
+                            .child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("form-min-{}", form.id)),
+                                    if minimized { "Restore" } else { "Minimize" },
+                                )
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    if !app.minimized_forms.remove(&fid_min) {
+                                        app.minimized_forms.insert(fid_min.clone());
+                                    }
+                                    cx.notify();
+                                })),
+                            ),
                     ),
             )
             .child(Heading::new(a, form.title.clone()).level(4));
+
+        if minimized {
+            return card.into_any_element();
+        }
 
         if is_checkpoint {
             let cp = extract_checkpoint_details(form);

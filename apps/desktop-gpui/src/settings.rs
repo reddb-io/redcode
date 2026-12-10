@@ -521,6 +521,7 @@ impl RedcodeDesktop {
             .flex_col()
             .gap(s.gap_md())
             .child(PageHeading::new(a, "Model Providers").eyebrow("SETTINGS"))
+            .child(self.render_provider_auth_deep(a, cx))
             .child(
                 div()
                     .flex()
@@ -636,7 +637,8 @@ impl RedcodeDesktop {
                         "{} models loaded from daemon (/api/model).",
                         self.models.len()
                     )),
-            );
+            )
+            .child(self.render_s1s2_models_config(a, cx));
 
         for (idx, m) in self.models.iter().take(40).enumerate() {
             let pid = m.provider_id.clone();
@@ -726,6 +728,7 @@ impl RedcodeDesktop {
             .flex_col()
             .gap(s.gap_md())
             .child(PageHeading::new(a, "Agent Tools, Saved Permissions & Vault").eyebrow("SETTINGS"))
+            .child(self.render_agent_tools_controls(a, cx))
             .child(
                 Button::new(a, "set-at-ref", "Refresh Policies & Vault")
                     .variant(ButtonVariant::Secondary)
@@ -968,6 +971,7 @@ impl RedcodeDesktop {
             .flex_col()
             .gap(s.gap_md())
             .child(PageHeading::new(a, "Servers, Multi-Server Registry & Pairing").eyebrow("SETTINGS"))
+            .child(self.render_https_tunnel_card(a, cx))
             .child(
                 Card::new(a)
                     .child(Heading::new(a, "Active Server Endpoint").level(4))

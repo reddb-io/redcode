@@ -606,7 +606,8 @@ impl RedcodeDesktop {
                 PageHeading::new(a, "External Agent Harnesses (Claude, Codex, ACP)")
                     .eyebrow("EXECUTION")
                     .description("Probe providers, verify authentication, and control active harness runs."),
-            );
+            )
+            .child(self.render_harness_launch_card(a, cx));
 
         let Some(snap) = self.harnesses.as_ref() else {
             return root

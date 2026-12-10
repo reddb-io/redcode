@@ -14,6 +14,8 @@ use tokio::sync::mpsc;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Page {
+    Home,
+    NewSession,
     #[default]
     Threads,
     Workers,
@@ -514,6 +516,7 @@ pub struct ToolStep {
 #[derive(Clone, Debug)]
 pub enum TimelineEntry {
     User {
+        id: String,
         text: String,
     },
     WorkSummary {
@@ -552,6 +555,49 @@ pub fn resolve_initial_endpoint(cli_url: Option<String>) -> Endpoint {
     }
 
     Endpoint::new("http://127.0.0.1:35555", None)
+}
+
+/// BFS collecting `root_id` and all descendant child/grandchild subagent session IDs
+/// (cycle-guarded, 1:1 with `packages/app/src/session/requests/session-request-tree.ts`).
+pub fn session_tree_ids(sessions: &[SessionInfo], root_id: &str) -> Vec<String> {
+    let mut visited = BTreeSet::new();
+    let mut order = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+    visited.insert(root_id.to_owned());
+    queue.push_back(root_id.to_owned());
+    while let Some(cur) = queue.pop_front() {
+        order.push(cur.clone());
+        for s in sessions {
+            if s.parent_id.as_deref() == Some(cur.as_str()) && visited.insert(s.id.clone()) {
+                queue.push_back(s.id.clone());
+            }
+        }
+    }
+    order
+}
+
+/// Walks `parent_id` pointers to build the root-to-parent breadcrumb trail for child sessions.
+pub fn session_ancestors<'a>(
+    sessions: &'a [SessionInfo],
+    session: &SessionInfo,
+) -> Vec<&'a SessionInfo> {
+    let mut chain = Vec::new();
+    let mut seen = BTreeSet::new();
+    seen.insert(session.id.clone());
+    let mut next_parent = session.parent_id.as_deref();
+    while let Some(pid) = next_parent {
+        if !seen.insert(pid.to_owned()) {
+            break;
+        }
+        if let Some(parent) = sessions.iter().find(|s| s.id == pid) {
+            chain.push(parent);
+            next_parent = parent.parent_id.as_deref();
+        } else {
+            break;
+        }
+    }
+    chain.reverse();
+    chain
 }
 
 pub fn session_display_title(session: &SessionInfo) -> String {
@@ -676,7 +722,7 @@ pub fn project_timeline(
 
     for msg in messages {
         match msg {
-            SessionMessage::User { id: _, text } => {
+            SessionMessage::User { id, text } => {
                 flush_work(
                     &mut entries,
                     &mut pending_steps,
@@ -684,7 +730,10 @@ pub fn project_timeline(
                     &mut pending_start_ms,
                     &mut pending_end_ms,
                 );
-                entries.push(TimelineEntry::User { text: text.clone() });
+                entries.push(TimelineEntry::User {
+                    id: id.clone(),
+                    text: text.clone(),
+                });
             }
             SessionMessage::Assistant {
                 id,

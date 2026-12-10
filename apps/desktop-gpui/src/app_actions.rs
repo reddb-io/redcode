@@ -1,13 +1,19 @@
 //! M2–M7 interactive actions & daemon async loaders on `RedcodeDesktop`.
 
 use crate::app::{AbortOnDrop, RedcodeDesktop};
-use crate::composer::{apply_mention_completion, attachment_from_path};
+use crate::composer::{
+    ComposerCommentChip, ComposerMode, ReasoningMode, apply_mention_completion,
+    attachment_from_path,
+};
+use crate::new_session::DraftWorkspaceTarget;
 use crate::persistence::SavedServer;
 use crate::state::{
-    AgentsView, BtwMessage, InspectorTab, PtyTabState, ReviewComment, SettingsSection,
+    AgentsView, BtwMessage, InspectorTab, Page, PtyTabState, ReviewComment, SettingsSection,
     SseDebugEntry,
 };
-use redcode_client::{Endpoint, PromptDelivery, build_pty_ws_url, run_pty_websocket};
+use redcode_client::{
+    Endpoint, PromptDelivery, SessionMessage, build_pty_ws_url, run_pty_websocket,
+};
 use reddb_design_system_gpui::gpui::*;
 use tokio::sync::mpsc;
 
@@ -67,10 +73,15 @@ impl RedcodeDesktop {
         }
     }
 
-    // ---------- M2: Power Composer actions ----------
+    // ---------- Wave 1: Power Composer, 5 Modes, Shell Mode, S1/S2, Queue & New Session ----------
 
     pub fn prompt_history_prev(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(prev) = self.prompt_history.previous().map(str::to_owned) {
+        let current = self.composer_input.read(cx).value().to_string();
+        let prev = match self.composer_mode {
+            ComposerMode::Normal => self.prompt_history.previous(&current).map(str::to_owned),
+            ComposerMode::Shell => self.shell_history.previous(&current).map(str::to_owned),
+        };
+        if let Some(prev) = prev {
             self.composer_input
                 .update(cx, |f, cx| f.set_value(prev, window, cx));
             cx.notify();
@@ -78,11 +89,437 @@ impl RedcodeDesktop {
     }
 
     pub fn prompt_history_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(next) = self.prompt_history.next().map(str::to_owned) {
+        let next = match self.composer_mode {
+            ComposerMode::Normal => self.prompt_history.next().map(str::to_owned),
+            ComposerMode::Shell => self.shell_history.next().map(str::to_owned),
+        };
+        if let Some(next) = next {
             self.composer_input
                 .update(cx, |f, cx| f.set_value(next, window, cx));
             cx.notify();
         }
+    }
+
+    pub fn enter_shell_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer_mode = ComposerMode::Shell;
+        let current = self.composer_input.read(cx).value().to_string();
+        if current.trim() == "!" {
+            self.composer_input
+                .update(cx, |f, cx| f.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn exit_shell_mode(&mut self, cx: &mut Context<Self>) {
+        if self.composer_mode == ComposerMode::Shell {
+            self.composer_mode = ComposerMode::Normal;
+            cx.notify();
+        }
+    }
+
+    pub fn open_home_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Home;
+        self.load_agents_view_data(AgentsView::Usage, window, cx);
+        self.load_agents_view_data(AgentsView::Hosts, window, cx);
+        self.load_agents_view_data(AgentsView::Memory, window, cx);
+        cx.notify();
+    }
+
+    pub fn open_new_session_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::NewSession;
+        self.composer_mode = ComposerMode::Normal;
+        if self.draft_directory.is_none() {
+            let dir = self.active_directory(cx);
+            if !dir.is_empty() {
+                self.draft_directory = Some(dir);
+            }
+        }
+        self.load_draft_branches(window, cx);
+        self.load_agents_view_data(AgentsView::Worktrees, window, cx);
+        cx.notify();
+    }
+
+    pub fn select_draft_directory(
+        &mut self,
+        dir: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.draft_directory = Some(dir.clone());
+        self.draft_workspace = DraftWorkspaceTarget::Local;
+        self.draft_branch = None;
+        self.new_session_dir_input
+            .update(cx, |f, cx| f.set_value(dir, window, cx));
+        self.load_draft_branches(window, cx);
+        cx.notify();
+    }
+
+    pub fn load_draft_branches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = self
+            .draft_directory
+            .clone()
+            .unwrap_or_else(|| self.active_directory(cx));
+        if dir.is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self.runtime.spawn(async move {
+            let branches = client.list_vcs_branches(&dir, None).await.unwrap_or_default();
+            let wts = client.list_worktrees(&dir).await.unwrap_or_default();
+            (branches, wts)
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok((branches, wts)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation {
+                        app.draft_branches = branches;
+                        if !wts.is_empty() {
+                            app.worktrees = wts;
+                        }
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// 3-phase New Session Draft pipeline (`worktree` -> `session.create` -> `reasoning.apply` -> `prompt`).
+    pub fn submit_new_session_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt_text = self.composer_input.read(cx).value().trim().to_owned();
+        let base_dir = self
+            .draft_directory
+            .clone()
+            .unwrap_or_else(|| self.active_directory(cx));
+        if base_dir.is_empty() {
+            self.status_banner = Some("Choose a project folder first.".into());
+            cx.notify();
+            return;
+        }
+        let target = self.draft_workspace.clone();
+        let branch = self.draft_branch.clone();
+        let agent = self.draft_agent.clone();
+        let model = self
+            .draft_model
+            .clone()
+            .or_else(|| self.agent_models.get(&agent).cloned());
+        let reasoning = self.reasoning_mode;
+        let attachments = std::mem::take(&mut self.composer_attachments);
+        if target == DraftWorkspaceTarget::CreateWorktree {
+            self.preparing_worktree = true;
+        }
+        self.composer_input
+            .update(cx, |f, cx| f.set_value("", window, cx));
+        cx.notify();
+
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self.runtime.spawn(async move {
+            // Phase 1: resolve workspace directory / create worktree
+            let resolved_dir = match target {
+                DraftWorkspaceTarget::Local => base_dir,
+                DraftWorkspaceTarget::ExistingWorktree(d) => d,
+                DraftWorkspaceTarget::CreateWorktree => {
+                    let wt_name = branch
+                        .as_deref()
+                        .map(|b| format!("wt-{}", b.replace('/', "-")))
+                        .unwrap_or_else(|| "wt-session".into());
+                    match client.create_worktree(&base_dir, Some(&wt_name)).await {
+                        Ok(wt) => wt
+                            .get("directory")
+                            .or_else(|| wt.get("path"))
+                            .or_else(|| wt.get("data").and_then(|d| d.get("directory").or_else(|| d.get("path"))))
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned)
+                            .unwrap_or(base_dir),
+                        Err(_) => base_dir,
+                    }
+                }
+            };
+            // Phase 2: create session
+            let created = client
+                .create_session(&resolved_dir, None, Some(&agent))
+                .await?;
+            // Phase 3: apply model & non-default reasoning mode before admitting prompt
+            if let Some(m) = model.as_ref() {
+                let _ = client.switch_model(&created.id, m).await;
+            }
+            if reasoning != ReasoningMode::Default {
+                let _ = client
+                    .set_session_reasoning_mode(&created.id, reasoning.api_value())
+                    .await;
+            }
+            if !prompt_text.is_empty() {
+                let _ = client
+                    .send_prompt_with_options(&created.id, &prompt_text, None, &attachments)
+                    .await;
+            }
+            Ok::<_, redcode_client::ClientError>(created)
+        });
+
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                app.preparing_worktree = false;
+                match res {
+                    Ok(Ok(created)) => {
+                        let sid = created.id.clone();
+                        app.sessions.insert(0, created);
+                        app.page = Page::Threads;
+                        app.status_banner = None;
+                        app.select_session(sid, window, cx);
+                    }
+                    Ok(Err(e)) => {
+                        app.status_banner = Some(format!("Could not launch draft session: {e}"));
+                    }
+                    Err(e) => {
+                        app.status_banner = Some(format!("Draft launch interrupted: {e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn set_reasoning_mode(
+        &mut self,
+        mode: ReasoningMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reasoning_mode = mode;
+        cx.notify();
+        let Some(sid) = self.selected_session_id.clone() else {
+            return;
+        };
+        let client = self.client.clone();
+        let generation = self.generation;
+        let api_val = mode.api_value().to_owned();
+        let task = self.runtime.spawn(async move {
+            let _ = client.set_session_reasoning_mode(&sid, &api_val).await;
+            client.intelligence_status(Some(&sid)).await
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(status)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation {
+                        app.intelligence_status = Some(status);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn open_intelligence_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.intelligence_dialog_open = true;
+        let sid = self.selected_session_id.clone();
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self.runtime.spawn(async move {
+            let status = client.intelligence_status(sid.as_deref()).await.ok();
+            let history = client.intelligence_history(sid.as_deref()).await.ok();
+            (status, history)
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok((status, history)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation {
+                        if let Some(s) = status {
+                            app.intelligence_status = Some(s);
+                        }
+                        if let Some(h) = history {
+                            app.intelligence_history = Some(h);
+                        }
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Stop active generation; if composer is empty and last user prompt is unanswered,
+    /// performs Stop & Take-Back (stages `files: false` revert and restores prompt into composer).
+    pub fn stop_or_take_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft_empty = self.composer_input.read(cx).value().trim().is_empty();
+        let unanswered_user = if draft_empty && self.active_session.inbox.is_empty() {
+            match self.active_session.messages.last() {
+                Some(SessionMessage::User { id, text }) => Some((id.clone(), text.clone())),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        self.interrupt_active_session(window, cx);
+        if let Some((mid, text)) = unanswered_user
+            && let Some(sid) = self.selected_session_id.clone()
+        {
+            self.composer_input
+                .update(cx, |f, cx| f.set_value(text, window, cx));
+            let client = self.client.clone();
+            self.runtime
+                .spawn(async move {
+                    let _ = client.stage_revert(&sid, &mid, false).await;
+                });
+            self.status_banner = Some("Stopped and restored unanswered prompt to composer.".into());
+            cx.notify();
+        }
+    }
+
+    pub fn undo_last_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sid) = self.selected_session_id.clone() else {
+            return;
+        };
+        let last_user = self
+            .active_session
+            .messages
+            .iter()
+            .rev()
+            .find_map(|m| match m {
+                SessionMessage::User { id, text } => Some((id.clone(), text.clone())),
+                _ => None,
+            });
+        let Some((mid, text)) = last_user else {
+            self.status_banner = Some("Nothing to undo in this session.".into());
+            cx.notify();
+            return;
+        };
+        self.revert_to_message(sid, mid, text, window, cx);
+    }
+
+    pub fn revert_to_message(
+        &mut self,
+        session_id: String,
+        message_id: String,
+        restore_text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let mid = message_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.stage_revert(&sid, &mid, true).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(_)) => {
+                        app.composer_input
+                            .update(cx, |f, cx| f.set_value(restore_text, window, cx));
+                        app.status_banner =
+                            Some("Reverted turn — prompt restored to composer (/redo to restore).".into());
+                        app.reload_active_session(session_id, window, cx);
+                    }
+                    Ok(Err(e)) => {
+                        app.status_banner = Some(format!("Revert failed: {e}"));
+                    }
+                    Err(e) => {
+                        app.status_banner = Some(format!("Revert interrupted: {e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn redo_staged_revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sid) = self.selected_session_id.clone() else {
+            return;
+        };
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid_c = sid.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.clear_revert(&sid_c).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(())) => {
+                        app.status_banner = Some("Cleared staged revert.".into());
+                        app.reload_active_session(sid, window, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Redo failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Redo interrupted: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn edit_queue_item_in_composer(
+        &mut self,
+        item_id: String,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editing_queue_item_id = Some(item_id);
+        self.composer_mode = ComposerMode::Normal;
+        self.composer_input
+            .update(cx, |f, cx| f.set_value(text, window, cx));
+        self.status_banner = Some("Editing queued prompt — Ctrl+Enter saves, Esc cancels.".into());
+        cx.notify();
+    }
+
+    pub fn undo_queue_item_to_draft(
+        &mut self,
+        item_id: String,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.composer_mode == ComposerMode::Shell {
+            self.status_banner = Some("Exit shell mode before returning queued prompt to draft.".into());
+            cx.notify();
+            return;
+        }
+        let existing = self.composer_input.read(cx).value().to_string();
+        let merged = if existing.trim().is_empty() {
+            text
+        } else {
+            format!("{existing}\n{text}")
+        };
+        self.composer_input
+            .update(cx, |f, cx| f.set_value(merged, window, cx));
+        self.cancel_inbox_item(item_id, window, cx);
+    }
+
+    pub fn add_composer_comment(&mut self, chip: ComposerCommentChip, cx: &mut Context<Self>) {
+        self.composer_comments.push(chip);
+        cx.notify();
+    }
+
+    pub fn remove_composer_comment(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.composer_comments.retain(|c| c.id != id);
+        cx.notify();
+    }
+
+    pub fn toggle_favorite_model(&mut self, model_id: String, cx: &mut Context<Self>) {
+        if !self.favorite_models.remove(&model_id) {
+            self.favorite_models.insert(model_id);
+        }
+        cx.notify();
     }
 
     pub fn apply_slash_completion(
@@ -91,15 +528,37 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if name == "goal" {
-            self.goal_dialog_open = true;
-            self.composer_input
-                .update(cx, |f, cx| f.set_value("", window, cx));
-            if let Some(sid) = self.selected_session_id.clone() {
-                self.reload_session_goal(sid, window, cx);
+        match name.as_str() {
+            "goal" => {
+                self.goal_dialog_open = true;
+                self.composer_input
+                    .update(cx, |f, cx| f.set_value("", window, cx));
+                if let Some(sid) = self.selected_session_id.clone() {
+                    self.reload_session_goal(sid, window, cx);
+                }
+                cx.notify();
+                return;
             }
-            cx.notify();
-            return;
+            "new" => {
+                self.composer_input
+                    .update(cx, |f, cx| f.set_value("", window, cx));
+                self.open_new_session_draft(window, cx);
+                return;
+            }
+            "intelligence" => {
+                self.composer_input
+                    .update(cx, |f, cx| f.set_value("", window, cx));
+                self.open_intelligence_dialog(window, cx);
+                return;
+            }
+            "undo" | "redo" | "compact" | "fork" | "export" | "open" | "mcp" | "model"
+            | "connect" | "reload" => {
+                self.composer_input
+                    .update(cx, |f, cx| f.set_value(format!("/{name}"), window, cx));
+                self.send_prompt(window, cx);
+                return;
+            }
+            _ => {}
         }
         self.composer_input
             .update(cx, |f, cx| f.set_value(format!("/{name} "), window, cx));
@@ -147,6 +606,7 @@ impl RedcodeDesktop {
         cx.notify();
     }
 
+    #[allow(dead_code)]
     pub fn toggle_delivery_mode(&mut self, cx: &mut Context<Self>) {
         self.delivery_mode = match self.delivery_mode {
             PromptDelivery::Queue => PromptDelivery::Steer,
@@ -655,6 +1115,17 @@ impl RedcodeDesktop {
         }
         self.review_comment_input
             .update(cx, |f, cx| f.set_value("", window, cx));
+        let chip_id = format!("rev-{}", self.composer_comments.len() + 1);
+        self.add_composer_comment(
+            ComposerCommentChip {
+                id: chip_id,
+                origin: "review".into(),
+                label: file.clone(),
+                comment: body.clone(),
+                path: Some(file.clone()),
+            },
+            cx,
+        );
         self.active_session.review_comments.push(ReviewComment {
             file,
             line: None,

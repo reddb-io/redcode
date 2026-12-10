@@ -147,6 +147,7 @@ fn open_headless_desktop() -> (
                 action: "bash".into(),
                 resources: vec!["cargo test".into()],
                 message: Some("Run workspace test suite".into()),
+                metadata: Default::default(),
             }];
             desktop.active_session.forms = vec![FormInfo {
                 id: "frm_1".into(),
@@ -231,10 +232,26 @@ fn headless_gpui_renders_all_18_extensions_12_agents_views_16_settings_pages_and
         .expect("render settings section frame");
     }
 
-    // 4. Verify Extension Launcher, Vertical Split, Creator Plugins sub-tab, and Attention mode
+    // 4. Verify Waves 1-5: Home Dashboard, New Session Draft, Shell Mode, S1/S2 Intelligence,
+    // Delivery 7 Subtabs, Split Review, Outputs Card, Debug Bottom Bar, Launcher & Vertical Split
     app.update_window(handle, |_, window, cx| {
         entity.update(cx, |desktop, cx| {
+            desktop.page = Page::Home;
+            desktop.debug_bar_open = true;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        entity.update(cx, |desktop, cx| {
+            desktop.page = Page::NewSession;
+            desktop.draft_workspace = crate::new_session::DraftWorkspaceTarget::CreateWorktree;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        entity.update(cx, |desktop, cx| {
             desktop.page = Page::Threads;
+            desktop.composer_mode = crate::composer::ComposerMode::Shell;
+            desktop.intelligence_dialog_open = true;
+            desktop.outputs_card_expanded = true;
             desktop.sidebar_mode = crate::state::SidebarMode::Attention;
             desktop.inspector_open = true;
             desktop.workbench_launcher_open = true;
@@ -245,15 +262,31 @@ fn headless_gpui_renders_all_18_extensions_12_agents_views_16_settings_pages_and
         });
         window.render_frame(cx);
         entity.update(cx, |desktop, cx| {
+            desktop.composer_mode = crate::composer::ComposerMode::Normal;
+            desktop.intelligence_dialog_open = false;
             desktop.workbench_launcher_open = false;
-            desktop.inspector_tab = InspectorTab::Creator;
-            desktop.creator_subtab = 1;
+            desktop.inspector_tab = InspectorTab::Review;
+            desktop.review_split_mode = true;
             desktop.sidebar_mode = crate::state::SidebarMode::ByProject;
             cx.notify();
         });
         window.render_frame(cx);
+        for sub in crate::workbench_deep::DeliverySubtab::ALL {
+            entity.update(cx, |desktop, cx| {
+                desktop.inspector_tab = InspectorTab::Delivery;
+                desktop.delivery_subtab = sub;
+                cx.notify();
+            });
+            window.render_frame(cx);
+        }
+        entity.update(cx, |desktop, cx| {
+            desktop.inspector_tab = InspectorTab::Creator;
+            desktop.creator_subtab = 1;
+            cx.notify();
+        });
+        window.render_frame(cx);
     })
-    .expect("render workbench launcher, split, and creator plugins");
+    .expect("render waves 1-5 frames");
 
     // 5. Verify live Scheme::Light and Density transitions render cleanly
     app.update_window(handle, |_, window, cx| {
