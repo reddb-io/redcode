@@ -1,6 +1,89 @@
 # Port progress. Maintained by `rustify start|done|skip`; edit notes by hand.
 
 [[module]]
+ts = "packages/app/src/runtime/i18n/desktop-native.ts"
+status = "ported"
+rust = "runtime/i18n/desktop_native.rs"
+module = "redcode_app::runtime::i18n::desktop_native"
+ported_at = "2026-12-10T13:16:41Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/i18n/desktop-native.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/i18n/desktop-native.test.ts" = "d79c29eb1f32a903c94621098c8f7999aab84526"
+"packages/app/src/runtime/i18n/desktop-native.ts" = "7e658afacc53402d8e6620cc2a6c9e76c78f261e"
+
+[module.symbols]
+DESKTOP_NATIVE_ENGLISH = "redcode_app::runtime::i18n::desktop_native::DESKTOP_NATIVE_ENGLISH"
+DESKTOP_NATIVE_KEYS = "redcode_app::runtime::i18n::desktop_native::desktop_native_keys"
+DESKTOP_NATIVE_LABELS = "redcode_app::runtime::i18n::desktop_native::DESKTOP_NATIVE_LABELS"
+DESKTOP_NATIVE_LOCALES = "redcode_app::runtime::i18n::desktop_native::DESKTOP_NATIVE_LOCALES"
+DESKTOP_NATIVE_LOCALE_TAGS = "redcode_app::runtime::i18n::desktop_native::DESKTOP_NATIVE_LOCALE_TAGS"
+DESKTOP_NATIVE_MAX_PAYLOAD_BYTES = "redcode_app::runtime::i18n::desktop_native::DESKTOP_NATIVE_MAX_PAYLOAD_BYTES"
+DesktopNativeBundle = "redcode_app::runtime::i18n::desktop_native::DesktopNativeBundle"
+DesktopNativeKey = "redcode_app::runtime::i18n::desktop_native::DesktopNativeKey"
+DesktopNativeLocale = "redcode_app::runtime::i18n::desktop_native::DesktopNativeLocale"
+DesktopNativeMessages = "redcode_app::runtime::i18n::desktop_native::DesktopNativeMessages"
+createDesktopNativeBundle = "redcode_app::runtime::i18n::desktop_native::create_desktop_native_bundle"
+desktopNativePluralCategories = "redcode_app::runtime::i18n::desktop_native::desktop_native_plural_categories"
+detectDesktopNativeLocale = "redcode_app::runtime::i18n::desktop_native::detect_desktop_native_locale"
+formatDesktopNativeMessage = "redcode_app::runtime::i18n::desktop_native::format_desktop_native_message"
+parseDesktopNativeBundle = "redcode_app::runtime::i18n::desktop_native::parse_desktop_native_bundle"
+
+[[module]]
+ts = "packages/app/src/runtime/i18n/numbers.ts"
+status = "ported"
+rust = "runtime/i18n/numbers.rs"
+module = "redcode_app::runtime::i18n::numbers"
+ported_at = "2026-12-10T13:15:18Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/i18n/numbers.ts" = "5ba8ce581c727105cf58b66f53c521d3eaec9894"
+
+[module.symbols]
+DISPLAY_FRACTION_DIGITS = "redcode_app::runtime::i18n::numbers::DISPLAY_FRACTION_DIGITS"
+displayNumberFormat = "redcode_app::runtime::i18n::numbers::display_number_format"
+displayPriceFormat = "redcode_app::runtime::i18n::numbers::display_price_format"
+
+[[module]]
+ts = "packages/ui/src/data-display/project-avatar/data.ts"
+status = "ported"
+rust = "ui/data_display/project_avatar/data.rs"
+module = "redcode_app::ui::data_display::project_avatar::data"
+ported_at = "2026-12-10T13:15:18Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/data-display/project-avatar/data.ts" = "ee66682351368c951ca0dd63cd94941df77eff5b"
+
+[module.symbols]
+PROJECT_AVATAR_VARIANTS = "redcode_app::ui::data_display::project_avatar::data::PROJECT_AVATAR_VARIANTS"
+ProjectAvatarStyle = "redcode_app::ui::data_display::project_avatar::data::ProjectAvatarStyle"
+ProjectAvatarVariant = "redcode_app::ui::data_display::project_avatar::data::ProjectAvatarVariant"
+displayName = "redcode_app::ui::data_display::project_avatar::data::display_name"
+getProjectAvatarSource = "redcode_app::ui::data_display::project_avatar::data::get_project_avatar_source"
+getProjectAvatarVariant = "redcode_app::ui::data_display::project_avatar::data::get_project_avatar_variant"
+
+[[module]]
+ts = "packages/util/src/artifact.ts"
+status = "ported"
+rust = "util/artifact.rs"
+module = "redcode_app::util::artifact"
+ported_at = "2026-12-10T13:15:35Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/artifact.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/artifact.test.ts" = "e8194708f92a665358f90c2d223f46a66ef4a06f"
+"packages/util/src/artifact.ts" = "555c357342debe602c00351be8f78be78396517a"
+
+[module.symbols]
+ArtifactKind = "redcode_app::util::artifact::ArtifactKind"
+artifactKind = "redcode_app::util::artifact::artifact_kind"
+artifactMime = "redcode_app::util::artifact::artifact_mime"
+
+[[module]]
 ts = "packages/util/src/base64.ts"
 status = "ported"
 rust = "util/base64.rs"
@@ -16,6 +99,22 @@ tests = ["packages/util/src/base64.test.ts"]
 [module.symbols]
 base64ToBytes = "redcode_app::util::base64::base64_to_bytes"
 bytesToBase64 = "redcode_app::util::base64::bytes_to_base64"
+
+[[module]]
+ts = "packages/util/src/delegation-label.ts"
+status = "ported"
+rust = "util/delegation_label.rs"
+module = "redcode_app::util::delegation_label"
+ported_at = "2026-12-10T13:15:44Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/test/delegation-label.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/delegation-label.ts" = "df03a2d4cd1ad97b13d721889ecc06ea16089f24"
+"packages/util/test/delegation-label.test.ts" = "db39ac15be6896b247295c48eefa91f2f4afc7d8"
+
+[module.symbols]
+delegationLabel = "redcode_app::util::delegation_label::delegation_label"
 
 [[module]]
 ts = "packages/util/src/encode.ts"
@@ -35,6 +134,31 @@ base64Decode = "redcode_app::util::encode::base64_decode"
 base64Encode = "redcode_app::util::encode::base64_encode"
 checksum = "redcode_app::util::encode::checksum"
 sampledChecksum = "redcode_app::util::encode::sampled_checksum"
+
+[[module]]
+ts = "packages/util/src/generation-timing.ts"
+status = "ported"
+rust = "util/generation_timing.rs"
+module = "redcode_app::util::generation_timing"
+ported_at = "2026-12-10T13:15:54Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/generation-timing.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/generation-timing.test.ts" = "de9fdb6bde0bf32a69a350efa43987c21da50854"
+"packages/util/src/generation-timing.ts" = "ad5dc61bb6ca5f78cc0725f02a32e0ab4e8e95ed"
+
+[module.symbols]
+CHARS_PER_TOKEN = "redcode_app::util::generation_timing::CHARS_PER_TOKEN"
+MIN_REASONING_SHARE = "redcode_app::util::generation_timing::MIN_REASONING_SHARE"
+MIN_TOKENS = "redcode_app::util::generation_timing::MIN_TOKENS"
+MIN_WINDOW_MS = "redcode_app::util::generation_timing::MIN_WINDOW_MS"
+Message = "redcode_app::util::generation_timing::Message"
+Step = "redcode_app::util::generation_timing::Step"
+formatLatency = "redcode_app::util::generation_timing::format_latency"
+formatRate = "redcode_app::util::generation_timing::format_rate"
+reasoningHidden = "redcode_app::util::generation_timing::reasoning_hidden"
+step = "redcode_app::util::generation_timing::step"
 
 [[module]]
 ts = "packages/util/src/integration-connections.ts"
