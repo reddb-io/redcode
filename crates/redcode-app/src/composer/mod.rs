@@ -5,6 +5,7 @@ pub mod history;
 pub mod prompt;
 pub mod prompt_parts;
 pub mod queue_command;
+pub mod reasoning;
 pub mod reload_machine;
 pub mod request;
 pub mod schema;

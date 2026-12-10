@@ -150,6 +150,22 @@ QUEUE_SLASH = "redcode_app::composer::queue_command::QUEUE_SLASH"
 stripQueueCommand = "redcode_app::composer::queue_command::strip_queue_command"
 
 [[module]]
+ts = "packages/app/src/composer/reasoning/state.ts"
+status = "ported"
+rust = "composer/reasoning/state.rs"
+module = "redcode_app::composer::reasoning::state"
+ported_at = "2026-12-10T22:24:30Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/composer/reasoning/state.ts" = "eaf874f72ecbb8df4454c22ee176757fb55539f9"
+
+[module.symbols]
+ComposerReasoning = "redcode_app::composer::reasoning::state::ComposerReasoning"
+ReasoningChoice = "redcode_app::composer::reasoning::state::ReasoningChoice"
+createComposerReasoning = "redcode_app::composer::reasoning::state::create_composer_reasoning"
+
+[[module]]
 ts = "packages/app/src/composer/reload-machine.ts"
 status = "ported"
 rust = "composer/reload_machine.rs"
@@ -753,6 +769,25 @@ optional = "redcode_app::runtime::persistence::schema::optional"
 record = "redcode_app::runtime::persistence::schema::record"
 struct = "redcode_app::runtime::persistence::schema::struct_value"
 withInitial = "redcode_app::runtime::persistence::schema::with_initial"
+
+[[module]]
+ts = "packages/app/src/runtime/persistence/storage.ts"
+status = "ported"
+rust = "runtime/persistence/storage.rs"
+module = "redcode_app::runtime::persistence::storage"
+ported_at = "2026-12-10T22:23:54Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/persistence/storage.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/persistence/storage.test.ts" = "4adaf5501ed47366139b20f400c860d6df59ce31"
+"packages/app/src/runtime/persistence/storage.ts" = "fe19714eb2c291270af5595ecbf09b8e3a70709f"
+
+[module.symbols]
+Persist = "redcode_app::runtime::persistence::storage::Persist"
+draftPersistedKeys = "redcode_app::runtime::persistence::storage::draft_persisted_keys"
+persisted = "redcode_app::runtime::persistence::storage::persisted"
+removePersisted = "redcode_app::runtime::persistence::storage::remove_persisted"
 
 [[module]]
 ts = "packages/app/src/runtime/persistence/uuid.ts"
@@ -5615,6 +5650,21 @@ tests = ["packages/app/test-browser/motion-spring.test.ts"]
 useSpring = "redcode_app::ui::components::motion_spring::use_spring"
 
 [[module]]
+ts = "packages/ui/src/components/provider-icons/types.ts"
+status = "ported"
+rust = "ui/components/provider_icons/types.rs"
+module = "redcode_app::ui::components::provider_icons::types"
+ported_at = "2026-12-10T22:24:09Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/components/provider-icons/types.ts" = "1c6f5fe6d2f0c8023bbf03bc2923bd9c2ab992a5"
+
+[module.symbols]
+IconName = "redcode_app::ui::components::provider_icons::types::IconName"
+iconNames = "ui::components::provider_icons::types::ICON_NAMES"
+
+[[module]]
 ts = "packages/ui/src/data-display/project-avatar/data.ts"
 status = "ported"
 rust = "ui/data_display/project_avatar/data.rs"
@@ -5649,6 +5699,55 @@ tests = ["packages/ui/src/feedback/toast/description.test.ts"]
 [module.symbols]
 boundToastDescription = "redcode_app::ui::feedback::toast::description::bound_toast_description"
 toastDescriptionLimit = "ui::feedback::toast::description::TOAST_DESCRIPTION_LIMIT"
+
+[[module]]
+ts = "packages/ui/src/i18n/en.ts"
+status = "ported"
+rust = "ui/i18n/en.rs"
+module = "redcode_app::ui::i18n::en"
+ported_at = "2026-12-10T22:24:02Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/i18n/en.ts" = "a5626df81b485f2503f443cd49a3aa9df4dc25f1"
+
+[module.symbols]
+Key = "redcode_app::ui::i18n::en::Key"
+LocaleKey = "redcode_app::ui::i18n::en::LocaleKey"
+PluralCategory = "redcode_app::ui::i18n::en::PluralCategory"
+PluralKey = "redcode_app::ui::i18n::en::PluralKey"
+PluralLookupKey = "redcode_app::ui::i18n::en::PluralLookupKey"
+dict = "redcode_app::ui::i18n::en::dict"
+
+[[module]]
+ts = "packages/ui/src/icons/icon/additional-icons.ts"
+status = "ported"
+rust = "ui/icons/icon/additional_icons.rs"
+module = "redcode_app::ui::icons::icon::additional_icons"
+ported_at = "2026-12-10T22:24:17Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/icons/icon/additional-icons.ts" = "a964b77e8e8ee612e2fe9e40790e36b6ce9478b7"
+
+[module.symbols]
+additionalIconViewBox = "redcode_app::ui::icons::icon::additional_icons::additional_icon_view_box"
+additionalIcons = "ui::icons::icon::additional_icons::ADDITIONAL_ICONS"
+
+[[module]]
+ts = "packages/ui/src/motion/reduced.ts"
+status = "ported"
+rust = "ui/motion/reduced.rs"
+module = "redcode_app::ui::motion::reduced"
+ported_at = "2026-12-10T22:24:23Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/motion/reduced.ts" = "679234ee14fe677177a676760fdf7f3ffcdaf145"
+
+[module.symbols]
+observeReducedMotion = "redcode_app::ui::motion::reduced::observe_reduced_motion"
+prefersReducedMotion = "redcode_app::ui::motion::reduced::prefers_reduced_motion"
 
 [[module]]
 ts = "packages/ui/src/typography/text-shimmer/machine.ts"
