@@ -1,6 +1,7 @@
 //! Port of `packages/schema/src/*`.
 
 pub mod agent;
+pub mod agent_tools;
 pub mod capability;
 pub mod client_presence;
 pub mod connection_check;
@@ -8,6 +9,7 @@ pub mod cost_assessment;
 pub mod event;
 pub mod execution_capability;
 pub mod file_diff;
+pub mod form;
 pub mod identifier;
 pub mod instruction;
 pub mod instruction_entry;
@@ -15,10 +17,14 @@ pub mod integration_id;
 pub mod llm;
 pub mod location;
 pub mod mcp_app;
+pub mod models_dev;
 pub mod money;
+pub mod permission;
+pub mod project;
 pub mod project_environment;
 pub mod project_id;
 pub mod provider_removal;
+pub mod router;
 pub mod rpc;
 #[allow(clippy::module_inception)]
 pub mod schema;
@@ -31,6 +37,8 @@ pub mod session_id;
 pub mod session_message;
 pub mod session_metadata;
 pub mod session_origin;
+pub mod shell;
+pub mod skill;
 pub mod snapshot;
 pub mod token_usage;
 pub mod tool;

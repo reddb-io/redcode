@@ -47,6 +47,29 @@ displayNumberFormat = "redcode_app::runtime::i18n::numbers::display_number_forma
 displayPriceFormat = "redcode_app::runtime::i18n::numbers::display_price_format"
 
 [[module]]
+ts = "packages/schema/src/agent-tools.ts"
+status = "ported"
+rust = "schema/agent_tools.rs"
+module = "redcode_app::schema::agent_tools"
+ported_at = "2026-12-10T14:06:07Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/agent-tools.ts" = "459bf586b6e43f99f06a64ebe04191b34a452315"
+
+[module.symbols]
+BrowserExtension = "redcode_app::schema::agent_tools::BrowserExtension"
+BrowserExtensionAction = "redcode_app::schema::agent_tools::BrowserExtensionAction"
+BrowserExtensionID = "redcode_app::schema::agent_tools::BrowserExtensionID"
+Command = "redcode_app::schema::agent_tools::Command"
+Configure = "redcode_app::schema::agent_tools::Configure"
+ID = "redcode_app::schema::agent_tools::ID"
+Initialize = "redcode_app::schema::agent_tools::Initialize"
+Settings = "redcode_app::schema::agent_tools::Settings"
+Snapshot = "redcode_app::schema::agent_tools::Snapshot"
+Status = "redcode_app::schema::agent_tools::Status"
+
+[[module]]
 ts = "packages/schema/src/capability.ts"
 status = "ported"
 rust = "schema/capability.rs"
@@ -115,6 +138,34 @@ Info = "redcode_app::schema::cost_assessment::Info"
 Summary = "redcode_app::schema::cost_assessment::Summary"
 
 [[module]]
+ts = "packages/schema/src/event.ts"
+status = "ported"
+rust = "schema/event.rs"
+module = "redcode_app::schema::event"
+ported_at = "2026-12-10T14:05:59Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/event.ts" = "db0c8c55735757640a7be6279b878b43bae76908"
+
+[module.symbols]
+Data = "redcode_app::schema::event::Data"
+Definition = "redcode_app::schema::event::Definition"
+DurableDefinition = "redcode_app::schema::event::DurableDefinition"
+DurableEnvelope = "redcode_app::schema::event::DurableEnvelope"
+EphemeralDefinition = "redcode_app::schema::event::EphemeralDefinition"
+ID = "redcode_app::schema::event::ID"
+Payload = "redcode_app::schema::event::Payload"
+Seq = "redcode_app::schema::event::Seq"
+Version = "redcode_app::schema::event::Version"
+durable = "redcode_app::schema::event::durable"
+durableMap = "redcode_app::schema::event::durable_map"
+ephemeral = "redcode_app::schema::event::ephemeral"
+inventory = "redcode_app::schema::event::inventory"
+latest = "redcode_app::schema::event::latest"
+versionedType = "redcode_app::schema::event::versioned_type"
+
+[[module]]
 ts = "packages/schema/src/execution-capability.ts"
 status = "ported"
 rust = "schema/execution_capability.rs"
@@ -149,6 +200,38 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 Info = "redcode_app::schema::file_diff::Info"
 LegacyInfo = "redcode_app::schema::file_diff::LegacyInfo"
+
+[[module]]
+ts = "packages/schema/src/form.ts"
+status = "ported"
+rust = "schema/form.rs"
+module = "redcode_app::schema::form"
+ported_at = "2026-12-10T14:10:18Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/form.ts" = "fdb7b38ab47d3a322d2e550e5a0a0f343fda4490"
+
+[module.symbols]
+Answer = "redcode_app::schema::form::Answer"
+BooleanField = "redcode_app::schema::form::BooleanField"
+Detail = "redcode_app::schema::form::Detail"
+Event = "redcode_app::schema::form::Event"
+ExternalField = "redcode_app::schema::form::ExternalField"
+Field = "redcode_app::schema::form::Field"
+Fields = "redcode_app::schema::form::Fields"
+ID = "redcode_app::schema::form::ID"
+Info = "redcode_app::schema::form::Info"
+IntegerField = "redcode_app::schema::form::IntegerField"
+Metadata = "redcode_app::schema::form::Metadata"
+MultiselectField = "redcode_app::schema::form::MultiselectField"
+NumberField = "redcode_app::schema::form::NumberField"
+Option = "redcode_app::schema::form::Option"
+Reply = "redcode_app::schema::form::Reply"
+State = "redcode_app::schema::form::State"
+StringField = "redcode_app::schema::form::StringField"
+Value = "redcode_app::schema::form::Value"
+When = "redcode_app::schema::form::When"
 
 [[module]]
 ts = "packages/schema/src/identifier.ts"
@@ -270,6 +353,22 @@ descriptor = "redcode_app::schema::mcp_app::descriptor"
 mime = "redcode_app::schema::mcp_app::MIME"
 
 [[module]]
+ts = "packages/schema/src/models-dev.ts"
+status = "ported"
+rust = "schema/models_dev.rs"
+module = "redcode_app::schema::models_dev"
+ported_at = "2026-12-10T14:11:07Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/models-dev.ts" = "9a41a33b9bdb304342c334650fca03a2d64f022d"
+
+[module.symbols]
+CatalogRefresh = "redcode_app::schema::models_dev::CatalogRefresh"
+CatalogStatus = "redcode_app::schema::models_dev::CatalogStatus"
+Event = "redcode_app::schema::models_dev::Event"
+
+[[module]]
 ts = "packages/schema/src/money.ts"
 status = "ported"
 rust = "schema/money.rs"
@@ -283,6 +382,27 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 USD = "redcode_app::schema::money::USD"
 USDPerMillionTokens = "redcode_app::schema::money::USDPerMillionTokens"
+
+[[module]]
+ts = "packages/schema/src/permission.ts"
+status = "ported"
+rust = "schema/permission.rs"
+module = "redcode_app::schema::permission"
+ported_at = "2026-12-10T14:10:45Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/permission.ts" = "b4be001ce8454495e8ecdc8ad2779ddf3c757d45"
+
+[module.symbols]
+Effect = "redcode_app::schema::permission::Effect"
+Event = "redcode_app::schema::permission::Event"
+ID = "redcode_app::schema::permission::ID"
+Reply = "redcode_app::schema::permission::Reply"
+Request = "redcode_app::schema::permission::Request"
+Rule = "redcode_app::schema::permission::Rule"
+Ruleset = "redcode_app::schema::permission::Ruleset"
+Source = "redcode_app::schema::permission::Source"
 
 [[module]]
 ts = "packages/schema/src/project-environment.ts"
@@ -321,6 +441,28 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 ProjectID = "redcode_app::schema::project_id::ProjectID"
 
 [[module]]
+ts = "packages/schema/src/project.ts"
+status = "ported"
+rust = "schema/project.rs"
+module = "redcode_app::schema::project"
+ported_at = "2026-12-10T14:10:36Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/project.ts" = "c1f4a9aee20d32637402b5bd65f2b9affc0341ea"
+
+[module.symbols]
+Commands = "redcode_app::schema::project::Commands"
+Current = "redcode_app::schema::project::Current"
+Event = "redcode_app::schema::project::Event"
+ID = "redcode_app::schema::project::ID"
+Icon = "redcode_app::schema::project::Icon"
+Info = "redcode_app::schema::project::Info"
+Time = "redcode_app::schema::project::Time"
+UpdateInput = "redcode_app::schema::project::UpdateInput"
+Vcs = "redcode_app::schema::project::Vcs"
+
+[[module]]
 ts = "packages/schema/src/provider-removal.ts"
 status = "ported"
 rust = "schema/provider_removal.rs"
@@ -339,6 +481,46 @@ Result = "redcode_app::schema::provider_removal::Result"
 describe = "redcode_app::schema::provider_removal::describe"
 empty = "redcode_app::schema::provider_removal::empty"
 items = "redcode_app::schema::provider_removal::items"
+
+[[module]]
+ts = "packages/schema/src/router.ts"
+status = "ported"
+rust = "schema/router.rs"
+module = "redcode_app::schema::router"
+ported_at = "2026-12-10T14:10:09Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/router-offers.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/router.ts" = "179c22554962062f3018f1db650204bfc5166c4c"
+"packages/schema/test/router-offers.test.ts" = "9a2264f0c93eab3f738fa608526314361b36726d"
+
+[module.symbols]
+CatalogUpdated = "redcode_app::schema::router::catalog_updated"
+Connection = "redcode_app::schema::router::Connection"
+Detection = "redcode_app::schema::router::Detection"
+Event = "redcode_app::schema::router::Event"
+Feature = "redcode_app::schema::router::Feature"
+HOP_SEPARATOR = "redcode_app::schema::router::HOP_SEPARATOR"
+HOP_SEPARATOR_COMPACT = "redcode_app::schema::router::HOP_SEPARATOR_COMPACT"
+Hop = "redcode_app::schema::router::Hop"
+IdFormat = "redcode_app::schema::router::IdFormat"
+KeyRole = "redcode_app::schema::router::KeyRole"
+Kind = "redcode_app::schema::router::Kind"
+Offer = "redcode_app::schema::router::Offer"
+Recommendation = "redcode_app::schema::router::Recommendation"
+Recommendations = "redcode_app::schema::router::Recommendations"
+Upstream = "redcode_app::schema::router::Upstream"
+Variant = "redcode_app::schema::router::Variant"
+hopName = "redcode_app::schema::router::hop_name"
+isJevEvaluator = "redcode_app::schema::router::is_jev_evaluator"
+leadOffer = "redcode_app::schema::router::lead_offer"
+offerGroups = "redcode_app::schema::router::offer_groups"
+offerRoute = "redcode_app::schema::router::offer_route"
+route = "redcode_app::schema::router::route"
+routeName = "redcode_app::schema::router::route_name"
+routeOf = "redcode_app::schema::router::route_of"
+systemOneEndpoint = "redcode_app::schema::router::system_one_endpoint"
 
 [[module]]
 ts = "packages/schema/src/rpc.ts"
@@ -521,6 +703,49 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 Info = "redcode_app::schema::session_origin::Info"
 MetadataKey = "redcode_app::schema::session_origin::METADATA_KEY"
+
+[[module]]
+ts = "packages/schema/src/shell.ts"
+status = "ported"
+rust = "schema/shell.rs"
+module = "redcode_app::schema::shell"
+ported_at = "2026-12-10T14:10:56Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/shell.ts" = "251a61417b117c1992c814d3ae74c49c42825e59"
+
+[module.symbols]
+CreateInput = "redcode_app::schema::shell::CreateInput"
+Event = "redcode_app::schema::shell::Event"
+ID = "redcode_app::schema::shell::ID"
+Info = "redcode_app::schema::shell::Info"
+Metadata = "redcode_app::schema::shell::Metadata"
+Output = "redcode_app::schema::shell::Output"
+OutputInput = "redcode_app::schema::shell::OutputInput"
+Status = "redcode_app::schema::shell::Status"
+Time = "redcode_app::schema::shell::Time"
+
+[[module]]
+ts = "packages/schema/src/skill.ts"
+status = "ported"
+rust = "schema/skill.rs"
+module = "redcode_app::schema::skill"
+ported_at = "2026-12-10T14:10:27Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/skill.ts" = "6059476b1332b5213e687431ef37d7940bba7c69"
+
+[module.symbols]
+DirectorySource = "redcode_app::schema::skill::DirectorySource"
+EmbeddedSource = "redcode_app::schema::skill::EmbeddedSource"
+Event = "redcode_app::schema::skill::Event"
+ID = "redcode_app::schema::skill::ID"
+Info = "redcode_app::schema::skill::Info"
+Name = "redcode_app::schema::skill::Name"
+Source = "redcode_app::schema::skill::Source"
+UrlSource = "redcode_app::schema::skill::UrlSource"
 
 [[module]]
 ts = "packages/schema/src/snapshot.ts"

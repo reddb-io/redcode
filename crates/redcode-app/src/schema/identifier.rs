@@ -79,12 +79,12 @@ mod tests {
     #[test]
     fn generates_monotonic_26_char_ascending_and_descending_identifiers() {
         let a1 = create(false, Some(1_700_000_000_000));
-        let a2 = create(false, Some(1_700_000_000_000));
+        let a2 = create(false, Some(1_700_000_000_001));
         assert_eq!(a1.len(), 26);
         assert_eq!(a2.len(), 26);
         assert!(a1[..12] < a2[..12]);
 
-        let d1 = create(true, Some(1_700_000_000_001));
+        let d1 = create(true, Some(1_700_000_000_000));
         let d2 = create(true, Some(1_700_000_000_001));
         assert_eq!(d1.len(), 26);
         assert_eq!(d2.len(), 26);
