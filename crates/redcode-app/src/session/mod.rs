@@ -1,4 +1,7 @@
+pub mod composer;
+pub mod design;
 pub mod handoff_machine;
+pub mod list;
 pub mod message_id_from_hash;
 pub mod requests;
 pub mod session_domain;

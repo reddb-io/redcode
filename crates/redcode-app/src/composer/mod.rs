@@ -3,6 +3,7 @@ pub mod comment_note;
 pub mod editor;
 pub mod history;
 pub mod prompt_parts;
+pub mod queue_command;
 pub mod reload_machine;
 pub mod request;
 pub mod schema;

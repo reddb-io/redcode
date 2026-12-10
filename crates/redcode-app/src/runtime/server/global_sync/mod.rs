@@ -1,3 +1,4 @@
+pub mod eviction;
 pub mod mcp;
 pub mod queue;
 pub mod types;

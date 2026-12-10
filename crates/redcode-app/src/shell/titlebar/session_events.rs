@@ -41,3 +41,38 @@ pub fn read_session_tabs_removed_detail(detail: &Value) -> Option<SessionTabsRem
         session_ids,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn removed_session_tab_details_validate_each_case() {
+        // An event without detail
+        assert_eq!(read_session_tabs_removed_detail(&Value::Null), None);
+
+        // A detail without a server
+        assert_eq!(
+            read_session_tabs_removed_detail(&json!({
+                "directory": "/tmp/project",
+                "sessionIDs": []
+            })),
+            None
+        );
+
+        // Non-string session IDs are filtered out
+        assert_eq!(
+            read_session_tabs_removed_detail(&json!({
+                "server": "remote",
+                "directory": "/tmp/project",
+                "sessionIDs": ["ses_1", "ses_2", 1]
+            })),
+            Some(SessionTabsRemovedDetail {
+                server: ServerKey::make("remote"),
+                directory: "/tmp/project".to_string(),
+                session_ids: vec!["ses_1".to_string(), "ses_2".to_string()],
+            })
+        );
+    }
+}

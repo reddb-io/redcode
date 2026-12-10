@@ -97,6 +97,23 @@ isAttachment = "redcode_app::composer::prompt_parts::is_attachment"
 promptLength = "redcode_app::composer::prompt_parts::prompt_length"
 
 [[module]]
+ts = "packages/app/src/composer/queue-command.ts"
+status = "ported"
+rust = "composer/queue_command.rs"
+module = "redcode_app::composer::queue_command"
+ported_at = "2026-12-10T18:07:36Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/queue-command.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/queue-command.test.ts" = "a073b443094ca21d5435f0f64ea2e98d4212ad2d"
+"packages/app/src/composer/queue-command.ts" = "3391e45a0cdb942c513e18f1295004d2af393545"
+
+[module.symbols]
+QUEUE_SLASH = "redcode_app::composer::queue_command::QUEUE_SLASH"
+stripQueueCommand = "redcode_app::composer::queue_command::strip_queue_command"
+
+[[module]]
 ts = "packages/app/src/composer/reload-machine.ts"
 status = "ported"
 rust = "composer/reload_machine.rs"
@@ -348,6 +365,22 @@ tests = ["packages/app/src/providers/catalog/console.test.ts"]
 [module.symbols]
 consoleProviderGroup = "redcode_app::providers::catalog::console::console_provider_group"
 consoleProviderName = "redcode_app::providers::catalog::console::console_provider_name"
+
+[[module]]
+ts = "packages/app/src/providers/connect/remote.ts"
+status = "ported"
+rust = "providers/connect/remote.rs"
+module = "redcode_app::providers::connect::remote"
+ported_at = "2026-12-10T18:07:28Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/providers/connect/remote.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/providers/connect/remote.test.ts" = "b2258c1b3827a87bf9060019dd2f8a3cf1935191"
+"packages/app/src/providers/connect/remote.ts" = "955a1563dbdb1cc35eb80bfcfcfeb96086865d9c"
+
+[module.symbols]
+authServerName = "redcode_app::providers::connect::remote::auth_server_name"
 
 [[module]]
 ts = "packages/app/src/providers/models/agent.ts"
@@ -675,6 +708,23 @@ isLocalSessionNotFoundError = "redcode_app::runtime::server::errors::is_local_se
 isSessionNotFoundError = "redcode_app::runtime::server::errors::is_session_not_found_error"
 parseReadableConfigInvalidError = "redcode_app::runtime::server::errors::parse_readable_config_invalid_error"
 sessionNotFoundError = "redcode_app::runtime::server::errors::session_not_found_error"
+
+[[module]]
+ts = "packages/app/src/runtime/server/global-sync/eviction.ts"
+status = "ported"
+rust = "runtime/server/global_sync/eviction.rs"
+module = "redcode_app::runtime::server::global_sync::eviction"
+ported_at = "2026-12-10T18:08:45Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/global-sync/eviction.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/global-sync/eviction.test.ts" = "f162729a6228cefe80cb73c3d26a4ab53383ecc2"
+"packages/app/src/runtime/server/global-sync/eviction.ts" = "214a29097efe07a1f3d5e837e5050bc21b5edb49"
+
+[module.symbols]
+canDisposeDirectory = "redcode_app::runtime::server::global_sync::eviction::can_dispose_directory"
+pickDirectoriesToEvict = "redcode_app::runtime::server::global_sync::eviction::pick_directories_to_evict"
 
 [[module]]
 ts = "packages/app/src/runtime/server/global-sync/mcp.ts"
@@ -1039,6 +1089,73 @@ redeemPairingLink = "redcode_app::servers::connect::pairing::redeem_pairing_link
 serverAddress = "redcode_app::servers::connect::pairing::server_address"
 
 [[module]]
+ts = "packages/app/src/servers/connect/share.ts"
+status = "ported"
+rust = "servers/connect/share.rs"
+module = "redcode_app::servers::connect::share"
+ported_at = "2026-12-10T18:08:29Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/servers/connect/share.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/servers/connect/share.test.ts" = "f76703da436acb95adec681319e853ee816dabbc"
+"packages/app/src/servers/connect/share.ts" = "460506711494c01864383b3123672d8e8e223390"
+
+[module.symbols]
+forwardedPairingAddress = "redcode_app::servers::connect::share::forwarded_pairing_address"
+pairingAddresses = "redcode_app::servers::connect::share::pairing_addresses"
+
+[[module]]
+ts = "packages/app/src/servers/registry/management.ts"
+status = "ported"
+rust = "servers/registry/management.rs"
+module = "redcode_app::servers::registry::management"
+ported_at = "2026-12-10T18:08:37Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/servers/registry/management.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/servers/registry/management.test.ts" = "a165fb8b08dd874471fb7ddd47b114bed5dd239a"
+"packages/app/src/servers/registry/management.ts" = "1f52f612494ad08f8c76fbb7208f8118cdb812c4"
+
+[module.symbols]
+ServerFormValues = "redcode_app::servers::registry::management::ServerFormValues"
+createServerHealthPreview = "redcode_app::servers::registry::management::create_server_health_preview"
+replaceServerConnection = "redcode_app::servers::registry::management::replace_server_connection"
+
+[[module]]
+ts = "packages/app/src/session/composer/selection.ts"
+status = "ported"
+rust = "session/composer/selection.rs"
+module = "redcode_app::session::composer::selection"
+ported_at = "2026-12-10T18:07:59Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/composer/selection.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/composer/selection.test.ts" = "2f4811d2777d1a16e138877405efe103aa36ba8b"
+"packages/app/src/session/composer/selection.ts" = "2a921058bc613af19f164e65371f324c173793ce"
+
+[module.symbols]
+resolveSessionComposerSelection = "redcode_app::session::composer::selection::resolve_session_composer_selection"
+
+[[module]]
+ts = "packages/app/src/session/design/state.ts"
+status = "ported"
+rust = "session/design/state.rs"
+module = "redcode_app::session::design::state"
+ported_at = "2026-12-10T18:07:44Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/design/state.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/design/state.test.ts" = "1ddf1397ad46d0338da63972a42ad58791c7f139"
+"packages/app/src/session/design/state.ts" = "ccc0d6bf133202097ab459071830ebc555a52a5d"
+
+[module.symbols]
+designOrdinals = "redcode_app::session::design::state::design_ordinals"
+
+[[module]]
 ts = "packages/app/src/session/handoff-machine.ts"
 status = "ported"
 rust = "session/handoff_machine.rs"
@@ -1063,6 +1180,22 @@ createSessionHandoffState = "redcode_app::session::handoff_machine::create_sessi
 selectSessionHandoff = "redcode_app::session::handoff_machine::select_session_handoff"
 selectSessionHandoffHeld = "redcode_app::session::handoff_machine::select_session_handoff_held"
 transitionSessionHandoff = "redcode_app::session::handoff_machine::transition_session_handoff"
+
+[[module]]
+ts = "packages/app/src/session/list.ts"
+status = "ported"
+rust = "session/list.rs"
+module = "redcode_app::session::list"
+ported_at = "2026-12-10T18:07:51Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/list.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/list.test.ts" = "db9c16c3f32f2c5388eb1cf3437357eb82e4b1cb"
+"packages/app/src/session/list.ts" = "e4d000ff20a09db1e78b36b388a8194708b9a12b"
+
+[module.symbols]
+listAllSessions = "redcode_app::session::list::list_all_sessions"
 
 [[module]]
 ts = "packages/app/src/session/message-id-from-hash.ts"
@@ -1261,6 +1394,23 @@ settingsSchema = "redcode_app::settings::model_data::settings_schema_decode"
 terminalDefault = "redcode_app::settings::model_data::TERMINAL_DEFAULT"
 terminalFontFamily = "redcode_app::settings::model_data::terminal_font_family"
 terminalInput = "redcode_app::settings::model_data::terminal_input"
+
+[[module]]
+ts = "packages/app/src/shell/errors/description.ts"
+status = "ported"
+rust = "shell/errors/description.rs"
+module = "redcode_app::shell::errors::description"
+ported_at = "2026-12-10T18:08:14Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/errors/description.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/errors/description.test.ts" = "c9d11a213273fb358fd4b88f21a659488b4a3d29"
+"packages/app/src/shell/errors/description.ts" = "c64f15e8c267db2c90be9f7f003104ba3cb188b6"
+
+[module.symbols]
+errorDescriptionKey = "redcode_app::shell::errors::description::error_description_key"
+errorStatus = "redcode_app::shell::errors::description::error_status"
 
 [[module]]
 ts = "packages/app/src/shell/layout/helpers.ts"
@@ -1469,6 +1619,22 @@ Tab = "redcode_app::shell::tabs::schema::Tab"
 Tabs = "redcode_app::shell::tabs::schema::Tabs"
 
 [[module]]
+ts = "packages/app/src/shell/time.ts"
+status = "ported"
+rust = "shell/time.rs"
+module = "redcode_app::shell::time"
+ported_at = "2026-12-10T18:08:06Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/time.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/time.test.ts" = "7f6724cc44f0022dd5cdfe3ce0191f8120cce4fd"
+"packages/app/src/shell/time.ts" = "32801dde31a79bc87aad0b7d19f8cf08121358cd"
+
+[module.symbols]
+getRelativeTime = "redcode_app::shell::time::get_relative_time"
+
+[[module]]
 ts = "packages/app/src/shell/titlebar/history.ts"
 status = "ported"
 rust = "shell/titlebar/history.rs"
@@ -1516,10 +1682,12 @@ ts = "packages/app/src/shell/titlebar/session-events.ts"
 status = "ported"
 rust = "shell/titlebar/session_events.rs"
 module = "redcode_app::shell::titlebar::session_events"
-ported_at = "2026-12-10T16:31:17Z"
+ported_at = "2026-12-10T18:08:21Z"
 ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/titlebar/session-events.test.ts"]
 
 [module.ts_blobs]
+"packages/app/src/shell/titlebar/session-events.test.ts" = "a1a714f3d78a7c744044fa4de753b12898fe6e12"
 "packages/app/src/shell/titlebar/session-events.ts" = "eaaf826c64df9b2aa2aac750a55fd859bd0ba45b"
 
 [module.symbols]
@@ -1562,6 +1730,23 @@ tests = ["packages/app/src/shell/titlebar/tab-title.test.ts"]
 sessionTabTitle = "redcode_app::shell::titlebar::tab_title::session_tab_title"
 
 [[module]]
+ts = "packages/app/src/workspaces/files/artifact.ts"
+status = "ported"
+rust = "workspaces/files/artifact.rs"
+module = "redcode_app::workspaces::files::artifact"
+ported_at = "2026-12-10T18:08:54Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/workspaces/files/artifact.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/workspaces/files/artifact.test.ts" = "d28633f12ebb55c7e9be0606ae02daa1e0a2ac25"
+"packages/app/src/workspaces/files/artifact.ts" = "c99a2be45a70ceeaca0fc2800a9fc81a2a092e69"
+
+[module.symbols]
+MAX_MEDIA_BYTES = "redcode_app::workspaces::files::artifact::MAX_MEDIA_BYTES"
+fileContentFromBytes = "redcode_app::workspaces::files::artifact::file_content_from_bytes"
+
+[[module]]
 ts = "packages/app/src/workspaces/files/types.ts"
 status = "ported"
 rust = "workspaces/files/types.rs"
@@ -1578,6 +1763,22 @@ FileState = "redcode_app::workspaces::files::types::FileState"
 FileViewState = "redcode_app::workspaces::files::types::FileViewState"
 SelectedLineRange = "redcode_app::workspaces::files::types::SelectedLineRange"
 selectionFromLines = "redcode_app::workspaces::files::types::selection_from_lines"
+
+[[module]]
+ts = "packages/app/src/workspaces/files/watcher.ts"
+status = "ported"
+rust = "workspaces/files/watcher.rs"
+module = "redcode_app::workspaces::files::watcher"
+ported_at = "2026-12-10T18:09:04Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/workspaces/files/watcher.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/workspaces/files/watcher.test.ts" = "a9f50f4c694c37a478426fd68b2a34e8645c2767"
+"packages/app/src/workspaces/files/watcher.ts" = "600e94a4e45f81d347c593b1b845b44cbeea93ba"
+
+[module.symbols]
+invalidateFromWatcher = "redcode_app::workspaces::files::watcher::invalidate_from_watcher"
 
 [[module]]
 ts = "packages/app/src/workspaces/path-key.ts"
