@@ -66,6 +66,23 @@ getProjectAvatarSource = "redcode_app::ui::data_display::project_avatar::data::g
 getProjectAvatarVariant = "redcode_app::ui::data_display::project_avatar::data::get_project_avatar_variant"
 
 [[module]]
+ts = "packages/util/src/agent-waits.ts"
+status = "ported"
+rust = "util/agent_waits.rs"
+module = "redcode_app::util::agent_waits"
+ported_at = "2026-12-10T13:22:20Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/test/agent-waits.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/agent-waits.ts" = "3abb28e7c829803431eae1e4e4da848f4fd4fad6"
+"packages/util/test/agent-waits.test.ts" = "afb76f8e0ceb53cd9f1595717c2942fabaa8f1e1"
+
+[module.symbols]
+AgentWait = "redcode_app::util::agent_waits::AgentWait"
+agentWaits = "redcode_app::util::agent_waits::agent_waits"
+
+[[module]]
 ts = "packages/util/src/artifact.ts"
 status = "ported"
 rust = "util/artifact.rs"
@@ -99,6 +116,48 @@ tests = ["packages/util/src/base64.test.ts"]
 [module.symbols]
 base64ToBytes = "redcode_app::util::base64::base64_to_bytes"
 bytesToBase64 = "redcode_app::util::base64::bytes_to_base64"
+
+[[module]]
+ts = "packages/util/src/connection-failure.ts"
+status = "ported"
+rust = "util/connection_failure.rs"
+module = "redcode_app::util::connection_failure"
+ported_at = "2026-12-10T13:22:13Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/connection-failure.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/connection-failure.test.ts" = "8f1e2e6a68de427868578711a8f95bac8c461b49"
+"packages/util/src/connection-failure.ts" = "206de2551213ef52caffc4b19a905eb46026ff5f"
+
+[module.symbols]
+ConnectionFailure = "redcode_app::util::connection_failure::ConnectionFailure"
+connectionFailure = "redcode_app::util::connection_failure::connection_failure"
+firstConnectionFailure = "redcode_app::util::connection_failure::first_connection_failure"
+
+[[module]]
+ts = "packages/util/src/context-usage.ts"
+status = "ported"
+rust = "util/context_usage.rs"
+module = "redcode_app::util::context_usage"
+ported_at = "2026-12-10T13:21:55Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/context-usage.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/context-usage.test.ts" = "971a59651cd05071ae5ebdc5a9aac5c475a59283"
+"packages/util/src/context-usage.ts" = "7b333fffde04c80d6d3a130d77c116dc659eb1f8"
+
+[module.symbols]
+Measured = "redcode_app::util::context_usage::Measured"
+Message = "redcode_app::util::context_usage::Message"
+ModelRef = "redcode_app::util::context_usage::ModelRef"
+Tokens = "redcode_app::util::context_usage::Tokens"
+Usage = "redcode_app::util::context_usage::Usage"
+format = "redcode_app::util::context_usage::format"
+lastMeasured = "redcode_app::util::context_usage::last_measured"
+over = "redcode_app::util::context_usage::over"
+read = "redcode_app::util::context_usage::read"
 
 [[module]]
 ts = "packages/util/src/delegation-label.ts"
@@ -183,6 +242,50 @@ modelAuthRoute = "redcode_app::util::integration_connections::model_auth_route"
 modelAuthRouteDescription = "redcode_app::util::integration_connections::ModelAuthRoute::description"
 
 [[module]]
+ts = "packages/util/src/integration-order.ts"
+status = "ported"
+rust = "util/integration_order.rs"
+module = "redcode_app::util::integration_order"
+ported_at = "2026-12-10T13:22:37Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/util/src/integration-order.ts" = "beeb82000b5cdf0de323924ffc7c79c64e58cbe6"
+
+[module.symbols]
+category = "redcode_app::util::integration_order::category"
+compare = "redcode_app::util::integration_order::compare"
+evaluators = "redcode_app::util::integration_order::evaluators"
+providerRank = "redcode_app::util::integration_order::provider_rank"
+
+[[module]]
+ts = "packages/util/src/intelligence-label.ts"
+status = "ported"
+rust = "util/intelligence_label.rs"
+module = "redcode_app::util::intelligence_label"
+ported_at = "2026-12-10T13:22:04Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/intelligence-label.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/intelligence-label.test.ts" = "3406aa53520c347b6299fe36895aafa2fed9ecbf"
+"packages/util/src/intelligence-label.ts" = "661e5bc86cb07c04e968e752f2ac50a9e160404c"
+
+[module.symbols]
+Answerish = "redcode_app::util::intelligence_label::Answerish"
+Outcome = "redcode_app::util::intelligence_label::Outcome"
+State = "redcode_app::util::intelligence_label::State"
+labels = "redcode_app::util::intelligence_label::labels"
+modelName = "redcode_app::util::intelligence_label::model_name"
+outcome = "redcode_app::util::intelligence_label::outcome"
+readDigest = "redcode_app::util::intelligence_label::read_digest"
+scored = "redcode_app::util::intelligence_label::scored"
+state = "redcode_app::util::intelligence_label::state"
+sureness = "redcode_app::util::intelligence_label::sureness"
+tone = "redcode_app::util::intelligence_label::tone"
+transportName = "redcode_app::util::intelligence_label::transport_name"
+
+[[module]]
 ts = "packages/util/src/path.ts"
 status = "ported"
 rust = "util/path.rs"
@@ -209,6 +312,23 @@ sameDirectory = "redcode_app::util::path::same_directory"
 truncateMiddle = "redcode_app::util::path::truncate_middle"
 
 [[module]]
+ts = "packages/util/src/retry.ts"
+status = "ported"
+rust = "util/retry.rs"
+module = "redcode_app::util::retry"
+ported_at = "2026-12-10T13:22:45Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/retry.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/retry.test.ts" = "0169b3b550613e60caa10663de94941833d9696c"
+"packages/util/src/retry.ts" = "42183bddf1ec1064ffb37dcd8c385b9fee14e218"
+
+[module.symbols]
+RetryOptions = "redcode_app::util::retry::RetryOptions"
+retry = "redcode_app::util::retry::retry"
+
+[[module]]
 ts = "packages/util/src/session-title-fallback.ts"
 status = "ported"
 rust = "util/session_title_fallback.rs"
@@ -226,6 +346,23 @@ displayLabel = "redcode_app::util::session_title_fallback::display_label"
 isExactRootFallback = "redcode_app::util::session_title_fallback::is_exact_root_fallback"
 isFallbackTitle = "redcode_app::util::session_title_fallback::is_fallback_title"
 withTimestampedFallback = "redcode_app::util::session_title_fallback::with_timestamped_fallback"
+
+[[module]]
+ts = "packages/util/src/task-tree.ts"
+status = "ported"
+rust = "util/task_tree.rs"
+module = "redcode_app::util::task_tree"
+ported_at = "2026-12-10T13:22:29Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/test/task-tree.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/task-tree.ts" = "ea626dfcef6b53af0519f22f8ea620f906c52394"
+"packages/util/test/task-tree.test.ts" = "7f8a3899a091632c6bb53d53619530c9e0c9b563"
+
+[module.symbols]
+TaskTreeRow = "redcode_app::util::task_tree::TaskTreeRow"
+taskTree = "redcode_app::util::task_tree::task_tree"
 
 [[module]]
 ts = "packages/util/src/uuid.ts"
