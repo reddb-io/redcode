@@ -2,6 +2,7 @@ pub mod client_slash_command;
 pub mod comment_note;
 pub mod editor;
 pub mod history;
+pub mod prompt;
 pub mod prompt_parts;
 pub mod queue_command;
 pub mod reload_machine;

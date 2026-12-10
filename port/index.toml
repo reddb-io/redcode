@@ -115,6 +115,24 @@ isAttachment = "redcode_app::composer::prompt_parts::is_attachment"
 promptLength = "redcode_app::composer::prompt_parts::prompt_length"
 
 [[module]]
+ts = "packages/app/src/composer/prompt.ts"
+status = "ported"
+rust = "composer/prompt.rs"
+module = "redcode_app::composer::prompt"
+ported_at = "2026-12-10T20:32:17Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/prompt.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/prompt.test.ts" = "d8dcbf15bb3b293889e7dd4b9377f10419dfc662"
+"packages/app/src/composer/prompt.ts" = "9be09620cafecde5840e9643e433ac7190ff3f56"
+
+[module.symbols]
+PromptSource = "redcode_app::composer::prompt::PromptSource"
+extractPromptContext = "redcode_app::composer::prompt::extract_prompt_context"
+extractPromptFromMessage = "redcode_app::composer::prompt::extract_prompt_from_message"
+
+[[module]]
 ts = "packages/app/src/composer/queue-command.ts"
 status = "ported"
 rust = "composer/queue_command.rs"
@@ -618,6 +636,33 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 
 [module.symbols]
 decode64 = "redcode_app::runtime::persistence::base64::decode64"
+
+[[module]]
+ts = "packages/app/src/runtime/persistence/drafts.ts"
+status = "ported"
+rust = "runtime/persistence/drafts.rs"
+module = "redcode_app::runtime::persistence::drafts"
+ported_at = "2026-12-10T20:30:21Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/persistence/drafts.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/persistence/drafts.test.ts" = "c8033a4602315fa7796540b90923ae4c3d22258e"
+"packages/app/src/runtime/persistence/drafts.ts" = "f67413fd3e90d410f6e9bd1960f7654ee65fd4cb"
+
+[module.symbols]
+BlobReference = "redcode_app::runtime::persistence::drafts::BlobReference"
+DraftStore = "redcode_app::runtime::persistence::drafts::DraftStore"
+blobDataUrl = "redcode_app::runtime::persistence::drafts::blob_data_url"
+createBlobReference = "redcode_app::runtime::persistence::drafts::create_blob_reference"
+createBrowserDraftStore = "redcode_app::runtime::persistence::drafts::create_browser_draft_store"
+createDraftStore = "redcode_app::runtime::persistence::drafts::create_draft_store"
+createLegacyBlobReference = "redcode_app::runtime::persistence::drafts::create_legacy_blob_reference"
+draftTextChunk = "runtime::persistence::drafts::DRAFT_TEXT_CHUNK"
+draftTextThreshold = "runtime::persistence::drafts::DRAFT_TEXT_THRESHOLD"
+resolveBlobUrl = "redcode_app::runtime::persistence::drafts::resolve_blob_url"
+retainedBlobGrace = "runtime::persistence::drafts::RETAINED_BLOB_GRACE"
+setMediaBlobLoader = "redcode_app::runtime::persistence::drafts::set_media_blob_loader"
 
 [[module]]
 ts = "packages/app/src/runtime/persistence/equality.ts"
