@@ -332,6 +332,113 @@ selectQueuedCount = "redcode_app::runtime::server::request_queue_machine::select
 transitionRequestQueue = "redcode_app::runtime::server::request_queue_machine::transition_request_queue"
 
 [[module]]
+ts = "packages/app/src/session/handoff-machine.ts"
+status = "ported"
+rust = "session/handoff_machine.rs"
+module = "redcode_app::session::handoff_machine"
+ported_at = "2026-12-10T15:41:58Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/handoff-machine.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/handoff-machine.test.ts" = "6763bde0a52a0b8839f7451e7022141835a6033e"
+"packages/app/src/session/handoff-machine.ts" = "45b3fc20afbbfb7cd143f2e041991fa485127bdd"
+
+[module.symbols]
+HANDOFF_ECHO_TIMEOUT_MS = "redcode_app::session::handoff_machine::HANDOFF_ECHO_TIMEOUT_MS"
+HANDOFF_SEND_TIMEOUT_MS = "redcode_app::session::handoff_machine::HANDOFF_SEND_TIMEOUT_MS"
+HANDOFF_SYNC_TIMEOUT_MS = "redcode_app::session::handoff_machine::HANDOFF_SYNC_TIMEOUT_MS"
+SessionHandoffEffect = "redcode_app::session::handoff_machine::SessionHandoffEffect"
+SessionHandoffEvent = "redcode_app::session::handoff_machine::SessionHandoffEvent"
+SessionHandoffState = "redcode_app::session::handoff_machine::SessionHandoffState"
+SessionMessageHandoff = "redcode_app::session::handoff_machine::SessionMessageHandoff"
+createSessionHandoffState = "redcode_app::session::handoff_machine::create_session_handoff_state"
+selectSessionHandoff = "redcode_app::session::handoff_machine::select_session_handoff"
+selectSessionHandoffHeld = "redcode_app::session::handoff_machine::select_session_handoff_held"
+transitionSessionHandoff = "redcode_app::session::handoff_machine::transition_session_handoff"
+
+[[module]]
+ts = "packages/app/src/session/message-id-from-hash.ts"
+status = "ported"
+rust = "session/message_id_from_hash.rs"
+module = "redcode_app::session::message_id_from_hash"
+ported_at = "2026-12-10T15:41:48Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/session/message-id-from-hash.ts" = "b841cdb9cc510814df72eb2362c6441bb31946c8"
+
+[module.symbols]
+messageIdFromHash = "redcode_app::session::message_id_from_hash::message_id_from_hash"
+
+[[module]]
+ts = "packages/app/src/session/session-domain.ts"
+status = "ported"
+rust = "session/session_domain.rs"
+module = "redcode_app::session::session_domain"
+ported_at = "2026-12-10T15:42:22Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/session-domain.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/session-domain.test.ts" = "241a3d82da41d2c7a9bd2492977a301836ac7fdc"
+"packages/app/src/session/session-domain.ts" = "5d0866f32dcd6a880d0cc1728c564cea2152b3ff"
+
+[module.symbols]
+selectSessionUserMessages = "redcode_app::session::session_domain::select_session_user_messages"
+selectVisibleSessionUserMessages = "redcode_app::session::session_domain::select_visible_session_user_messages"
+
+[[module]]
+ts = "packages/app/src/session/session-model-helpers.ts"
+status = "ported"
+rust = "session/session_model_helpers.rs"
+module = "redcode_app::session::session_model_helpers"
+ported_at = "2026-12-10T15:42:14Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/session-model-helpers.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/session-model-helpers.test.ts" = "d7dae16917f729a1a338e1c923c8854935d950ff"
+"packages/app/src/session/session-model-helpers.ts" = "17e038999b619f732574d8371509649ec7aa57c0"
+
+[module.symbols]
+syncPromptModel = "redcode_app::session::session_model_helpers::sync_prompt_model"
+
+[[module]]
+ts = "packages/app/src/session/session-ownership.ts"
+status = "ported"
+rust = "session/session_ownership.rs"
+module = "redcode_app::session::session_ownership"
+ported_at = "2026-12-10T15:42:30Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/session-ownership.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/session-ownership.test.ts" = "102e52b6399fced0a798f68c2d4fed129e8ce5cc"
+"packages/app/src/session/session-ownership.ts" = "e491ab03e5ce4279312744c7d4d76f51f7fbfaf3"
+
+[module.symbols]
+createSessionOwnership = "redcode_app::session::session_ownership::create_session_ownership"
+
+[[module]]
+ts = "packages/app/src/session/session-panel-width.ts"
+status = "ported"
+rust = "session/session_panel_width.rs"
+module = "redcode_app::session::session_panel_width"
+ported_at = "2026-12-10T15:42:06Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/session-panel-width.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/session-panel-width.test.ts" = "35ee2824fe02c00f32b8be34e4a654fb4e5288be"
+"packages/app/src/session/session-panel-width.ts" = "3cf0efe77d25482fc7a5c9902fd63dc2addf288c"
+
+[module.symbols]
+SESSION_PANEL_WIDTH_MIN = "redcode_app::session::session_panel_width::SESSION_PANEL_WIDTH_MIN"
+clampSessionPanelWidth = "redcode_app::session::session_panel_width::clamp_session_panel_width"
+sessionPanelWidthMax = "redcode_app::session::session_panel_width::session_panel_width_max"
+
+[[module]]
 ts = "packages/app/src/workspaces/files/types.ts"
 status = "ported"
 rust = "workspaces/files/types.rs"

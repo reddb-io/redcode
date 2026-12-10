@@ -3,6 +3,7 @@
 pub mod composer;
 pub mod runtime;
 pub mod schema;
+pub mod session;
 pub mod ui;
 pub mod util;
 pub mod workspaces;
