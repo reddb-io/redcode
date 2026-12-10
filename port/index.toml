@@ -122,6 +122,23 @@ describe = "redcode_app::schema::connection_check::describe"
 requestsFrom = "redcode_app::schema::connection_check::requests_from"
 
 [[module]]
+ts = "packages/schema/src/connection.ts"
+status = "ported"
+rust = "schema/connection.rs"
+module = "redcode_app::schema::connection"
+ported_at = "2026-12-10T14:30:16Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/connection.ts" = "9ff0f449778cdc86fd6a0588d1b6e2fc25513992"
+
+[module.symbols]
+CredentialInfo = "redcode_app::schema::connection::CredentialInfo"
+EnvInfo = "redcode_app::schema::connection::EnvInfo"
+Info = "redcode_app::schema::connection::Info"
+Ref = "redcode_app::schema::connection::Ref"
+
+[[module]]
 ts = "packages/schema/src/cost-assessment.ts"
 status = "ported"
 rust = "schema/cost_assessment.rs"
@@ -255,6 +272,50 @@ Value = "redcode_app::schema::form::Value"
 When = "redcode_app::schema::form::When"
 
 [[module]]
+ts = "packages/schema/src/harness.ts"
+status = "ported"
+rust = "schema/harness.rs"
+module = "redcode_app::schema::harness"
+ported_at = "2026-12-10T14:30:02Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/harness-capabilities.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/harness.ts" = "8a41d10474eda0a873c6b8b1ed4c3a25102b79dc"
+"packages/schema/test/harness-capabilities.test.ts" = "5f1221edf0d8b89090d58e69092fa5ffc012c8d1"
+
+[module.symbols]
+Answer = "redcode_app::schema::harness::Answer"
+Capabilities = "redcode_app::schema::harness::Capabilities"
+ComputerUseBinding = "redcode_app::schema::harness::ComputerUseBinding"
+ComputerUseMessage = "redcode_app::schema::harness::ComputerUseMessage"
+ComputerUseTicket = "redcode_app::schema::harness::ComputerUseTicket"
+Config = "redcode_app::schema::harness::Config"
+DelegationActivity = "redcode_app::schema::harness::DelegationActivity"
+DelegationResponse = "redcode_app::schema::harness::DelegationResponse"
+Detail = "redcode_app::schema::harness::Detail"
+Driver = "redcode_app::schema::harness::Driver"
+Effort = "redcode_app::schema::harness::Effort"
+Event = "redcode_app::schema::harness::Event"
+Feature = "redcode_app::schema::harness::Feature"
+Image = "redcode_app::schema::harness::Image"
+Login = "redcode_app::schema::harness::Login"
+Open = "redcode_app::schema::harness::Open"
+PermissionMode = "redcode_app::schema::harness::PermissionMode"
+Prompt = "redcode_app::schema::harness::Prompt"
+Provider = "redcode_app::schema::harness::Provider"
+Question = "redcode_app::schema::harness::Question"
+Request = "redcode_app::schema::harness::Request"
+Run = "redcode_app::schema::harness::Run"
+Snapshot = "redcode_app::schema::harness::Snapshot"
+State = "redcode_app::schema::harness::State"
+Task = "redcode_app::schema::harness::Task"
+TaskWait = "redcode_app::schema::harness::TaskWait"
+Todo = "redcode_app::schema::harness::Todo"
+Tool = "redcode_app::schema::harness::Tool"
+supports = "redcode_app::schema::harness::supports"
+
+[[module]]
 ts = "packages/schema/src/identifier.ts"
 status = "ported"
 rust = "schema/identifier.rs"
@@ -321,6 +382,35 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 IntegrationID = "redcode_app::schema::integration_id::IntegrationID"
 IntegrationMethodID = "redcode_app::schema::integration_id::IntegrationMethodID"
+
+[[module]]
+ts = "packages/schema/src/integration.ts"
+status = "ported"
+rust = "schema/integration.rs"
+module = "redcode_app::schema::integration"
+ported_at = "2026-12-10T14:33:07Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/integration.ts" = "c5dda3d4316dc6062d4bdf09b51868c98e21a575"
+
+[module.symbols]
+Attempt = "redcode_app::schema::integration::Attempt"
+AttemptID = "redcode_app::schema::integration::AttemptID"
+AttemptStatus = "redcode_app::schema::integration::AttemptStatus"
+CommandAttempt = "redcode_app::schema::integration::CommandAttempt"
+CommandAttemptStatus = "redcode_app::schema::integration::CommandAttemptStatus"
+CommandMethod = "redcode_app::schema::integration::CommandMethod"
+EnvMethod = "redcode_app::schema::integration::EnvMethod"
+Event = "redcode_app::schema::integration::Event"
+ExternalMethod = "redcode_app::schema::integration::ExternalMethod"
+ID = "redcode_app::schema::integration::ID"
+Info = "redcode_app::schema::integration::Info"
+KeyMethod = "redcode_app::schema::integration::KeyMethod"
+Method = "redcode_app::schema::integration::Method"
+MethodID = "redcode_app::schema::integration::MethodID"
+OAuthMethod = "redcode_app::schema::integration::OAuthMethod"
+Ref = "redcode_app::schema::integration::Ref"
 
 [[module]]
 ts = "packages/schema/src/llm.ts"
@@ -966,6 +1056,27 @@ Restricted = "redcode_app::schema::vault::Restricted"
 WITHHELD = "redcode_app::schema::vault::WITHHELD"
 reference = "redcode_app::schema::vault::reference"
 sanitize = "redcode_app::schema::vault::sanitize"
+
+[[module]]
+ts = "packages/schema/src/voice.ts"
+status = "ported"
+rust = "schema/voice.rs"
+module = "redcode_app::schema::voice"
+ported_at = "2026-12-10T14:33:15Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/voice.ts" = "268b8525a268036849d3e90040e39bfc67ba7816"
+
+[module.symbols]
+Audio = "redcode_app::schema::voice::Audio"
+ConnectInput = "redcode_app::schema::voice::ConnectInput"
+MaxAudioBytes = "redcode_app::schema::voice::MAX_AUDIO_BYTES"
+Model = "redcode_app::schema::voice::Model"
+ModelsInput = "redcode_app::schema::voice::ModelsInput"
+RealtimeAccess = "redcode_app::schema::voice::RealtimeAccess"
+SavedConnection = "redcode_app::schema::voice::SavedConnection"
+Settings = "redcode_app::schema::voice::Settings"
 
 [[module]]
 ts = "packages/schema/src/workspace-id.ts"
