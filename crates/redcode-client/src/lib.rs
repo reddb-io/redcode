@@ -30,6 +30,8 @@ mod tests {
         assert_eq!(reg.pid, 4242);
         let endpoint = Endpoint::from_registration(&reg);
         assert_eq!(endpoint.url, "http://127.0.0.1:35555");
+        let wildcard = Endpoint::new("http://0.0.0.0:35555/", None);
+        assert_eq!(wildcard.url, "http://127.0.0.1:35555");
         // base64("opencode:secret") == "b3BlbmNvZGU6c2VjcmV0"
         assert_eq!(
             endpoint.authorization_header().as_deref(),

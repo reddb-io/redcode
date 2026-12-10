@@ -28,7 +28,7 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn new(url: impl Into<String>, password: Option<String>) -> Self {
         Self {
-            url: url.into().trim_end_matches('/').to_owned(),
+            url: normalize_client_url(&url.into()),
             username: "opencode".to_owned(),
             password,
         }
@@ -44,6 +44,25 @@ impl Endpoint {
         let token = STANDARD.encode(format!("{}:{password}", self.username));
         Some(format!("Basic {token}"))
     }
+}
+
+/// Normalizes server bind wildcards (`0.0.0.0`, `[::]`) into loopback addresses so Windows /
+/// cross-platform HTTP clients can dial services advertised as `http://0.0.0.0:35555`.
+pub fn normalize_client_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if let Some(rest) = trimmed.strip_prefix("http://0.0.0.0") {
+        return format!("http://127.0.0.1{rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("https://0.0.0.0") {
+        return format!("https://127.0.0.1{rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("http://[::]") {
+        return format!("http://[::1]{rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("https://[::]") {
+        return format!("https://[::1]{rest}");
+    }
+    trimmed.to_owned()
 }
 
 /// Candidate registration file locations checked when discovering the managed background daemon.
