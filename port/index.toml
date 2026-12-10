@@ -118,6 +118,60 @@ contextItemKey = "redcode_app::composer::schema::context_item_key"
 durableNote = "redcode_app::composer::schema::durable_note"
 
 [[module]]
+ts = "packages/app/src/home/sessions/archive.ts"
+status = "ported"
+rust = "home/sessions/archive.rs"
+module = "redcode_app::home::sessions::archive"
+ported_at = "2026-12-10T17:10:08Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/home/sessions/archive.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/home/sessions/archive.test.ts" = "12d6d271215908a96dfdbf101043d1caddbd19b4"
+"packages/app/src/home/sessions/archive.ts" = "4393703216a56e3975bc8d726739cdd3ced3960e"
+
+[module.symbols]
+archiveHomeSession = "redcode_app::home::sessions::archive::archive_home_session"
+
+[[module]]
+ts = "packages/app/src/home/sessions/index.ts"
+status = "ported"
+rust = "home/sessions/mod.rs"
+module = "redcode_app::home::sessions"
+ported_at = "2026-12-10T17:10:26Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/home/sessions/index.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/home/sessions/index.test.ts" = "3f9644690256c1f270c1b9a814b0a0693b7462cb"
+"packages/app/src/home/sessions/index.ts" = "16236e4baa1fd41b48bda8af3925193e3796193f"
+
+[module.symbols]
+HOME_SESSION_INDEX_LIMIT = "redcode_app::home::sessions::HOME_SESSION_INDEX_LIMIT"
+HOME_SESSION_LIMIT = "redcode_app::home::sessions::HOME_SESSION_LIMIT"
+HOME_SESSION_PAGE_LIMIT = "redcode_app::home::sessions::HOME_SESSION_PAGE_LIMIT"
+loadHomeSessionIndex = "redcode_app::home::sessions::load_home_session_index"
+mergeHomeSessionIndex = "redcode_app::home::sessions::merge_home_session_index"
+parseHomeSessionIndex = "redcode_app::home::sessions::parse_home_session_index"
+retainHomeSessions = "redcode_app::home::sessions::retain_home_sessions"
+
+[[module]]
+ts = "packages/app/src/home/sessions/open.ts"
+status = "ported"
+rust = "home/sessions/open.rs"
+module = "redcode_app::home::sessions::open"
+ported_at = "2026-12-10T17:09:53Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/home/sessions/open.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/home/sessions/open.test.ts" = "c457ef92646f9facf568912847df3dfbae5caa69"
+"packages/app/src/home/sessions/open.ts" = "4472a0ba8e220e2d342c14cea9a538aa934a4219"
+
+[module.symbols]
+shouldOpenSessionInBackground = "redcode_app::home::sessions::open::should_open_session_in_background"
+
+[[module]]
 ts = "packages/app/src/home/sessions/records.ts"
 status = "ported"
 rust = "home/sessions/records.rs"
@@ -701,6 +755,72 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 
 [module.symbols]
 messageIdFromHash = "redcode_app::session::message_id_from_hash::message_id_from_hash"
+
+[[module]]
+ts = "packages/app/src/session/requests/background.ts"
+status = "ported"
+rust = "session/requests/background.rs"
+module = "redcode_app::session::requests::background"
+ported_at = "2026-12-10T17:09:41Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/session/requests/background.ts" = "78f67aab7b60f4e9458fc3f60a279cfed86f24fd"
+
+[module.symbols]
+createSessionBackground = "redcode_app::session::requests::background::create_session_background"
+
+[[module]]
+ts = "packages/app/src/session/requests/question-decision.ts"
+status = "ported"
+rust = "session/requests/question_decision.rs"
+module = "redcode_app::session::requests::question_decision"
+ported_at = "2026-12-10T17:09:22Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/requests/question-decision.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/requests/question-decision.test.ts" = "c5049cbad5ae6054e53aba273338dbe895ab8632"
+"packages/app/src/session/requests/question-decision.ts" = "6ab6afefa8c4598f3f62517783661bcdcdf76e6e"
+
+[module.symbols]
+replyToQuestionDecisions = "redcode_app::session::requests::question_decision::reply_to_question_decisions"
+
+[[module]]
+ts = "packages/app/src/session/requests/session-request-tree.ts"
+status = "ported"
+rust = "session/requests/session_request_tree.rs"
+module = "redcode_app::session::requests::session_request_tree"
+ported_at = "2026-12-10T17:11:49Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/session/requests/session-request-tree.ts" = "238bae50a0021a0d0ec223081f36453797e7d2ac"
+
+[module.symbols]
+isSessionForm = "redcode_app::session::requests::session_request_tree::is_session_form"
+sessionFormRequest = "redcode_app::session::requests::session_request_tree::session_form_request"
+sessionPermissionRequest = "redcode_app::session::requests::session_request_tree::session_permission_request"
+sessionTreeIDs = "session::requests::session_request_tree::session_tree_ids"
+
+[[module]]
+ts = "packages/app/src/session/requests/websearch.ts"
+status = "ported"
+rust = "session/requests/websearch.rs"
+module = "redcode_app::session::requests::websearch"
+ported_at = "2026-12-10T17:09:31Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/requests/websearch.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/requests/websearch.test.ts" = "ff932c3d65026f9e8ffa1f892e80133bda68b83e"
+"packages/app/src/session/requests/websearch.ts" = "ad08e8c40db9a76bb5019283be880504a6452cc0"
+
+[module.symbols]
+WebSearchRequestModel = "redcode_app::session::requests::websearch::WebSearchRequestModel"
+createWebSearchRequest = "redcode_app::session::requests::websearch::create_web_search_request"
+replyWebSearch = "redcode_app::session::requests::websearch::reply_web_search"
+webSearchProviderField = "redcode_app::session::requests::websearch::web_search_provider_field"
 
 [[module]]
 ts = "packages/app/src/session/session-domain.ts"
@@ -3007,6 +3127,21 @@ StrategyID = "redcode_app::schema::worktree::StrategyID"
 adopt = "redcode_app::schema::worktree::adopt"
 
 [[module]]
+ts = "packages/session-ui/src/components/clock.ts"
+status = "ported"
+rust = "session_ui/components/clock.rs"
+module = "redcode_app::session_ui::components::clock"
+ported_at = "2026-12-10T17:09:41Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/components/clock.ts" = "70188b8e943d26c3f02e9ed36a94eced3b116857"
+
+[module.symbols]
+formatElapsed = "redcode_app::session_ui::components::clock::format_elapsed"
+now = "redcode_app::session_ui::components::clock::now"
+
+[[module]]
 ts = "packages/session-ui/src/components/markdown-code-state.ts"
 status = "ported"
 rust = "session_ui/components/markdown_code_state.rs"
@@ -3058,6 +3193,20 @@ tests = ["packages/session-ui/src/components/markdown-inline-code-kind.test.ts"]
 inlineCodeKind = "redcode_app::session_ui::components::markdown_inline_code_kind::inline_code_kind"
 
 [[module]]
+ts = "packages/session-ui/src/components/markdown-mermaid.ts"
+status = "ported"
+rust = "session_ui/components/markdown_mermaid.rs"
+module = "redcode_app::session_ui::components::markdown_mermaid"
+ported_at = "2026-12-10T17:09:41Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-mermaid.ts" = "67337421413a99a62470800e94364c8ea7c11aa7"
+
+[module.symbols]
+renderMermaidSvg = "redcode_app::session_ui::components::markdown_mermaid::render_mermaid_svg"
+
+[[module]]
 ts = "packages/session-ui/src/components/markdown-projection.ts"
 status = "ported"
 rust = "session_ui/components/markdown_projection.rs"
@@ -3071,6 +3220,23 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 canReusePendingBlock = "redcode_app::session_ui::components::markdown_projection::can_reuse_pending_block"
 completedProjection = "redcode_app::session_ui::components::markdown_projection::completed_projection"
+
+[[module]]
+ts = "packages/session-ui/src/components/markdown-session-links.ts"
+status = "ported"
+rust = "session_ui/components/markdown_session_links.rs"
+module = "redcode_app::session_ui::components::markdown_session_links"
+ported_at = "2026-12-10T17:10:39Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/markdown-session-links.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-session-links.test.ts" = "094e3ff3a4eb7bf86a959c8ad32c926ff36de35a"
+"packages/session-ui/src/components/markdown-session-links.ts" = "dd3f41b11caf5fb96483175b0004aae18ca428de"
+
+[module.symbols]
+markSessionLinks = "redcode_app::session_ui::components::markdown_session_links::mark_session_links"
+setupSessionLinks = "redcode_app::session_ui::components::markdown_session_links::setup_session_links"
 
 [[module]]
 ts = "packages/session-ui/src/components/markdown-worker-machine.ts"
@@ -3128,6 +3294,25 @@ applyProjectionBlocks = "redcode_app::session_ui::components::markdown_worker_pr
 diffProjectionBlocks = "redcode_app::session_ui::components::markdown_worker_protocol::diff_projection_blocks"
 markdownBlockKey = "redcode_app::session_ui::components::markdown_worker_protocol::markdown_block_key"
 shouldReleaseMarkdownWorkerState = "redcode_app::session_ui::components::markdown_worker_protocol::should_release_markdown_worker_state"
+
+[[module]]
+ts = "packages/session-ui/src/components/message-file.ts"
+status = "ported"
+rust = "session_ui/components/message_file.rs"
+module = "redcode_app::session_ui::components::message_file"
+ported_at = "2026-12-10T17:10:48Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/message-file.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/message-file.test.ts" = "b0f55eb197fdaaa4c718ff077f7653f1305c67db"
+"packages/session-ui/src/components/message-file.ts" = "6cd5d17cb3ebaee1c069ec19dabb757f0bf7d56c"
+
+[module.symbols]
+MIN_IMAGE_PLACEHOLDER_PX = "redcode_app::session_ui::components::message_file::MIN_IMAGE_PLACEHOLDER_PX"
+attached = "redcode_app::session_ui::components::message_file::attached"
+imageAttachmentPlaceholderStyle = "redcode_app::session_ui::components::message_file::image_attachment_placeholder_style"
+typeLabel = "redcode_app::session_ui::components::message_file::type_label"
 
 [[module]]
 ts = "packages/session-ui/src/message/attachment-media-machine.ts"
