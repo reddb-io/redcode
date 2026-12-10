@@ -90,6 +90,28 @@ Info = "redcode_app::schema::agent::Info"
 Name = "redcode_app::schema::agent::Name"
 
 [[module]]
+ts = "packages/schema/src/automation.ts"
+status = "ported"
+rust = "schema/automation.rs"
+module = "redcode_app::schema::automation"
+ported_at = "2026-12-10T14:51:42Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/automation.ts" = "b45d6f5abc5a6da358b425ab10e9cc15c7d32d1e"
+
+[module.symbols]
+Condition = "redcode_app::schema::automation::Condition"
+ID = "redcode_app::schema::automation::ID"
+Info = "redcode_app::schema::automation::Info"
+Input = "redcode_app::schema::automation::Input"
+Overview = "redcode_app::schema::automation::Overview"
+OverviewCursor = "redcode_app::schema::automation::OverviewCursor"
+Run = "redcode_app::schema::automation::Run"
+RunID = "redcode_app::schema::automation::RunID"
+Schedule = "redcode_app::schema::automation::Schedule"
+
+[[module]]
 ts = "packages/schema/src/capability.ts"
 status = "ported"
 rust = "schema/capability.rs"
@@ -1015,6 +1037,44 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 Error = "redcode_app::schema::session_error::Error"
 
 [[module]]
+ts = "packages/schema/src/session-fork.ts"
+status = "ported"
+rust = "schema/session_fork.rs"
+module = "redcode_app::schema::session_fork"
+ported_at = "2026-12-10T14:51:59Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/session-fork.ts" = "18577269e9351f76a8a008ff0852f5612babe311"
+
+[module.symbols]
+Boundary = "redcode_app::schema::session_fork::Boundary"
+
+[[module]]
+ts = "packages/schema/src/session-goal.ts"
+status = "ported"
+rust = "schema/session_goal.rs"
+module = "redcode_app::schema::session_goal"
+ported_at = "2026-12-10T14:47:18Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/session-goal.ts" = "fbf9db72ba311563cd820ae560b790052600e804"
+
+[module.symbols]
+COMMAND_ACTIONS = "redcode_app::schema::session_goal::COMMAND_ACTIONS"
+CommandAction = "redcode_app::schema::session_goal::CommandAction"
+CommandInput = "redcode_app::schema::session_goal::CommandInput"
+CommandReading = "redcode_app::schema::session_goal::CommandReading"
+Control = "redcode_app::schema::session_goal::Control"
+Error = "redcode_app::schema::session_goal::Error"
+Evidence = "redcode_app::schema::session_goal::Evidence"
+Info = "redcode_app::schema::session_goal::Info"
+Input = "redcode_app::schema::session_goal::Input"
+Scope = "redcode_app::schema::session_goal::Scope"
+Status = "redcode_app::schema::session_goal::Status"
+
+[[module]]
 ts = "packages/schema/src/session-guard.ts"
 status = "ported"
 rust = "schema/session_guard.rs"
@@ -1047,6 +1107,74 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 
 [module.symbols]
 SessionID = "redcode_app::schema::session_id::SessionID"
+
+[[module]]
+ts = "packages/schema/src/session-inbox.ts"
+status = "ported"
+rust = "schema/session_inbox.rs"
+module = "redcode_app::schema::session_inbox"
+ported_at = "2026-12-10T14:52:06Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/session-inbox.ts" = "57f197a61e439033d415659773bcd76bf7909f40"
+
+[module.symbols]
+Compaction = "redcode_app::schema::session_inbox::Compaction"
+CompactionPayload = "redcode_app::schema::session_inbox::CompactionPayload"
+Delivery = "redcode_app::schema::session_inbox::Delivery"
+Info = "redcode_app::schema::session_inbox::Info"
+Item = "redcode_app::schema::session_inbox::Item"
+Move = "redcode_app::schema::session_inbox::Move"
+MovePayload = "redcode_app::schema::session_inbox::MovePayload"
+Synthetic = "redcode_app::schema::session_inbox::Synthetic"
+SyntheticPayload = "redcode_app::schema::session_inbox::SyntheticPayload"
+User = "redcode_app::schema::session_inbox::User"
+UserPayload = "redcode_app::schema::session_inbox::UserPayload"
+
+[[module]]
+ts = "packages/schema/src/session-message.ts"
+status = "ported"
+rust = "schema/session_message.rs"
+module = "redcode_app::schema::session_message"
+ported_at = "2026-12-10T14:47:06Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/session-message.ts" = "0a62395bc687cc936d606b3b62db28efd70b7459"
+
+[module.symbols]
+AgentSelected = "redcode_app::schema::session_message::AgentSelected"
+Assistant = "redcode_app::schema::session_message::Assistant"
+AssistantContent = "redcode_app::schema::session_message::AssistantContent"
+AssistantContentEncoded = "redcode_app::schema::session_message::AssistantContentEncoded"
+AssistantReasoning = "redcode_app::schema::session_message::AssistantReasoning"
+AssistantRetry = "redcode_app::schema::session_message::AssistantRetry"
+AssistantText = "redcode_app::schema::session_message::AssistantText"
+AssistantTool = "redcode_app::schema::session_message::AssistantTool"
+Compaction = "redcode_app::schema::session_message::Compaction"
+CompactionCompleted = "redcode_app::schema::session_message::CompactionCompleted"
+CompactionFailed = "redcode_app::schema::session_message::CompactionFailed"
+CompactionRunning = "redcode_app::schema::session_message::CompactionRunning"
+ID = "redcode_app::schema::session_message::ID"
+Idle = "redcode_app::schema::session_message::Idle"
+Info = "redcode_app::schema::session_message::Info"
+LocationSwitched = "redcode_app::schema::session_message::LocationSwitched"
+MediaInfo = "redcode_app::schema::session_message::MediaInfo"
+MediaUser = "redcode_app::schema::session_message::MediaUser"
+ModelSelected = "redcode_app::schema::session_message::ModelSelected"
+ProviderState = "redcode_app::schema::session_message::ProviderState"
+Shell = "redcode_app::schema::session_message::Shell"
+Skill = "redcode_app::schema::session_message::Skill"
+Synthetic = "redcode_app::schema::session_message::Synthetic"
+System = "redcode_app::schema::session_message::System"
+ToolState = "redcode_app::schema::session_message::ToolState"
+ToolStateCompleted = "redcode_app::schema::session_message::ToolStateCompleted"
+ToolStateError = "redcode_app::schema::session_message::ToolStateError"
+ToolStateRunning = "redcode_app::schema::session_message::ToolStateRunning"
+ToolStateStreaming = "redcode_app::schema::session_message::ToolStateStreaming"
+Type = "redcode_app::schema::session_message::Type"
+User = "redcode_app::schema::session_message::User"
 
 [[module]]
 ts = "packages/schema/src/session-metadata.ts"
@@ -1091,6 +1219,22 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 Info = "redcode_app::schema::session_provider_context::Info"
 Provenance = "redcode_app::schema::session_provider_context::Provenance"
+
+[[module]]
+ts = "packages/schema/src/session-revert.ts"
+status = "ported"
+rust = "schema/session_revert.rs"
+module = "redcode_app::schema::session_revert"
+ported_at = "2026-12-10T14:52:14Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/session-revert.ts" = "bbbc3b0f9bb914516cf9626ca3ef76c27aca5960"
+
+[module.symbols]
+PersistedRevert = "redcode_app::schema::session_revert::PersistedRevert"
+Revert = "redcode_app::schema::session_revert::Revert"
+RevertV1 = "redcode_app::schema::session_revert::RevertV1"
 
 [[module]]
 ts = "packages/schema/src/shell.ts"
@@ -1148,6 +1292,20 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 
 [module.symbols]
 ID = "redcode_app::schema::snapshot::ID"
+
+[[module]]
+ts = "packages/schema/src/task-context.ts"
+status = "ported"
+rust = "schema/task_context.rs"
+module = "redcode_app::schema::task_context"
+ported_at = "2026-12-10T14:51:50Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/task-context.ts" = "211b81c9fd2bfa88f83f0397494e4f158d388751"
+
+[module.symbols]
+Info = "redcode_app::schema::task_context::Info"
 
 [[module]]
 ts = "packages/schema/src/token-usage.ts"
