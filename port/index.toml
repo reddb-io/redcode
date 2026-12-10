@@ -198,6 +198,140 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 "packages/app/src/runtime/persistence/uuid.ts" = "5cb1011db511233a73402d873fcb226210d9ff93"
 
 [[module]]
+ts = "packages/app/src/runtime/server/api.ts"
+status = "ported"
+rust = "runtime/server/api.rs"
+module = "redcode_app::runtime::server::api"
+ported_at = "2026-12-10T15:37:19Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/api.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/api.test.ts" = "ae661e27cfeee58d4cad05e08ba0185b002637b2"
+"packages/app/src/runtime/server/api.ts" = "4a228c1513cfd1c84696b14277ec93783f9a34ab"
+
+[module.symbols]
+CAPABILITIES_HEADER = "redcode_app::runtime::server::api::CAPABILITIES_HEADER"
+MEDIA_URI_CAPABILITY = "redcode_app::runtime::server::api::MEDIA_URI_CAPABILITY"
+ServerApi = "redcode_app::runtime::server::api::ServerApi"
+ServerRequestOptions = "redcode_app::runtime::server::api::ServerRequestOptions"
+authTokenFromCredentials = "redcode_app::runtime::server::api::auth_token_from_credentials"
+createApiForServer = "redcode_app::runtime::server::api::create_api_for_server"
+
+[[module]]
+ts = "packages/app/src/runtime/server/data.ts"
+status = "ported"
+rust = "runtime/server/data.rs"
+module = "redcode_app::runtime::server::data"
+ported_at = "2026-12-10T15:37:36Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/data.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/data.test.ts" = "2a8867eaf1c6bbb38b9deabfe2a129f241926be5"
+"packages/app/src/runtime/server/data.ts" = "6c3aca74bdad32b99a1ac21f0613f621fc6fd900"
+
+[module.symbols]
+createDesktopData = "redcode_app::runtime::server::data::create_desktop_data"
+createSessionMutations = "redcode_app::runtime::server::data::create_session_mutations"
+
+[[module]]
+ts = "packages/app/src/runtime/server/errors.ts"
+status = "ported"
+rust = "runtime/server/errors.rs"
+module = "redcode_app::runtime::server::errors"
+ported_at = "2026-12-10T15:37:45Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/errors.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/errors.test.ts" = "d6d95cfd75b505c0a3cbadc49b3aef13501c59d3"
+"packages/app/src/runtime/server/errors.ts" = "03c3a49b46250908abeab18cfebd37e83cdaab46"
+
+[module.symbols]
+ConfigInvalidError = "redcode_app::runtime::server::errors::ConfigInvalidError"
+ProviderModelNotFoundError = "redcode_app::runtime::server::errors::ProviderModelNotFoundError"
+formatServerError = "redcode_app::runtime::server::errors::format_server_error"
+isLocalSessionNotFoundError = "redcode_app::runtime::server::errors::is_local_session_not_found_error"
+isSessionNotFoundError = "redcode_app::runtime::server::errors::is_session_not_found_error"
+parseReadableConfigInvalidError = "redcode_app::runtime::server::errors::parse_readable_config_invalid_error"
+sessionNotFoundError = "redcode_app::runtime::server::errors::session_not_found_error"
+
+[[module]]
+ts = "packages/app/src/runtime/server/persistence.ts"
+status = "ported"
+rust = "runtime/server/persistence.rs"
+module = "redcode_app::runtime::server::persistence"
+ported_at = "2026-12-10T15:37:11Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/persistence.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/persistence.test.ts" = "7db7b432e2c2c2471a2760c048a6936f23b3ce67"
+"packages/app/src/runtime/server/persistence.ts" = "f1d6151daa0f4ea0b3783f06c18e4e896e8c5ba7"
+
+[module.symbols]
+IconState = "redcode_app::runtime::server::persistence::IconState"
+ModelState = "redcode_app::runtime::server::persistence::ModelState"
+ProjectState = "redcode_app::runtime::server::persistence::ProjectState"
+ServerHttp = "redcode_app::runtime::server::persistence::ServerHttp"
+ServerHttpBase = "redcode_app::runtime::server::persistence::ServerHttpBase"
+ServerKey = "redcode_app::runtime::server::persistence::ServerKey"
+VcsState = "redcode_app::runtime::server::persistence::VcsState"
+serverState = "redcode_app::runtime::server::persistence::server_state"
+
+[[module]]
+ts = "packages/app/src/runtime/server/refcount.ts"
+status = "ported"
+rust = "runtime/server/refcount.rs"
+module = "redcode_app::runtime::server::refcount"
+ported_at = "2026-12-10T15:37:53Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/refcount.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/refcount.test.ts" = "1b92e2aa0a0b583c7c19890581748ffa305cca18"
+"packages/app/src/runtime/server/refcount.ts" = "1732f2c31936ae0415169f36f30e995f9213d58f"
+
+[module.symbols]
+createRefCountMap = "redcode_app::runtime::server::refcount::create_ref_count_map"
+
+[[module]]
+ts = "packages/app/src/runtime/server/request-queue-machine.ts"
+status = "ported"
+rust = "runtime/server/request_queue_machine.rs"
+module = "redcode_app::runtime::server::request_queue_machine"
+ported_at = "2026-12-10T15:37:28Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/request-queue-machine.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/request-queue-machine.test.ts" = "2e76e9184fb34feab29c15b89a3affd786e1d2db"
+"packages/app/src/runtime/server/request-queue-machine.ts" = "f29ae394b11008186a710515c9b98cdbfae7b495"
+
+[module.symbols]
+REQUEST_QUEUE_LIMIT = "redcode_app::runtime::server::request_queue_machine::REQUEST_QUEUE_LIMIT"
+REQUEST_QUEUE_SLOW_LIMIT = "redcode_app::runtime::server::request_queue_machine::REQUEST_QUEUE_SLOW_LIMIT"
+REQUEST_STALL_COOLDOWN_MS = "redcode_app::runtime::server::request_queue_machine::REQUEST_STALL_COOLDOWN_MS"
+REQUEST_STALL_MS = "redcode_app::runtime::server::request_queue_machine::REQUEST_STALL_MS"
+RequestClassification = "redcode_app::runtime::server::request_queue_machine::RequestClassification"
+RequestEntry = "redcode_app::runtime::server::request_queue_machine::RequestEntry"
+RequestPriority = "redcode_app::runtime::server::request_queue_machine::RequestPriority"
+RequestQueueConfig = "redcode_app::runtime::server::request_queue_machine::RequestQueueConfig"
+RequestQueueEffect = "redcode_app::runtime::server::request_queue_machine::RequestQueueEffect"
+RequestQueueEvent = "redcode_app::runtime::server::request_queue_machine::RequestQueueEvent"
+RequestQueueState = "redcode_app::runtime::server::request_queue_machine::RequestQueueState"
+RequestStallItem = "redcode_app::runtime::server::request_queue_machine::RequestStallItem"
+RequestStallSnapshot = "redcode_app::runtime::server::request_queue_machine::RequestStallSnapshot"
+classifyRequest = "redcode_app::runtime::server::request_queue_machine::classify_request"
+createRequestQueueState = "redcode_app::runtime::server::request_queue_machine::create_request_queue_state"
+isRequestInflight = "redcode_app::runtime::server::request_queue_machine::is_request_inflight"
+selectInflightCount = "redcode_app::runtime::server::request_queue_machine::select_inflight_count"
+selectQueueDisposed = "redcode_app::runtime::server::request_queue_machine::select_queue_disposed"
+selectQueuedCount = "redcode_app::runtime::server::request_queue_machine::select_queued_count"
+transitionRequestQueue = "redcode_app::runtime::server::request_queue_machine::transition_request_queue"
+
+[[module]]
 ts = "packages/app/src/workspaces/files/types.ts"
 status = "ported"
 rust = "workspaces/files/types.rs"
