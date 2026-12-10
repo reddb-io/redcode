@@ -1,0 +1,131 @@
+//! Typed Rust SDK for the Redcode server daemon (`redcode serve`), designed as the
+//! data & streaming foundation for a native Rust / GPUI Desktop client.
+
+pub mod client;
+pub mod models;
+pub mod service;
+pub mod sse;
+
+pub use client::{ClientError, RedcodeClient};
+pub use models::*;
+pub use service::{Endpoint, ServiceRegistration, discover_local_service, read_service_file};
+pub use sse::{SseDecoder, SseEvent};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_service_registration_and_builds_basic_auth_header() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("service.json");
+        std::fs::write(
+            &file,
+            r#"{"id":"svc-1","version":"0.92.16","url":"http://127.0.0.1:35555/","pid":4242,"password":"secret"}"#,
+        )
+        .expect("write service.json");
+
+        let reg = read_service_file(&file).expect("read service.json");
+        assert_eq!(reg.pid, 4242);
+        let endpoint = Endpoint::from_registration(&reg);
+        assert_eq!(endpoint.url, "http://127.0.0.1:35555");
+        // base64("opencode:secret") == "b3BlbmNvZGU6c2VjcmV0"
+        assert_eq!(
+            endpoint.authorization_header().as_deref(),
+            Some("Basic b3BlbmNvZGU6c2VjcmV0")
+        );
+    }
+
+    #[test]
+    fn deserializes_acp_harnesses_tunnel_workers_checkpoints_and_review_reports() {
+        let harness: HarnessSnapshot = serde_json::from_value(json!({
+            "providers": [{
+                "id": "gemini-acp",
+                "driver": "acp",
+                "label": "Gemini ACP",
+                "executable": "gemini",
+                "installed": true,
+                "version": "acp-v1"
+            }],
+            "runs": []
+        }))
+        .expect("decode HarnessSnapshot");
+        assert_eq!(harness.providers[0].driver, HarnessDriver::Acp);
+
+        let workers: WorkerSnapshot = serde_json::from_value(json!({
+            "available": true,
+            "workers": [
+                {
+                    "connection": "online",
+                    "platform": "linux",
+                    "worker": {
+                        "id": "rpi-01",
+                        "kind": "tunnel",
+                        "tokenEnv": "cred_abc",
+                        "directories": ["/workspace"],
+                        "tags": ["k8s", "arm64"]
+                    }
+                },
+                {
+                    "connection": "online",
+                    "worker": {
+                        "id": "local-1",
+                        "kind": "local",
+                        "directories": ["/repo"],
+                        "tags": []
+                    }
+                }
+            ],
+            "batches": []
+        }))
+        .expect("decode WorkerSnapshot");
+        assert!(workers.workers[0].worker.is_tunnel());
+        assert_eq!(workers.workers[0].worker.display_address(), "tunnel://rpi-01");
+        assert_eq!(workers.workers[1].worker.display_address(), "local");
+
+        let form: FormInfo = serde_json::from_value(json!({
+            "id": "frm_1",
+            "sessionID": "ses_1",
+            "title": "Publish PR Review",
+            "metadata": { "kind": "checkpoint", "summary": "Ready to post" },
+            "fields": []
+        }))
+        .expect("decode FormInfo");
+        assert!(form.is_checkpoint());
+
+        let report: ReviewReport = serde_json::from_value(json!({
+            "target": "#42",
+            "verdict": "request_changes",
+            "risk": "high",
+            "summary": "Race condition in lease renewal.",
+            "findings": [{
+                "severity": "high",
+                "file": "packages/server/src/workers.ts",
+                "line": 240,
+                "title": "Unbounded retry",
+                "detail": "Retries without backoff."
+            }],
+            "testsVerified": true
+        }))
+        .expect("decode ReviewReport");
+        assert_eq!(report.verdict, ReviewVerdict::RequestChanges);
+        assert_eq!(report.findings.len(), 1);
+    }
+
+    #[test]
+    fn decodes_chunked_sse_events_across_partial_lines() {
+        let mut decoder = SseDecoder::new();
+        assert!(decoder.feed(": heartbeat\n\n").is_empty());
+        assert!(decoder.feed("id: 10\nevent: message\nda").is_empty());
+        let events = decoder.feed("ta: {\"type\":\"todo.updated\"}\ndata: line2\r\n\r\n");
+        assert_eq!(
+            events,
+            vec![SseEvent {
+                event: Some("message".to_owned()),
+                id: Some("10".to_owned()),
+                data: "{\"type\":\"todo.updated\"}\nline2".to_owned(),
+            }]
+        );
+    }
+}
