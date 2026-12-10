@@ -2,10 +2,13 @@
 
 pub mod composer;
 pub mod home;
+pub mod plugin_browser;
+pub mod providers;
 pub mod runtime;
 pub mod schema;
 pub mod servers;
 pub mod session;
+pub mod session_ui;
 pub mod shell;
 pub mod ui;
 pub mod util;

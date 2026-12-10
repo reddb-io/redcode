@@ -137,6 +137,59 @@ homeProjectForSession = "redcode_app::home::sessions::records::home_project_for_
 homeSessionLocation = "redcode_app::home::sessions::records::home_session_location"
 
 [[module]]
+ts = "packages/app/src/providers/models/agent.ts"
+status = "ported"
+rust = "providers/models/agent.rs"
+module = "redcode_app::providers::models::agent"
+ported_at = "2026-12-10T16:16:04Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/providers/models/agent.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/providers/models/agent.test.ts" = "7f886910dec752f3449f298fc5bc2e7814bab23b"
+"packages/app/src/providers/models/agent.ts" = "968f5a0a1e050e158f5c427f4b187482719bf6b4"
+
+[module.symbols]
+agentColor = "redcode_app::providers::models::agent::agent_color"
+resolveAgent = "redcode_app::providers::models::agent::resolve_agent"
+
+[[module]]
+ts = "packages/app/src/providers/models/search.ts"
+status = "ported"
+rust = "providers/models/search.rs"
+module = "redcode_app::providers::models::search"
+ported_at = "2026-12-10T16:15:55Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/providers/models/search.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/providers/models/search.test.ts" = "7bb3476e024422c37d5c144b559442d769b9c058"
+"packages/app/src/providers/models/search.ts" = "40d0ae1ba693e0510f973231ea47dcdc9b9ee8d0"
+
+[module.symbols]
+compactModelSearch = "redcode_app::providers::models::search::compact_model_search"
+matchesModelSearch = "redcode_app::providers::models::search::matches_model_search"
+normalizeModelSearch = "redcode_app::providers::models::search::normalize_model_search"
+
+[[module]]
+ts = "packages/app/src/providers/models/variant.ts"
+status = "ported"
+rust = "providers/models/variant.rs"
+module = "redcode_app::providers::models::variant"
+ported_at = "2026-12-10T16:16:14Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/providers/models/variant.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/providers/models/variant.test.ts" = "567b3544a6d9cdc8dd56f530481141d76a461204"
+"packages/app/src/providers/models/variant.ts" = "02d9a8c87fe44fab9b118d2422919095a5049f6e"
+
+[module.symbols]
+cycleModelVariant = "redcode_app::providers::models::variant::cycle_model_variant"
+getConfiguredAgentVariant = "redcode_app::providers::models::variant::get_configured_agent_variant"
+resolveModelVariant = "redcode_app::providers::models::variant::resolve_model_variant"
+
+[[module]]
 ts = "packages/app/src/runtime/extension/tab-strip-scroll.ts"
 status = "ported"
 rust = "runtime/extension/tab_strip_scroll.rs"
@@ -670,6 +723,26 @@ recordHistory = "redcode_app::shell::navigation::resource_history::record_histor
 setHistoryRetention = "redcode_app::shell::navigation::resource_history::set_history_retention"
 
 [[module]]
+ts = "packages/app/src/shell/state/session-tabs.ts"
+status = "ported"
+rust = "shell/state/session_tabs.rs"
+module = "redcode_app::shell::state::session_tabs"
+ported_at = "2026-12-10T16:16:23Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/state/session-tabs.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/state/session-tabs.test.ts" = "35d3491cecc6f350d2d009010801503546fee4d5"
+"packages/app/src/shell/state/session-tabs.ts" = "474dda2074c23e672492c7706d82892bd3bb6087"
+
+[module.symbols]
+SessionTabState = "redcode_app::shell::state::session_tabs::SessionTabState"
+SessionTabs = "redcode_app::shell::state::session_tabs::SessionTabs"
+closeSessionTab = "redcode_app::shell::state::session_tabs::close_session_tab"
+openSessionTab = "redcode_app::shell::state::session_tabs::open_session_tab"
+previewSessionTab = "redcode_app::shell::state::session_tabs::preview_session_tab"
+
+[[module]]
 ts = "packages/app/src/workspaces/files/types.ts"
 status = "ported"
 rust = "workspaces/files/types.rs"
@@ -730,6 +803,47 @@ workspaceDefaultSelection = "redcode_app::workspaces::paths::workspace_default_s
 workspaceDirectories = "redcode_app::workspaces::paths::workspace_directories"
 workspaceInventory = "redcode_app::workspaces::paths::workspace_inventory"
 workspaceSelectionDestination = "redcode_app::workspaces::paths::workspace_selection_destination"
+
+[[module]]
+ts = "packages/plugin-browser/src/rpc.ts"
+status = "ported"
+rust = "plugin_browser/rpc.rs"
+module = "redcode_app::plugin_browser::rpc"
+ported_at = "2026-12-10T16:22:32Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/plugin-browser/test/rpc.test.ts"]
+
+[module.ts_blobs]
+"packages/plugin-browser/src/rpc.ts" = "fc3da7a47aa642fcaecaf8013225aa944031b75f"
+"packages/plugin-browser/test/rpc.test.ts" = "9e72fcb1f56941e02d4ae302fbe32cac6fa6e09f"
+
+[module.symbols]
+Action = "redcode_app::plugin_browser::rpc::Action"
+Body = "redcode_app::plugin_browser::rpc::Body"
+Command = "redcode_app::plugin_browser::rpc::Command"
+ConsoleEntry = "redcode_app::plugin_browser::rpc::ConsoleEntry"
+Control = "redcode_app::plugin_browser::rpc::Control"
+Definition = "redcode_app::plugin_browser::rpc::definition"
+File = "redcode_app::plugin_browser::rpc::File"
+FileID = "redcode_app::plugin_browser::rpc::FileID"
+FileInfo = "redcode_app::plugin_browser::rpc::FileInfo"
+MAX_FILE_BYTES = "redcode_app::plugin_browser::rpc::MAX_FILE_BYTES"
+MAX_TEXT = "redcode_app::plugin_browser::rpc::MAX_TEXT"
+Method = "redcode_app::plugin_browser::rpc::Method"
+NetworkRequest = "redcode_app::plugin_browser::rpc::NetworkRequest"
+Operation = "redcode_app::plugin_browser::rpc::Operation"
+Operations = "redcode_app::plugin_browser::rpc::OPERATIONS"
+Outcome = "redcode_app::plugin_browser::rpc::Outcome"
+Ref = "redcode_app::plugin_browser::rpc::Ref"
+ResourceType = "redcode_app::plugin_browser::rpc::ResourceType"
+Result = "redcode_app::plugin_browser::rpc::Result"
+State = "redcode_app::plugin_browser::rpc::State"
+TUNNEL_CHUNK_BYTES = "redcode_app::plugin_browser::rpc::TUNNEL_CHUNK_BYTES"
+Tab = "redcode_app::plugin_browser::rpc::Tab"
+TabID = "redcode_app::plugin_browser::rpc::TabID"
+Target = "redcode_app::plugin_browser::rpc::Target"
+TunnelRead = "redcode_app::plugin_browser::rpc::TunnelRead"
+TunnelTarget = "redcode_app::plugin_browser::rpc::TunnelTarget"
 
 [[module]]
 ts = "packages/schema/src/agent-tools.ts"
@@ -2533,6 +2647,237 @@ RemoveInput = "redcode_app::schema::worktree::RemoveInput"
 Review = "redcode_app::schema::worktree::Review"
 StrategyID = "redcode_app::schema::worktree::StrategyID"
 adopt = "redcode_app::schema::worktree::adopt"
+
+[[module]]
+ts = "packages/session-ui/src/components/markdown-code-state.ts"
+status = "ported"
+rust = "session_ui/components/markdown_code_state.rs"
+module = "redcode_app::session_ui::components::markdown_code_state"
+ported_at = "2026-12-10T16:23:00Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/markdown-code-state.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-code-state.test.ts" = "1be76d6f16c4d43459e6f0cf4c63cc2b9cf323c9"
+"packages/session-ui/src/components/markdown-code-state.ts" = "502f3ecd3c27ea02fb8bd810f82a5069373b29e9"
+
+[module.symbols]
+RenderedCodeState = "redcode_app::session_ui::components::markdown_code_state::RenderedCodeState"
+shouldResetCodeTokens = "redcode_app::session_ui::components::markdown_code_state::should_reset_code_tokens"
+
+[[module]]
+ts = "packages/session-ui/src/components/markdown-inline-code-kind.ts"
+status = "ported"
+rust = "session_ui/components/markdown_inline_code_kind.rs"
+module = "redcode_app::session_ui::components::markdown_inline_code_kind"
+ported_at = "2026-12-10T16:17:52Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/markdown-inline-code-kind.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-inline-code-kind.test.ts" = "2002b24c1e7820ac71242dfc8f78fe441df433ca"
+"packages/session-ui/src/components/markdown-inline-code-kind.ts" = "857ef267cc608b4589fbc73ecb09d20a4d203d73"
+
+[module.symbols]
+inlineCodeKind = "redcode_app::session_ui::components::markdown_inline_code_kind::inline_code_kind"
+
+[[module]]
+ts = "packages/session-ui/src/components/markdown-worker-protocol.ts"
+status = "ported"
+rust = "session_ui/components/markdown_worker_protocol.rs"
+module = "redcode_app::session_ui::components::markdown_worker_protocol"
+ported_at = "2026-12-10T16:22:51Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/markdown-worker-protocol.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-worker-protocol.test.ts" = "1971b69af4cc5bd8f56d271a3e7c65a91b4940c2"
+"packages/session-ui/src/components/markdown-worker-protocol.ts" = "0f8330af2c87e3e8460e0e7dd5fbe6f773c5a7ba"
+
+[module.symbols]
+MarkdownToken = "redcode_app::session_ui::components::markdown_worker_protocol::MarkdownToken"
+MarkdownWorkerLaneTarget = "redcode_app::session_ui::components::markdown_worker_protocol::MarkdownWorkerLaneTarget"
+MarkdownWorkerRequest = "redcode_app::session_ui::components::markdown_worker_protocol::MarkdownWorkerRequest"
+MarkdownWorkerResponse = "redcode_app::session_ui::components::markdown_worker_protocol::MarkdownWorkerResponse"
+MarkdownWorkerState = "redcode_app::session_ui::components::markdown_worker_protocol::MarkdownWorkerState"
+applyMarkdownWorkerResponse = "redcode_app::session_ui::components::markdown_worker_protocol::apply_markdown_worker_response"
+applyProjectionBlocks = "redcode_app::session_ui::components::markdown_worker_protocol::apply_projection_blocks"
+diffProjectionBlocks = "redcode_app::session_ui::components::markdown_worker_protocol::diff_projection_blocks"
+markdownBlockKey = "redcode_app::session_ui::components::markdown_worker_protocol::markdown_block_key"
+shouldReleaseMarkdownWorkerState = "redcode_app::session_ui::components::markdown_worker_protocol::should_release_markdown_worker_state"
+
+[[module]]
+ts = "packages/session-ui/src/message/attachment-media-machine.ts"
+status = "ported"
+rust = "session_ui/message/attachment_media_machine.rs"
+module = "redcode_app::session_ui::message::attachment_media_machine"
+ported_at = "2026-12-10T16:16:42Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/message/attachment-media-machine.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/message/attachment-media-machine.test.ts" = "0fe77d4e0133860789922042a073a0151125904a"
+"packages/session-ui/src/message/attachment-media-machine.ts" = "f5ad0df187b9d0cc9609f8bdad3c4e728efe9e35"
+
+[module.symbols]
+ATTACHMENT_MEDIA_TIMEOUT_MS = "redcode_app::session_ui::message::attachment_media_machine::ATTACHMENT_MEDIA_TIMEOUT_MS"
+AttachmentMediaEffect = "redcode_app::session_ui::message::attachment_media_machine::AttachmentMediaEffect"
+AttachmentMediaEvent = "redcode_app::session_ui::message::attachment_media_machine::AttachmentMediaEvent"
+AttachmentMediaState = "redcode_app::session_ui::message::attachment_media_machine::AttachmentMediaState"
+AttachmentMediaTarget = "redcode_app::session_ui::message::attachment_media_machine::AttachmentMediaTarget"
+AttachmentMediaTransition = "redcode_app::session_ui::message::attachment_media_machine::AttachmentMediaTransition"
+AttachmentMediaView = "redcode_app::session_ui::message::attachment_media_machine::AttachmentMediaView"
+DISPOSED_ATTACHMENT_MEDIA_EVENT = "redcode_app::session_ui::message::attachment_media_machine::DISPOSED_ATTACHMENT_MEDIA_EVENT"
+DISPOSED_ATTACHMENT_MEDIA_STATE = "redcode_app::session_ui::message::attachment_media_machine::DISPOSED_ATTACHMENT_MEDIA_STATE"
+INITIAL_ATTACHMENT_MEDIA_STATE = "redcode_app::session_ui::message::attachment_media_machine::INITIAL_ATTACHMENT_MEDIA_STATE"
+NONE_ATTACHMENT_MEDIA_TARGET = "redcode_app::session_ui::message::attachment_media_machine::NONE_ATTACHMENT_MEDIA_TARGET"
+UNREADABLE_ATTACHMENT_MEDIA_TARGET = "redcode_app::session_ui::message::attachment_media_machine::UNREADABLE_ATTACHMENT_MEDIA_TARGET"
+resolveAttachmentMediaTarget = "redcode_app::session_ui::message::attachment_media_machine::resolve_attachment_media_target"
+transitionAttachmentMedia = "redcode_app::session_ui::message::attachment_media_machine::transition_attachment_media"
+viewAttachmentMedia = "redcode_app::session_ui::message::attachment_media_machine::view_attachment_media"
+
+[[module]]
+ts = "packages/session-ui/src/message/current-tool-state.ts"
+status = "ported"
+rust = "session_ui/message/current_tool_state.rs"
+module = "redcode_app::session_ui::message::current_tool_state"
+ported_at = "2026-12-10T16:22:41Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = [
+    "packages/session-ui/src/message/current-tool-state.test.ts",
+    "packages/session-ui/src/message/current-message.test.ts",
+]
+
+[module.ts_blobs]
+"packages/session-ui/src/message/current-message.test.ts" = "56683a964fdd6a235eae5b486da6d8a94d685872"
+"packages/session-ui/src/message/current-tool-state.test.ts" = "a799c2eaf1cbe12ff06219ec2189fe1b53bb03ae"
+"packages/session-ui/src/message/current-tool-state.ts" = "a987149ae62aa65774fed6a23e69112ae7122117"
+
+[module.symbols]
+currentContentDefaultOpen = "redcode_app::session_ui::message::current_tool_state::current_content_default_open"
+currentToolError = "redcode_app::session_ui::message::current_tool_state::current_tool_error"
+currentToolFailed = "redcode_app::session_ui::message::current_tool_state::current_tool_failed"
+currentToolGroupedRead = "redcode_app::session_ui::message::current_tool_state::current_tool_grouped_read"
+currentToolHasLoadedFiles = "redcode_app::session_ui::message::current_tool_state::current_tool_has_loaded_files"
+currentToolInput = "redcode_app::session_ui::message::current_tool_state::current_tool_input"
+currentToolMetadata = "redcode_app::session_ui::message::current_tool_state::current_tool_metadata"
+currentToolOutput = "redcode_app::session_ui::message::current_tool_state::current_tool_output"
+executeToolFailed = "redcode_app::session_ui::message::current_tool_state::execute_tool_failed"
+readImagePath = "redcode_app::session_ui::message::current_tool_state::read_image_path"
+shellResultFailed = "redcode_app::session_ui::message::current_tool_state::shell_result_failed"
+
+[[module]]
+ts = "packages/session-ui/src/pierre/comment-hover-machine.ts"
+status = "ported"
+rust = "session_ui/pierre/comment_hover_machine.rs"
+module = "redcode_app::session_ui::pierre::comment_hover_machine"
+ported_at = "2026-12-10T16:17:34Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/pierre/comment-hover-machine.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/pierre/comment-hover-machine.test.ts" = "c5a886e640f4f9bbeabda86f5732e27c5b76c291"
+"packages/session-ui/src/pierre/comment-hover-machine.ts" = "187d86f07721ae5fe7a5873782872c8d2b483d5c"
+
+[module.symbols]
+DISPOSED_HOVER_COMMENT_STATE = "redcode_app::session_ui::pierre::comment_hover_machine::DISPOSED_HOVER_COMMENT_STATE"
+HoverCommentEvent = "redcode_app::session_ui::pierre::comment_hover_machine::HoverCommentEvent"
+HoverCommentLine = "redcode_app::session_ui::pierre::comment_hover_machine::HoverCommentLine"
+HoverCommentSide = "redcode_app::session_ui::pierre::comment_hover_machine::HoverCommentSide"
+HoverCommentState = "redcode_app::session_ui::pierre::comment_hover_machine::HoverCommentState"
+HoverCommentSync = "redcode_app::session_ui::pierre::comment_hover_machine::HoverCommentSync"
+INITIAL_HOVER_COMMENT_STATE = "redcode_app::session_ui::pierre::comment_hover_machine::INITIAL_HOVER_COMMENT_STATE"
+selectHoverActive = "redcode_app::session_ui::pierre::comment_hover_machine::select_hover_active"
+selectHoverLine = "redcode_app::session_ui::pierre::comment_hover_machine::select_hover_line"
+transitionHoverComment = "redcode_app::session_ui::pierre::comment_hover_machine::transition_hover_comment"
+
+[[module]]
+ts = "packages/session-ui/src/timeline/detail.ts"
+status = "ported"
+rust = "session_ui/timeline/detail.rs"
+module = "redcode_app::session_ui::timeline::detail"
+ported_at = "2026-12-10T16:18:41Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/timeline/detail.ts" = "a7868f14c88f9adeac0ba5b08db9c9c7bc5247cf"
+
+[module.symbols]
+TimelineCategory = "redcode_app::session_ui::timeline::detail::TimelineCategory"
+TimelineDetail = "redcode_app::session_ui::timeline::detail::TimelineDetail"
+TimelineExpansion = "redcode_app::session_ui::timeline::detail::TimelineExpansion"
+TimelinePlacement = "redcode_app::session_ui::timeline::detail::TimelinePlacement"
+timelineCategories = "redcode_app::session_ui::timeline::detail::TIMELINE_CATEGORIES"
+timelineCategory = "redcode_app::session_ui::timeline::detail::timeline_category"
+timelineNoticeRequired = "redcode_app::session_ui::timeline::detail::timeline_notice_required"
+timelinePreset = "redcode_app::session_ui::timeline::detail::timeline_preset"
+timelinePresets = "redcode_app::session_ui::timeline::detail::TIMELINE_PRESETS"
+
+[[module]]
+ts = "packages/session-ui/src/timeline/timeline-row.ts"
+status = "ported"
+rust = "session_ui/timeline/timeline_row.rs"
+module = "redcode_app::session_ui::timeline::timeline_row"
+ported_at = "2026-12-10T16:18:27Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/timeline/timeline-row.ts" = "f8d4ddb3ecd4f1fdd473e3fda02200c6a3adad19"
+
+[module.symbols]
+AssistantPart = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+CompactionQueued = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+Error = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+Notice = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+PartGroup = "redcode_app::session_ui::timeline::timeline_row::PartGroup"
+PartRef = "redcode_app::session_ui::timeline::timeline_row::PartRef"
+Retry = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+Shell = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+Thinking = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+TimelineRow = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+TimelineRowMap = "redcode_app::session_ui::timeline::timeline_row::TimelineRowMap"
+TurnChanges = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+TurnDivider = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+TurnGap = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+TurnSummary = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+UserMessage = "redcode_app::session_ui::timeline::timeline_row::TimelineRow"
+equals = "redcode_app::session_ui::timeline::timeline_row::equals"
+key = "redcode_app::session_ui::timeline::timeline_row::key"
+
+[[module]]
+ts = "packages/session-ui/src/tools/mcp-app-bridge.ts"
+status = "ported"
+rust = "session_ui/tools/mcp_app_bridge.rs"
+module = "redcode_app::session_ui::tools::mcp_app_bridge"
+ported_at = "2026-12-10T16:16:58Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/tools/mcp-app-bridge.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/tools/mcp-app-bridge.test.ts" = "268af3e9a05b3adfeee221b8ff8b1a66c40ce248"
+"packages/session-ui/src/tools/mcp-app-bridge.ts" = "3e8a3262178c0b4903be64ff98d8819a6e6555ca"
+
+[module.symbols]
+protocol = "redcode_app::session_ui::tools::mcp_app_bridge::PROTOCOL"
+readOnlyBridge = "redcode_app::session_ui::tools::mcp_app_bridge::read_only_bridge"
+sandboxDocument = "redcode_app::session_ui::tools::mcp_app_bridge::sandbox_document"
+
+[[module]]
+ts = "packages/session-ui/src/tools/shell-output.ts"
+status = "ported"
+rust = "session_ui/tools/shell_output.rs"
+module = "redcode_app::session_ui::tools::shell_output"
+ported_at = "2026-12-10T16:17:16Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/tools/shell-output.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/tools/shell-output.test.ts" = "525fdd66f72cc945fcb0122f1cca27b90ae4bccc"
+"packages/session-ui/src/tools/shell-output.ts" = "3f697cbe659797c5aaa041bdbba6280e832d566a"
+
+[module.symbols]
+SHELL_OUTPUT_TAIL_BYTES = "redcode_app::session_ui::tools::shell_output::SHELL_OUTPUT_TAIL_BYTES"
+followShellOutput = "redcode_app::session_ui::tools::shell_output::follow_shell_output"
 
 [[module]]
 ts = "packages/ui/src/data-display/project-avatar/data.ts"
