@@ -9,6 +9,7 @@ pub mod markdown_projection;
 pub mod markdown_session_links;
 pub mod markdown_solid;
 pub mod markdown_stream;
+pub mod markdown_worker;
 pub mod markdown_worker_machine;
 pub mod markdown_worker_protocol;
 pub mod message_file;

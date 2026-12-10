@@ -1608,6 +1608,38 @@ tests = ["packages/app/src/session/timeline/observe-element-offset.test.ts"]
 observeElementOffsetReconnectAware = "redcode_app::session::timeline::observe_element_offset::observe_element_offset_reconnect_aware"
 
 [[module]]
+ts = "packages/app/src/session/timeline/projection.ts"
+status = "ported"
+rust = "session/timeline/projection.rs"
+module = "redcode_app::session::timeline::projection"
+ported_at = "2026-12-10T21:13:18Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/test-browser/timeline-projection.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/timeline/projection.ts" = "bd23dcffea0a6bc069515261fa177631f7411491"
+"packages/app/test-browser/timeline-projection.test.ts" = "2e3f90cb76224a09c70f44da1fc5f6cc69f987b5"
+
+[module.symbols]
+createTimelineProjection = "redcode_app::session::timeline::projection::create_timeline_projection"
+
+[[module]]
+ts = "packages/app/src/session/timeline/search-controller.ts"
+status = "ported"
+rust = "session/timeline/search_controller.rs"
+module = "redcode_app::session::timeline::search_controller"
+ported_at = "2026-12-10T21:13:37Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/session/timeline/search-controller.ts" = "2482095671170a6cc78c646a6f5ceaf0739e4cde"
+
+[module.symbols]
+TimelineSearchController = "redcode_app::session::timeline::search_controller::TimelineSearchController"
+TimelineSearchMatch = "redcode_app::session::timeline::search_controller::TimelineSearchMatch"
+createTimelineSearchController = "redcode_app::session::timeline::search_controller::create_timeline_search_controller"
+
+[[module]]
 ts = "packages/app/src/session/timeline/virtual-items.ts"
 status = "ported"
 rust = "session/timeline/virtual_items.rs"
@@ -5054,6 +5086,35 @@ markdownBlockKey = "redcode_app::session_ui::components::markdown_worker_protoco
 shouldReleaseMarkdownWorkerState = "redcode_app::session_ui::components::markdown_worker_protocol::should_release_markdown_worker_state"
 
 [[module]]
+ts = "packages/session-ui/src/components/markdown-worker.ts"
+status = "ported"
+rust = "session_ui/components/markdown_worker.rs"
+module = "redcode_app::session_ui::components::markdown_worker"
+ported_at = "2026-12-10T21:12:58Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/markdown-worker.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-worker.test.ts" = "4c58f8e53ce7ff5a245fff004e3046869bc37cf4"
+"packages/session-ui/src/components/markdown-worker.ts" = "0c425033aa8ecfd56854c0a2d80aebfebf5a1998"
+
+[module.symbols]
+MarkdownWorkerDisposedError = "redcode_app::session_ui::components::markdown_worker::MarkdownWorkerDisposedError"
+MarkdownWorkerPort = "redcode_app::session_ui::components::markdown_worker::MarkdownWorkerPort"
+MarkdownWorkerSupersededError = "redcode_app::session_ui::components::markdown_worker::MarkdownWorkerSupersededError"
+MarkdownWorkerUnavailableError = "redcode_app::session_ui::components::markdown_worker::MarkdownWorkerUnavailableError"
+abortParseMarkdown = "session_ui::components::markdown_worker::MarkdownWorkerClient::abort_parse"
+createMarkdownWorkerClient = "redcode_app::session_ui::components::markdown_worker::create_markdown_worker_client"
+disposeMarkdownProjection = "session_ui::components::markdown_worker::MarkdownWorkerClient::dispose_markdown_projection"
+disposeStreamingCode = "session_ui::components::markdown_worker::MarkdownWorkerClient::dispose_streaming_code"
+highlightStreamingCode = "session_ui::components::markdown_worker::MarkdownWorkerClient::highlight_streaming_code"
+markdownWorkerDisposed = "session_ui::components::markdown_worker::MARKDOWN_WORKER_DISPOSED"
+markdownWorkerSuperseded = "session_ui::components::markdown_worker::MARKDOWN_WORKER_SUPERSEDED"
+parseMarkdown = "session_ui::components::markdown_worker::MarkdownWorkerClient::parse_markdown"
+projectMarkdown = "session_ui::components::markdown_worker::MarkdownWorkerClient::project_markdown"
+startParseMarkdown = "session_ui::components::markdown_worker::MarkdownWorkerClient::start_parse"
+
+[[module]]
 ts = "packages/session-ui/src/components/message-file.ts"
 status = "ported"
 rust = "session_ui/components/message_file.rs"
@@ -5471,6 +5532,22 @@ tests = ["packages/session-ui/src/v2/components/session-review-file-preview-v2-v
 
 [module.symbols]
 shouldVirtualizeReviewDiff = "redcode_app::session_ui::v2::components::session_review_file_preview_v2_virtualize::should_virtualize_review_diff"
+
+[[module]]
+ts = "packages/ui/src/components/motion-spring.tsx"
+status = "ported"
+rust = "ui/components/motion_spring.rs"
+module = "redcode_app::ui::components::motion_spring"
+ported_at = "2026-12-10T21:13:55Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/test-browser/motion-spring.test.ts"]
+
+[module.ts_blobs]
+"packages/app/test-browser/motion-spring.test.ts" = "b70015a8527bd4cba5a0ad87cc0efd97a36dc7f4"
+"packages/ui/src/components/motion-spring.tsx" = "e1de1c972b79e43ea91449df25ae2103d4b58948"
+
+[module.symbols]
+useSpring = "redcode_app::ui::components::motion_spring::use_spring"
 
 [[module]]
 ts = "packages/ui/src/data-display/project-avatar/data.ts"
