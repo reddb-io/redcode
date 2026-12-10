@@ -16,7 +16,9 @@ const kpiCard = tv({
     context: "col-span-full flex min-w-0 flex-wrap items-baseline justify-between gap-x-[var(--reddb-spatial-gap-md)] gap-y-[var(--reddb-spatial-gap-sm)]",
     description: "m-0 text-caption",
     action: "col-span-full self-end",
-    sparkline: "min-w-0 [&_[data-chart-kind=sparkline]]:p-0"
+    // ADR 0061: communicate bare embedded chrome via inheritable composition context,
+    // never via `[&_[data-chart-kind=sparkline]]` child DOM invasion.
+    sparkline: "min-w-0 [--reddb-composition-inset:0px]"
   },
   variants: {
     // A requested trend shares the value's band instead of adding another
@@ -36,16 +38,16 @@ const kpiCard = tv({
         description: "text-ink-muted"
       },
       success: {
-        root: "border-[var(--reddb-color-feedback-success-border)] bg-[var(--reddb-color-feedback-success-surface)] text-[var(--reddb-color-feedback-success-foreground)] [&_[data-ds-chart]]:[--color-primary:var(--reddb-color-feedback-success-foreground)]"
+        root: "border-[var(--reddb-color-feedback-success-border)] bg-[var(--reddb-color-feedback-success-surface)] text-[var(--reddb-color-feedback-success-foreground)] [--reddb-composition-accent:var(--reddb-color-feedback-success-foreground)]"
       },
       warning: {
-        root: "border-[var(--reddb-color-feedback-warning-border)] bg-[var(--reddb-color-feedback-warning-surface)] text-[var(--reddb-color-feedback-warning-foreground)] [&_[data-ds-chart]]:[--color-primary:var(--reddb-color-feedback-warning-foreground)]"
+        root: "border-[var(--reddb-color-feedback-warning-border)] bg-[var(--reddb-color-feedback-warning-surface)] text-[var(--reddb-color-feedback-warning-foreground)] [--reddb-composition-accent:var(--reddb-color-feedback-warning-foreground)]"
       },
       danger: {
-        root: "border-[var(--reddb-color-feedback-danger-border)] bg-[var(--reddb-color-feedback-danger-surface)] text-[var(--reddb-color-feedback-danger-foreground)] [&_[data-ds-chart]]:[--color-primary:var(--reddb-color-feedback-danger-foreground)]"
+        root: "border-[var(--reddb-color-feedback-danger-border)] bg-[var(--reddb-color-feedback-danger-surface)] text-[var(--reddb-color-feedback-danger-foreground)] [--reddb-composition-accent:var(--reddb-color-feedback-danger-foreground)]"
       },
       info: {
-        root: "border-[var(--reddb-color-feedback-info-border)] bg-[var(--reddb-color-feedback-info-surface)] text-[var(--reddb-color-feedback-info-foreground)] [&_[data-ds-chart]]:[--color-primary:var(--reddb-color-feedback-info-foreground)]"
+        root: "border-[var(--reddb-color-feedback-info-border)] bg-[var(--reddb-color-feedback-info-surface)] text-[var(--reddb-color-feedback-info-foreground)] [--reddb-composition-accent:var(--reddb-color-feedback-info-foreground)]"
       }
     },
     /** The delta's meaning under the card's polarity, never its bare sign. */

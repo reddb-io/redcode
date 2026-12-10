@@ -71,7 +71,7 @@ function DeveloperPanel(props) {
     } }),
     !open ? /* @__PURE__ */ jsx("div", { "data-developer-toolbar": true, className: styles.collapsedToolbar, children: /* @__PURE__ */ jsx(Button, { variant: "ghost", size: "sm", className: "w-full justify-start text-caption font-medium text-foreground", onClick: () => setOpen(true), "aria-expanded": false, children: label }) }) : contextItems.length === 0 ? /* @__PURE__ */ jsxs(Fragment, { children: [
       /* @__PURE__ */ jsxs("div", { "data-developer-toolbar": true, className: styles.toolbar, children: [
-        /* @__PURE__ */ jsx(Button, { variant: "ghost", size: "sm", className: "text-body font-medium text-foreground", onClick: () => setOpen(false), "aria-expanded": true, children: label }),
+        /* @__PURE__ */ jsx(Button, { variant: "ghost", size: "sm", className: styles.title, title: label, onClick: () => setOpen(false), "aria-expanded": true, children: label }),
         panelControls
       ] }),
       /* @__PURE__ */ jsxs("div", { className: "flex min-h-0 flex-1 flex-col overflow-hidden", children: [
@@ -88,9 +88,11 @@ function DeveloperPanel(props) {
         value: context,
         onValueChange: setContext,
         className: styles.contexts,
-        listClass: "order-last basis-full self-end [&>button]:shrink-0 @lg:order-none @lg:basis-auto",
+        innerClass: styles.contextsInner,
+        headerClass: styles.contextsHeader,
+        listClass: "order-last basis-full self-end @lg:order-none @lg:flex-initial",
         contentClass: styles.contextBody,
-        leading: /* @__PURE__ */ jsx(Button, { variant: "ghost", size: "sm", className: "self-center text-body font-medium text-foreground", onClick: () => setOpen(false), "aria-expanded": true, children: label }),
+        leading: /* @__PURE__ */ jsx(Button, { variant: "ghost", size: "sm", className: styles.title, title: label, onClick: () => setOpen(false), "aria-expanded": true, children: label }),
         actions: panelControls,
         children: ({ value: activeContext }) => /* @__PURE__ */ jsxs(Fragment, { children: [
           contextToolbar && (!toolbarContexts || toolbarContexts.includes(activeContext)) && /* @__PURE__ */ jsx("div", { className: styles.contextToolbar, children: contextToolbar({ value: activeContext }) }),

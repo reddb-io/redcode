@@ -10,7 +10,7 @@ const accordion = tv({
       "group min-h-[var(--reddb-spatial-control-height-sm)] w-full justify-between rounded-none px-0 text-left",
       "data-[state=open]:text-foreground"
     ].join(" "),
-    label: "min-w-0 truncate",
+    label: "min-w-0 [white-space:var(--reddb-composition-accordion-label-ws,nowrap)] [overflow:var(--reddb-composition-accordion-label-ov,hidden)] [text-overflow:var(--reddb-composition-accordion-label-to,ellipsis)] [font-size:var(--reddb-composition-accordion-label-size,inherit)] [line-height:var(--reddb-composition-accordion-label-lh,inherit)]",
     // The chevron is a glyph beside the trigger's label, so it follows the
     // label role through Button's pairing (ADR 0054).
     indicator: "ml-auto inline-flex shrink-0 text-ink-muted transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none",

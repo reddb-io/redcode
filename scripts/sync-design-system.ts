@@ -6,7 +6,7 @@
 // the release as the `@reddb-io/design-system` workspace package, which every Redcode surface consumes:
 // - the GUI imports its contracts, Logo modules, Color Layer, styles and platform icons;
 // - the core design app gets one shadow-root stylesheet, the favicon and the Brand's faces, generated into its brand.gen.ts.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createHash } from "node:crypto"
 import { join, resolve } from "node:path"
 import { tmpdir } from "node:os"
@@ -39,12 +39,19 @@ symlinkSync(
 // The receipt hashes bytes. Keep the producer's temporary clone canonical on Windows too.
 const gitConfigCount = Number(process.env.GIT_CONFIG_COUNT ?? 0)
 const loader = pathToFileURL(Bun.resolveSync("tsx", join(root, "packages/design-system-tools"))).href
-await Bun.$`node --import ${loader} ${join(producer.path, "scripts/producer/src/cli.ts")}`.cwd(root).env({
+const env = {
   ...process.env,
   GIT_CONFIG_COUNT: String(gitConfigCount + 1),
   [`GIT_CONFIG_KEY_${gitConfigCount}`]: "core.autocrlf",
   [`GIT_CONFIG_VALUE_${gitConfigCount}`]: "false",
-})
+}
+await Bun.$`node --import ${loader} ${join(producer.path, "scripts/producer/src/cli.ts")}`.cwd(root).env(env)
+const gpuiManifest = join(root, "apps/desktop-gpui/design-system.manifest.json")
+if (existsSync(gpuiManifest)) {
+  await Bun.$`node --import ${loader} ${join(producer.path, "scripts/producer/src/cli.ts")} ${gpuiManifest}`
+    .cwd(root)
+    .env(env)
+}
 
 // The Sync does not route the Assets Contract's platform icons yet, so they are taken byte-for-byte from the same tag.
 const platform = JSON.parse(

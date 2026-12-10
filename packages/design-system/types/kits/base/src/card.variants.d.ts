@@ -12,7 +12,7 @@ export declare const card: import("tailwind-variants").TVReturnType<{
     raised: {
         readonly false: {};
         readonly true: {
-            readonly root: "shadow-elevation-raised";
+            readonly root: "shadow-elevation-raised motion-safe:hover:translate-y-[var(--reddb-motion-hover-lift)]";
         };
     };
     tone: {
@@ -174,7 +174,7 @@ export declare const card: import("tailwind-variants").TVReturnType<{
     raised: {
         readonly false: {};
         readonly true: {
-            readonly root: "shadow-elevation-raised";
+            readonly root: "shadow-elevation-raised motion-safe:hover:translate-y-[var(--reddb-motion-hover-lift)]";
         };
     };
     tone: {
@@ -336,7 +336,7 @@ export declare const card: import("tailwind-variants").TVReturnType<{
     raised: {
         readonly false: {};
         readonly true: {
-            readonly root: "shadow-elevation-raised";
+            readonly root: "shadow-elevation-raised motion-safe:hover:translate-y-[var(--reddb-motion-hover-lift)]";
         };
     };
     tone: {

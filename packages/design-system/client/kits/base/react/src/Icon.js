@@ -18,7 +18,10 @@ function Icon({ icon: Glyph, size = "md", color = "current", className, ...rest 
    * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
    * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
    */
-  return /* @__PURE__ */ jsx("svg", { ...rest, "data-icon": true, width: dimension, height: dimension, viewBox: "0 0 24 24", fill: "none", stroke: resolvedColor, strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", className, children: Glyph === "mic" ? /* @__PURE__ */ jsxs(Fragment, { children: [
+  return /* @__PURE__ */ jsx("svg", { ...rest, "data-icon": true, width: dimension, height: dimension, viewBox: "0 0 24 24", fill: "none", stroke: resolvedColor, strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", className, children: Glyph === "eye" ? /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("path", { d: "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" }),
+    /* @__PURE__ */ jsx("circle", { cx: "12", cy: "12", r: "3" })
+  ] }) : Glyph === "mic" ? /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsx("rect", { x: "9", y: "2", width: "6", height: "12", rx: "3" }),
     /* @__PURE__ */ jsx("path", { d: "M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" })
   ] }) : Glyph === "chevron-down" ? /* @__PURE__ */ jsx("path", { d: "m6 9 6 6 6-6" }) : Glyph === "maximize" ? /* @__PURE__ */ jsxs(Fragment, { children: [

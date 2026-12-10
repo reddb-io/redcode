@@ -190,3 +190,106 @@
   --reddb-layer-toast: 70;
   --reddb-layer-tooltip: 50;
 }
+
+/* Global Motion Axis & Tactile Microinteractions (ADR 0014, ADR 0064). */
+
+:root {
+  --reddb-easing-spring: cubic-bezier(0.2, 0, 0, 1);
+  --reddb-motion-press-scale: 0.975;
+  --reddb-motion-hover-lift: 0px;
+  --reddb-motion-sheen-opacity: 0;
+  --reddb-motion-glow-opacity: 0;
+  --reddb-motion-press-duration: 110ms;
+  --reddb-motion-slide-duration: 180ms;
+  --reddb-motion-celebration-particles: 8;
+}
+
+[data-motion="calm"] {
+  --reddb-easing-spring: cubic-bezier(0.2, 0, 0, 1);
+  --reddb-motion-press-scale: 1;
+  --reddb-motion-hover-lift: 0px;
+  --reddb-motion-sheen-opacity: 0;
+  --reddb-motion-glow-opacity: 0;
+  --reddb-motion-press-duration: 0ms;
+  --reddb-motion-slide-duration: 0ms;
+  --reddb-motion-celebration-particles: 0;
+}
+
+[data-motion="tactile"] {
+  --reddb-easing-spring: cubic-bezier(0.2, 0, 0, 1);
+  --reddb-motion-press-scale: 0.975;
+  --reddb-motion-hover-lift: 0px;
+  --reddb-motion-sheen-opacity: 0;
+  --reddb-motion-glow-opacity: 0;
+  --reddb-motion-press-duration: 110ms;
+  --reddb-motion-slide-duration: 180ms;
+  --reddb-motion-celebration-particles: 8;
+}
+
+[data-motion="expressive"] {
+  --reddb-easing-spring: cubic-bezier(0.22, 1.28, 0.36, 1);
+  --reddb-motion-press-scale: 0.965;
+  --reddb-motion-hover-lift: -2px;
+  --reddb-motion-sheen-opacity: 0.22;
+  --reddb-motion-glow-opacity: 0.18;
+  --reddb-motion-press-duration: 140ms;
+  --reddb-motion-slide-duration: 240ms;
+  --reddb-motion-celebration-particles: 16;
+}
+
+[data-motion="playful"] {
+  --reddb-easing-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --reddb-motion-press-scale: 0.94;
+  --reddb-motion-hover-lift: -3px;
+  --reddb-motion-sheen-opacity: 0.34;
+  --reddb-motion-glow-opacity: 0.28;
+  --reddb-motion-press-duration: 180ms;
+  --reddb-motion-slide-duration: 280ms;
+  --reddb-motion-celebration-particles: 28;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root, [data-motion] {
+    --reddb-easing-spring: cubic-bezier(0.2, 0, 0, 1);
+    --reddb-motion-press-scale: 1;
+    --reddb-motion-hover-lift: 0px;
+    --reddb-motion-sheen-opacity: 0;
+    --reddb-motion-glow-opacity: 0;
+    --reddb-motion-press-duration: 0ms;
+    --reddb-motion-slide-duration: 0ms;
+    --reddb-motion-celebration-particles: 0;
+  }
+}
+
+@keyframes reddb-sheen-sweep {
+  0% { transform: translateX(-130%) skewX(-18deg); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translateX(230%) skewX(-18deg); opacity: 0; }
+}
+@keyframes reddb-pulse-ring {
+  0% { transform: scale(0.86); opacity: 0.55; }
+  100% { transform: scale(1.42); opacity: 0; }
+}
+@keyframes reddb-spark-fly {
+  0% { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
+  70% { opacity: 0.95; }
+  100% { transform: translate3d(var(--reddb-spark-tx, 0px), var(--reddb-spark-ty, -24px), 0) scale(0.15); opacity: 0; }
+}
+.reddb-sheen {
+  position: relative;
+  overflow: hidden;
+}
+.reddb-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(110deg, transparent 22%, color-mix(in srgb, currentColor calc(var(--reddb-motion-sheen-opacity, 0) * 100%), transparent) 50%, transparent 78%);
+  transform: translateX(-130%) skewX(-18deg);
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .reddb-sheen:hover::after {
+    animation: reddb-sheen-sweep calc(var(--reddb-duration-slow, 400ms) * 1.45) var(--reddb-easing-emphasized, cubic-bezier(0.2, 0, 0, 1)) 1;
+  }
+}

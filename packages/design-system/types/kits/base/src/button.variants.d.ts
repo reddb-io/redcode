@@ -2,7 +2,7 @@ import { type VariantProps } from "tailwind-variants";
 export declare const button: import("tailwind-variants").TVReturnType<{
     variant: {
         /** The affirmative action of a view — at most one per view. */
-        readonly primary: "bg-primary text-on-primary";
+        readonly primary: "reddb-sheen bg-primary text-on-primary";
         /** Everything else that is still an action: outlined, not filled. */
         readonly secondary: "border-control-edge bg-transparent text-foreground hover:border-foreground";
         /**
@@ -33,7 +33,7 @@ export declare const button: import("tailwind-variants").TVReturnType<{
 }, undefined, string, {
     variant: {
         /** The affirmative action of a view — at most one per view. */
-        readonly primary: "bg-primary text-on-primary";
+        readonly primary: "reddb-sheen bg-primary text-on-primary";
         /** Everything else that is still an action: outlined, not filled. */
         readonly secondary: "border-control-edge bg-transparent text-foreground hover:border-foreground";
         /**
@@ -64,7 +64,7 @@ export declare const button: import("tailwind-variants").TVReturnType<{
 }, undefined, import("tailwind-variants").TVReturnType<{
     variant: {
         /** The affirmative action of a view — at most one per view. */
-        readonly primary: "bg-primary text-on-primary";
+        readonly primary: "reddb-sheen bg-primary text-on-primary";
         /** Everything else that is still an action: outlined, not filled. */
         readonly secondary: "border-control-edge bg-transparent text-foreground hover:border-foreground";
         /**

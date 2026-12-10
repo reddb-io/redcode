@@ -54,7 +54,7 @@ function Sparkline({
       "data-chart-width": width === void 0 ? "fluid" : "fixed",
       role: "img",
       "aria-label": label,
-      style: { "--color-primary": tokenColor(color, `var(--reddb-color-series-${series})`) },
+      style: { "--color-primary": tokenColor(color, `var(--reddb-composition-accent, var(--reddb-color-series-${series}))`) },
       className: chartFigure({
         series,
         fluid: width === void 0,

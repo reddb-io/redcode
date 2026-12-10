@@ -3,7 +3,7 @@ import { QUIET_HOVER, QUIET_OPEN, QUIET_PRESSED } from "./quiet-control.variants
 import { typeRoleMerge } from "./type-roles.js";
 const VARIANT = {
   /** The affirmative action of a view — at most one per view. */
-  primary: "bg-primary text-on-primary",
+  primary: "reddb-sheen bg-primary text-on-primary",
   /** Everything else that is still an action: outlined, not filled. */
   secondary: "border-control-edge bg-transparent text-foreground hover:border-foreground",
   /**
@@ -48,6 +48,10 @@ const button = tv({
     // Button is as tall as its control height, which a coarse pointer raises to
     // 44px, and its padding alone left it 38px wide.
     "min-w-[var(--reddb-spatial-target-min)]",
+    // Tactile geometric response (ADR 0064): animates transform & shadow on the
+    // compositor without ever interpolating colours, preserving AA contrast on
+    // immediate state and Color Scheme switches.
+    "motion-safe:transition-[transform,box-shadow] motion-safe:duration-[var(--reddb-motion-press-duration)] motion-safe:ease-[var(--reddb-easing-spring)] motion-safe:hover:translate-y-[var(--reddb-motion-hover-lift)] motion-safe:active:translate-y-0 motion-safe:active:scale-[var(--reddb-motion-press-scale)] motion-reduce:transition-none",
     // No colour transition (quiet-control.variants.ts): states and a Color
     // Scheme switch land at full contrast at once.
     // One ink focus ring for every variant and tone (ADR 0023): 2px, offset

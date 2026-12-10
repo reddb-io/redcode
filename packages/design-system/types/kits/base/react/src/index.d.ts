@@ -35,8 +35,13 @@ export { Icon, type IconProps, type IconGlyph, type IconGlyphProps, } from "./Ic
 export { Image, type ImageProps, type ImageAsset, type ImageSource, } from "./Image";
 export { Logo, type LogoProps } from "./Logo";
 export { Card, type CardProps } from "./Card";
+export { Celebration, type CelebrationProps } from "./Celebration";
+export { CELEBRATION_INTENSITIES, MOTION_LEVELS, computeSparks, type CelebrationIntensity, type MotionLevel, type SparkParticle } from "../../src/core/celebration";
+export type { CelebrationContract } from "../../src/core/contracts/celebration";
 export { Link, type LinkProps } from "./Link";
 export { Alert, type AlertProps } from "./Alert";
+export { Snackbar, type SnackbarProps } from "./Snackbar";
+export type { SnackbarContract, SnackbarAction, SnackbarMotion } from "../../src/core/contracts/snackbar";
 export { Notification, type NotificationProps } from "./Notification";
 export { COLLECTION_STATES, collectionView, type CollectionState, type CollectionStateContract, type CollectionView } from "../../src/core/collection-state";
 export { Toaster, type ToasterProps } from "./Toaster";

@@ -95,6 +95,9 @@
   --reddb-color-feedback-warning-surface: var(--reddb-scheme-not-light, var(--reddb-theme-feedback-warning-surface-light)) var(--reddb-scheme-not-dark, var(--reddb-theme-feedback-warning-surface-dark));
   --reddb-color-focus: var(--reddb-scheme-not-light, var(--reddb-theme-focus-light)) var(--reddb-scheme-not-dark, var(--reddb-theme-focus-dark));
   --reddb-color-foreground: var(--reddb-scheme-not-light, var(--reddb-theme-ink-light)) var(--reddb-scheme-not-dark, var(--reddb-theme-ink-dark));
+  --reddb-color-icon-action: var(--reddb-scheme-not-light, var(--reddb-theme-accent-light)) var(--reddb-scheme-not-dark, var(--reddb-theme-icon-action-dark));
+  --reddb-color-icon-action-active: var(--reddb-scheme-not-light, var(--reddb-theme-icon-action-active-light)) var(--reddb-scheme-not-dark, var(--reddb-theme-icon-action-active-dark));
+  --reddb-color-icon-action-ink: var(--reddb-scheme-not-light, var(--reddb-theme-on-feedback-light)) var(--reddb-scheme-not-dark, var(--reddb-theme-accent-dark));
   --reddb-color-ink-muted: var(--reddb-scheme-not-light, var(--reddb-theme-ink-muted-light)) var(--reddb-scheme-not-dark, var(--reddb-theme-ink-muted-dark));
   --reddb-color-muted: var(--reddb-scheme-not-light, var(--reddb-theme-muted-light)) var(--reddb-scheme-not-dark, var(--reddb-theme-muted-dark));
   --reddb-color-navigation-surface: var(--reddb-scheme-not-light, var(--reddb-theme-navigation-surface-light)) var(--reddb-scheme-not-dark, var(--reddb-theme-navigation-surface-dark));

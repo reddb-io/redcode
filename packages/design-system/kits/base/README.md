@@ -1,5 +1,70 @@
 # Base Kit
 
+## Density in a panel or section
+
+Load the synced DS stylesheet in your app's Tailwind entry. Its document
+default is `comfortable`. Inside the page, a region inherits the nearest
+ancestor's Density. Set `data-density` once on the panel to size its controls.
+
+| Panel setting | Web attribute on the panel | When the page changes from `spacious` to `compact` |
+| --- | --- | --- |
+| Use parent density | Omitted (`undefined`) | The panel changes from `spacious` to `compact` |
+| Tiny | `data-density="tiny"` | The panel stays `tiny` |
+| Comfortable | `data-density="comfortable"` | The panel stays `comfortable` |
+
+The four explicit stops are `tiny`, `compact`, `comfortable` and `spacious`.
+If you save this preference, clear the saved override for **Use parent density**.
+Saving the currently resolved stop would pin the panel to that value.
+
+### Svelte
+
+With `"framework": "svelte"`, the switch starts in inherited mode. Turn it
+off to compact the developer panel while the article keeps the page's spacing.
+
+```svelte
+<script lang="ts">
+  import { Switch } from "@reddb-io/design-system/base";
+
+  let useParent = $state(true);
+</script>
+
+<main data-density="spacious">
+  <article><h1>Query reference</h1></article>
+  <aside aria-label="Developer panel" class="sticky bottom-0"
+    data-density={useParent ? undefined : "tiny"}>
+    <Switch label="Use parent density" bind:checked={useParent} />
+  </aside>
+</main>
+```
+
+### React
+
+With `"framework": "react"`, use the same attribute and handle the switch's
+boolean change event.
+
+```tsx
+import { useState } from "react";
+import { Switch } from "@reddb-io/design-system/base";
+
+export function QueryReference() {
+  const [useParent, setUseParent] = useState(true);
+
+  return (
+    <main data-density="spacious">
+      <article><h1>Query reference</h1></article>
+      <aside aria-label="Developer panel" className="sticky bottom-0"
+        data-density={useParent ? undefined : "tiny"}>
+        <Switch label="Use parent density" checked={useParent} onCheckedChange={setUseParent} />
+      </aside>
+    </main>
+  );
+}
+```
+
+To check your integration, inspect the panel while toggling the switch.
+The attribute disappears when inheritance is active. Changing an ancestor's
+Density then updates the panel's control heights, gaps and insets.
+
 ## Request state around real components
 
 `ContentState` composes `Skeleton`, `EmptyState` and `Alert` around caller-owned
@@ -259,6 +324,67 @@ temporary material without changing Alert's public API or behavioral tests.
   The previous release is still serving traffic.
 </Alert>
 ```
+
+## Snackbar
+
+Use Snackbar for a short message with an optional action. The discreet
+presentation colors its status mark. Tonal also colors the surface and
+border. The host controls visibility and the timer, including pause on focus.
+
+~~~svelte
+<Snackbar message="Achievement unlocked" tone="success"
+  action={{ label: "View achievement", icon: "eye", variant: "primary", onaction: open }} />
+~~~
+
+~~~tsx
+<Snackbar message="Save failed" tone="danger" presentation="tonal"
+  action={{ label: "Retry", onaction: retry }} />
+~~~
+
+Set `position` to `top-start`, `top-center`, `top-end`, `bottom-start`,
+`bottom-center` or `bottom-end` to anchor the capsule. Omit it to keep the
+inline layout. Mount anchored capsules at the viewport or in a containing
+overlay. In right-to-left layouts, start and end follow the reading direction.
+
+`motion="auto"` enters from the vertical anchor and fades an inline capsule.
+Choose `from-top`, `from-bottom`, `from-left`, `from-right` or `fade` to
+override it independently. The entrance takes 250 ms and the exit takes 150 ms.
+Directional entrances travel one control height plus the edge inset as the capsule fades in.
+Keep the component mounted while switching `visible` off to play the exit.
+Reduced motion applies the final state immediately. In the achievement Showcase,
+**Ver animação** plays one entrance on request when reduced motion is active.
+
+In GPUI, set `.position(SnackbarPosition::TopEnd)` and
+`.motion(SnackbarMotion::FromTop)`. The parent supplies a positioned region.
+Set `.leaving(true)` and unmount after `Snackbar::TRANSITION` for a timed exit.
+`present_with` adds interaction to the capsule while retaining its placement.
+For a user-controlled preview, `entrance_frame` renders one static sample from 0 to 1.
+
+Both web adapters accept `leading` before the message and `actionVisual` inside the
+circular button. Pass a Svelte snippet or a React node containing a Base Icon,
+an image, an Avatar or short initials. The button takes its accessible name from
+`action.label`. Keep the visual decorative and put its meaning in the message
+or the action label. For a built-in glyph, pass its name in `action.icon`.
+
+~~~svelte
+<Snackbar message="Workspace updated" action={{ label: "Open workspace", onaction: open }}>
+  {#snippet actionVisual()}<Avatar name="RedDB" fallback="RD" size="sm" />{/snippet}
+</Snackbar>
+~~~
+
+~~~tsx
+<Snackbar message="Workspace updated" action={{ label: "Open workspace", onaction: open }}
+  actionVisual={<Avatar name="RedDB" fallback="RD" size="sm" />} />
+~~~
+
+In GPUI, use `.leading(element)` for the prefix and
+`Snackbar::visual_action(&appearance, id, label, variant, element, cx)` for the
+circular button. `Snackbar::view_action` supplies the eye.
+
+Build a `base::Snackbar` with `.tone(Tone::Danger)`,
+`.presentation(SnackbarPresentation::Tonal)` and an optional native
+button via `.action(button)`. Run the synchronized Base example
+`achievement_snackbar` to try both schemes, progress and retry.
 
 ## Notification and EmptyState
 

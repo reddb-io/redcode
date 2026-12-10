@@ -173,6 +173,9 @@
   --reddb-theme-feedback-warning-surface-light: var(--reddb-color-amber-100);
   --reddb-theme-focus-dark: var(--reddb-color-neutral-50);
   --reddb-theme-focus-light: var(--reddb-color-ink);
+  --reddb-theme-icon-action-active-dark: color-mix(in srgb, var(--reddb-color-neutral-300) 27%, var(--reddb-color-neutral-950));
+  --reddb-theme-icon-action-active-light: var(--reddb-color-brand-hover);
+  --reddb-theme-icon-action-dark: color-mix(in srgb, var(--reddb-color-neutral-300) 24%, var(--reddb-color-neutral-950));
   --reddb-theme-ink-dark: var(--reddb-color-neutral-50);
   --reddb-theme-ink-light: var(--reddb-color-ink);
   --reddb-theme-ink-muted-dark: var(--reddb-color-neutral-300);

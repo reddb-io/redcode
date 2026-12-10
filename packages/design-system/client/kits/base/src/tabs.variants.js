@@ -2,6 +2,7 @@ import { tv } from "tailwind-variants";
 const tabs = tv({
   slots: {
     root: "min-w-0",
+    inner: "min-w-0",
     bar: "flex min-w-0 flex-wrap items-center gap-[var(--reddb-spatial-gap-sm)] border-b border-muted",
     list: "flex flex-wrap gap-[var(--reddb-spatial-gap-sm)] border-b border-muted",
     // The active tab wears the shared selection language (DESIGN.md,
@@ -10,7 +11,7 @@ const tabs = tv({
     // trigger carries the same 2px edge — transparent until active — so
     // selecting a tab moves nothing.
     trigger: [
-      "-mb-px rounded-b-none border-0 border-b-2 border-transparent",
+      "-mb-px shrink-0 rounded-b-none border-0 border-b-2 border-transparent",
       "data-[state=active]:border-foreground data-[state=active]:bg-state-selected",
       "data-[state=active]:font-medium data-[state=active]:text-foreground",
       "data-[state=inactive]:text-ink-muted"

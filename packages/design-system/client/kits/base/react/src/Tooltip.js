@@ -8,7 +8,7 @@ import { usePortalAppearance } from "./state.js";
 import { floatingLayer } from "../../src/popover.variants.js";
 function Tooltip({ label, content, children, child, className, disabled, ...rest }) {
   const id = useId(), anchor = useRef(null), [open, setOpen] = useState(false), portal = usePortalAppearance(anchor, open);
-  return /* @__PURE__ */ jsx("span", { "data-tooltip-root": true, className: "relative inline-flex", children: /* @__PURE__ */ jsx(Managed.Provider, { delay: 0, children: /* @__PURE__ */ jsxs(Managed.Root, { open, onOpenChange: setOpen, disabled: Boolean(disabled), children: [
+  return /* @__PURE__ */ jsx("span", { "data-tooltip-root": true, className: "relative inline-flex w-[var(--reddb-composition-tooltip-width,auto)]", children: /* @__PURE__ */ jsx(Managed.Provider, { delay: 0, children: /* @__PURE__ */ jsxs(Managed.Root, { open, onOpenChange: setOpen, disabled: Boolean(disabled), children: [
     /* @__PURE__ */ jsx(
       Managed.Trigger,
       {

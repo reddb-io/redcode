@@ -147,6 +147,9 @@
   --color-green-700: var(--reddb-color-green-700);
   --color-green-900: var(--reddb-color-green-900);
   --color-green-950: var(--reddb-color-green-950);
+  --color-icon-action: var(--reddb-color-icon-action);
+  --color-icon-action-active: var(--reddb-color-icon-action-active);
+  --color-icon-action-ink: var(--reddb-color-icon-action-ink);
   --color-ink: var(--reddb-color-ink);
   --color-ink-muted: var(--reddb-color-ink-muted);
   --color-magenta-400: var(--reddb-color-magenta-400);
@@ -342,4 +345,9 @@
 }
 @utility numeric {
   font-variant-numeric: tabular-nums lining-nums;
+}
+@property --reddb-snackbar-travel {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }

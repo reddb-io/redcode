@@ -31,6 +31,7 @@ const quietControl = tv({
     // made a Color Scheme switch repaint every control through intermediate
     // colours that fail AA for 150ms.
     "bg-transparent",
+    "motion-safe:transition-transform motion-safe:duration-[var(--reddb-motion-press-duration)] motion-safe:ease-[var(--reddb-easing-spring)] motion-safe:active:scale-[var(--reddb-motion-press-scale)] motion-reduce:transition-none",
     QUIET_HOVER,
     QUIET_PRESSED,
     QUIET_OPEN,

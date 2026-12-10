@@ -15,7 +15,7 @@
   "layers": [],
   "cargo": {
     "package": "reddb-io-design-system-gpui",
-    "path": "vendor/design-system/rust/reddb-io-design-system-gpui"
+    "path": "vendor/design-system-gpui/rust/reddb-io-design-system-gpui"
   },
   "files": {
     "rust/reddb-io-design-system-gpui/Cargo.toml": "4304a50ba2259b89cab391e538592220e0306ff103eadb06258616e27da6c319",

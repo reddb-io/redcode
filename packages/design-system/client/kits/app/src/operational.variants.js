@@ -3,7 +3,7 @@ import { typeRoleMerge } from "@reddb-io/design-system/base/recipes";
 const operational = tv({
   slots: {
     root: "min-w-0 wrap-break-word rounded-[var(--reddb-radius-lg)] border border-muted bg-elevation-raised-surface p-[var(--reddb-spatial-inset-md)] text-foreground",
-    properties: "wrap-break-word [&_[data-description-item]]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] [&_dd]:wrap-break-word [&_dd]:text-end",
+    properties: "wrap-break-word [--reddb-composition-dl-cols:minmax(0,1fr)_minmax(0,1fr)] [--reddb-composition-dl-detail-align:end]",
     controls: "flex flex-wrap items-center gap-[var(--reddb-spatial-gap-sm)]",
     speed: "w-[calc(var(--reddb-spatial-control-height-md)*3)] min-w-0",
     seek: "grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-[var(--reddb-spatial-gap-md)]",

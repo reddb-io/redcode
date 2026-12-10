@@ -11,7 +11,7 @@ const VARIANT = {
 };
 const RAISED = {
   false: {},
-  true: { root: "shadow-elevation-raised" }
+  true: { root: "shadow-elevation-raised motion-safe:hover:translate-y-[var(--reddb-motion-hover-lift)]" }
 };
 const TONE = {
   neutral: {
@@ -116,7 +116,7 @@ const MEDIA_SPAN = {
 };
 const card = tv({
   slots: {
-    root: "@container/card w-full overflow-hidden rounded-lg border",
+    root: "@container/card w-full overflow-hidden rounded-lg border motion-safe:transition-[transform,box-shadow] motion-safe:duration-[var(--reddb-motion-slide-duration)] motion-safe:ease-[var(--reddb-easing-spring)] motion-reduce:transition-none",
     layout: "",
     media: "relative shrink-0 overflow-hidden [&>*]:block [&>*]:w-full",
     content: "",

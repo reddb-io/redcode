@@ -41,8 +41,11 @@ import {
 } from "./Image.js";
 import { Logo } from "./Logo.js";
 import { Card } from "./Card.js";
+import { Celebration } from "./Celebration.js";
+import { CELEBRATION_INTENSITIES, MOTION_LEVELS, computeSparks } from "../../src/core/celebration.js";
 import { Link } from "./Link.js";
 import { Alert } from "./Alert.js";
+import { Snackbar } from "./Snackbar.js";
 import { Notification } from "./Notification.js";
 import { COLLECTION_STATES, collectionView } from "../../src/core/collection-state.js";
 import { Toaster } from "./Toaster.js";
@@ -162,11 +165,13 @@ export {
   BrowserMockup,
   BulletsSlide,
   Button,
+  CELEBRATION_INTENSITIES,
   COLLECTION_STATES,
   CONTENT_STATES,
   Calendar,
   Card,
   Carousel,
+  Celebration,
   Checkbox,
   CodeBlock,
   Combobox,
@@ -209,6 +214,7 @@ export {
   ListContainer,
   LoadingIndicator,
   Logo,
+  MOTION_LEVELS,
   MathExpression,
   MediaObject,
   Meter,
@@ -244,6 +250,7 @@ export {
   SkipLink,
   SlideFrame,
   Slider,
+  Snackbar,
   Stack,
   StateIllustration,
   Statistic,
@@ -272,6 +279,7 @@ export {
   appearanceStorageKey,
   applyAppearance,
   collectionView,
+  computeSparks,
   createNavigationDisclosures,
   createToastQueue,
   jsonCodeGrammar,

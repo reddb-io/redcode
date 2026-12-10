@@ -5,6 +5,8 @@
  */
 export declare const ICON_SIZES: readonly ["sm", "md", "lg", "text"];
 export type IconSize = (typeof ICON_SIZES)[number];
+/** Glyphs available by name without installing an icon package. */
+export type BuiltinIconName = "menu" | "chevron-down" | "x" | "maximize" | "restore" | "mic" | "eye";
 /** Semantic ink roles accepted by Icon. */
 export declare const ICON_COLORS: readonly ["current", "foreground", "ink-muted", "primary", "on-primary", "feedback-danger-foreground", "feedback-success-foreground", "feedback-warning-foreground", "feedback-info-foreground"];
 export type IconColor = (typeof ICON_COLORS)[number];

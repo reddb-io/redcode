@@ -12,8 +12,8 @@ const sidebarRail = tv({
     // a second horizontal scrollbar. Wheel, touch and roving focus still
     // scroll this compact rail; ordinary content panels retain their scrollbar.
     middle: "min-h-0 w-[calc(100%+2*var(--reddb-spatial-gap-sm))] flex-1 -mx-[var(--reddb-spatial-gap-sm)] px-[var(--reddb-spatial-gap-sm)] py-[var(--reddb-spatial-gap-sm)] overflow-x-hidden overflow-y-auto [scrollbar-width:none]",
-    badgeAnchor: "size-full items-center justify-center [&>[data-indicator-marker]]:translate-x-[var(--reddb-spatial-gap-sm)] [&>[data-indicator-marker]]:-translate-y-[var(--reddb-spatial-gap-sm)]",
-    statusAnchor: "size-full items-center justify-center [&>[data-indicator-marker]]:translate-x-0 [&>[data-indicator-marker]]:translate-y-0",
+    badgeAnchor: "size-full items-center justify-center [--reddb-composition-indicator-x:var(--reddb-spatial-gap-sm)] [--reddb-composition-indicator-y:var(--reddb-spatial-gap-sm)]",
+    statusAnchor: "size-full items-center justify-center [--reddb-composition-indicator-x:0px] [--reddb-composition-indicator-y:0px]",
     badge: "h-[var(--reddb-spatial-icon-size-md)] min-w-[var(--reddb-spatial-icon-size-md)] justify-center rounded-full p-0 tabular-nums",
     face: "inline-flex size-full shrink-0 items-center justify-center",
     // A label longer than the rail hyphenates (in the document's language)
@@ -45,14 +45,20 @@ const sidebarRail = tv({
       true: {
         // A typographic measure, independent of the fallback face's zero glyph.
         // ch changes during font loading and can wrap labels, moving the whole page.
-        root: "w-[calc(max(8em,var(--reddb-spatial-control-height-md)*2)+2*var(--reddb-spatial-gap-sm))] min-w-[calc(var(--reddb-spatial-control-height-md)+2*var(--reddb-spatial-gap-sm)+1px)] px-[var(--reddb-spatial-gap-sm)] text-caption",
-        item: "h-auto w-full flex-col gap-[var(--reddb-spatial-gap-sm)] p-[var(--reddb-spatial-gap-sm)]",
+        root: [
+          "w-[calc(max(8em,var(--reddb-spatial-control-height-md)*2)+2*var(--reddb-spatial-gap-sm))] px-[var(--reddb-spatial-gap-sm)] text-caption",
+          "[--rail-caption-line:calc(var(--reddb-type-caption-font-size)*var(--reddb-type-caption-line-height))]",
+          "[--rail-content-height:calc(max(var(--rail-caption-line),var(--reddb-spatial-icon-size-md))+var(--reddb-spatial-gap-sm)+2*var(--rail-caption-line)+2*var(--reddb-spatial-gap-md))]",
+          "min-w-[calc(var(--rail-content-height)*10/9+2*var(--reddb-spatial-gap-sm)+1px)]"
+        ].join(" "),
+        item: "aspect-[10/9] h-auto w-full flex-col justify-center gap-[var(--reddb-spatial-gap-sm)] px-[var(--reddb-spatial-gap-sm)] py-[var(--reddb-spatial-gap-md)]",
         face: "h-auto min-h-[var(--reddb-spatial-icon-size-md)] w-[var(--reddb-spatial-control-height-md)]",
         // Let the whole item establish the badge's containing block. Presence
         // stays relative to the face through its own Indicator.
-        badgeAnchor: "static [&>[data-indicator-marker]]:end-[calc(var(--reddb-spatial-gap-sm)/2)] [&>[data-indicator-marker]]:top-[calc(var(--reddb-spatial-gap-sm)/2)] [&>[data-indicator-marker]]:translate-x-0 [&>[data-indicator-marker]]:translate-y-0",
-        region: "gap-[var(--reddb-spatial-layout-gap-sm)]",
-        list: "gap-[var(--reddb-spatial-layout-gap-sm)] [&_[data-tooltip-root]]:w-full"
+        // The inline inset is measured inside the item's 2px selection border.
+        badgeAnchor: "static [--reddb-composition-indicator-end:calc(var(--reddb-spatial-gap-sm)/2_-_2px)] [--reddb-composition-indicator-top:calc(var(--reddb-spatial-gap-sm)/2)] [--reddb-composition-indicator-x:0px] [--reddb-composition-indicator-y:0px]",
+        region: "gap-[var(--reddb-spatial-gap-lg)]",
+        list: "gap-[var(--reddb-spatial-gap-lg)] [--reddb-composition-tooltip-width:100%]"
       }
     }
   },

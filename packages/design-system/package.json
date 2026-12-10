@@ -602,6 +602,10 @@
       "types": "./types/kits/base/react/src/Slider.d.ts",
       "default": "./client/kits/base/react/src/Slider.js"
     },
+    "./base/Snackbar": {
+      "types": "./types/kits/base/react/src/Snackbar.d.ts",
+      "default": "./client/kits/base/react/src/Snackbar.js"
+    },
     "./base/Stack": {
       "types": "./types/kits/base/react/src/Stack.d.ts",
       "default": "./client/kits/base/react/src/Stack.js"

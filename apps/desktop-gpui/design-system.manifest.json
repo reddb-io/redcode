@@ -2,7 +2,7 @@
   "consumer": "redcode",
   "version": "v2026.12.22",
   "source": "reddb-io/design-system",
-  "dest": "../../vendor/design-system-gpui",
+  "dest": "vendor/design-system-gpui",
   "kits": ["data"],
   "framework": "gpui"
 }

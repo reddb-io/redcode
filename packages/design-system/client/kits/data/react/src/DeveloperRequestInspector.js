@@ -28,7 +28,7 @@ function DeveloperRequestInspector({ requests, onRequestsChange, requestActions,
       setCopyMessage("Copy failed.");
     }
   }
-  return /* @__PURE__ */ jsxs("div", { className: `${styles.content} h-full`, children: [
+  return /* @__PURE__ */ jsx("div", { className: styles.inspector, children: /* @__PURE__ */ jsxs("div", { className: styles.content, children: [
     /* @__PURE__ */ jsxs("div", { className: styles.list, role: "region", "aria-label": "Requests", tabIndex: 0, children: [
       /* @__PURE__ */ jsxs("div", { className: styles.listToolbar, children: [
         /* @__PURE__ */ jsx(Input, { size: "sm", type: "search", "aria-label": "Filter requests", placeholder: "Filter requests", value: filter, onChange: (event) => setFilter(event.currentTarget.value) }),
@@ -62,7 +62,7 @@ function DeveloperRequestInspector({ requests, onRequestsChange, requestActions,
       ] }),
       /* @__PURE__ */ jsx(Tabs, { label: "Request views", items: tabItems, size: "sm", triggerClass: "text-caption", value: tab, onValueChange: (value) => {
         if (value === "request" || value === "response" || value === "headers" || value === "timing" || value === "tools") setTab(value);
-      }, className: styles.tabs, contentClass: styles.detailBody, actions: /* @__PURE__ */ jsxs(Fragment, { children: [
+      }, className: styles.tabs, innerClass: styles.tabsInner, headerClass: styles.tabsHeader, contentClass: styles.detailBody, actions: /* @__PURE__ */ jsxs(Fragment, { children: [
         active && tab !== "tools" && /* @__PURE__ */ jsx(Toolbar, { label: "Request actions", size: "sm", className: styles.tabActions, items: [{ id: "copy", label: "Copy details", onselect: copyDetails }] }),
         /* @__PURE__ */ jsx("span", { className: "sr-only", role: "status", children: copyMessage })
       ] }), children: ({ value: panel }) => {
@@ -119,7 +119,7 @@ function DeveloperRequestInspector({ requests, onRequestsChange, requestActions,
         ] }) });
       } })
     ] })
-  ] });
+  ] }) });
 }
 var DeveloperRequestInspector_default = DeveloperRequestInspector;
 export {

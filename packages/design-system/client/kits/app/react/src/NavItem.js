@@ -5,7 +5,7 @@ function NavItem({ label, href, current = false, disabled = false, icon, trailin
   const isCurrent = current !== false, styles = navItem({ current: isCurrent, disabled });
   const common = { "data-nav-item": "", "aria-current": isCurrent ? typeof current === "string" ? current : "page" : void 0, "aria-disabled": disabled || void 0 };
   const content = /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("span", { className: styles.label(), children: children ?? label }),
+    /* @__PURE__ */ jsx("span", { "data-nav-label": "", className: styles.label(), children: children ?? label }),
     " ",
     icon != null && icon !== false && /* @__PURE__ */ jsx("span", { className: styles.icon(), "aria-hidden": "true", children: icon }),
     " ",
