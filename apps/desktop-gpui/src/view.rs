@@ -11,7 +11,10 @@ use crate::composer::{
     ComposerMode, ComposerPopup, agent_mode_description, agent_series_role, detect_composer_popup,
     filter_mentions, filter_slash_commands, primary_writing_modes,
 };
-use crate::icons::{RcIcon, icon_button, icon_button_with_count};
+use crate::icons::{
+    GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown, ghost_icon_dropdown, icon_button,
+    icon_button_with_count,
+};
 use crate::markdown::render_markdown_body;
 use crate::timeline_tools::render_specialized_tool_step;
 use crate::state::{
@@ -25,8 +28,8 @@ use reddb_design_system_gpui::{
     Appearance, ControlSize, Scheme, TextRole,
     app::{CommandPalette, OpenCommandPalette, SidebarPanel, SplitView},
     base::{
-        Alert, Badge, Button, ButtonVariant, Card, DropdownMenu, EmptyState, Eyebrow, MenuAction,
-        StatusIndicator, Text, Tone,
+        Alert, Badge, Button, ButtonVariant, Card, EmptyState, Eyebrow, StatusIndicator, Text,
+        Tone,
     },
     gpui::{
         component::{TitleBar, input::Textarea, tooltip::Tooltip},
@@ -1342,7 +1345,7 @@ impl RedcodeDesktop {
             .border_1()
             .border_color(p.border.gpui())
             .overflow_hidden()
-            .child(self.render_thread_pane(a, cx))
+            .child(self.render_thread_pane(a, window, cx))
             .into_any_element();
 
         if !self.inspector_open {
@@ -1401,7 +1404,12 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    fn render_thread_pane(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+    fn render_thread_pane(
+        &self,
+        a: &Appearance,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = a.palette();
         let s = a.spatial();
 
@@ -1456,7 +1464,7 @@ impl RedcodeDesktop {
             "Show Internal Notices"
         };
         let session_actions = vec![
-            MenuAction::new("Rename Session…", {
+            GhostMenuItem::new("Rename Session…", {
                 let weak = menu_weak.clone();
                 move |w, cx| {
                     let _ = weak.update(cx, |app, cx| {
@@ -1464,7 +1472,7 @@ impl RedcodeDesktop {
                     });
                 }
             }),
-            MenuAction::new("Fork Session", {
+            GhostMenuItem::new("Fork Session", {
                 let weak = menu_weak.clone();
                 move |w, cx| {
                     let _ = weak.update(cx, |app, cx| {
@@ -1472,7 +1480,7 @@ impl RedcodeDesktop {
                     });
                 }
             }),
-            MenuAction::new("Copy Session ID", {
+            GhostMenuItem::new("Copy Session ID", {
                 let weak = menu_weak.clone();
                 move |_, cx| {
                     let _ = weak.update(cx, |app, cx| {
@@ -1480,7 +1488,7 @@ impl RedcodeDesktop {
                     });
                 }
             }),
-            MenuAction::new(notices_label, {
+            GhostMenuItem::new(notices_label, {
                 let weak = menu_weak.clone();
                 move |_, cx| {
                     let _ = weak.update(cx, |app, cx| {
@@ -1488,7 +1496,7 @@ impl RedcodeDesktop {
                     });
                 }
             }),
-            MenuAction::new("Archive Session", {
+            GhostMenuItem::new("Archive Session", {
                 let weak = menu_weak.clone();
                 move |w, cx| {
                     let _ = weak.update(cx, |app, cx| {
@@ -1496,7 +1504,7 @@ impl RedcodeDesktop {
                     });
                 }
             }),
-            MenuAction::new("Delete Session", {
+            GhostMenuItem::new("Delete Session", {
                 let weak = menu_weak.clone();
                 move |w, cx| {
                     let _ = weak.update(cx, |app, cx| {
@@ -1506,6 +1514,12 @@ impl RedcodeDesktop {
             }),
         ];
 
+        let delivery_active = self.inspector_open
+            && !self.workbench_launcher_open
+            && self.inspector_tab == InspectorTab::Delivery;
+        let creator_active = self.inspector_open
+            && !self.workbench_launcher_open
+            && self.inspector_tab == InspectorTab::Creator;
         let term_active = self.inspector_open
             && !self.workbench_launcher_open
             && self.inspector_tab == InspectorTab::Terminal;
@@ -1700,6 +1714,28 @@ impl RedcodeDesktop {
                             ))
                             .child(icon_button(
                                 a,
+                                "tb-delivery",
+                                RcIcon::Activity,
+                                "Toggle delivery & mission control",
+                                delivery_active,
+                                false,
+                                cx.listener(|app, _, window, cx| {
+                                    app.toggle_inspector_ext(InspectorTab::Delivery, window, cx);
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "tb-creator",
+                                RcIcon::GridPlus,
+                                "Toggle Creator components & plugins",
+                                creator_active,
+                                false,
+                                cx.listener(|app, _, window, cx| {
+                                    app.toggle_inspector_ext(InspectorTab::Creator, window, cx);
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
                                 "tb-term",
                                 if term_active {
                                     RcIcon::TerminalActive
@@ -1787,10 +1823,12 @@ impl RedcodeDesktop {
                                         .child(RcIcon::Stop.render(px(14.))),
                                 )
                             })
-                            .child(DropdownMenu::new(
+                            .child(ghost_icon_dropdown(
                                 a,
                                 "session-actions-menu",
-                                "•••",
+                                RcIcon::MoreHorizontal,
+                                "Session actions",
+                                Anchor::TopRight,
                                 session_actions,
                             )),
                     ),
@@ -2112,10 +2150,10 @@ impl RedcodeDesktop {
 
         let scrolled_up = self.is_timeline_scrolled_up();
 
-        // Build DS DropdownMenu items for the 5 Primary Writing Modes (+ review & custom), Models, Variants.
+        // Build borderless ghost dropdown items for the 5 Primary Writing Modes (+ review & custom), Models, Variants.
         let agent_weak = cx.entity().downgrade();
         let agent_choices = primary_writing_modes(&self.agents);
-        let agent_menu_actions: Vec<MenuAction> = agent_choices
+        let agent_menu_actions: Vec<GhostMenuItem> = agent_choices
             .into_iter()
             .map(|(id, name)| {
                 let weak = agent_weak.clone();
@@ -2125,7 +2163,7 @@ impl RedcodeDesktop {
                 } else {
                     format!("{name} — {desc}")
                 };
-                MenuAction::new(label, move |w, cx| {
+                GhostMenuItem::new(label, move |w, cx| {
                     let _ = weak.update(cx, |app, cx| {
                         app.switch_agent(id.clone(), w, cx);
                     });
@@ -2150,7 +2188,7 @@ impl RedcodeDesktop {
             }
         });
         enabled_models.truncate(32);
-        let mut model_menu_actions: Vec<MenuAction> = enabled_models
+        let mut model_menu_actions: Vec<GhostMenuItem> = enabled_models
             .iter()
             .map(|m| {
                 let weak = model_weak.clone();
@@ -2168,7 +2206,7 @@ impl RedcodeDesktop {
                 };
                 let check = if is_current { "✓ " } else { "" };
                 let display = format!("{check}{star}{} · {}", m.name, m.provider_id);
-                MenuAction::new(display, move |w, cx| {
+                GhostMenuItem::new(display, move |w, cx| {
                     let _ = weak.update(cx, |app, cx| {
                         app.switch_model(ModelRef::new(pid.clone(), mid.clone(), None), w, cx);
                     });
@@ -2178,7 +2216,7 @@ impl RedcodeDesktop {
         if let Some(cur_mid) = session.model.as_ref().and_then(|m| m.model_id.clone()) {
             let is_fav = self.favorite_models.contains(&cur_mid);
             let w_fav = model_weak.clone();
-            model_menu_actions.push(MenuAction::new(
+            model_menu_actions.push(GhostMenuItem::new(
                 if is_fav {
                     "☆ Remove current model from Favorites"
                 } else {
@@ -2191,7 +2229,7 @@ impl RedcodeDesktop {
                 },
             ));
         }
-        model_menu_actions.push(MenuAction::new("Manage models & S1/S2…", {
+        model_menu_actions.push(GhostMenuItem::new("Manage models & S1/S2…", {
             let w_m = model_weak.clone();
             move |w, cx| {
                 let _ = w_m.update(cx, |app, cx| {
@@ -2215,10 +2253,10 @@ impl RedcodeDesktop {
             .unwrap_or_default();
 
         let variant_weak = cx.entity().downgrade();
-        let variant_menu_actions: Vec<MenuAction> = if current_model_variants.is_empty() {
+        let variant_menu_actions: Vec<GhostMenuItem> = if current_model_variants.is_empty() {
             Vec::new()
         } else {
-            let mut items = vec![MenuAction::new(
+            let mut items = vec![GhostMenuItem::new(
                 if active_variant.is_none() {
                     "✓ Default effort"
                 } else {
@@ -2237,7 +2275,7 @@ impl RedcodeDesktop {
                 let weak = variant_weak.clone();
                 let is_cur = active_variant.as_deref() == Some(v.as_str());
                 let label = if is_cur { format!("✓ {v}") } else { v.clone() };
-                items.push(MenuAction::new(label, move |w, cx| {
+                items.push(GhostMenuItem::new(label, move |w, cx| {
                     let _ = weak.update(cx, |app, cx| {
                         app.switch_reasoning_variant(Some(v.clone()), w, cx);
                     });
@@ -2253,9 +2291,12 @@ impl RedcodeDesktop {
             && draft_now.trim().is_empty()
             && self.composer_comments.is_empty()
             && !is_shell_mode;
+        let composer_focused = self.composer_input.focus_handle(cx).is_focused(window);
         let mode_color = a.series_color(agent_series_role(&agent)).gpui();
         let composer_border = if is_shell_mode {
             p.primary.gpui()
+        } else if composer_focused {
+            a.workspace_colors().focus.gpui()
         } else {
             a.workspace_colors().edge.gpui().blend(mode_color.opacity(0.45))
         };
@@ -2264,7 +2305,7 @@ impl RedcodeDesktop {
         // Unified `+` Add Menu matching `ComposerEditorAddMenu` (`Images & files`, `/`, `@`, `!`, `/goal`)
         let add_weak = cx.entity().downgrade();
         let add_menu_actions = vec![
-            MenuAction::new("Images & files… (Ctrl+U)", {
+            GhostMenuItem::new("Images & files… (Ctrl+U)", {
                 let w = add_weak.clone();
                 move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
@@ -2272,18 +2313,20 @@ impl RedcodeDesktop {
                     });
                 }
             }),
-            MenuAction::new("Commands (/)", {
+            GhostMenuItem::new("Commands (/)", {
                 let w = add_weak.clone();
                 move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
                         app.composer_mode = ComposerMode::Normal;
                         app.composer_input
                             .update(cx, |f, cx| f.set_value("/", window, cx));
+                        app.composer_input
+                            .update(cx, |f, cx| f.focus(window, cx));
                         cx.notify();
                     });
                 }
             }),
-            MenuAction::new("Context (@)", {
+            GhostMenuItem::new("Context (@)", {
                 let w = add_weak.clone();
                 move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
@@ -2296,11 +2339,13 @@ impl RedcodeDesktop {
                         };
                         app.composer_input
                             .update(cx, |f, cx| f.set_value(next, window, cx));
+                        app.composer_input
+                            .update(cx, |f, cx| f.focus(window, cx));
                         cx.notify();
                     });
                 }
             }),
-            MenuAction::new("Shell command (!) (Ctrl+Shift+X)", {
+            GhostMenuItem::new("Shell command (!) (Ctrl+Shift+X)", {
                 let w = add_weak.clone();
                 move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
@@ -2308,7 +2353,7 @@ impl RedcodeDesktop {
                     });
                 }
             }),
-            MenuAction::new("Autonomous /goal runner", {
+            GhostMenuItem::new("Autonomous /goal runner", {
                 let w = add_weak.clone();
                 move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
@@ -2460,17 +2505,28 @@ impl RedcodeDesktop {
                             })
                             .child(
                                 div()
+                                    .id("composer-editor-hitbox")
+                                    .min_h(px(52.))
+                                    .px(px(4.))
+                                    .pt(px(4.))
+                                    .pb(px(2.))
+                                    .cursor_text()
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.composer_input
+                                            .update(cx, |st, cx| st.focus(window, cx));
+                                    }))
                                     .flex()
                                     .items_start()
-                                    .gap(px(6.))
+                                    .gap(px(8.))
                                     .child(
                                         div()
-                                            .pt(px(4.))
-                                            .font_weight(if is_shell_mode {
-                                                FontWeight::BOLD
+                                            .pt(px(2.))
+                                            .text_size(a.text_size(if is_shell_mode {
+                                                TextRole::Code
                                             } else {
-                                                FontWeight::NORMAL
-                                            })
+                                                TextRole::Body
+                                            }))
+                                            .font_weight(FontWeight::BOLD)
                                             .text_color(if is_shell_mode {
                                                 p.primary.gpui()
                                             } else {
@@ -2483,6 +2539,8 @@ impl RedcodeDesktop {
                                             Textarea::new(&self.composer_input)
                                                 .appearance(false)
                                                 .bordered(false)
+                                                .px_0()
+                                                .py_0()
                                                 .w_full()
                                                 .text_size(a.text_size(if is_shell_mode {
                                                     TextRole::Code
@@ -2494,24 +2552,25 @@ impl RedcodeDesktop {
                             )
                             .child(
                                 div()
+                                    .min_h(px(34.))
                                     .flex()
                                     .flex_wrap()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(6.))
+                                    .gap(px(4.))
                                     .child(if is_shell_mode {
                                         div()
                                             .flex()
                                             .items_center()
                                             .gap(px(6.))
                                             .child(
-                                                Badge::new(a, "shell-mode-badge", "Shell mode (!)")
+                                                Badge::new(a, "shell-mode-badge", "Shell (!)")
                                                     .tone(Tone::Warning),
                                             )
                                             .child(
                                                 Text::new(
                                                     a,
-                                                    "Runs directly in session workspace · Ctrl+Enter to execute",
+                                                    "Runs in workspace · Enter to execute · Esc exits",
                                                 )
                                                 .role(TextRole::Caption)
                                                 .muted(true),
@@ -2521,42 +2580,45 @@ impl RedcodeDesktop {
                                             .flex()
                                             .flex_wrap()
                                             .items_center()
-                                            .gap(px(4.))
-                                            .child(DropdownMenu::new(
+                                            .gap(px(2.))
+                                            .child(ghost_icon_dropdown(
                                                 a,
                                                 "composer-add-menu",
-                                                "+",
+                                                RcIcon::Plus,
+                                                "Add files, commands (/), context (@), or shell (!)",
+                                                Anchor::BottomLeft,
                                                 add_menu_actions,
                                             ))
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(4.))
-                                                    .child(
-                                                        div()
-                                                            .size(px(7.))
-                                                            .rounded_full()
-                                                            .bg(mode_color),
-                                                    )
-                                                    .child(DropdownMenu::new(
-                                                        a,
-                                                        "composer-agent-select",
-                                                        agent.clone(),
-                                                        agent_menu_actions,
-                                                    )),
-                                            )
+                                            .child(ghost_chip_dropdown(
+                                                a,
+                                                "composer-agent-select",
+                                                Some(mode_color),
+                                                None,
+                                                capitalize_first(&agent),
+                                                true,
+                                                true,
+                                                "Choose writing mode (Ctrl+.)",
+                                                Anchor::BottomLeft,
+                                                agent_menu_actions,
+                                            ))
                                             .when(!model_menu_actions.is_empty(), |row| {
-                                                row.child(DropdownMenu::new(
+                                                row.child(ghost_chip_dropdown(
                                                     a,
                                                     "composer-model-select",
+                                                    None,
+                                                    Some(RcIcon::Models),
                                                     truncate_chars(&model_label, 20),
+                                                    true,
+                                                    false,
+                                                    "Choose model",
+                                                    Anchor::BottomLeft,
                                                     model_menu_actions,
                                                 ))
                                             })
                                             .when(self.models.is_empty(), |row| {
                                                 row.child(
                                                     div()
+                                                        .px(px(6.))
                                                         .flex()
                                                         .items_center()
                                                         .gap(px(4.))
@@ -2573,90 +2635,102 @@ impl RedcodeDesktop {
                                                 )
                                             })
                                             .when(!variant_menu_actions.is_empty(), |row| {
-                                                row.child(DropdownMenu::new(
+                                                let eff_label = active_variant
+                                                    .as_deref()
+                                                    .map(capitalize_first)
+                                                    .unwrap_or_else(|| "Effort".into());
+                                                row.child(ghost_chip_dropdown(
                                                     a,
                                                     "composer-effort-select",
-                                                    active_variant
-                                                        .clone()
-                                                        .unwrap_or_else(|| "Effort".into()),
+                                                    None,
+                                                    None,
+                                                    eff_label,
+                                                    true,
+                                                    false,
+                                                    "Reasoning effort variant",
+                                                    Anchor::BottomLeft,
                                                     variant_menu_actions,
                                                 ))
                                             })
                                             .child(self.render_reasoning_footer_control(a, cx))
                                             .child(
-                                                Text::new(
-                                                    a,
-                                                    format!(
-                                                        "Redcode · {}",
-                                                        truncate_chars(&project_name, 14)
-                                                    ),
-                                                )
-                                                .role(TextRole::Caption)
-                                                .muted(true),
-                                            )
-                                            .child(icon_button(
-                                                a,
-                                                "composer-voice-btn",
-                                                RcIcon::Microphone,
-                                                if self.voice_enabled {
-                                                    "Voice input enabled"
-                                                } else {
-                                                    "Enable voice input"
-                                                },
-                                                self.voice_enabled,
-                                                false,
-                                                cx.listener(|app, _, _, cx| {
-                                                    app.voice_enabled = !app.voice_enabled;
-                                                    app.persist_prefs();
-                                                    cx.notify();
-                                                }),
-                                            ))
-                                            .child(
-                                                div()
-                                                    .id("composer-auto-approve")
-                                                    .h(px(26.))
-                                                    .px(px(7.))
-                                                    .rounded(a.radius())
-                                                    .bg(if self.auto_approve {
-                                                        p.selected.gpui()
-                                                    } else {
-                                                        transparent_black()
-                                                    })
-                                                    .hover(|st| st.bg(p.hover.gpui()))
-                                                    .text_color(if self.auto_approve {
-                                                        p.ink.gpui()
-                                                    } else {
-                                                        p.muted.gpui()
-                                                    })
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(4.))
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(|app, _, window, cx| {
-                                                        app.toggle_auto_approve(window, cx);
-                                                    }))
-                                                    .child(RcIcon::Shield.render(px(13.)))
-                                                    .child(
-                                                        Text::new(
-                                                            a,
-                                                            if self.auto_approve {
-                                                                "Auto-approve"
-                                                            } else {
-                                                                "Ask"
-                                                            },
-                                                        )
-                                                        .role(TextRole::Caption)
-                                                        .medium(self.auto_approve)
-                                                        .muted(!self.auto_approve),
+                                                div().px(px(4.)).child(
+                                                    Text::new(
+                                                        a,
+                                                        format!(
+                                                            "Redcode · {}",
+                                                            truncate_chars(&project_name, 14)
+                                                        ),
                                                     )
-                                                    .child(RcIcon::ChevronDown.render(px(11.))),
+                                                    .role(TextRole::Caption)
+                                                    .muted(true),
+                                                ),
                                             )
                                     })
                                     .child(
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(6.))
+                                            .gap(px(4.))
+                                            .when(!is_shell_mode, |row| {
+                                                row.child(icon_button(
+                                                    a,
+                                                    "composer-voice-btn",
+                                                    RcIcon::Microphone,
+                                                    if self.voice_enabled {
+                                                        "Voice input enabled"
+                                                    } else {
+                                                        "Enable voice input"
+                                                    },
+                                                    self.voice_enabled,
+                                                    false,
+                                                    cx.listener(|app, _, _, cx| {
+                                                        app.voice_enabled = !app.voice_enabled;
+                                                        app.persist_prefs();
+                                                        cx.notify();
+                                                    }),
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .id("composer-auto-approve")
+                                                        .h(px(26.))
+                                                        .px(px(6.))
+                                                        .rounded(a.radius())
+                                                        .bg(if self.auto_approve {
+                                                            p.selected.gpui()
+                                                        } else {
+                                                            transparent_black()
+                                                        })
+                                                        .hover(|st| st.bg(p.hover.gpui()))
+                                                        .text_color(if self.auto_approve {
+                                                            p.ink.gpui()
+                                                        } else {
+                                                            p.muted.gpui()
+                                                        })
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(4.))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|app, _, window, cx| {
+                                                            app.toggle_auto_approve(window, cx);
+                                                        }))
+                                                        .child(RcIcon::Shield.render(px(13.)))
+                                                        .child(
+                                                            Text::new(
+                                                                a,
+                                                                if self.auto_approve {
+                                                                    "Auto-approve"
+                                                                } else {
+                                                                    "Ask"
+                                                                },
+                                                            )
+                                                            .role(TextRole::Caption)
+                                                            .medium(self.auto_approve)
+                                                            .muted(!self.auto_approve),
+                                                        )
+                                                        .child(RcIcon::ChevronDown.render(px(11.))),
+                                                )
+                                            })
                                             .when(is_shell_mode, |row| {
                                                 row.child(
                                                     Button::new(a, "btn-exit-shell", "Exit ESC")
@@ -2695,22 +2769,30 @@ impl RedcodeDesktop {
                                                 },
                                             )
                                             .when(!is_stopping && !is_shell_mode, |row| {
+                                                let enter_prefix = if self.send_on_enter {
+                                                    "⏎ "
+                                                } else {
+                                                    "Ctrl+⏎ "
+                                                };
+                                                let action_word = if self.active_session.sending {
+                                                    "Sending…"
+                                                } else if is_running {
+                                                    match self.delivery_mode {
+                                                        PromptDelivery::Steer => "Steer",
+                                                        PromptDelivery::Queue => "Queue",
+                                                    }
+                                                } else {
+                                                    "Send"
+                                                };
                                                 row.child(
-                                                    Text::new(
-                                                        a,
-                                                        if self.active_session.sending {
-                                                            "Sending…"
-                                                        } else if is_running {
-                                                            match self.delivery_mode {
-                                                                PromptDelivery::Steer => "Steer",
-                                                                PromptDelivery::Queue => "Queue",
-                                                            }
-                                                        } else {
-                                                            "Send"
-                                                        },
-                                                    )
-                                                    .role(TextRole::Caption)
-                                                    .muted(true),
+                                                    div().px(px(2.)).child(
+                                                        Text::new(
+                                                            a,
+                                                            format!("{enter_prefix}{action_word}"),
+                                                        )
+                                                        .role(TextRole::Caption)
+                                                        .muted(true),
+                                                    ),
                                                 )
                                             })
                                             .child(
@@ -2747,9 +2829,9 @@ impl RedcodeDesktop {
                                                         Tooltip::new(if is_stopping {
                                                             "Stop generation & take back (Esc)"
                                                         } else if is_shell_mode {
-                                                            "Run shell command (Ctrl+Enter)"
+                                                            "Run shell command (Enter)"
                                                         } else {
-                                                            "Send prompt (Ctrl+Enter)"
+                                                            "Send prompt (Enter · Shift+Enter for newline)"
                                                         })
                                                         .build(w, cx)
                                                     })

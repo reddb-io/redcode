@@ -3,12 +3,12 @@
 
 use crate::app::RedcodeDesktop;
 use crate::composer::ReasoningMode;
-use crate::icons::{RcIcon, icon_button};
+use crate::icons::{GhostMenuItem, RcIcon, ghost_chip_dropdown, icon_button};
 use crate::state::{Page, SettingsSection, truncate_chars};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
     app::PropertyPanel,
-    base::{Badge, Button, ButtonVariant, Card, DropdownMenu, Eyebrow, Heading, MenuAction, Text, Tone},
+    base::{Badge, Button, ButtonVariant, Card, Eyebrow, Heading, Text, Tone},
     gpui::{prelude::FluentBuilder as _, *},
 };
 use serde_json::Value;
@@ -62,14 +62,13 @@ impl RedcodeDesktop {
         a: &Appearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = a.palette();
         let weak = cx.entity().downgrade();
-        let mut actions: Vec<MenuAction> = ReasoningMode::ALL
+        let mut actions: Vec<GhostMenuItem> = ReasoningMode::ALL
             .iter()
             .map(|&mode| {
                 let w = weak.clone();
                 let prefix = if self.reasoning_mode == mode { "✓ " } else { "" };
-                MenuAction::new(format!("{prefix}{}", mode.menu_label()), move |window, cx| {
+                GhostMenuItem::new(format!("{prefix}{}", mode.menu_label()), move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
                         app.set_reasoning_mode(mode, window, cx);
                     });
@@ -77,7 +76,7 @@ impl RedcodeDesktop {
             })
             .collect();
 
-        actions.push(MenuAction::new(
+        actions.push(GhostMenuItem::new(
             "S1 / S2 · Models & evaluations…",
             {
                 let w = weak.clone();
@@ -90,25 +89,20 @@ impl RedcodeDesktop {
         ));
 
         let label = self.reasoning_footer_label();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .text_color(if self.reasoning_mode == ReasoningMode::Dual
-                || self.reasoning_mode == ReasoningMode::Observe
-            {
-                p.ink.gpui()
-            } else {
-                p.muted.gpui()
-            })
-            .child(RcIcon::Brain.render(px(13.)))
-            .child(DropdownMenu::new(
-                a,
-                "composer-reasoning-s1s2",
-                label,
-                actions,
-            ))
-            .into_any_element()
+        let active = self.reasoning_mode == ReasoningMode::Dual
+            || self.reasoning_mode == ReasoningMode::Observe;
+        ghost_chip_dropdown(
+            a,
+            "composer-reasoning-s1s2",
+            None,
+            Some(RcIcon::Brain),
+            label,
+            true,
+            active,
+            "System 1 / System 2 dual-reasoning mode",
+            Anchor::BottomLeft,
+            actions,
+        )
     }
 
     /// Renders `DialogIntelligence` modal inspecting S1/S2 dual-reasoning configuration & evaluations.

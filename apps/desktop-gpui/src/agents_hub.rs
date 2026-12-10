@@ -4,13 +4,14 @@
 //!  Infrastructure: servers, hosts, memory).
 
 use crate::app::RedcodeDesktop;
+use crate::icons::RcIcon;
 use crate::state::{
     AgentsView, build_tunnel_connect_command, directory_basename, harness_driver_label,
     online_worker_count, session_display_title, truncate_chars, tunnel_worker_count,
 };
 use redcode_client::PermissionReply;
 use reddb_design_system_gpui::{
-    Appearance, ButtonStyle, ControlSize, TextRole,
+    Appearance, ControlSize, TextRole,
     app::{PageHeading, PropertyPanel},
     base::{
         Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, Heading,
@@ -19,6 +20,23 @@ use reddb_design_system_gpui::{
     data::{BarCategory, BarChart, KpiCard, MetricStrip},
     gpui::{prelude::FluentBuilder as _, *},
 };
+
+fn agents_view_icon(view: AgentsView) -> RcIcon {
+    match view {
+        AgentsView::Sessions => RcIcon::Activity,
+        AgentsView::Tasks => RcIcon::Check,
+        AgentsView::Automations => RcIcon::Clock,
+        AgentsView::Inbox => RcIcon::Bell,
+        AgentsView::Harness => RcIcon::Console,
+        AgentsView::Usage => RcIcon::Sparkles,
+        AgentsView::ProjectEnvironments => RcIcon::Folder,
+        AgentsView::Environments => RcIcon::Layers,
+        AgentsView::Worktrees => RcIcon::Worktree,
+        AgentsView::Servers => RcIcon::Server,
+        AgentsView::Hosts => RcIcon::Monitor,
+        AgentsView::Memory => RcIcon::Cpu,
+    }
+}
 
 impl RedcodeDesktop {
     pub fn render_agents_hub_page(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
@@ -93,18 +111,40 @@ impl RedcodeDesktop {
         view: AgentsView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let p = a.palette();
         let selected = self.agents_view == view;
-        a.button(
-            SharedString::from(format!("agents-nav-{}", view.id())),
-            view.label(),
-            ButtonStyle::Segment { selected },
-            None,
-        )
-        .w_full()
-        .on_click(cx.listener(move |app, _, window, cx| {
-            app.select_agents_view(view, window, cx);
-        }))
-        .into_any_element()
+        div()
+            .id(SharedString::from(format!("agents-nav-{}", view.id())))
+            .w_full()
+            .h(px(30.))
+            .px(px(8.))
+            .rounded(a.radius())
+            .bg(if selected {
+                p.selected.gpui()
+            } else {
+                transparent_black()
+            })
+            .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
+            .text_color(if selected {
+                p.ink.gpui()
+            } else {
+                p.muted.gpui()
+            })
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .cursor_pointer()
+            .on_click(cx.listener(move |app, _, window, cx| {
+                app.select_agents_view(view, window, cx);
+            }))
+            .child(agents_view_icon(view).render(px(14.)))
+            .child(
+                Text::new(a, view.label())
+                    .role(TextRole::Caption)
+                    .medium(selected)
+                    .muted(!selected),
+            )
+            .into_any_element()
     }
 
     // ---------- 1. sessions (Fleet view) ----------

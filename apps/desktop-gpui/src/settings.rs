@@ -2,6 +2,7 @@
 //! from `packages/app/src/settings/pages.ts` + Multi-Server Registry + MCP Management.
 
 use crate::app::RedcodeDesktop;
+use crate::icons::RcIcon;
 use crate::state::{ConnectionState, InspectorTab, SettingsSection};
 use reddb_design_system_gpui::{
     Appearance, ButtonStyle, ControlSize, Density, MotionLevel, Scheme, TextRole,
@@ -12,6 +13,27 @@ use reddb_design_system_gpui::{
     },
     gpui::{prelude::FluentBuilder as _, *},
 };
+
+fn settings_section_icon(sec: SettingsSection) -> RcIcon {
+    match sec {
+        SettingsSection::General => RcIcon::Sliders,
+        SettingsSection::Appearance => RcIcon::Theme,
+        SettingsSection::Voice => RcIcon::Microphone,
+        SettingsSection::Notifications => RcIcon::Bell,
+        SettingsSection::Shortcuts => RcIcon::Keyboard,
+        SettingsSection::Projects => RcIcon::Folder,
+        SettingsSection::Workspaces => RcIcon::Worktree,
+        SettingsSection::Providers => RcIcon::Globe,
+        SettingsSection::Models => RcIcon::Models,
+        SettingsSection::Reporting => RcIcon::Activity,
+        SettingsSection::AgentTools => RcIcon::Wrench,
+        SettingsSection::Extensions => RcIcon::Extensions,
+        SettingsSection::Servers => RcIcon::Server,
+        SettingsSection::Experimental => RcIcon::Flask,
+        SettingsSection::GuiExtensions => RcIcon::GridPlus,
+        SettingsSection::About => RcIcon::Info,
+    }
+}
 
 impl RedcodeDesktop {
     pub fn render_full_settings_page(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
@@ -53,16 +75,37 @@ impl RedcodeDesktop {
             }
             let selected = self.settings_section == sec;
             nav = nav.child(
-                a.button(
-                    SharedString::from(format!("set-nav-{}", sec.id())),
-                    sec.label(),
-                    ButtonStyle::Segment { selected },
-                    None,
-                )
-                .w_full()
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    app.select_settings_section(sec, window, cx);
-                })),
+                div()
+                    .id(SharedString::from(format!("set-nav-{}", sec.id())))
+                    .w_full()
+                    .h(px(30.))
+                    .px(px(8.))
+                    .rounded(a.radius())
+                    .bg(if selected {
+                        p.selected.gpui()
+                    } else {
+                        transparent_black()
+                    })
+                    .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
+                    .text_color(if selected {
+                        p.ink.gpui()
+                    } else {
+                        p.muted.gpui()
+                    })
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.select_settings_section(sec, window, cx);
+                    }))
+                    .child(settings_section_icon(sec).render(px(14.)))
+                    .child(
+                        Text::new(a, sec.label())
+                            .role(TextRole::Caption)
+                            .medium(selected)
+                            .muted(!selected),
+                    ),
             );
         }
 
@@ -133,6 +176,10 @@ impl RedcodeDesktop {
                                 )
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.send_on_enter = !app.send_on_enter;
+                                    let submit = app.send_on_enter;
+                                    app.composer_input.update(cx, |state, cx| {
+                                        state.set_submit_on_enter(submit, cx);
+                                    });
                                     app.persist_prefs();
                                     cx.notify();
                                 })),

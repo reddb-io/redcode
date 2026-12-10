@@ -8,14 +8,14 @@
 //! - Live bottom turn status with `Ctrl+B` move-to-background action.
 
 use crate::app::RedcodeDesktop;
-use crate::icons::RcIcon;
+use crate::icons::{GhostMenuItem, RcIcon, ghost_chip_dropdown};
 use crate::state::{
     InspectorTab, ToolStep, session_ancestors, session_display_title, truncate_chars,
 };
 use redcode_client::SessionInfo;
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
-    base::{Badge, Button, ButtonVariant, Card, DropdownMenu, Eyebrow, MenuAction, StatusIndicator, Text, Tone},
+    base::{Badge, Button, ButtonVariant, Card, Eyebrow, StatusIndicator, Text, Tone},
     gpui::{prelude::FluentBuilder as _, *},
 };
 
@@ -238,14 +238,14 @@ impl RedcodeDesktop {
         }
 
         let weak = cx.entity().downgrade();
-        let mut actions: Vec<MenuAction> = Vec::new();
+        let mut actions: Vec<GhostMenuItem> = Vec::new();
         for child in &running_children {
             let cid = child.id.clone();
             let cid_stop = child.id.clone();
             let agent_name = child.agent.clone().unwrap_or_else(|| "subagent".into());
             let title = truncate_chars(&session_display_title(child), 28);
             let w1 = weak.clone();
-            actions.push(MenuAction::new(
+            actions.push(GhostMenuItem::new(
                 format!("● {agent_name}: {title} → Open"),
                 move |window, cx| {
                     let _ = w1.update(cx, |app, cx| {
@@ -254,7 +254,7 @@ impl RedcodeDesktop {
                 },
             ));
             let w2 = weak.clone();
-            actions.push(MenuAction::new(
+            actions.push(GhostMenuItem::new(
                 format!("■ Stop {title}"),
                 move |window, cx| {
                     let _ = w2.update(cx, |app, cx| {
@@ -272,7 +272,7 @@ impl RedcodeDesktop {
         }
         if running_shells > 0 {
             let w3 = weak.clone();
-            actions.push(MenuAction::new(
+            actions.push(GhostMenuItem::new(
                 format!("View {running_shells} active monitor(s) in Execution"),
                 move |window, cx| {
                     let _ = w3.update(cx, |app, cx| {
@@ -282,13 +282,18 @@ impl RedcodeDesktop {
             ));
         }
 
-        DropdownMenu::new(
+        ghost_chip_dropdown(
             a,
             "session-running-menu",
+            Some(a.palette().success.gpui()),
+            None,
             format!("{total} working"),
+            true,
+            true,
+            "Active subagents and background monitors",
+            Anchor::TopLeft,
             actions,
         )
-        .into_any_element()
     }
 
     /// Renders collapsible `Outputs` summary card (Outputs / Subagents / Sources) at top of timeline.

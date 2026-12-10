@@ -5,7 +5,7 @@
 //! 4. Day-grouped Sessions List (Today, Yesterday, This week, Older) with quick actions.
 
 use crate::app::RedcodeDesktop;
-use crate::icons::{RcIcon, icon_button};
+use crate::icons::{GhostMenuItem, RcIcon, ghost_chip_dropdown, icon_button};
 use crate::state::{
     AgentsView, ConnectionState, Page, directory_basename, format_relative_age, monogram,
     online_worker_count, session_display_title, truncate_chars,
@@ -13,7 +13,7 @@ use crate::state::{
 use redcode_client::SessionInfo;
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
-    base::{Badge, Button, ButtonVariant, Card, DropdownMenu, Eyebrow, Heading, MenuAction, StatusIndicator, Text, Tone},
+    base::{Badge, Button, ButtonVariant, Card, Eyebrow, Heading, StatusIndicator, Text, Tone},
     data::{KpiCard, MetricStrip},
     gpui::{prelude::FluentBuilder as _, *},
 };
@@ -53,7 +53,7 @@ impl RedcodeDesktop {
                 scope_dirs.push(ses.location.directory.clone());
             }
         }
-        let mut scope_actions = vec![MenuAction::new(
+        let mut scope_actions = vec![GhostMenuItem::new(
             if self.home_project_scope.is_none() {
                 "✓ All projects"
             } else {
@@ -78,7 +78,7 @@ impl RedcodeDesktop {
             } else {
                 ""
             };
-            scope_actions.push(MenuAction::new(format!("{mark}{label}"), move |_, cx| {
+            scope_actions.push(GhostMenuItem::new(format!("{mark}{label}"), move |_, cx| {
                 let _ = w.update(cx, |app, cx| {
                     app.home_project_scope = Some(d.clone());
                     cx.notify();
@@ -474,10 +474,16 @@ impl RedcodeDesktop {
                                     .items_center()
                                     .gap(s.gap_sm())
                                     .child(Heading::new(a, "Home").level(2))
-                                    .child(DropdownMenu::new(
+                                    .child(ghost_chip_dropdown(
                                         a,
                                         "home-scope-dd",
+                                        None,
+                                        Some(RcIcon::Folder),
                                         scope_label,
+                                        true,
+                                        false,
+                                        "Filter dashboard by project",
+                                        Anchor::TopLeft,
                                         scope_actions,
                                     )),
                             )

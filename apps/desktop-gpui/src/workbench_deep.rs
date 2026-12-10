@@ -8,7 +8,9 @@
 
 use crate::app::RedcodeDesktop;
 use crate::diff::parse_unified_patch;
-use crate::icons::{RcIcon, icon_button};
+use crate::icons::{
+    GhostMenuItem, RcIcon, ghost_chip_dropdown, ghost_icon_dropdown, icon_button,
+};
 use crate::markdown::render_markdown_body;
 use crate::state::{InspectorTab, directory_basename, session_display_title, truncate_chars};
 use crate::vt100::{AnsiTone, parse_vt100_lines};
@@ -16,8 +18,7 @@ use reddb_design_system_gpui::{
     Appearance, ControlSize, SeriesRole, TextRole,
     app::{Diff, DiffLine, PropertyPanel},
     base::{
-        Button, ButtonVariant, Card, CodeBlock, DropdownMenu, EmptyState, Eyebrow, MenuAction,
-        StatusIndicator, Text, Tone,
+        Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, StatusIndicator, Text, Tone,
     },
     gpui::{prelude::FluentBuilder as _, *},
 };
@@ -55,6 +56,18 @@ impl DeliverySubtab {
             Self::Monitors => "Monitors",
             Self::Hooks => "Hooks",
             Self::Automations => "Automations",
+        }
+    }
+
+    pub fn icon(self) -> RcIcon {
+        match self {
+            Self::Overview => RcIcon::Activity,
+            Self::Artifacts => RcIcon::Layers,
+            Self::Resources => RcIcon::Folder,
+            Self::Skills => RcIcon::Sparkles,
+            Self::Monitors => RcIcon::Cpu,
+            Self::Hooks => RcIcon::Wrench,
+            Self::Automations => RcIcon::Clock,
         }
     }
 }
@@ -200,42 +213,40 @@ impl RedcodeDesktop {
         let p = a.palette();
         let s = a.spatial();
 
-        let mut tab_strip = div()
+        let mut icon_strip = div().flex().items_center().gap(px(2.));
+        for sub in DeliverySubtab::ALL {
+            let active = self.delivery_subtab == sub;
+            icon_strip = icon_strip.child(icon_button(
+                a,
+                SharedString::from(format!("deliv-sub-{}", sub.label())),
+                sub.icon(),
+                sub.label(),
+                active,
+                false,
+                cx.listener(move |app, _, window, cx| {
+                    app.delivery_subtab = sub;
+                    app.load_delivery_deep_data(window, cx);
+                    cx.notify();
+                }),
+            ));
+        }
+        let tab_strip = div()
             .flex_none()
             .px(s.inset_sm())
+            .py(px(4.))
             .border_b_1()
             .border_color(p.border.gpui())
             .flex()
-            .flex_wrap()
             .items_center()
-            .gap(px(8.));
-
-        for sub in DeliverySubtab::ALL {
-            let active = self.delivery_subtab == sub;
-            tab_strip = tab_strip.child(
-                div()
-                    .id(SharedString::from(format!("deliv-sub-{}", sub.label())))
-                    .py(px(7.))
-                    .border_b_2()
-                    .border_color(if active {
-                        p.ink.gpui()
-                    } else {
-                        transparent_black()
-                    })
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.delivery_subtab = sub;
-                        app.load_delivery_deep_data(window, cx);
-                        cx.notify();
-                    }))
-                    .child(
-                        Text::new(a, sub.label())
-                            .role(TextRole::Caption)
-                            .medium(active)
-                            .muted(!active),
-                    ),
+            .justify_between()
+            .gap(px(6.))
+            .child(icon_strip)
+            .child(
+                Text::new(a, self.delivery_subtab.label())
+                    .role(TextRole::Caption)
+                    .medium(true)
+                    .muted(true),
             );
-        }
 
         let mut body = div()
             .id("ext-delivery-deep-scroll")
@@ -662,64 +673,91 @@ impl RedcodeDesktop {
         let p = a.palette();
         let s = a.spatial();
 
+        let rev_weak = cx.entity().downgrade();
+        let mode_items: Vec<GhostMenuItem> = [
+            ReviewDiffMode::LastTurn,
+            ReviewDiffMode::Git,
+            ReviewDiffMode::Branch,
+        ]
+        .into_iter()
+        .map(|m| {
+            let w = rev_weak.clone();
+            let mark = if self.review_diff_mode == m {
+                "✓ "
+            } else {
+                ""
+            };
+            GhostMenuItem::new(format!("{mark}{}", m.label()), move |window, cx| {
+                let _ = w.update(cx, |app, cx| {
+                    app.switch_review_mode(m, window, cx);
+                });
+            })
+        })
+        .collect();
+
         let mode_bar = div()
             .flex_none()
             .px(s.inset_sm())
-            .py(px(6.))
+            .py(px(4.))
             .border_b_1()
             .border_color(p.border.gpui())
             .flex()
-            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(6.))
+            .child(ghost_chip_dropdown(
+                a,
+                "rev-mode-select",
+                None,
+                Some(RcIcon::Review),
+                self.review_diff_mode.label(),
+                true,
+                true,
+                "Switch diff source (Last turn / Git / Branch)",
+                Anchor::TopLeft,
+                mode_items,
+            ))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .children(
-                        [
-                            ReviewDiffMode::LastTurn,
-                            ReviewDiffMode::Git,
-                            ReviewDiffMode::Branch,
-                        ]
-                        .into_iter()
-                        .map(|m| {
-                            let active = self.review_diff_mode == m;
-                            Button::new(
-                                a,
-                                SharedString::from(format!("rev-mode-{}", m.api_mode())),
-                                m.label(),
-                            )
-                            .variant(if active {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Ghost
-                            })
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.switch_review_mode(m, window, cx);
-                            }))
+                    .gap(px(2.))
+                    .child(icon_button(
+                        a,
+                        "rev-unified-btn",
+                        RcIcon::DiffUnified,
+                        "Unified diff view",
+                        !self.review_split_mode,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.review_split_mode = false;
+                            cx.notify();
                         }),
-                    ),
-            )
-            .child(
-                Button::new(
-                    a,
-                    "rev-split-toggle",
-                    if self.review_split_mode {
-                        "Split View"
-                    } else {
-                        "Unified View"
-                    },
-                )
-                .variant(ButtonVariant::Secondary)
-                .size(ControlSize::Sm)
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.review_split_mode = !app.review_split_mode;
-                    cx.notify();
-                })),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "rev-split-toggle",
+                        RcIcon::DiffSplit,
+                        "Split side-by-side diff view",
+                        self.review_split_mode,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.review_split_mode = true;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "rev-refresh-btn",
+                        RcIcon::Refresh,
+                        "Refresh diff",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            let mode = app.review_diff_mode;
+                            app.switch_review_mode(mode, window, cx);
+                        }),
+                    )),
             );
 
         let mut root = div()
@@ -953,8 +991,9 @@ impl RedcodeDesktop {
         col.into_any_element()
     }
 
-    /// Open-in-App Split Menu (`Explorer`, `VS Code`, `Cursor`, `Zed`, `PowerShell`, `Copy Path`).
+    /// Compact icon-only Open-in-App SplitButton (`[📁 ⌄]`) matching `gui-extensions/src/file/open-in-app.tsx`.
     pub fn render_open_in_app_menu(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let p = a.palette();
         let dir = self.active_directory(cx);
         let weak = cx.entity().downgrade();
         let apps: &[(&str, &str)] = &[
@@ -964,19 +1003,19 @@ impl RedcodeDesktop {
             ("zed", "Open in Zed"),
             ("powershell", "Open in PowerShell"),
         ];
-        let mut actions: Vec<MenuAction> = apps
+        let mut actions: Vec<GhostMenuItem> = apps
             .iter()
             .map(|&(id, label)| {
                 let w = weak.clone();
                 let d = dir.clone();
-                MenuAction::new(label, move |_, cx| {
+                GhostMenuItem::new(label, move |_, cx| {
                     let _ = w.update(cx, |app, cx| {
                         app.open_path_in_app(id, &d, cx);
                     });
                 })
             })
             .collect();
-        actions.push(MenuAction::new("Copy Directory Path", {
+        actions.push(GhostMenuItem::new("Copy Directory Path", {
             let w = weak.clone();
             let d = dir.clone();
             move |_, cx| {
@@ -985,7 +1024,35 @@ impl RedcodeDesktop {
                 });
             }
         }));
-        DropdownMenu::new(a, "wb-open-in-app-dd", "Open in…", actions).into_any_element()
+
+        div()
+            .flex()
+            .items_center()
+            .rounded(a.radius())
+            .border_1()
+            .border_color(p.border.gpui())
+            .bg(p.raised.gpui())
+            .child(icon_button(
+                a,
+                "wb-open-folder-default",
+                RcIcon::Folder,
+                "Open project directory in File Explorer",
+                false,
+                false,
+                cx.listener(|app, _, _, cx| {
+                    app.open_active_directory_in_os(cx);
+                }),
+            ))
+            .child(div().w(px(1.)).h(px(16.)).bg(p.border.gpui()))
+            .child(ghost_icon_dropdown(
+                a,
+                "wb-open-in-app-dd",
+                RcIcon::ChevronDown,
+                "Open in VS Code, Cursor, Zed, PowerShell, or copy path",
+                Anchor::TopRight,
+                actions,
+            ))
+            .into_any_element()
     }
 
     /// Renders Rich Artifact Preview for Markdown / CSV / JSON / Code in the File viewer.
@@ -1052,7 +1119,7 @@ impl RedcodeDesktop {
         if let Some(ses) = current {
             let sid = ses.id.clone();
             let weak = cx.entity().downgrade();
-            let mut move_actions: Vec<MenuAction> = self
+            let mut move_actions: Vec<GhostMenuItem> = self
                 .worktrees
                 .iter()
                 .map(|wt| {
@@ -1063,7 +1130,7 @@ impl RedcodeDesktop {
                         .branch
                         .clone()
                         .unwrap_or_else(|| directory_basename(&wt.path));
-                    MenuAction::new(format!("Move to worktree: {label}"), move |window, cx| {
+                    GhostMenuItem::new(format!("Move to worktree: {label}"), move |window, cx| {
                         let _ = w.update(cx, |app, cx| {
                             let client = app.client.clone();
                             let s = s_id.clone();
@@ -1078,7 +1145,7 @@ impl RedcodeDesktop {
                 })
                 .collect();
             if move_actions.is_empty() {
-                move_actions.push(MenuAction::new("No other worktrees available", |_, _| {}));
+                move_actions.push(GhostMenuItem::new("No other worktrees available", |_, _| {}));
             }
 
             root = root.child(
@@ -1093,11 +1160,18 @@ impl RedcodeDesktop {
                 div()
                     .flex()
                     .flex_wrap()
+                    .items_center()
                     .gap(s.gap_sm())
-                    .child(DropdownMenu::new(
+                    .child(ghost_chip_dropdown(
                         a,
                         "details-move-wt",
-                        "Move to Worktree…",
+                        None,
+                        Some(RcIcon::Worktree),
+                        "Move to worktree",
+                        true,
+                        false,
+                        "Move idle session to another worktree",
+                        Anchor::TopLeft,
                         move_actions,
                     ))
                     .child(

@@ -24,7 +24,7 @@ use serde_json::Value;
 use reddb_design_system_gpui::app::ApplicationWorkspace;
 use reddb_design_system_gpui::base::MenuAction;
 use reddb_design_system_gpui::gpui::{
-    component::input::{InputState, TextareaState},
+    component::input::{InputEvent, InputState, TextareaState},
     *,
 };
 use reddb_design_system_gpui::{Appearance, Density, MotionLevel, Scheme};
@@ -182,6 +182,7 @@ pub struct RedcodeDesktop {
     // Inputs
     pub composer_input: Entity<TextareaState>,
     pub _composer_observer: Subscription,
+    pub _input_subs: Vec<Subscription>,
     pub rename_input: Entity<InputState>,
     pub session_filter_input: Entity<InputState>,
     pub _filter_observer: Subscription,
@@ -244,10 +245,12 @@ impl RedcodeDesktop {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| ".".into());
 
+        let send_on_enter = prefs.send_on_enter;
         let composer_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 8)
                 .soft_wrap(true)
+                .submit_on_enter(send_on_enter)
                 .placeholder("Ask anything, / for commands, @ for context…")
         });
         let _composer_observer = cx.observe(&composer_input, |app, input, cx| {
@@ -342,18 +345,85 @@ impl RedcodeDesktop {
                 .placeholder("Provider API key")
         });
 
+        let _input_subs = vec![
+            cx.subscribe_in(&composer_input, window, |app, _, event: &InputEvent, window, cx| {
+                match event {
+                    InputEvent::PressEnter { secondary, shift } if !*shift => {
+                        if *secondary || app.send_on_enter {
+                            if app.page == Page::NewSession {
+                                app.submit_new_session_draft(window, cx);
+                            } else {
+                                let is_running = app
+                                    .selected_session_id
+                                    .as_deref()
+                                    .is_some_and(|id| app.active_sessions.contains(id));
+                                let alternate = *secondary && app.send_on_enter && is_running;
+                                app.send_prompt_with_alternate(alternate, window, cx);
+                            }
+                        }
+                    }
+                    InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                    _ => {}
+                }
+            }),
+            cx.subscribe_in(&rename_input, window, |app, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    app.commit_rename_session(window, cx);
+                }
+            }),
+            cx.subscribe_in(&pty_input, window, |app, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    app.send_active_pty_line(window, cx);
+                }
+            }),
+            cx.subscribe_in(&terminal_cmd_input, window, |app, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    app.run_terminal_command(window, cx);
+                }
+            }),
+            cx.subscribe_in(&btw_input, window, |app, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    app.send_btw_prompt(window, cx);
+                }
+            }),
+            cx.subscribe_in(&websearch_input, window, |app, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    app.run_websearch_action(window, cx);
+                }
+            }),
+            cx.subscribe_in(&goal_input, window, |app, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    app.start_session_goal(window, cx);
+                }
+            }),
+            cx.subscribe_in(&review_comment_input, window, |app, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(file) = app
+                        .active_session
+                        .selected_diff_file
+                        .clone()
+                        .or_else(|| app.active_session.diffs.first().map(|d| d.file.clone()))
+                {
+                    app.add_review_comment(file, window, cx);
+                }
+            }),
+        ];
+
         let open_inspector_tabs: Vec<InspectorTab> = {
             let parsed: Vec<InspectorTab> = prefs
                 .open_inspector_tabs
                 .iter()
                 .filter_map(|id| InspectorTab::from_id(id))
                 .collect();
-            if parsed.is_empty() {
-                vec![
-                    InspectorTab::Review,
-                    InspectorTab::Creator,
-                    InspectorTab::Design,
-                ]
+            let legacy_default = [
+                InspectorTab::Review,
+                InspectorTab::Terminal,
+                InspectorTab::File,
+                InspectorTab::Context,
+                InspectorTab::Execution,
+            ];
+            if parsed.is_empty() || parsed.as_slice() == legacy_default {
+                vec![InspectorTab::Review]
             } else {
                 parsed
             }
@@ -476,6 +546,7 @@ impl RedcodeDesktop {
             websearch_result: None,
             composer_input,
             _composer_observer,
+            _input_subs,
             rename_input,
             session_filter_input,
             _filter_observer,

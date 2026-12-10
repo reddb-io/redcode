@@ -7,11 +7,13 @@ use crate::app::RedcodeDesktop;
 use crate::composer::{
     ComposerMode, ReasoningMode, agent_mode_description, agent_series_role, primary_writing_modes,
 };
-use crate::icons::{RcIcon, icon_button};
+use crate::icons::{
+    GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown, icon_button,
+};
 use crate::state::{Page, SettingsSection, directory_basename, truncate_chars};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
-    base::{Badge, Button, ButtonVariant, Card, DropdownMenu, Heading, MenuAction, Text, Tone},
+    base::{Badge, Button, ButtonVariant, Card, Heading, Text, Tone},
     gpui::{
         component::{input::Textarea, tooltip::Tooltip},
         prelude::FluentBuilder as _,
@@ -43,7 +45,7 @@ impl RedcodeDesktop {
 
         // Project selector menu
         let weak = cx.entity().downgrade();
-        let mut proj_actions: Vec<MenuAction> = Vec::new();
+        let mut proj_actions: Vec<GhostMenuItem> = Vec::new();
         let mut seen_dirs = std::collections::BTreeSet::new();
         for pr in &self.projects {
             if let Some(dir) = pr.directory.clone().or_else(|| pr.worktree.clone())
@@ -55,7 +57,7 @@ impl RedcodeDesktop {
                     .clone()
                     .unwrap_or_else(|| directory_basename(&dir));
                 let mark = if dir == current_dir { "✓ " } else { "" };
-                proj_actions.push(MenuAction::new(format!("{mark}{name}"), move |window, cx| {
+                proj_actions.push(GhostMenuItem::new(format!("{mark}{name}"), move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
                         app.select_draft_directory(dir.clone(), window, cx);
                     });
@@ -68,14 +70,14 @@ impl RedcodeDesktop {
                 let w = weak.clone();
                 let name = directory_basename(&dir);
                 let mark = if dir == current_dir { "✓ " } else { "" };
-                proj_actions.push(MenuAction::new(format!("{mark}{name}"), move |window, cx| {
+                proj_actions.push(GhostMenuItem::new(format!("{mark}{name}"), move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
                         app.select_draft_directory(dir.clone(), window, cx);
                     });
                 }));
             }
         }
-        proj_actions.push(MenuAction::new("+ Add project folder…", {
+        proj_actions.push(GhostMenuItem::new("+ Add project folder…", {
             let w = weak.clone();
             move |window, cx| {
                 let _ = w.update(cx, |app, cx| {
@@ -85,8 +87,8 @@ impl RedcodeDesktop {
         }));
 
         // Workspace selector menu (Local / New Worktree / Existing Worktrees)
-        let mut ws_actions: Vec<MenuAction> = vec![
-            MenuAction::new(
+        let mut ws_actions: Vec<GhostMenuItem> = vec![
+            GhostMenuItem::new(
                 if self.draft_workspace == DraftWorkspaceTarget::Local {
                     "✓ Local checkout"
                 } else {
@@ -102,7 +104,7 @@ impl RedcodeDesktop {
                     }
                 },
             ),
-            MenuAction::new(
+            GhostMenuItem::new(
                 if self.draft_workspace == DraftWorkspaceTarget::CreateWorktree {
                     "✓ New isolated worktree"
                 } else {
@@ -131,7 +133,7 @@ impl RedcodeDesktop {
                 DraftWorkspaceTarget::ExistingWorktree(d) if d == &wt_dir
             );
             let w = weak.clone();
-            ws_actions.push(MenuAction::new(
+            ws_actions.push(GhostMenuItem::new(
                 format!(
                     "{}Worktree: {wt_label}",
                     if is_cur { "✓ " } else { "" }
@@ -154,7 +156,7 @@ impl RedcodeDesktop {
         };
 
         // Branch picker when creating a new worktree
-        let branch_actions: Vec<MenuAction> = self
+        let branch_actions: Vec<GhostMenuItem> = self
             .draft_branches
             .iter()
             .take(30)
@@ -163,7 +165,7 @@ impl RedcodeDesktop {
                 let bname = b.name.clone();
                 let is_cur = self.draft_branch.as_deref() == Some(b.name.as_str())
                     || (self.draft_branch.is_none() && b.current);
-                MenuAction::new(
+                GhostMenuItem::new(
                     format!("{}{}", if is_cur { "✓ " } else { "" }, b.name),
                     move |_, cx| {
                         let _ = w.update(cx, |app, cx| {
@@ -191,13 +193,13 @@ impl RedcodeDesktop {
         let tinted_border = a.workspace_colors().edge.gpui().blend(mode_color.opacity(0.45));
 
         let modes = primary_writing_modes(&self.agents);
-        let mode_actions: Vec<MenuAction> = modes
+        let mode_actions: Vec<GhostMenuItem> = modes
             .iter()
             .map(|(id, name)| {
                 let w = weak.clone();
                 let id_c = id.clone();
                 let mark = if id == &agent { "✓ " } else { "" };
-                MenuAction::new(
+                GhostMenuItem::new(
                     format!("{mark}{name} — {}", agent_mode_description(id)),
                     move |_, cx| {
                         let _ = w.update(cx, |app, cx| {
@@ -220,7 +222,7 @@ impl RedcodeDesktop {
                     .and_then(|m| m.model_id.clone())
             })
             .unwrap_or_else(|| "Default model".into());
-        let model_actions: Vec<MenuAction> = self
+        let model_actions: Vec<GhostMenuItem> = self
             .models
             .iter()
             .filter(|m| m.enabled)
@@ -229,7 +231,7 @@ impl RedcodeDesktop {
                 let w = weak.clone();
                 let pid = m.provider_id.clone();
                 let mid = m.id.clone();
-                MenuAction::new(format!("{} · {}", m.name, m.provider_id), move |_, cx| {
+                GhostMenuItem::new(format!("{} · {}", m.name, m.provider_id), move |_, cx| {
                     let _ = w.update(cx, |app, cx| {
                         app.draft_model = Some(redcode_client::ModelRef::new(
                             pid.clone(),
@@ -243,7 +245,7 @@ impl RedcodeDesktop {
             .collect();
 
         // Reasoning mode selector for draft
-        let reasoning_actions: Vec<MenuAction> = ReasoningMode::ALL
+        let reasoning_actions: Vec<GhostMenuItem> = ReasoningMode::ALL
             .iter()
             .map(|&mode| {
                 let w = weak.clone();
@@ -252,7 +254,7 @@ impl RedcodeDesktop {
                 } else {
                     ""
                 };
-                MenuAction::new(format!("{mark}{}", mode.menu_label()), move |_, cx| {
+                GhostMenuItem::new(format!("{mark}{}", mode.menu_label()), move |_, cx| {
                     let _ = w.update(cx, |app, cx| {
                         app.reasoning_mode = mode;
                         cx.notify();
@@ -404,12 +406,25 @@ impl RedcodeDesktop {
                                     .gap(s.gap_sm())
                                     .child(
                                         div()
+                                            .id("draft-composer-editor-box")
+                                            .min_h(px(54.))
+                                            .px(px(6.))
+                                            .pt(px(6.))
+                                            .pb(px(2.))
+                                            .cursor_text()
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.composer_input.update(cx, |st, cx| {
+                                                    st.focus(window, cx);
+                                                });
+                                            }))
                                             .flex()
                                             .items_start()
                                             .gap(px(6.))
                                             .child(
                                                 div()
-                                                    .pt(px(4.))
+                                                    .pt(px(2.))
+                                                    .text_size(a.text_size(TextRole::Body))
+                                                    .font_weight(FontWeight::BOLD)
                                                     .text_color(if self.composer_mode == ComposerMode::Shell {
                                                         p.primary.gpui()
                                                     } else {
@@ -426,6 +441,8 @@ impl RedcodeDesktop {
                                                     Textarea::new(&self.composer_input)
                                                         .appearance(false)
                                                         .bordered(false)
+                                                        .px_0()
+                                                        .py_0()
                                                         .w_full()
                                                         .text_size(a.text_size(TextRole::Body)),
                                                 ),
@@ -433,17 +450,16 @@ impl RedcodeDesktop {
                                     )
                                     .child(
                                         div()
+                                            .h(px(34.))
                                             .flex()
-                                            .flex_wrap()
                                             .items_center()
                                             .justify_between()
                                             .gap(px(6.))
                                             .child(
                                                 div()
                                                     .flex()
-                                                    .flex_wrap()
                                                     .items_center()
-                                                    .gap(px(4.))
+                                                    .gap(px(2.))
                                                     .child(icon_button(
                                                         a,
                                                         "draft-attach-btn",
@@ -457,46 +473,44 @@ impl RedcodeDesktop {
                                                             );
                                                         }),
                                                     ))
-                                                    .child(
-                                                        div()
-                                                            .flex()
-                                                            .items_center()
-                                                            .gap(px(4.))
-                                                            .child(
-                                                                div()
-                                                                    .size(px(7.))
-                                                                    .rounded_full()
-                                                                    .bg(mode_color),
-                                                            )
-                                                            .child(DropdownMenu::new(
-                                                                a,
-                                                                "draft-agent-dd",
-                                                                agent.clone(),
-                                                                mode_actions,
-                                                            )),
-                                                    )
+                                                    .child(ghost_chip_dropdown(
+                                                        a,
+                                                        "draft-agent-dd",
+                                                        Some(mode_color),
+                                                        None,
+                                                        capitalize_first(&agent),
+                                                        true,
+                                                        true,
+                                                        "Choose writing mode (Ctrl+.)",
+                                                        Anchor::BottomLeft,
+                                                        mode_actions,
+                                                    ))
                                                     .when(!model_actions.is_empty(), |r| {
-                                                        r.child(DropdownMenu::new(
+                                                        r.child(ghost_chip_dropdown(
                                                             a,
                                                             "draft-model-dd",
+                                                            None,
+                                                            Some(RcIcon::Models),
                                                             truncate_chars(&model_label, 22),
+                                                            true,
+                                                            false,
+                                                            "Choose model",
+                                                            Anchor::BottomLeft,
                                                             model_actions,
                                                         ))
                                                     })
-                                                    .child(
-                                                        div()
-                                                            .flex()
-                                                            .items_center()
-                                                            .gap(px(2.))
-                                                            .text_color(p.muted.gpui())
-                                                            .child(RcIcon::Brain.render(px(13.)))
-                                                            .child(DropdownMenu::new(
-                                                                a,
-                                                                "draft-reasoning-dd",
-                                                                self.reasoning_mode.short_label(),
-                                                                reasoning_actions,
-                                                            )),
-                                                    ),
+                                                    .child(ghost_chip_dropdown(
+                                                        a,
+                                                        "draft-reasoning-dd",
+                                                        None,
+                                                        Some(RcIcon::Brain),
+                                                        self.reasoning_mode.short_label(),
+                                                        true,
+                                                        false,
+                                                        "System 1 / System 2 reasoning mode",
+                                                        Anchor::BottomLeft,
+                                                        reasoning_actions,
+                                                    )),
                                             )
                                             .child(
                                                 div()
@@ -504,9 +518,16 @@ impl RedcodeDesktop {
                                                     .items_center()
                                                     .gap(px(6.))
                                                     .child(
-                                                        Text::new(a, "Ctrl+Enter to start")
-                                                            .role(TextRole::Caption)
-                                                            .muted(true),
+                                                        Text::new(
+                                                            a,
+                                                            if self.send_on_enter {
+                                                                "⏎ Send"
+                                                            } else {
+                                                                "Ctrl+⏎ Send"
+                                                            },
+                                                        )
+                                                        .role(TextRole::Caption)
+                                                        .muted(true),
                                                     )
                                                     .child(
                                                         div()
@@ -550,45 +571,39 @@ impl RedcodeDesktop {
                                             .flex()
                                             .flex_wrap()
                                             .items_center()
-                                            .gap(px(8.))
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(4.))
-                                                    .text_color(p.muted.gpui())
-                                                    .child(RcIcon::Folder.render(px(13.)))
-                                                    .child(DropdownMenu::new(
-                                                        a,
-                                                        "draft-project-select",
-                                                        project_label,
-                                                        proj_actions,
-                                                    )),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(4.))
-                                                    .text_color(p.muted.gpui())
-                                                    .child(match self.draft_workspace {
-                                                        DraftWorkspaceTarget::Local => {
-                                                            RcIcon::Monitor.render(px(13.))
-                                                        }
-                                                        _ => RcIcon::Worktree.render(px(13.)),
-                                                    })
-                                                    .child(DropdownMenu::new(
-                                                        a,
-                                                        "draft-workspace-select",
-                                                        ws_trigger_label,
-                                                        ws_actions,
-                                                    )),
-                                            )
+                                            .gap(px(4.))
+                                            .child(ghost_chip_dropdown(
+                                                a,
+                                                "draft-project-select",
+                                                None,
+                                                Some(RcIcon::Folder),
+                                                project_label,
+                                                true,
+                                                false,
+                                                "Select project directory",
+                                                Anchor::TopLeft,
+                                                proj_actions,
+                                            ))
+                                            .child(ghost_chip_dropdown(
+                                                a,
+                                                "draft-workspace-select",
+                                                None,
+                                                Some(match self.draft_workspace {
+                                                    DraftWorkspaceTarget::Local => RcIcon::Monitor,
+                                                    _ => RcIcon::Worktree,
+                                                }),
+                                                ws_trigger_label,
+                                                true,
+                                                false,
+                                                "Select workspace target",
+                                                Anchor::TopLeft,
+                                                ws_actions,
+                                            ))
                                             .when(
                                                 self.draft_workspace
                                                     == DraftWorkspaceTarget::CreateWorktree,
                                                 |r| {
-                                                    r.child(
+                                                    r.child(if branch_actions.is_empty() {
                                                         div()
                                                             .flex()
                                                             .items_center()
@@ -597,7 +612,7 @@ impl RedcodeDesktop {
                                                             .child(
                                                                 RcIcon::BranchOut.render(px(13.)),
                                                             )
-                                                            .child(if branch_actions.is_empty() {
+                                                            .child(
                                                                 Text::new(
                                                                     a,
                                                                     format!(
@@ -605,20 +620,23 @@ impl RedcodeDesktop {
                                                                     ),
                                                                 )
                                                                 .role(TextRole::Caption)
-                                                                .muted(true)
-                                                                .into_any_element()
-                                                            } else {
-                                                                DropdownMenu::new(
-                                                                    a,
-                                                                    "draft-branch-select",
-                                                                    format!(
-                                                                        "from {active_branch}"
-                                                                    ),
-                                                                    branch_actions,
-                                                                )
-                                                                .into_any_element()
-                                                            }),
-                                                    )
+                                                                .muted(true),
+                                                            )
+                                                            .into_any_element()
+                                                    } else {
+                                                        ghost_chip_dropdown(
+                                                            a,
+                                                            "draft-branch-select",
+                                                            None,
+                                                            Some(RcIcon::BranchOut),
+                                                            format!("from {active_branch}"),
+                                                            true,
+                                                            false,
+                                                            "Select base branch for new worktree",
+                                                            Anchor::TopLeft,
+                                                            branch_actions,
+                                                        )
+                                                    })
                                                 },
                                             ),
                                     )

@@ -17,7 +17,7 @@ use reddb_design_system_gpui::{
         StatusIndicator, Text, Tone,
     },
     data::TerminalSession,
-    gpui::{prelude::FluentBuilder as _, *},
+    gpui::{component::tooltip::Tooltip, prelude::FluentBuilder as _, *},
 };
 
 fn extension_icon(tab: InspectorTab) -> RcIcon {
@@ -216,61 +216,78 @@ impl RedcodeDesktop {
             .gap(px(4.))
             .overflow_hidden();
 
+        let compact_inactive = self.open_inspector_tabs.len() > 2;
         for &tab in &self.open_inspector_tabs {
             let selected = !self.workbench_launcher_open && self.inspector_tab == tab;
+            let show_label = selected || !compact_inactive;
             let label = if tab == InspectorTab::Review && !self.active_session.diffs.is_empty() {
                 format!("Review ({})", self.active_session.diffs.len())
             } else if tab == InspectorTab::Creator {
-                "Creator components".to_owned()
+                "Creator".to_owned()
             } else if tab == InspectorTab::Debug && !self.sse_debug_log.is_empty() {
                 format!("Debug ({})", self.sse_debug_log.len())
             } else {
                 tab.label().to_owned()
             };
+            let tip_label: SharedString = tab.label().into();
             tabs_row = tabs_row.child(
                 div()
                     .id(SharedString::from(format!("wb-tab-{}", tab.id())))
                     .h_full()
-                    .px(px(8.))
+                    .px(if show_label { px(8.) } else { px(7.) })
                     .border_b_2()
                     .border_color(if selected {
                         p.ink.gpui()
                     } else {
                         transparent_black()
                     })
-                    .hover(|st| st.bg(p.hover.gpui()))
+                    .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
+                    .text_color(if selected {
+                        p.ink.gpui()
+                    } else {
+                        p.muted.gpui()
+                    })
                     .flex()
                     .items_center()
                     .gap(px(5.))
                     .cursor_pointer()
+                    .tooltip(move |w, cx| Tooltip::new(tip_label.clone()).build(w, cx))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.open_inspector_ext(tab, window, cx);
                     }))
-                    .child(
-                        Text::new(a, label)
-                            .role(TextRole::Caption)
-                            .medium(selected)
-                            .muted(!selected),
-                    )
-                    .when(self.open_inspector_tabs.len() > 1 && selected, |row| {
+                    .child(extension_icon(tab).render(px(14.)))
+                    .when(show_label, |row| {
                         row.child(
-                            div()
-                                .id(SharedString::from(format!("wb-close-{}", tab.id())))
-                                .size(px(16.))
-                                .rounded(px(3.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_color(p.muted.gpui())
-                                .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    cx.stop_propagation();
-                                    app.close_inspector_ext(tab, cx);
-                                }))
-                                .child(RcIcon::Close.render(px(11.))),
+                            Text::new(a, label)
+                                .role(TextRole::Caption)
+                                .medium(selected)
+                                .muted(!selected),
                         )
-                    }),
+                    })
+                    .when(
+                        self.open_inspector_tabs.len() > 1
+                            && selected
+                            && tab != InspectorTab::Review,
+                        |row| {
+                            row.child(
+                                div()
+                                    .id(SharedString::from(format!("wb-close-{}", tab.id())))
+                                    .size(px(16.))
+                                    .rounded(px(3.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(p.muted.gpui())
+                                    .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        cx.stop_propagation();
+                                        app.close_inspector_ext(tab, cx);
+                                    }))
+                                    .child(RcIcon::Close.render(px(11.))),
+                            )
+                        },
+                    ),
             );
         }
 
@@ -293,17 +310,6 @@ impl RedcodeDesktop {
             .items_center()
             .gap(px(2.))
             .child(self.render_open_in_app_menu(a, cx))
-            .child(icon_button(
-                a,
-                "wb-open-folder",
-                RcIcon::Folder,
-                "Open project directory",
-                false,
-                false,
-                cx.listener(|app, _, _, cx| {
-                    app.open_active_directory_in_os(cx);
-                }),
-            ))
             .child(icon_button(
                 a,
                 "wb-move-down",
@@ -384,37 +390,30 @@ impl RedcodeDesktop {
                 InspectorTab::Btw,
                 InspectorTab::Debug,
             ];
-            let mut bottom_tabs_row = div().flex().items_center().gap(px(4.));
+            let mut bottom_tabs_row = div().flex().items_center().gap(px(2.));
             for tab in quick_bottom_tabs {
                 let sel = self.workbench_bottom_tab == tab;
-                bottom_tabs_row = bottom_tabs_row.child(
-                    div()
-                        .id(SharedString::from(format!("wb-bot-tab-{}", tab.id())))
-                        .h(px(34.))
-                        .px(px(8.))
-                        .border_b_2()
-                        .border_color(if sel {
-                            p.ink.gpui()
-                        } else {
-                            transparent_black()
-                        })
-                        .hover(|st| st.bg(p.hover.gpui()))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.workbench_bottom_tab = tab;
-                            app.load_inspector_tab_data(tab, window, cx);
-                            cx.notify();
-                        }))
-                        .child(
-                            Text::new(a, tab.label())
-                                .role(TextRole::Caption)
-                                .medium(sel)
-                                .muted(!sel),
-                        ),
-                );
+                bottom_tabs_row = bottom_tabs_row.child(icon_button(
+                    a,
+                    SharedString::from(format!("wb-bot-tab-{}", tab.id())),
+                    extension_icon(tab),
+                    tab.label(),
+                    sel,
+                    false,
+                    cx.listener(move |app, _, window, cx| {
+                        app.workbench_bottom_tab = tab;
+                        app.load_inspector_tab_data(tab, window, cx);
+                        cx.notify();
+                    }),
+                ));
             }
+            bottom_tabs_row = bottom_tabs_row.child(
+                div().pl(px(6.)).child(
+                    Text::new(a, self.workbench_bottom_tab.label())
+                        .role(TextRole::Caption)
+                        .medium(true),
+                ),
+            );
 
             let bottom_body = self.render_extension_body(self.workbench_bottom_tab, a, cx);
             root = root.child(

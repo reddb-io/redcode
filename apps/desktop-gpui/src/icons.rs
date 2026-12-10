@@ -5,11 +5,17 @@
 use reddb_design_system_gpui::{
     Appearance,
     gpui::{
-        component::{Icon, Sizable, tooltip::Tooltip},
+        component::{
+            Icon, Sizable, Size,
+            button::{Button as KitButton, ButtonVariants as _},
+            menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+            tooltip::Tooltip,
+        },
         prelude::FluentBuilder as _,
         *,
     },
 };
+use std::rc::Rc;
 
 /// Official RedCode UI icon identifiers matching `packages/ui/src/icons/catalog.ts`
 /// and `packages/ui/src/icons/icon/additional-icons.ts`.
@@ -70,6 +76,18 @@ pub enum RcIcon {
     ArrowUndoDown,
     Console,
     Sparkles,
+    MoreHorizontal,
+    DiffSplit,
+    DiffUnified,
+    Layers,
+    Clock,
+    FileCode,
+    Wrench,
+    Bell,
+    Keyboard,
+    Info,
+    Cpu,
+    Flask,
 }
 
 impl RcIcon {
@@ -129,6 +147,18 @@ impl RcIcon {
             Self::ArrowUndoDown => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="square"><path d="M4.08 11.09L1.75 8.75L4.08 6.42M2.33 8.75H12.54V3.21H7"/></svg>"#,
             Self::Console => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3.75 5.42L8.33 10L3.75 14.58M10.42 14.58H16.25"/></svg>"#,
             Self::Sparkles => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M8 1.5L9.5 6.5L14.5 8L9.5 9.5L8 14.5L6.5 9.5L1.5 8L6.5 6.5L8 1.5Z"/></svg>"#,
+            Self::MoreHorizontal => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/></svg>"#,
+            Self::DiffSplit => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><rect x="2" y="2.5" width="12" height="11"/><path d="M8 2.5V13.5"/></svg>"#,
+            Self::DiffUnified => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><rect x="2" y="2.5" width="12" height="11"/><path d="M4.5 6H11.5M4.5 9.5H9.5"/></svg>"#,
+            Self::Layers => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 2L14 5.2L8 8.4L2 5.2L8 2Z"/><path d="M2 8.2L8 11.4L14 8.2"/><path d="M2 11.2L8 14.4L14 11.2"/></svg>"#,
+            Self::Clock => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8.2L10.4 9.8"/></svg>"#,
+            Self::FileCode => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M3 1.75H9.5L13 5.25V14.25H3V1.75Z"/><path d="M6.5 8.5L5 10L6.5 11.5M9.5 8.5L11 10L9.5 11.5"/></svg>"#,
+            Self::Wrench => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><path d="M10.4 2.6A3.4 3.4 0 0 0 6.5 6.8L2.5 10.8L5.2 13.5L9.2 9.5A3.4 3.4 0 0 0 13.4 5.6L11.2 7.8L8.2 4.8L10.4 2.6Z"/></svg>"#,
+            Self::Bell => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><path d="M4 6.5A4 4 0 0 1 12 6.5V10L13.5 11.8H2.5L4 10V6.5Z"/><path d="M6.5 13.3A1.5 1.5 0 0 0 9.5 13.3"/></svg>"#,
+            Self::Keyboard => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><rect x="1.5" y="3.5" width="13" height="9"/><path d="M4 6.5H5M7 6.5H8M10 6.5H11M4.5 9.5H11.5"/></svg>"#,
+            Self::Info => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.2V11.2M8 5H8.01"/></svg>"#,
+            Self::Cpu => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><rect x="4" y="4" width="8" height="8"/><path d="M6.5 1.5V4M9.5 1.5V4M6.5 12V14.5M9.5 12V14.5M1.5 6.5H4M1.5 9.5H4M12 6.5H14.5M12 9.5H14.5"/></svg>"#,
+            Self::Flask => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M6 2H10M6.8 2V6L3 13.2H13L9.2 6V2"/></svg>"#,
         }
     }
 
@@ -236,4 +266,137 @@ pub fn icon_button_with_count(
                     ),
             )
         })
+}
+
+pub type GhostMenuCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Action entry for borderless ghost dropdown menus (`ghost_icon_dropdown` / `ghost_chip_dropdown`).
+#[derive(Clone)]
+pub struct GhostMenuItem {
+    pub label: SharedString,
+    pub disabled: bool,
+    pub invoke: GhostMenuCallback,
+}
+
+impl GhostMenuItem {
+    pub fn new(
+        label: impl Into<SharedString>,
+        invoke: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            disabled: false,
+            invoke: Rc::new(invoke),
+        }
+    }
+}
+
+fn populate_ghost_menu(mut menu: PopupMenu, items: &[GhostMenuItem]) -> PopupMenu {
+    for item in items {
+        let invoke = item.invoke.clone();
+        menu = menu.item(
+            PopupMenuItem::new(item.label.clone())
+                .disabled(item.disabled)
+                .on_click(move |_, w, cx| invoke(w, cx)),
+        );
+    }
+    menu
+}
+
+/// Capitalizes the first character of a mode/variant identifier (`creator` -> `Creator`, `high` -> `High`).
+pub fn capitalize_first(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        None => String::new(),
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+    }
+}
+
+/// Borderless `26×26` ghost icon button that opens a GPUI popup menu (used for composer `+`,
+/// session header `•••`, and workbench Open-in-App split trigger). Zero outlines or heavy borders.
+pub fn ghost_icon_dropdown(
+    a: &Appearance,
+    id: impl Into<ElementId>,
+    icon: RcIcon,
+    tooltip: impl Into<SharedString>,
+    anchor: Anchor,
+    items: Vec<GhostMenuItem>,
+) -> AnyElement {
+    let p = a.palette();
+    KitButton::new(id)
+        .ghost()
+        .compact()
+        .with_size(Size::Small)
+        .h(px(26.))
+        .min_w(px(26.))
+        .px(px(5.))
+        .rounded(a.radius())
+        .text_color(p.muted.gpui())
+        .tooltip(tooltip)
+        .child(icon.render(px(14.)))
+        .dropdown_menu_with_anchor(anchor, move |menu, _, _| populate_ghost_menu(menu, &items))
+        .into_any_element()
+}
+
+/// Borderless inline ghost trigger (`● Creator ⌄`, `✦ GPT-6.2-Sol ⌄`, `High ⌄`, `🧠 Single ⌄`, `Last turn ⌄`)
+/// matching RedCode's `ComposerChoicePopover` (`variant="ghost" size="sm"`). Zero box borders!
+#[allow(clippy::too_many_arguments)]
+pub fn ghost_chip_dropdown(
+    a: &Appearance,
+    id: impl Into<ElementId>,
+    dot_color: Option<Hsla>,
+    icon: Option<RcIcon>,
+    label: impl Into<SharedString>,
+    show_chevron: bool,
+    emphasized: bool,
+    tooltip: impl Into<SharedString>,
+    anchor: Anchor,
+    items: Vec<GhostMenuItem>,
+) -> AnyElement {
+    let p = a.palette();
+    let label_str: SharedString = label.into();
+    let fg = if emphasized {
+        p.ink.gpui()
+    } else {
+        p.muted.gpui()
+    };
+    KitButton::new(id)
+        .ghost()
+        .compact()
+        .with_size(Size::Small)
+        .h(px(26.))
+        .px(px(6.))
+        .rounded(a.radius())
+        .text_color(fg)
+        .tooltip(tooltip)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .when_some(dot_color, |row, color| {
+                    row.child(div().size(px(7.)).flex_none().rounded_full().bg(color))
+                })
+                .when_some(icon, |row, ic| row.child(ic.render(px(13.))))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(if emphasized {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .whitespace_nowrap()
+                        .child(label_str),
+                )
+                .when(show_chevron, |row| {
+                    row.child(
+                        div()
+                            .text_color(p.muted.gpui())
+                            .child(RcIcon::ChevronDown.render(px(11.))),
+                    )
+                }),
+        )
+        .dropdown_menu_with_anchor(anchor, move |menu, _, _| populate_ghost_menu(menu, &items))
+        .into_any_element()
 }
