@@ -1,3 +1,6 @@
 pub mod base64;
+pub mod equality;
+pub mod namespace;
+pub mod persist;
 pub mod schema;
 pub mod uuid;

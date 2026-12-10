@@ -301,6 +301,57 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 decode64 = "redcode_app::runtime::persistence::base64::decode64"
 
 [[module]]
+ts = "packages/app/src/runtime/persistence/equality.ts"
+status = "ported"
+rust = "runtime/persistence/equality.rs"
+module = "redcode_app::runtime::persistence::equality"
+ported_at = "2026-12-10T16:58:26Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/persistence/equality.ts" = "45485ab347b20bbe0b95800dbec3a8724ee07152"
+
+[module.symbols]
+same = "redcode_app::runtime::persistence::equality::same"
+
+[[module]]
+ts = "packages/app/src/runtime/persistence/namespace.ts"
+status = "ported"
+rust = "runtime/persistence/namespace.rs"
+module = "redcode_app::runtime::persistence::namespace"
+ported_at = "2026-12-10T16:59:00Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/persistence/namespace.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/persistence/namespace.test.ts" = "9223f294ad79e6847c97655e683b30893411925c"
+"packages/app/src/runtime/persistence/namespace.ts" = "c3ae8f423d355eb6be79d709ac12fba19da411fc"
+
+[module.symbols]
+NamespaceDriver = "redcode_app::runtime::persistence::namespace::NamespaceDriver"
+NamespaceStorage = "redcode_app::runtime::persistence::namespace::NamespaceStorage"
+createNamespaceStorage = "redcode_app::runtime::persistence::namespace::create_namespace_storage"
+namespaceFlushDelay = "runtime::persistence::namespace::NAMESPACE_FLUSH_DELAY"
+
+[[module]]
+ts = "packages/app/src/runtime/persistence/persist.ts"
+status = "ported"
+rust = "runtime/persistence/persist.rs"
+module = "redcode_app::runtime::persistence::persist"
+ported_at = "2026-12-10T16:59:09Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/persistence/persist.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/persistence/persist.test.ts" = "c79d85cf671866c662f2d3537553d6b4998e359c"
+"packages/app/src/runtime/persistence/persist.ts" = "2607ac153191aec49b6aa7d172408609dc2d4315"
+
+[module.symbols]
+flushPersisted = "redcode_app::runtime::persistence::persist::flush_persisted"
+persistSaveDelay = "runtime::persistence::persist::PERSIST_SAVE_DELAY"
+persistStore = "redcode_app::runtime::persistence::persist::persist_store"
+
+[[module]]
 ts = "packages/app/src/runtime/persistence/schema.ts"
 status = "ported"
 rust = "runtime/persistence/schema.rs"
@@ -395,6 +446,83 @@ parseReadableConfigInvalidError = "redcode_app::runtime::server::errors::parse_r
 sessionNotFoundError = "redcode_app::runtime::server::errors::session_not_found_error"
 
 [[module]]
+ts = "packages/app/src/runtime/server/global-sync/mcp.ts"
+status = "ported"
+rust = "runtime/server/global_sync/mcp.rs"
+module = "redcode_app::runtime::server::global_sync::mcp"
+ported_at = "2026-12-10T16:58:35Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/global-sync/mcp.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/global-sync/mcp.test.ts" = "be9ebdb82b6dadd572d71d8d1c7c74d96d979e5f"
+"packages/app/src/runtime/server/global-sync/mcp.ts" = "c1805ec73b52548c415b502447c5b235f017f231"
+
+[module.symbols]
+toggleMcp = "redcode_app::runtime::server::global_sync::mcp::toggle_mcp"
+
+[[module]]
+ts = "packages/app/src/runtime/server/global-sync/queue.ts"
+status = "ported"
+rust = "runtime/server/global_sync/queue.rs"
+module = "redcode_app::runtime::server::global_sync::queue"
+ported_at = "2026-12-10T16:58:52Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/global-sync/queue.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/global-sync/queue.test.ts" = "abda5127abc08e3c8730f6beb81e8e5439297aea"
+"packages/app/src/runtime/server/global-sync/queue.ts" = "62cd9ccf957e94962c9bb7fcf3e17b455254bf12"
+
+[module.symbols]
+createRefreshQueue = "redcode_app::runtime::server::global_sync::queue::create_refresh_queue"
+
+[[module]]
+ts = "packages/app/src/runtime/server/global-sync/types.ts"
+status = "ported"
+rust = "runtime/server/global_sync/types.rs"
+module = "redcode_app::runtime::server::global_sync::types"
+ported_at = "2026-12-10T16:58:26Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/global-sync/types.ts" = "19915bb638cfaea44c90f791592e2dbe81b56b09"
+
+[module.symbols]
+ChildOptions = "redcode_app::runtime::server::global_sync::types::ChildOptions"
+DIR_IDLE_TTL_MS = "redcode_app::runtime::server::global_sync::types::DIR_IDLE_TTL_MS"
+DirState = "redcode_app::runtime::server::global_sync::types::DirState"
+DisposeCheck = "redcode_app::runtime::server::global_sync::types::DisposeCheck"
+EvictPlan = "redcode_app::runtime::server::global_sync::types::EvictPlan"
+IconCache = "redcode_app::runtime::server::global_sync::types::IconCache"
+MAX_DIR_STORES = "redcode_app::runtime::server::global_sync::types::MAX_DIR_STORES"
+MetaCache = "redcode_app::runtime::server::global_sync::types::MetaCache"
+ProjectMeta = "redcode_app::runtime::server::global_sync::types::ProjectMeta"
+SESSION_RECENT_LIMIT = "redcode_app::runtime::server::global_sync::types::SESSION_RECENT_LIMIT"
+SESSION_RECENT_WINDOW = "redcode_app::runtime::server::global_sync::types::SESSION_RECENT_WINDOW"
+State = "redcode_app::runtime::server::global_sync::types::State"
+
+[[module]]
+ts = "packages/app/src/runtime/server/global-sync/utils.ts"
+status = "ported"
+rust = "runtime/server/global_sync/utils.rs"
+module = "redcode_app::runtime::server::global_sync::utils"
+ported_at = "2026-12-10T16:58:43Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/global-sync/utils.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/global-sync/utils.test.ts" = "2a39fce84f0c8f0f449cca830eb6de51c0e1bae1"
+"packages/app/src/runtime/server/global-sync/utils.ts" = "bc5f5855ddcb6fbb6e97eb91bdc07e3ad0b135c8"
+
+[module.symbols]
+cmp = "redcode_app::runtime::server::global_sync::utils::cmp"
+normalizeAgentList = "redcode_app::runtime::server::global_sync::utils::normalize_agent_list"
+normalizeProjectInfo = "redcode_app::runtime::server::global_sync::utils::normalize_project_info"
+normalizeProviderList = "redcode_app::runtime::server::global_sync::utils::normalize_provider_list"
+updateProjectInfo = "redcode_app::runtime::server::global_sync::utils::update_project_info"
+
+[[module]]
 ts = "packages/app/src/runtime/server/persistence.ts"
 status = "ported"
 rust = "runtime/server/persistence.rs"
@@ -486,6 +614,31 @@ ScopedKey = "redcode_app::runtime::server::scope::ScopedKey"
 ServerScope = "redcode_app::runtime::server::scope::ServerScope"
 SessionRouteKey = "redcode_app::runtime::server::scope::SessionRouteKey"
 SessionStateKey = "redcode_app::runtime::server::scope::SessionStateKey"
+
+[[module]]
+ts = "packages/app/src/runtime/server/types.ts"
+status = "ported"
+rust = "runtime/server/types.rs"
+module = "redcode_app::runtime::server::types"
+ported_at = "2026-12-10T16:58:26Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/types.ts" = "58cadd19123243cccd1333040f37f8a1e3a165c6"
+
+[module.symbols]
+Agent = "redcode_app::runtime::server::types::Agent"
+Config = "redcode_app::runtime::server::types::Config"
+FileContent = "redcode_app::runtime::server::types::FileContent"
+FileNode = "redcode_app::runtime::server::types::FileNode"
+LspStatus = "redcode_app::runtime::server::types::LspStatus"
+Model = "redcode_app::runtime::server::types::Model"
+Path = "redcode_app::runtime::server::types::Path"
+Project = "redcode_app::runtime::server::types::Project"
+Provider = "redcode_app::runtime::server::types::Provider"
+ProviderAuthResponse = "redcode_app::runtime::server::types::ProviderAuthResponse"
+ProviderListResponse = "redcode_app::runtime::server::types::ProviderListResponse"
+VcsInfo = "redcode_app::runtime::server::types::VcsInfo"
 
 [[module]]
 ts = "packages/app/src/servers/connect/pairing.ts"
@@ -874,6 +1027,30 @@ Tab = "redcode_app::shell::tabs::schema::Tab"
 Tabs = "redcode_app::shell::tabs::schema::Tabs"
 
 [[module]]
+ts = "packages/app/src/shell/titlebar/history.ts"
+status = "ported"
+rust = "shell/titlebar/history.rs"
+module = "redcode_app::shell::titlebar::history"
+ported_at = "2026-12-10T16:58:16Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/titlebar/history.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/titlebar/history.test.ts" = "a36c32082653fc078576f3913c854c037394ce1d"
+"packages/app/src/shell/titlebar/history.ts" = "762add01417219893438e5e2e92f794a4089a274"
+
+[module.symbols]
+HistoryLocation = "redcode_app::shell::titlebar::history::HistoryLocation"
+MAX_TITLEBAR_HISTORY = "redcode_app::shell::titlebar::history::MAX_TITLEBAR_HISTORY"
+TitlebarAction = "redcode_app::shell::titlebar::history::TitlebarAction"
+TitlebarHistory = "redcode_app::shell::titlebar::history::TitlebarHistory"
+applyPath = "redcode_app::shell::titlebar::history::apply_path"
+backPath = "redcode_app::shell::titlebar::history::back_path"
+forwardPath = "redcode_app::shell::titlebar::history::forward_path"
+pushPath = "redcode_app::shell::titlebar::history::push_path"
+trimHistory = "redcode_app::shell::titlebar::history::trim_history"
+
+[[module]]
 ts = "packages/app/src/shell/titlebar/session-events.ts"
 status = "ported"
 rust = "shell/titlebar/session_events.rs"
@@ -889,6 +1066,39 @@ SESSION_TABS_REMOVED_EVENT = "redcode_app::shell::titlebar::session_events::SESS
 SessionTabsRemovedDetail = "redcode_app::shell::titlebar::session_events::SessionTabsRemovedDetail"
 notifySessionTabsRemoved = "redcode_app::shell::titlebar::session_events::notify_session_tabs_removed"
 readSessionTabsRemovedDetail = "redcode_app::shell::titlebar::session_events::read_session_tabs_removed_detail"
+
+[[module]]
+ts = "packages/app/src/shell/titlebar/tab-order.ts"
+status = "ported"
+rust = "shell/titlebar/tab_order.rs"
+module = "redcode_app::shell::titlebar::tab_order"
+ported_at = "2026-12-10T16:57:58Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/titlebar/tab-order.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/titlebar/tab-order.test.ts" = "23765a5f081fb0054f88042466b3902398e8792c"
+"packages/app/src/shell/titlebar/tab-order.ts" = "e597d11d2843f57d1c525613e88fccb26eff5770"
+
+[module.symbols]
+adjacentTabKey = "redcode_app::shell::titlebar::tab_order::adjacent_tab_key"
+mergeVisibleTabOrder = "redcode_app::shell::titlebar::tab_order::merge_visible_tab_order"
+
+[[module]]
+ts = "packages/app/src/shell/titlebar/tab-title.ts"
+status = "ported"
+rust = "shell/titlebar/tab_title.rs"
+module = "redcode_app::shell::titlebar::tab_title"
+ported_at = "2026-12-10T16:58:08Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/titlebar/tab-title.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/titlebar/tab-title.test.ts" = "8c92e47bf0e3112ce1d232a652b260721a72bc44"
+"packages/app/src/shell/titlebar/tab-title.ts" = "99f25db31e1918f63d82b1f92919695fc4700735"
+
+[module.symbols]
+sessionTabTitle = "redcode_app::shell::titlebar::tab_title::session_tab_title"
 
 [[module]]
 ts = "packages/app/src/workspaces/files/types.ts"

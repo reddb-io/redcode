@@ -11,5 +11,6 @@ anyhow = "1"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 unicode-segmentation = "1"
 url = "2"
