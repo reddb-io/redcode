@@ -160,6 +160,29 @@ over = "redcode_app::util::context_usage::over"
 read = "redcode_app::util::context_usage::read"
 
 [[module]]
+ts = "packages/util/src/delegation-activity.ts"
+status = "ported"
+rust = "util/delegation_activity.rs"
+module = "redcode_app::util::delegation_activity"
+ported_at = "2026-12-10T13:36:15Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/test/delegation-activity.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/delegation-activity.ts" = "fa6381e236eaa3976d1be6295716a4c7f7e17a30"
+"packages/util/test/delegation-activity.test.ts" = "db499cf6949d9e155a411b0d30e7c741f17b83f4"
+
+[module.symbols]
+DelegationState = "redcode_app::util::delegation_activity::DelegationState"
+delegationActivity = "redcode_app::util::delegation_activity::delegation_activity"
+delegationReceipt = "redcode_app::util::delegation_activity::delegation_receipt"
+delegationSnapshot = "redcode_app::util::delegation_activity::delegation_snapshot"
+delegationStateText = "redcode_app::util::delegation_activity::delegation_state_text"
+liveChildState = "redcode_app::util::delegation_activity::live_child_state"
+nativeDelegationState = "redcode_app::util::delegation_activity::native_delegation_state"
+terminal = "redcode_app::util::delegation_activity::terminal"
+
+[[module]]
 ts = "packages/util/src/delegation-label.ts"
 status = "ported"
 rust = "util/delegation_label.rs"
@@ -174,6 +197,55 @@ tests = ["packages/util/test/delegation-label.test.ts"]
 
 [module.symbols]
 delegationLabel = "redcode_app::util::delegation_label::delegation_label"
+
+[[module]]
+ts = "packages/util/src/design-review.ts"
+status = "ported"
+rust = "util/design_review.rs"
+module = "redcode_app::util::design_review"
+ported_at = "2026-12-10T13:36:06Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/design-review.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/design-review.test.ts" = "8a1b7e39fb0453b442d517783c04636ed2d047d6"
+"packages/util/src/design-review.ts" = "9bf9178a3fc8aa1a2a15418d62c61abe40ec777d"
+
+[module.symbols]
+DESIGN_CANVAS_EVENT = "redcode_app::util::design_review::DESIGN_CANVAS_EVENT"
+DESIGN_CANVAS_TITLE = "redcode_app::util::design_review::DESIGN_CANVAS_TITLE"
+DesignCanvasAction = "redcode_app::util::design_review::DesignCanvasAction"
+Notice = "redcode_app::util::design_review::Notice"
+NoticeCode = "redcode_app::util::design_review::NoticeCode"
+designReviewURL = "redcode_app::util::design_review::design_review_url"
+getDesignReviewLink = "redcode_app::util::design_review::get_design_review_link"
+openDesignReview = "redcode_app::util::design_review::open_design_review"
+
+[[module]]
+ts = "packages/util/src/design-round-summary.ts"
+status = "ported"
+rust = "util/design_round_summary.rs"
+module = "redcode_app::util::design_round_summary"
+ported_at = "2026-12-10T13:35:58Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/design-round-summary.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/design-round-summary.test.ts" = "e7816416dfd2abb9467e0119688b80397ddb444f"
+"packages/util/src/design-round-summary.ts" = "a0e516862bc838cc9dcfb20c41b6ef91e22cfea7"
+
+[module.symbols]
+DesignRoundSummary = "redcode_app::util::design_round_summary::DesignRoundSummary"
+DesignShape = "redcode_app::util::design_round_summary::DesignShape"
+NoteShape = "redcode_app::util::design_round_summary::NoteShape"
+NoteStatus = "redcode_app::util::design_round_summary::NoteStatus"
+RevisionRef = "redcode_app::util::design_round_summary::RevisionRef"
+RoundStage = "redcode_app::util::design_round_summary::RoundStage"
+RoundSummary = "redcode_app::util::design_round_summary::RoundSummary"
+announcedOrdinals = "redcode_app::util::design_round_summary::announced_ordinals"
+designRoundSummary = "redcode_app::util::design_round_summary::design_round_summary"
+outcomeTally = "redcode_app::util::design_round_summary::outcome_tally"
+revisionOrdinal = "redcode_app::util::design_round_summary::revision_ordinal"
 
 [[module]]
 ts = "packages/util/src/encode.ts"
@@ -286,6 +358,22 @@ tone = "redcode_app::util::intelligence_label::tone"
 transportName = "redcode_app::util::intelligence_label::transport_name"
 
 [[module]]
+ts = "packages/util/src/monitor-label.ts"
+status = "ported"
+rust = "util/monitor_label.rs"
+module = "redcode_app::util::monitor_label"
+ported_at = "2026-12-10T13:40:39Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/test/monitor-label.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/monitor-label.ts" = "a1925d1e148bf46249fbf62679486d75c6329701"
+"packages/util/test/monitor-label.test.ts" = "db6f838d1004dfba8c845cc4ad587db8fc0440ce"
+
+[module.symbols]
+monitorLabel = "redcode_app::util::monitor_label::monitor_label"
+
+[[module]]
 ts = "packages/util/src/path.ts"
 status = "ported"
 rust = "util/path.rs"
@@ -310,6 +398,34 @@ owningWorktree = "redcode_app::util::path::owning_worktree"
 parsePathLineSuffix = "redcode_app::util::path::parse_path_line_suffix"
 sameDirectory = "redcode_app::util::path::same_directory"
 truncateMiddle = "redcode_app::util::path::truncate_middle"
+
+[[module]]
+ts = "packages/util/src/redact.ts"
+status = "ported"
+rust = "util/redact.rs"
+module = "redcode_app::util::redact"
+ported_at = "2026-12-10T13:37:21Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = [
+    "packages/util/src/redact-find.test.ts",
+    "packages/util/src/redact.test.ts",
+]
+
+[module.ts_blobs]
+"packages/util/src/redact-find.test.ts" = "095815835e6ba2ec8617b5e8d58b680babf0d1c2"
+"packages/util/src/redact.test.ts" = "251861c6405a783455a80c54751e9535a10dd596"
+"packages/util/src/redact.ts" = "b374a4c3541058bb340a6a721d42667595c78c21"
+
+[module.symbols]
+Confidence = "redcode_app::util::redact::Confidence"
+Finding = "redcode_app::util::redact::Finding"
+containsSecret = "redcode_app::util::redact::contains_secret"
+findSecrets = "redcode_app::util::redact::find_secrets"
+placeholder = "redcode_app::util::redact::placeholder"
+redact = "redcode_app::util::redact::redact"
+redactDeep = "redcode_app::util::redact::redact_deep"
+redactURL = "redcode_app::util::redact::redact_url"
+redactURLs = "redcode_app::util::redact::redact_urls"
 
 [[module]]
 ts = "packages/util/src/retry.ts"
@@ -379,3 +495,51 @@ tests = ["packages/util/src/uuid.test.ts"]
 
 [module.symbols]
 uuid = "redcode_app::util::uuid::uuid"
+
+[[module]]
+ts = "packages/util/src/voice-input.ts"
+status = "ported"
+rust = "util/voice_input.rs"
+module = "redcode_app::util::voice_input"
+ported_at = "2026-12-10T13:40:30Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/voice-input.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/voice-input.test.ts" = "8d15ab650f2ed58d30436a962248e6f7d0263fc1"
+"packages/util/src/voice-input.ts" = "ed9b8fafdc319f8739e3e2eb6f8360c95d0e405e"
+
+[module.symbols]
+VoiceState = "redcode_app::util::voice_input::VoiceState"
+createVoiceInput = "redcode_app::util::voice_input::create_voice_input"
+
+[[module]]
+ts = "packages/util/src/voice-realtime.ts"
+status = "ported"
+rust = "util/voice_realtime.rs"
+module = "redcode_app::util::voice_realtime"
+ported_at = "2026-12-10T13:36:23Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/util/src/voice-realtime.test.ts"]
+
+[module.ts_blobs]
+"packages/util/src/voice-realtime.test.ts" = "0e34ad3912f00ad1a342bdbb09f66f82ac61ab1f"
+"packages/util/src/voice-realtime.ts" = "432616d0cccccb6b6f7ca7ae661c57d0620dd035"
+
+[module.symbols]
+VoiceRealtime = "redcode_app::util::voice_realtime::VoiceRealtime"
+
+[[module]]
+ts = "packages/util/src/voice-recorder.ts"
+status = "ported"
+rust = "util/voice_recorder.rs"
+module = "redcode_app::util::voice_recorder"
+ported_at = "2026-12-10T13:36:31Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/util/src/voice-recorder.ts" = "7e32d1ceb080b01ec59296d574c8cb1425052ee8"
+
+[module.symbols]
+VoiceRecorder = "redcode_app::util::voice_recorder::VoiceRecorder"
+voiceAudioBase64 = "redcode_app::util::voice_recorder::voice_audio_base64"
