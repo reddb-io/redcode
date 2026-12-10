@@ -118,6 +118,76 @@ contextItemKey = "redcode_app::composer::schema::context_item_key"
 durableNote = "redcode_app::composer::schema::durable_note"
 
 [[module]]
+ts = "packages/app/src/home/sessions/records.ts"
+status = "ported"
+rust = "home/sessions/records.rs"
+module = "redcode_app::home::sessions::records"
+ported_at = "2026-12-10T16:00:28Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/home/sessions/records.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/home/sessions/records.test.ts" = "1927ab656f63070092083759140a1f3be80832f2"
+"packages/app/src/home/sessions/records.ts" = "7783b2d7c41c0de2ce018071424e2f2a51cbe0fc"
+
+[module.symbols]
+HomeSessionRecord = "redcode_app::home::sessions::records::HomeSessionRecord"
+buildHomeSessionRecords = "redcode_app::home::sessions::records::build_home_session_records"
+homeProjectForSession = "redcode_app::home::sessions::records::home_project_for_session"
+homeSessionLocation = "redcode_app::home::sessions::records::home_session_location"
+
+[[module]]
+ts = "packages/app/src/runtime/extension/tab-strip-scroll.ts"
+status = "ported"
+rust = "runtime/extension/tab_strip_scroll.rs"
+module = "redcode_app::runtime::extension::tab_strip_scroll"
+ported_at = "2026-12-10T16:01:11Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/extension/tab-strip-scroll.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/extension/tab-strip-scroll.test.ts" = "f50f2a1d0ad3a9c2f846f31b5dafb3fc005a9938"
+"packages/app/src/runtime/extension/tab-strip-scroll.ts" = "3a0a7e181159dad5161b5f7190071113ab28041c"
+
+[module.symbols]
+createTabStripScroll = "redcode_app::runtime::extension::tab_strip_scroll::create_tab_strip_scroll"
+nextTabStripScrollLeft = "redcode_app::runtime::extension::tab_strip_scroll::next_tab_strip_scroll_left"
+
+[[module]]
+ts = "packages/app/src/runtime/extension/workbench-model.ts"
+status = "ported"
+rust = "runtime/extension/workbench_model.rs"
+module = "redcode_app::runtime::extension::workbench_model"
+ported_at = "2026-12-10T16:01:02Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/extension/workbench-model.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/extension/workbench-model.test.ts" = "b84a20218a61c857ff6fca80020ab76c795c9bcf"
+"packages/app/src/runtime/extension/workbench-model.ts" = "ce08c2c651de0f83f6708d06b64fcf429776fae5"
+
+[module.symbols]
+WORKBENCH_GROUP_MIN_HEIGHT = "redcode_app::runtime::extension::workbench_model::WORKBENCH_GROUP_MIN_HEIGHT"
+WORKBENCH_INITIAL = "redcode_app::runtime::extension::workbench_model::workbench_initial"
+WORKBENCH_RATIO = "redcode_app::runtime::extension::workbench_model::WORKBENCH_RATIO"
+WorkbenchGroup = "redcode_app::runtime::extension::workbench_model::WorkbenchGroup"
+WorkbenchState = "redcode_app::runtime::extension::workbench_model::WorkbenchState"
+adopt = "redcode_app::runtime::extension::workbench_model::adopt"
+arrange = "redcode_app::runtime::extension::workbench_model::arrange"
+clampRatio = "redcode_app::runtime::extension::workbench_model::clamp_ratio"
+companions = "redcode_app::runtime::extension::workbench_model::companions"
+groupOf = "redcode_app::runtime::extension::workbench_model::group_of"
+move = "redcode_app::runtime::extension::workbench_model::move_tabs"
+otherGroup = "redcode_app::runtime::extension::workbench_model::other_group"
+pick = "redcode_app::runtime::extension::workbench_model::pick"
+resize = "redcode_app::runtime::extension::workbench_model::resize"
+restore = "redcode_app::runtime::extension::workbench_model::restore"
+select = "redcode_app::runtime::extension::workbench_model::select"
+shown = "redcode_app::runtime::extension::workbench_model::shown"
+toggleExpanded = "redcode_app::runtime::extension::workbench_model::toggle_expanded"
+toggleMaximized = "redcode_app::runtime::extension::workbench_model::toggle_maximized"
+
+[[module]]
 ts = "packages/app/src/runtime/i18n/desktop-native.ts"
 status = "ported"
 rust = "runtime/i18n/desktop_native.rs"
@@ -332,6 +402,28 @@ selectQueuedCount = "redcode_app::runtime::server::request_queue_machine::select
 transitionRequestQueue = "redcode_app::runtime::server::request_queue_machine::transition_request_queue"
 
 [[module]]
+ts = "packages/app/src/servers/connect/pairing.ts"
+status = "ported"
+rust = "servers/connect/pairing.rs"
+module = "redcode_app::servers::connect::pairing"
+ported_at = "2026-12-10T16:01:19Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/servers/connect/pairing.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/servers/connect/pairing.test.ts" = "f4318640120a6c16a07615aaba610a577a5c24b2"
+"packages/app/src/servers/connect/pairing.ts" = "6db2ec0091062c357b3d4851a724b800977b6629"
+
+[module.symbols]
+Pairing = "redcode_app::servers::connect::pairing::Pairing"
+Redeemed = "redcode_app::servers::connect::pairing::Redeemed"
+bareServerAddress = "redcode_app::servers::connect::pairing::bare_server_address"
+legacyPairingLink = "redcode_app::servers::connect::pairing::legacy_pairing_link"
+pairingLink = "redcode_app::servers::connect::pairing::pairing_link"
+redeemPairingLink = "redcode_app::servers::connect::pairing::redeem_pairing_link"
+serverAddress = "redcode_app::servers::connect::pairing::server_address"
+
+[[module]]
 ts = "packages/app/src/session/handoff-machine.ts"
 status = "ported"
 rust = "session/handoff_machine.rs"
@@ -439,6 +531,145 @@ clampSessionPanelWidth = "redcode_app::session::session_panel_width::clamp_sessi
 sessionPanelWidthMax = "redcode_app::session::session_panel_width::session_panel_width_max"
 
 [[module]]
+ts = "packages/app/src/session/title.ts"
+status = "ported"
+rust = "session/title.rs"
+module = "redcode_app::session::title"
+ported_at = "2026-12-10T15:59:50Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/session/title.ts" = "8136b7f997efd0f3f400b3f7490a1aedf309dbe2"
+
+[module.symbols]
+sessionLabel = "redcode_app::session::title::session_label"
+sessionTitle = "redcode_app::session::title::session_title"
+
+[[module]]
+ts = "packages/app/src/shell/layout/helpers.ts"
+status = "ported"
+rust = "shell/layout/helpers.rs"
+module = "redcode_app::shell::layout::helpers"
+ported_at = "2026-12-10T16:00:17Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/layout/helpers.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/layout/helpers.test.ts" = "530922a8a902b5b7eb840b01839844727bf67fa7"
+"packages/app/src/shell/layout/helpers.ts" = "670bf33a0e90c91e9a529a8e30334646da37b84e"
+
+[module.symbols]
+closeHomeProject = "redcode_app::shell::layout::helpers::close_home_project"
+compareSessionTime = "redcode_app::shell::layout::helpers::compare_session_time"
+errorMessage = "redcode_app::shell::layout::helpers::error_message"
+homeProjectDirectories = "redcode_app::shell::layout::helpers::home_project_directories"
+projectForSession = "redcode_app::shell::layout::helpers::project_for_session"
+resolveProjectForSession = "redcode_app::shell::layout::helpers::resolve_project_for_session"
+resolveSessionDetailsProject = "redcode_app::shell::layout::helpers::resolve_session_details_project"
+toggleHomeProjectSelection = "redcode_app::shell::layout::helpers::toggle_home_project_selection"
+
+[[module]]
+ts = "packages/app/src/shell/navigation/agents-menu-model.ts"
+status = "ported"
+rust = "shell/navigation/agents_menu_model.rs"
+module = "redcode_app::shell::navigation::agents_menu_model"
+ported_at = "2026-12-10T15:59:50Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/shell/navigation/agents-menu-model.ts" = "53001883245d79f8754ad8dc80505ae86835b6a3"
+
+[module.symbols]
+AGENT_GROUPS = "redcode_app::shell::navigation::agents_menu_model::AGENT_GROUPS"
+AGENT_LABELS = "redcode_app::shell::navigation::agents_menu_model::AGENT_LABELS"
+AGENT_VIEWS = "redcode_app::shell::navigation::agents_menu_model::AGENT_VIEWS"
+AgentView = "redcode_app::shell::navigation::agents_menu_model::AgentView"
+
+[[module]]
+ts = "packages/app/src/shell/navigation/glyphs.ts"
+status = "ported"
+rust = "shell/navigation/glyphs.rs"
+module = "redcode_app::shell::navigation::glyphs"
+ported_at = "2026-12-10T16:00:37Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/shell/navigation/glyphs.ts" = "39e3adb4a9dde9190b982ba82ccf71730eacf392"
+
+[module.symbols]
+navigationGlyphs = "redcode_app::shell::navigation::glyphs::NAVIGATION_GLYPHS"
+
+[[module]]
+ts = "packages/app/src/shell/navigation/model.ts"
+status = "ported"
+rust = "shell/navigation/model.rs"
+module = "redcode_app::shell::navigation::model"
+ported_at = "2026-12-10T16:00:54Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/navigation/model.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/navigation/model.test.ts" = "594500ae6c4e9637f7acd69b6e94811cfc13c8eb"
+"packages/app/src/shell/navigation/model.ts" = "eaebcc1f00773f63d9259437ca63ee5fc0dcc90d"
+
+[module.symbols]
+NAVIGATION_BROWSE_ID = "redcode_app::shell::navigation::model::NAVIGATION_BROWSE_ID"
+NAVIGATION_DEFAULT_WIDTH = "redcode_app::shell::navigation::model::NAVIGATION_DEFAULT_WIDTH"
+NAVIGATION_MAX_WIDTH = "redcode_app::shell::navigation::model::NAVIGATION_MAX_WIDTH"
+NAVIGATION_MIN_WIDTH = "redcode_app::shell::navigation::model::NAVIGATION_MIN_WIDTH"
+NAVIGATION_PANEL_ID = "redcode_app::shell::navigation::model::NAVIGATION_PANEL_ID"
+NAVIGATION_PROJECT_LIMIT = "redcode_app::shell::navigation::model::NAVIGATION_PROJECT_LIMIT"
+NAVIGATION_RECENT_LIMIT = "redcode_app::shell::navigation::model::NAVIGATION_RECENT_LIMIT"
+NavigationAge = "redcode_app::shell::navigation::model::NavigationAge"
+NavigationDay = "redcode_app::shell::navigation::model::NavigationDay"
+NavigationElapsed = "redcode_app::shell::navigation::model::NavigationElapsed"
+NavigationInput = "redcode_app::shell::navigation::model::NavigationInput"
+NavigationProject = "redcode_app::shell::navigation::model::NavigationProject"
+NavigationProjectLike = "redcode_app::shell::navigation::model::NavigationProjectLike"
+NavigationSession = "redcode_app::shell::navigation::model::NavigationSession"
+NavigationTree = "redcode_app::shell::navigation::model::NavigationTree"
+PinnedSession = "redcode_app::shell::navigation::model::PinnedSession"
+SESSION_STATUSES = "redcode_app::shell::navigation::model::SESSION_STATUSES"
+SessionStatus = "redcode_app::shell::navigation::model::SessionStatus"
+agentSessionTrees = "redcode_app::shell::navigation::model::agent_session_trees"
+buildNavigationTree = "redcode_app::shell::navigation::model::build_navigation_tree"
+clampNavigationWidth = "redcode_app::shell::navigation::model::clamp_navigation_width"
+groupByDay = "redcode_app::shell::navigation::model::group_by_day"
+navigationAge = "redcode_app::shell::navigation::model::navigation_age"
+navigationElapsed = "redcode_app::shell::navigation::model::navigation_elapsed"
+navigationProjectKey = "redcode_app::shell::navigation::model::navigation_project_key"
+navigationSessionOrder = "redcode_app::shell::navigation::model::navigation_session_order"
+nextSessionAwaitingUser = "redcode_app::shell::navigation::model::next_session_awaiting_user"
+rollupSessionStatus = "redcode_app::shell::navigation::model::rollup_session_status"
+sessionAwaitsUser = "redcode_app::shell::navigation::model::session_awaits_user"
+sessionStatus = "redcode_app::shell::navigation::model::session_status"
+stepNavigation = "redcode_app::shell::navigation::model::step_navigation"
+togglePinned = "redcode_app::shell::navigation::model::toggle_pinned"
+
+[[module]]
+ts = "packages/app/src/shell/navigation/resource-history.ts"
+status = "ported"
+rust = "shell/navigation/resource_history.rs"
+module = "redcode_app::shell::navigation::resource_history"
+ported_at = "2026-12-10T16:00:46Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/navigation/resource-history.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/navigation/resource-history.test.ts" = "8cf8a77fa03343de314bc181015f4bf12b2ab838"
+"packages/app/src/shell/navigation/resource-history.ts" = "0ca1c3d3980c496e566ae318020996d8f8e0bf80"
+
+[module.symbols]
+RETENTION = "redcode_app::shell::navigation::resource_history::RETENTION"
+ResourcePoint = "redcode_app::shell::navigation::resource_history::ResourcePoint"
+Retention = "redcode_app::shell::navigation::resource_history::Retention"
+executionHistory = "redcode_app::shell::navigation::resource_history::execution_history"
+loadHistory = "redcode_app::shell::navigation::resource_history::load_history"
+recordExecutions = "redcode_app::shell::navigation::resource_history::record_executions"
+recordHistory = "redcode_app::shell::navigation::resource_history::record_history"
+setHistoryRetention = "redcode_app::shell::navigation::resource_history::set_history_retention"
+
+[[module]]
 ts = "packages/app/src/workspaces/files/types.ts"
 status = "ported"
 rust = "workspaces/files/types.rs"
@@ -455,6 +686,50 @@ FileState = "redcode_app::workspaces::files::types::FileState"
 FileViewState = "redcode_app::workspaces::files::types::FileViewState"
 SelectedLineRange = "redcode_app::workspaces::files::types::SelectedLineRange"
 selectionFromLines = "redcode_app::workspaces::files::types::selection_from_lines"
+
+[[module]]
+ts = "packages/app/src/workspaces/path-key.ts"
+status = "ported"
+rust = "workspaces/path_key.rs"
+module = "redcode_app::workspaces::path_key"
+ported_at = "2026-12-10T15:59:50Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/workspaces/path-key.ts" = "74b48f164441df3700b86e570429476f2de36cfe"
+
+[module.symbols]
+PathKey = "redcode_app::workspaces::path_key::PathKey"
+pathKey = "redcode_app::workspaces::path_key::path_key"
+
+[[module]]
+ts = "packages/app/src/workspaces/paths.ts"
+status = "ported"
+rust = "workspaces/paths.rs"
+module = "redcode_app::workspaces::paths"
+ported_at = "2026-12-10T16:00:04Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/workspaces/paths.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/workspaces/paths.test.ts" = "85ed978f424a13d1a07261d32836a1c6904faafd"
+"packages/app/src/workspaces/paths.ts" = "7e68065e0cf37955f75215dbb7f529cd4b1ba7aa"
+
+[module.symbols]
+WorkspaceDeleteInspection = "redcode_app::workspaces::paths::WorkspaceDeleteInspection"
+filterWorkspaceInventory = "redcode_app::workspaces::paths::filter_workspace_inventory"
+inspectWorkspaceDeletion = "redcode_app::workspaces::paths::inspect_workspace_deletion"
+isProjectDirectory = "redcode_app::workspaces::paths::is_project_directory"
+isWorkspaceDirectory = "redcode_app::workspaces::paths::is_workspace_directory"
+isWorkspaceSelection = "redcode_app::workspaces::paths::is_workspace_selection"
+managedWorkspaceDirectories = "redcode_app::workspaces::paths::managed_workspace_directories"
+mergeWorkspaceSessionInventory = "redcode_app::workspaces::paths::merge_workspace_session_inventory"
+removeWorkspacesSequentially = "redcode_app::workspaces::paths::remove_workspaces_sequentially"
+sessionsForWorkspace = "redcode_app::workspaces::paths::sessions_for_workspace"
+workspaceDefaultSelection = "redcode_app::workspaces::paths::workspace_default_selection"
+workspaceDirectories = "redcode_app::workspaces::paths::workspace_directories"
+workspaceInventory = "redcode_app::workspaces::paths::workspace_inventory"
+workspaceSelectionDestination = "redcode_app::workspaces::paths::workspace_selection_destination"
 
 [[module]]
 ts = "packages/schema/src/agent-tools.ts"
