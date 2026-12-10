@@ -750,6 +750,53 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 "packages/app/src/runtime/persistence/uuid.ts" = "5cb1011db511233a73402d873fcb226210d9ff93"
 
 [[module]]
+ts = "packages/app/src/runtime/platform/keyboard.ts"
+status = "ported"
+rust = "runtime/platform/keyboard.rs"
+module = "redcode_app::runtime::platform::keyboard"
+ported_at = "2026-12-10T20:41:26Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/platform/keyboard.ts" = "187deed8feea4019b716699a02a1da3532f21ebe"
+
+[module.symbols]
+KeyboardInsets = "redcode_app::runtime::platform::keyboard::KeyboardInsets"
+
+[[module]]
+ts = "packages/app/src/runtime/platform/pwa.ts"
+status = "ported"
+rust = "runtime/platform/pwa.rs"
+module = "redcode_app::runtime::platform::pwa"
+ported_at = "2026-12-10T20:41:12Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/test-browser/pwa-route.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/platform/pwa.ts" = "ef9db46c15568aa8dbe553e6346cd805e77038a8"
+"packages/app/test-browser/pwa-route.test.ts" = "0745dfc440e76dbd96069ffbc7300ec7227610c2"
+
+[module.symbols]
+PwaRoutePersistence = "redcode_app::runtime::platform::pwa::PwaRoutePersistence"
+createPwaInstallation = "redcode_app::runtime::platform::pwa::create_pwa_installation"
+isStandalone = "redcode_app::runtime::platform::pwa::is_standalone"
+restorePwaRoute = "redcode_app::runtime::platform::pwa::restore_pwa_route"
+
+[[module]]
+ts = "packages/app/src/runtime/platform/web-update.ts"
+status = "ported"
+rust = "runtime/platform/web_update.rs"
+module = "redcode_app::runtime::platform::web_update"
+ported_at = "2026-12-10T20:41:19Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/platform/web-update.ts" = "3885318aefbb36631e6a632c48b9c504e40657a5"
+
+[module.symbols]
+startWebUpdate = "redcode_app::runtime::platform::web_update::start_web_update"
+
+[[module]]
 ts = "packages/app/src/runtime/server/api.ts"
 status = "ported"
 rust = "runtime/server/api.rs"
@@ -1282,6 +1329,28 @@ downloadSessionExport = "redcode_app::session::commands::export::download_sessio
 fetchSessionExport = "redcode_app::session::commands::export::fetch_session_export"
 saveSessionExport = "redcode_app::session::commands::export::save_session_export"
 sessionExportFilename = "redcode_app::session::commands::export::session_export_filename"
+
+[[module]]
+ts = "packages/app/src/session/composer/queue.ts"
+status = "ported"
+rust = "session/composer/queue.rs"
+module = "redcode_app::session::composer::queue"
+ported_at = "2026-12-10T20:40:47Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/composer/queue.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/composer/queue.test.ts" = "561b3f274ac8dbbe732d1e9f3eb36892a48cd234"
+"packages/app/src/session/composer/queue.ts" = "e925a7f306af10bdeb2f1435e0122babdd733aaf"
+
+[module.symbols]
+QueuedPrompt = "redcode_app::session::composer::queue::QueuedPrompt"
+SessionQueue = "redcode_app::session::composer::queue::SessionQueue"
+SessionQueueView = "redcode_app::session::composer::queue::SessionQueueView"
+createSessionQueue = "redcode_app::session::composer::queue::create_session_queue"
+queuedPromptAttachments = "redcode_app::session::composer::queue::queued_prompt_attachments"
+queuedPromptRows = "redcode_app::session::composer::queue::queued_prompt_rows"
+queuedPromptText = "redcode_app::session::composer::queue::queued_prompt_text"
 
 [[module]]
 ts = "packages/app/src/session/composer/selection.ts"
@@ -2780,6 +2849,25 @@ tests = ["packages/gui-extensions/src/terminal/persistent-connection.test.ts"]
 
 [module.symbols]
 persistentConnection = "redcode_app::gui_extensions::terminal::persistent_connection::persistent_connection"
+
+[[module]]
+ts = "packages/gui-extensions/src/terminal/serialize.ts"
+status = "ported"
+rust = "gui_extensions/terminal/serialize.rs"
+module = "redcode_app::gui_extensions::terminal::serialize"
+ported_at = "2026-12-10T20:41:04Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/terminal/serialize.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/terminal/serialize.test.ts" = "7cc7cef70c19edf66f94c3696ba7e93815375a76"
+"packages/gui-extensions/src/terminal/serialize.ts" = "72036f4ae2709d352260ede34ae6ee25aac55a9e"
+
+[module.symbols]
+IHTMLSerializeOptions = "redcode_app::gui_extensions::terminal::serialize::IHTMLSerializeOptions"
+ISerializeOptions = "redcode_app::gui_extensions::terminal::serialize::ISerializeOptions"
+ISerializeRange = "redcode_app::gui_extensions::terminal::serialize::ISerializeRange"
+SerializeAddon = "redcode_app::gui_extensions::terminal::serialize::SerializeAddon"
 
 [[module]]
 ts = "packages/gui-extensions/src/terminal/state.ts"
