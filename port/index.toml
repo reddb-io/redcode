@@ -511,6 +511,22 @@ getConfiguredAgentVariant = "redcode_app::providers::models::variant::get_config
 resolveModelVariant = "redcode_app::providers::models::variant::resolve_model_variant"
 
 [[module]]
+ts = "packages/app/src/runtime/animated-presence.ts"
+status = "ported"
+rust = "runtime/animated_presence.rs"
+module = "redcode_app::runtime::animated_presence"
+ported_at = "2026-12-10T21:30:10Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/test-browser/animated-presence-state.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/animated-presence.ts" = "33be140cd69a5d7ad384dc7e9e4a625d853ac625"
+"packages/app/test-browser/animated-presence-state.test.ts" = "1fc2282cdce4ab33945be1bccf624521eead5550"
+
+[module.symbols]
+createAnimatedPresence = "redcode_app::runtime::animated_presence::create_animated_presence"
+
+[[module]]
 ts = "packages/app/src/runtime/extension/ipc.ts"
 status = "ported"
 rust = "runtime/extension/ipc.rs"
@@ -795,6 +811,17 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 
 [module.symbols]
 startWebUpdate = "redcode_app::runtime::platform::web_update::start_web_update"
+
+[[module]]
+ts = "packages/app/src/runtime/polyfills.ts"
+status = "ported"
+rust = "runtime/polyfills.rs"
+module = "redcode_app::runtime::polyfills"
+ported_at = "2026-12-10T21:30:19Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/polyfills.ts" = "cf609290df5ecea515a262e9cead67925880e299"
 
 [[module]]
 ts = "packages/app/src/runtime/server/api.ts"
@@ -2470,6 +2497,22 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 
 [module.symbols]
 directoryPickerKind = "redcode_app::workspaces::selection::policy::directory_picker_kind"
+
+[[module]]
+ts = "packages/app/vite.icons.ts"
+status = "ported"
+rust = "vite_icons.rs"
+module = "redcode_app::vite_icons"
+ported_at = "2026-12-10T21:30:26Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/vite.icons.test.ts"]
+
+[module.ts_blobs]
+"packages/app/vite.icons.test.ts" = "b89c991b2d7c7736d4244f366420ebe969096877"
+"packages/app/vite.icons.ts" = "3efc2d9a0e7284ef272a79dbcc9f26e9a3833577"
+
+[module.symbols]
+icons = "redcode_app::vite_icons::icons"
 
 [[module]]
 ts = "packages/gui-extensions/src/browser/address.ts"
@@ -4894,6 +4937,28 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 installLineCommentStyles = "redcode_app::session_ui::components::line_comment_styles::install_line_comment_styles"
 lineCommentStyles = "session_ui::components::line_comment_styles::LINE_COMMENT_STYLES"
+
+[[module]]
+ts = "packages/session-ui/src/components/markdown-cache.tsx"
+status = "ported"
+rust = "session_ui/components/markdown_cache.rs"
+module = "redcode_app::session_ui::components::markdown_cache"
+ported_at = "2026-12-10T21:30:01Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/markdown-cache.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-cache.test.ts" = "22f3f381f6de5d6a78733e04cdfef38bebc0478a"
+"packages/session-ui/src/components/markdown-cache.tsx" = "6f67772c56571ed328218e25bd9c841b82382b05"
+
+[module.symbols]
+MarkdownCacheEntry = "redcode_app::session_ui::components::markdown_cache::MarkdownCacheEntry"
+getCachedMarkdown = "redcode_app::session_ui::components::markdown_cache::get_cached_markdown"
+getReadyMarkdown = "redcode_app::session_ui::components::markdown_cache::get_ready_markdown"
+preloadMarkdown = "redcode_app::session_ui::components::markdown_cache::preload_markdown"
+renderCachedMarkdown = "redcode_app::session_ui::components::markdown_cache::render_cached_markdown"
+sanitizeMarkdown = "redcode_app::session_ui::components::markdown_cache::sanitize_markdown"
+touchCachedMarkdown = "redcode_app::session_ui::components::markdown_cache::touch_cached_markdown"
 
 [[module]]
 ts = "packages/session-ui/src/components/markdown-code-state.ts"

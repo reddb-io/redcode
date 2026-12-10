@@ -15,4 +15,5 @@ pub mod settings;
 pub mod shell;
 pub mod ui;
 pub mod util;
+pub mod vite_icons;
 pub mod workspaces;

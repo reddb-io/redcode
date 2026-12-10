@@ -1,6 +1,7 @@
 pub mod apply_patch_file;
 pub mod clock;
 pub mod line_comment_styles;
+pub mod markdown_cache;
 pub mod markdown_code_state;
 pub mod markdown_image;
 pub mod markdown_inline_code_kind;
