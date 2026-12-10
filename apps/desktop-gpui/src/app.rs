@@ -248,10 +248,10 @@ impl RedcodeDesktop {
         let send_on_enter = prefs.send_on_enter;
         let composer_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(2, 8)
+                .auto_grow(1, 8)
                 .soft_wrap(true)
                 .submit_on_enter(send_on_enter)
-                .placeholder("Ask anything, / for commands, @ for context…")
+                .placeholder("Ask anything, @ to mention, / for commands")
         });
         let _composer_observer = cx.observe(&composer_input, |app, input, cx| {
             // Typing `!` alone in normal mode enters Shell mode (1:1 with suggestions/machine.ts:110).

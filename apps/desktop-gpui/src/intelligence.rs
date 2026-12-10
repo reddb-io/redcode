@@ -3,7 +3,9 @@
 
 use crate::app::RedcodeDesktop;
 use crate::composer::ReasoningMode;
-use crate::icons::{GhostMenuItem, RcIcon, ghost_chip_dropdown, icon_button};
+use crate::icons::{
+    GhostMenuItem, RcIcon, ghost_chip_dropdown, ghost_icon_dropdown, icon_button,
+};
 use crate::state::{Page, SettingsSection, truncate_chars};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
@@ -91,6 +93,16 @@ impl RedcodeDesktop {
         let label = self.reasoning_footer_label();
         let active = self.reasoning_mode == ReasoningMode::Dual
             || self.reasoning_mode == ReasoningMode::Observe;
+        if !active {
+            return ghost_icon_dropdown(
+                a,
+                "composer-reasoning-s1s2",
+                RcIcon::Brain,
+                format!("Reasoning: {label} (S1/S2 dual-reasoning)"),
+                Anchor::BottomLeft,
+                actions,
+            );
+        }
         ghost_chip_dropdown(
             a,
             "composer-reasoning-s1s2",
@@ -98,7 +110,7 @@ impl RedcodeDesktop {
             Some(RcIcon::Brain),
             label,
             true,
-            active,
+            true,
             "System 1 / System 2 dual-reasoning mode",
             Anchor::BottomLeft,
             actions,

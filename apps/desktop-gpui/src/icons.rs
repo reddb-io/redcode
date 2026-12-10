@@ -312,8 +312,8 @@ pub fn capitalize_first(value: &str) -> String {
     }
 }
 
-/// Borderless `26×26` ghost icon button that opens a GPUI popup menu (used for composer `+`,
-/// session header `•••`, and workbench Open-in-App split trigger). Zero outlines or heavy borders.
+/// Borderless `24×24` ghost icon button that opens a GPUI popup menu (used for composer `+`,
+/// S1/S2 brain icon, session header `•••`, and workbench Open-in-App split trigger).
 pub fn ghost_icon_dropdown(
     a: &Appearance,
     id: impl Into<ElementId>,
@@ -326,10 +326,10 @@ pub fn ghost_icon_dropdown(
     KitButton::new(id)
         .ghost()
         .compact()
-        .with_size(Size::Small)
-        .h(px(26.))
-        .min_w(px(26.))
-        .px(px(5.))
+        .with_size(Size::XSmall)
+        .h(px(24.))
+        .min_w(px(24.))
+        .px(px(4.))
         .rounded(a.radius())
         .text_color(p.muted.gpui())
         .tooltip(tooltip)
@@ -338,15 +338,16 @@ pub fn ghost_icon_dropdown(
         .into_any_element()
 }
 
-/// Borderless inline ghost trigger (`● Creator ⌄`, `✦ GPT-6.2-Sol ⌄`, `High ⌄`, `🧠 Single ⌄`, `Last turn ⌄`)
-/// matching RedCode's `ComposerChoicePopover` (`variant="ghost" size="sm"`). Zero box borders!
+/// Borderless inline ghost trigger (`● Creator ⌄`, `✦ GPT-6.2-Sol High ⌄`, `Last turn ⌄`)
+/// with optional secondary muted suffix (e.g. effort level beside model name).
 #[allow(clippy::too_many_arguments)]
-pub fn ghost_chip_dropdown(
+pub fn ghost_chip_dropdown_with_suffix(
     a: &Appearance,
     id: impl Into<ElementId>,
     dot_color: Option<Hsla>,
-    icon: Option<RcIcon>,
+    icon: Option<(RcIcon, Option<Hsla>)>,
     label: impl Into<SharedString>,
+    suffix: Option<SharedString>,
     show_chevron: bool,
     emphasized: bool,
     tooltip: impl Into<SharedString>,
@@ -363,9 +364,9 @@ pub fn ghost_chip_dropdown(
     KitButton::new(id)
         .ghost()
         .compact()
-        .with_size(Size::Small)
-        .h(px(26.))
-        .px(px(6.))
+        .with_size(Size::XSmall)
+        .h(px(24.))
+        .px(px(5.))
         .rounded(a.radius())
         .text_color(fg)
         .tooltip(tooltip)
@@ -373,11 +374,18 @@ pub fn ghost_chip_dropdown(
             div()
                 .flex()
                 .items_center()
-                .gap(px(5.))
+                .gap(px(4.))
                 .when_some(dot_color, |row, color| {
-                    row.child(div().size(px(7.)).flex_none().rounded_full().bg(color))
+                    row.child(div().size(px(6.)).flex_none().rounded_full().bg(color))
                 })
-                .when_some(icon, |row, ic| row.child(ic.render(px(13.))))
+                .when_some(icon, |row, (ic, tint)| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .text_color(tint.unwrap_or(fg))
+                            .child(ic.render(px(13.))),
+                    )
+                })
                 .child(
                     div()
                         .text_size(px(12.))
@@ -389,14 +397,52 @@ pub fn ghost_chip_dropdown(
                         .whitespace_nowrap()
                         .child(label_str),
                 )
+                .when_some(suffix, |row, suf| {
+                    row.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(p.muted.gpui())
+                            .whitespace_nowrap()
+                            .child(suf),
+                    )
+                })
                 .when(show_chevron, |row| {
                     row.child(
                         div()
                             .text_color(p.muted.gpui())
-                            .child(RcIcon::ChevronDown.render(px(11.))),
+                            .child(RcIcon::ChevronDown.render(px(10.))),
                     )
                 }),
         )
         .dropdown_menu_with_anchor(anchor, move |menu, _, _| populate_ghost_menu(menu, &items))
         .into_any_element()
+}
+
+/// Borderless inline ghost trigger without suffix.
+#[allow(clippy::too_many_arguments)]
+pub fn ghost_chip_dropdown(
+    a: &Appearance,
+    id: impl Into<ElementId>,
+    dot_color: Option<Hsla>,
+    icon: Option<RcIcon>,
+    label: impl Into<SharedString>,
+    show_chevron: bool,
+    emphasized: bool,
+    tooltip: impl Into<SharedString>,
+    anchor: Anchor,
+    items: Vec<GhostMenuItem>,
+) -> AnyElement {
+    ghost_chip_dropdown_with_suffix(
+        a,
+        id,
+        dot_color,
+        icon.map(|ic| (ic, None)),
+        label,
+        None,
+        show_chevron,
+        emphasized,
+        tooltip,
+        anchor,
+        items,
+    )
 }

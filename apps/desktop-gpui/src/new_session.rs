@@ -395,22 +395,21 @@ impl RedcodeDesktop {
                             .child(
                                 div()
                                     .w_full()
-                                    .rounded(a.panel_radius())
-                                    .bg(p.raised.gpui())
+                                    .rounded(px(14.))
+                                    .bg(p.sunken.gpui())
                                     .border_1()
                                     .border_color(tinted_border)
-                                    .px(s.inset_md())
-                                    .py(s.inset_sm())
+                                    .px(px(12.))
+                                    .pt(px(9.))
+                                    .pb(px(7.))
                                     .flex()
                                     .flex_col()
-                                    .gap(s.gap_sm())
+                                    .gap(px(4.))
                                     .child(
                                         div()
                                             .id("draft-composer-editor-box")
-                                            .min_h(px(54.))
-                                            .px(px(6.))
-                                            .pt(px(6.))
-                                            .pb(px(2.))
+                                            .min_h(px(24.))
+                                            .px(px(2.))
                                             .cursor_text()
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.composer_input.update(cx, |st, cx| {
@@ -420,22 +419,16 @@ impl RedcodeDesktop {
                                             .flex()
                                             .items_start()
                                             .gap(px(6.))
-                                            .child(
-                                                div()
-                                                    .pt(px(2.))
-                                                    .text_size(a.text_size(TextRole::Body))
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(if self.composer_mode == ComposerMode::Shell {
-                                                        p.primary.gpui()
-                                                    } else {
-                                                        p.muted.gpui()
-                                                    })
-                                                    .child(if self.composer_mode == ComposerMode::Shell {
-                                                        "$"
-                                                    } else {
-                                                        "›"
-                                                    }),
-                                            )
+                                            .when(self.composer_mode == ComposerMode::Shell, |row| {
+                                                row.child(
+                                                    div()
+                                                        .pt(px(1.))
+                                                        .text_size(a.text_size(TextRole::Code))
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(p.primary.gpui())
+                                                        .child("$"),
+                                                )
+                                            })
                                             .child(
                                                 div().flex_1().min_w_0().child(
                                                     Textarea::new(&self.composer_input)
@@ -450,11 +443,11 @@ impl RedcodeDesktop {
                                     )
                                     .child(
                                         div()
-                                            .h(px(34.))
+                                            .h(px(28.))
                                             .flex()
                                             .items_center()
                                             .justify_between()
-                                            .gap(px(6.))
+                                            .gap(px(4.))
                                             .child(
                                                 div()
                                                     .flex()
@@ -481,7 +474,7 @@ impl RedcodeDesktop {
                                                         capitalize_first(&agent),
                                                         true,
                                                         true,
-                                                        "Choose writing mode (Ctrl+.)",
+                                                        "Writing mode (Ctrl+.)",
                                                         Anchor::BottomLeft,
                                                         mode_actions,
                                                     ))
@@ -490,10 +483,10 @@ impl RedcodeDesktop {
                                                             a,
                                                             "draft-model-dd",
                                                             None,
-                                                            Some(RcIcon::Models),
+                                                            Some(RcIcon::Sparkles),
                                                             truncate_chars(&model_label, 22),
                                                             true,
-                                                            false,
+                                                            true,
                                                             "Choose model",
                                                             Anchor::BottomLeft,
                                                             model_actions,
@@ -514,47 +507,29 @@ impl RedcodeDesktop {
                                             )
                                             .child(
                                                 div()
+                                                    .id("btn-draft-launch")
+                                                    .size(px(28.))
+                                                    .rounded_full()
+                                                    .bg(p.primary.gpui())
+                                                    .text_color(p.on_primary.gpui())
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(6.))
-                                                    .child(
-                                                        Text::new(
-                                                            a,
-                                                            if self.send_on_enter {
-                                                                "⏎ Send"
-                                                            } else {
-                                                                "Ctrl+⏎ Send"
-                                                            },
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .tooltip(|w, cx| {
+                                                        Tooltip::new(
+                                                            "Create session & send prompt (Enter)",
                                                         )
-                                                        .role(TextRole::Caption)
-                                                        .muted(true),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .id("btn-draft-launch")
-                                                            .size(px(28.))
-                                                            .rounded(a.radius())
-                                                            .bg(p.primary.gpui())
-                                                            .text_color(p.on_primary.gpui())
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .cursor_pointer()
-                                                            .tooltip(|w, cx| {
-                                                                Tooltip::new(
-                                                                    "Create session & send prompt",
-                                                                )
-                                                                .build(w, cx)
-                                                            })
-                                                            .on_click(cx.listener(
-                                                                |app, _, window, cx| {
-                                                                    app.submit_new_session_draft(
-                                                                        window, cx,
-                                                                    );
-                                                                },
-                                                            ))
-                                                            .child(RcIcon::ArrowUp.render(px(15.))),
-                                                    ),
+                                                        .build(w, cx)
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        |app, _, window, cx| {
+                                                            app.submit_new_session_draft(
+                                                                window, cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(RcIcon::ArrowUp.render(px(15.))),
                                             ),
                                     ),
                             )
