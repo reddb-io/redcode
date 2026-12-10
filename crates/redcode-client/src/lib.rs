@@ -125,6 +125,32 @@ mod tests {
         .expect("decode FileDiffInfo envelope");
         assert_eq!(diff.data[0].additions, 1);
 
+        let shell: DataEnvelope<ShellInfo> = serde_json::from_value(json!({
+            "location": { "directory": "/repo" },
+            "data": {
+                "id": "sh_1",
+                "status": "exited",
+                "command": "cargo test",
+                "cwd": "/repo",
+                "shell": "pwsh",
+                "exit": 0
+            }
+        }))
+        .expect("decode ShellInfo envelope");
+        assert_eq!(shell.data.exit, Some(0));
+
+        let out: DataEnvelope<ShellOutput> = serde_json::from_value(json!({
+            "location": { "directory": "/repo" },
+            "data": {
+                "output": "test result: ok.\n",
+                "cursor": 17,
+                "size": 17,
+                "truncated": false
+            }
+        }))
+        .expect("decode ShellOutput envelope");
+        assert_eq!(out.data.cursor, 17);
+
         let report: ReviewReport = serde_json::from_value(json!({
             "target": "#42",
             "verdict": "request_changes",

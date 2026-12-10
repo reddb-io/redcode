@@ -2,7 +2,8 @@
 
 use crate::models::{
     DataEnvelope, FileDiffInfo, FormInfo, HarnessSnapshot, PermissionReply, PermissionRequest,
-    ServerInfo, SessionInfo, SessionMessage, WorkerInvitation, WorkerSnapshot,
+    ServerInfo, SessionInfo, SessionMessage, ShellInfo, ShellOutput, WorkerInvitation,
+    WorkerSnapshot,
 };
 use crate::service::Endpoint;
 use crate::sse::{SseDecoder, SseEvent};
@@ -240,6 +241,73 @@ impl RedcodeClient {
 
     pub async fn list_harnesses(&self) -> Result<HarnessSnapshot, ClientError> {
         self.send_json(self.request(Method::GET, "/api/harness")).await
+    }
+
+    pub async fn list_shells(&self, directory: &str) -> Result<Vec<ShellInfo>, ClientError> {
+        let envelope: DataEnvelope<Vec<ShellInfo>> = self
+            .send_json(
+                self.request(Method::GET, "/api/shell")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn run_shell(
+        &self,
+        directory: &str,
+        command: &str,
+    ) -> Result<ShellInfo, ClientError> {
+        let envelope: DataEnvelope<ShellInfo> = self
+            .send_json(
+                self.request(Method::POST, "/api/shell")
+                    .query(&[("directory", directory)])
+                    .json(&json!({ "command": command })),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn get_shell(
+        &self,
+        directory: &str,
+        shell_id: &str,
+    ) -> Result<ShellInfo, ClientError> {
+        let path = format!("/api/shell/{shell_id}");
+        let envelope: DataEnvelope<ShellInfo> = self
+            .send_json(
+                self.request(Method::GET, &path)
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn shell_output(
+        &self,
+        directory: &str,
+        shell_id: &str,
+        cursor: u64,
+        limit: u64,
+    ) -> Result<ShellOutput, ClientError> {
+        let path = format!("/api/shell/{shell_id}/output");
+        let envelope: DataEnvelope<ShellOutput> = self
+            .send_json(self.request(Method::GET, &path).query(&[
+                ("directory", directory),
+                ("cursor", &cursor.to_string()),
+                ("limit", &limit.to_string()),
+            ]))
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn kill_shell(&self, directory: &str, shell_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/shell/{shell_id}");
+        self.send_empty(
+            self.request(Method::DELETE, &path)
+                .query(&[("directory", directory)]),
+        )
+        .await
     }
 
     /// Streams live Server-Sent Events from `GET /api/event` into `sender` until closed or cancelled.

@@ -1,6 +1,7 @@
 //! GPUI rendering views for `redcode-desktop`, composed from `@reddb-io/design-system` GPUI kits.
 
 use crate::app::{InterruptSession, RedcodeDesktop, RefreshAll, SendPrompt};
+use crate::daemon::format_terminal_lines;
 use crate::diff::parse_unified_patch;
 use crate::forms::{extract_checkpoint_details, option_is_recommended};
 use crate::markdown::render_markdown_body;
@@ -13,13 +14,14 @@ use redcode_client::{AssistantContent, FormField, FormInfo, PermissionReply, Ses
 use reddb_design_system_gpui::{
     ControlSize, Density, MotionLevel, Scheme, TextRole,
     app::{
-        ApplicationShell, ApprovalPrompt, ChatMessage, Diff, NavItem, Pill, PropertyPanel,
-        ToolActivity,
+        ApplicationShell, ApprovalPrompt, ChatMessage, CommandPalette, Diff, NavItem,
+        OpenCommandPalette, Pill, PropertyPanel, ToolActivity,
     },
     base::{
         Alert, Avatar, Badge, Button, ButtonVariant, Card, Divider, EmptyState, Eyebrow, Heading,
         StatusIndicator, Text, Tone,
     },
+    data::TerminalSession,
     gpui::{component::TitleBar, prelude::FluentBuilder as _, *},
 };
 
@@ -33,6 +35,9 @@ impl Render for RedcodeDesktop {
             Page::Connection => self.render_connection_page(&a, cx),
         };
 
+        let palette_actions = self.build_palette_actions(cx);
+        let palette_entity = cx.entity().downgrade();
+
         self.skin
             .canvas()
             .size_full()
@@ -44,8 +49,17 @@ impl Render for RedcodeDesktop {
             .on_action(cx.listener(|app, _: &RefreshAll, window, cx| {
                 app.refresh_all(window, cx);
             }))
+            .on_action(cx.listener(|app, _: &OpenCommandPalette, _, cx| {
+                app.palette_open = !app.palette_open;
+                cx.notify();
+            }))
             .on_action(cx.listener(|app, _: &InterruptSession, window, cx| {
-                app.interrupt_active_session(window, cx);
+                if app.palette_open {
+                    app.palette_open = false;
+                    cx.notify();
+                } else {
+                    app.interrupt_active_session(window, cx);
+                }
             }))
             .child(self.render_titlebar(&a, cx))
             .child(
@@ -73,6 +87,22 @@ impl Render for RedcodeDesktop {
                                 .child(page_view),
                         ),
                 ),
+            )
+            .child(
+                CommandPalette::new(
+                    &a,
+                    "redcode-command-palette",
+                    "Redcode Commands",
+                    palette_actions,
+                    self.palette_open,
+                    move |open, _, cx| {
+                        let _ = palette_entity.update(cx, |app, cx| {
+                            app.palette_open = open;
+                            cx.notify();
+                        });
+                    },
+                )
+                .placeholder("Type a command or jump to a session…"),
             )
     }
 }
@@ -120,6 +150,34 @@ impl RedcodeDesktop {
                     .flex()
                     .items_center()
                     .gap(a.spatial().gap_sm())
+                    .when(matches!(self.connection, ConnectionState::Disconnected(_)), |bar| {
+                        bar.child(
+                            Button::new(
+                                a,
+                                "titlebar-start-daemon",
+                                if self.starting_daemon {
+                                    "Starting…"
+                                } else {
+                                    "Start Daemon"
+                                },
+                            )
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .disabled(self.starting_daemon)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.start_local_daemon(window, cx);
+                            })),
+                        )
+                    })
+                    .child(
+                        Button::new(a, "titlebar-palette", "Ctrl+K")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.palette_open = true;
+                                cx.notify();
+                            })),
+                    )
                     .child(
                         Button::new(a, "titlebar-refresh", "Refresh")
                             .variant(ButtonVariant::Ghost)
@@ -332,6 +390,7 @@ impl RedcodeDesktop {
         let dir = session.location.directory.clone();
         let agent_label = session.agent.clone().unwrap_or_else(|| "build".into());
         let diff_count = self.active_session.diffs.len();
+        let term_count = self.active_session.terminals.len();
 
         // Header bar with Timeline / Changes tabs + Stop
         let header = div()
@@ -402,6 +461,27 @@ impl RedcodeDesktop {
                         })),
                     )
                     .child(
+                        Button::new(
+                            a,
+                            "tab-terminal",
+                            if term_count > 0 {
+                                format!("Terminal ({term_count})")
+                            } else {
+                                "Terminal".into()
+                            },
+                        )
+                        .variant(if self.thread_tab == ThreadTab::Terminal {
+                            ButtonVariant::Primary
+                        } else {
+                            ButtonVariant::Ghost
+                        })
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.thread_tab = ThreadTab::Terminal;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
                         Button::new(a, "btn-interrupt", "Stop")
                             .variant(ButtonVariant::Secondary)
                             .tone(Tone::Danger)
@@ -415,6 +495,7 @@ impl RedcodeDesktop {
         let body = match self.thread_tab {
             ThreadTab::Timeline => self.render_timeline_body(a),
             ThreadTab::Changes => self.render_changes_body(a),
+            ThreadTab::Terminal => self.render_terminal_body(a, cx),
         };
 
         let dock = self.render_interaction_dock(a, cx);
@@ -691,6 +772,102 @@ impl RedcodeDesktop {
                 );
             }
             list = list.child(card);
+        }
+
+        list.into_any_element()
+    }
+
+    fn render_terminal_body(
+        &self,
+        a: &reddb_design_system_gpui::Appearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = a.spatial();
+        let mut list = div()
+            .id("thread-terminal-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(s.inset_md())
+            .flex()
+            .flex_col()
+            .gap(s.gap_md())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(s.gap_sm())
+                    .child(div().flex_1().min_w_0().child(a.field(
+                        "terminal-command-input",
+                        &self.terminal_cmd_input,
+                        "Shell command",
+                    )))
+                    .child(
+                        Button::new(a, "btn-run-terminal", "Run")
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Md)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.run_terminal_command(window, cx);
+                            })),
+                    ),
+            );
+
+        if self.active_session.terminals.is_empty() {
+            list = list.child(
+                EmptyState::new(a, "no-terminals", "Run shell commands on the server")
+                    .description(
+                        "Commands run via Redcode's durable `/api/shell` API in this session's project directory — works for both local and remote daemons.",
+                    ),
+            );
+        } else {
+            for term in &self.active_session.terminals {
+                let raw_lines = if term.output.is_empty() {
+                    if term.status == "running" {
+                        vec!["Running…".to_owned()]
+                    } else {
+                        vec!["(no output)".to_owned()]
+                    }
+                } else {
+                    format_terminal_lines(&term.output, 160)
+                };
+                let lines: Vec<SharedString> = raw_lines.into_iter().map(Into::into).collect();
+                let mut session_view = TerminalSession::new(
+                    a,
+                    SharedString::from(format!("term-{}", term.id)),
+                    term.command.clone(),
+                    lines,
+                );
+                if let Some(code) = term.exit_code {
+                    session_view = session_view.exit_code(code);
+                }
+
+                let mut block = div().flex().flex_col().gap(px(4.)).child(session_view);
+                if term.status == "running" {
+                    let kill_id = term.id.clone();
+                    block = block.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(s.gap_sm())
+                            .child(Pill::new(a, "running").tone(Tone::Info))
+                            .child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("kill-{}", term.id)),
+                                    "Kill",
+                                )
+                                .variant(ButtonVariant::Secondary)
+                                .tone(Tone::Danger)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.kill_terminal(kill_id.clone(), window, cx);
+                                })),
+                            ),
+                    );
+                }
+                list = list.child(block);
+            }
         }
 
         list.into_any_element()
@@ -1664,6 +1841,23 @@ impl RedcodeDesktop {
                                         .size(ControlSize::Sm)
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.discover_local(window, cx);
+                                        })),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            "btn-start-local-daemon",
+                                            if self.starting_daemon {
+                                                "Starting Daemon…"
+                                            } else {
+                                                "Start Local Daemon"
+                                            },
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .disabled(self.starting_daemon)
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.start_local_daemon(window, cx);
                                         })),
                                     ),
                             ),

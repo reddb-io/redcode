@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod daemon;
 mod diff;
 mod forms;
 mod markdown;
@@ -9,6 +10,7 @@ mod view;
 
 use anyhow::Result;
 use app::{InterruptSession, RedcodeDesktop, RefreshAll, SendPrompt};
+use reddb_design_system_gpui::app::OpenCommandPalette;
 use reddb_design_system_gpui::gpui::component::TitleBar;
 use reddb_design_system_gpui::gpui::*;
 use reddb_design_system_gpui::{Density, Scheme};
@@ -43,6 +45,8 @@ fn main() -> Result<()> {
             KeyBinding::new("cmd-enter", SendPrompt, None),
             KeyBinding::new("ctrl-r", RefreshAll, None),
             KeyBinding::new("cmd-r", RefreshAll, None),
+            KeyBinding::new("ctrl-k", OpenCommandPalette, None),
+            KeyBinding::new("cmd-k", OpenCommandPalette, None),
             KeyBinding::new("escape", InterruptSession, None),
         ]);
 

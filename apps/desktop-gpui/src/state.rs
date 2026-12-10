@@ -29,6 +29,17 @@ pub enum ThreadTab {
     #[default]
     Timeline,
     Changes,
+    Terminal,
+}
+
+#[derive(Clone, Debug)]
+pub struct TerminalEntry {
+    pub id: String,
+    pub command: String,
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub output: String,
+    pub cursor: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -37,6 +48,7 @@ pub struct ActiveSessionData {
     pub forms: Vec<FormInfo>,
     pub permissions: Vec<PermissionRequest>,
     pub diffs: Vec<FileDiffInfo>,
+    pub terminals: Vec<TerminalEntry>,
     pub loading: bool,
     pub sending: bool,
 }

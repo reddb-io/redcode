@@ -422,6 +422,28 @@ pub struct FileDiffInfo {
     pub status: String,
 }
 
+/// Server-side shell command execution returned by `/api/shell`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShellInfo {
+    pub id: String,
+    pub status: String,
+    pub command: String,
+    pub cwd: String,
+    #[serde(default)]
+    pub shell: Option<String>,
+    #[serde(default)]
+    pub exit: Option<i32>,
+}
+
+/// Paged combined stdout/stderr returned by `GET /api/shell/:id/output`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellOutput {
+    pub output: String,
+    pub cursor: u64,
+    pub size: u64,
+    pub truncated: bool,
+}
+
 /// Structured autonomous PR / code review report (`@opencode/schema/review`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
