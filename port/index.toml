@@ -595,6 +595,62 @@ normalizeProviderList = "redcode_app::runtime::server::global_sync::utils::norma
 updateProjectInfo = "redcode_app::runtime::server::global_sync::utils::update_project_info"
 
 [[module]]
+ts = "packages/app/src/runtime/server/health.ts"
+status = "ported"
+rust = "runtime/server/health.rs"
+module = "redcode_app::runtime::server::health"
+ported_at = "2026-12-10T17:42:26Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/health.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/health.test.ts" = "e0878533627dbe6955acec0f71d36989f0c2ad86"
+"packages/app/src/runtime/server/health.ts" = "b61b1cd58d7bc9c44888e5d2d91375e11eee69e1"
+
+[module.symbols]
+ServerHealth = "redcode_app::runtime::server::health::ServerHealth"
+checkServerHealth = "redcode_app::runtime::server::health::check_server_health"
+createServerHealth = "redcode_app::runtime::server::health::create_server_health"
+useCheckServerHealth = "redcode_app::runtime::server::health::use_check_server_health"
+useServerHealth = "redcode_app::runtime::server::health::use_server_health"
+
+[[module]]
+ts = "packages/app/src/runtime/server/image.ts"
+status = "ported"
+rust = "runtime/server/image.rs"
+module = "redcode_app::runtime::server::image"
+ported_at = "2026-12-10T17:42:07Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/image.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/image.test.ts" = "05b469f88d166afb788aeb15140863811699e7c8"
+"packages/app/src/runtime/server/image.ts" = "1f3d9d2c57c2665a6792cc59998756f7c78e9f28"
+
+[module.symbols]
+readLocalImage = "redcode_app::runtime::server::image::read_local_image"
+
+[[module]]
+ts = "packages/app/src/runtime/server/media.ts"
+status = "ported"
+rust = "runtime/server/media.rs"
+module = "redcode_app::runtime::server::media"
+ported_at = "2026-12-10T17:41:58Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/media.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/media.test.ts" = "307a3d844e915e75b8536243e373f4bb1e2f307c"
+"packages/app/src/runtime/server/media.ts" = "d3ed8396b1ec7ee44d19967bf09b1af762be45f4"
+
+[module.symbols]
+MEDIA_CACHE_MAX_BYTES = "redcode_app::runtime::server::media::MEDIA_CACHE_MAX_BYTES"
+MEDIA_CACHE_MAX_ENTRIES = "redcode_app::runtime::server::media::MEDIA_CACHE_MAX_ENTRIES"
+MediaCache = "redcode_app::runtime::server::media::MediaCache"
+createMediaCache = "redcode_app::runtime::server::media::create_media_cache"
+mediaHashFromUri = "redcode_app::runtime::server::media::media_hash_from_uri"
+
+[[module]]
 ts = "packages/app/src/runtime/server/persistence.ts"
 status = "ported"
 rust = "runtime/server/persistence.rs"
@@ -669,6 +725,22 @@ selectQueuedCount = "redcode_app::runtime::server::request_queue_machine::select
 transitionRequestQueue = "redcode_app::runtime::server::request_queue_machine::transition_request_queue"
 
 [[module]]
+ts = "packages/app/src/runtime/server/request-queue.ts"
+status = "ported"
+rust = "runtime/server/request_queue.rs"
+module = "redcode_app::runtime::server::request_queue"
+ported_at = "2026-12-10T17:42:17Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/request-queue.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/request-queue.test.ts" = "3c6b6cf8b60346944b415e79a8eec43e5750676f"
+"packages/app/src/runtime/server/request-queue.ts" = "e70f93c06a74832e6714386018240a78d80f90c4"
+
+[module.symbols]
+createRequestQueue = "redcode_app::runtime::server::request_queue::create_request_queue"
+
+[[module]]
 ts = "packages/app/src/runtime/server/scope.ts"
 status = "ported"
 rust = "runtime/server/scope.rs"
@@ -686,6 +758,22 @@ ScopedKey = "redcode_app::runtime::server::scope::ScopedKey"
 ServerScope = "redcode_app::runtime::server::scope::ServerScope"
 SessionRouteKey = "redcode_app::runtime::server::scope::SessionRouteKey"
 SessionStateKey = "redcode_app::runtime::server::scope::SessionStateKey"
+
+[[module]]
+ts = "packages/app/src/runtime/server/scoped-cache.ts"
+status = "ported"
+rust = "runtime/server/scoped_cache.rs"
+module = "redcode_app::runtime::server::scoped_cache"
+ported_at = "2026-12-10T17:41:50Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/scoped-cache.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/scoped-cache.test.ts" = "329c861ce990de3c4a867396c3c93edca8bd7cc1"
+"packages/app/src/runtime/server/scoped-cache.ts" = "3859eb4705a0bd7792e706e98789576ba127f5fb"
+
+[module.symbols]
+createScopedCache = "redcode_app::runtime::server::scoped_cache::create_scoped_cache"
 
 [[module]]
 ts = "packages/app/src/runtime/server/server-sync/connection.ts"

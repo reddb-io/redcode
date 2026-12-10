@@ -42,7 +42,7 @@ pub trait WebSearchEventSource: Send + Sync {
     fn listen(&self, listener: EventListener) -> UnsubscribeFn;
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct AbortSignal {
     aborted: Arc<AtomicBool>,
     notify: Arc<Notify>,
