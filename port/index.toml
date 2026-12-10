@@ -70,6 +70,26 @@ Snapshot = "redcode_app::schema::agent_tools::Snapshot"
 Status = "redcode_app::schema::agent_tools::Status"
 
 [[module]]
+ts = "packages/schema/src/agent.ts"
+status = "ported"
+rust = "schema/agent.rs"
+module = "redcode_app::schema::agent"
+ported_at = "2026-12-10T14:42:37Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/agent.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/agent.ts" = "95732148fdfde4e08bc302781072b793d67f9fe6"
+"packages/schema/test/agent.test.ts" = "30535ebaecfc69a3dea260b4c86529d80209a2b6"
+
+[module.symbols]
+Color = "redcode_app::schema::agent::Color"
+Event = "redcode_app::schema::agent::Event"
+ID = "redcode_app::schema::agent::ID"
+Info = "redcode_app::schema::agent::Info"
+Name = "redcode_app::schema::agent::Name"
+
+[[module]]
 ts = "packages/schema/src/capability.ts"
 status = "ported"
 rust = "schema/capability.rs"
@@ -413,6 +433,44 @@ OAuthMethod = "redcode_app::schema::integration::OAuthMethod"
 Ref = "redcode_app::schema::integration::Ref"
 
 [[module]]
+ts = "packages/schema/src/intelligence.ts"
+status = "ported"
+rust = "schema/intelligence.rs"
+module = "redcode_app::schema::intelligence"
+ported_at = "2026-12-10T14:42:55Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/intelligence.ts" = "650ed24089df20c0cfaf987b03eeff9780381a25"
+
+[module.symbols]
+Answer = "redcode_app::schema::intelligence::Answer"
+Artifact = "redcode_app::schema::intelligence::Artifact"
+Check = "redcode_app::schema::intelligence::Check"
+Curation = "redcode_app::schema::intelligence::Curation"
+Decision = "redcode_app::schema::intelligence::Decision"
+DecisionEndpoint = "redcode_app::schema::intelligence::DecisionEndpoint"
+DetectedRouter = "redcode_app::schema::intelligence::DetectedRouter"
+Discovery = "redcode_app::schema::intelligence::Discovery"
+Evaluation = "redcode_app::schema::intelligence::Evaluation"
+Evaluator = "redcode_app::schema::intelligence::Evaluator"
+EvaluatorConnection = "redcode_app::schema::intelligence::EvaluatorConnection"
+EvaluatorOption = "redcode_app::schema::intelligence::EvaluatorOption"
+LearningCandidate = "redcode_app::schema::intelligence::LearningCandidate"
+LearningReview = "redcode_app::schema::intelligence::LearningReview"
+Models = "redcode_app::schema::intelligence::Models"
+Operation = "redcode_app::schema::intelligence::Operation"
+Probe = "redcode_app::schema::intelligence::Probe"
+Question = "redcode_app::schema::intelligence::Question"
+REPAIR_CONFIDENCE = "redcode_app::schema::intelligence::REPAIR_CONFIDENCE"
+Reasoning = "redcode_app::schema::intelligence::Reasoning"
+Response = "redcode_app::schema::intelligence::Response"
+Save = "redcode_app::schema::intelligence::Save"
+SessionMode = "redcode_app::schema::intelligence::SessionMode"
+Settings = "redcode_app::schema::intelligence::Settings"
+Status = "redcode_app::schema::intelligence::Status"
+
+[[module]]
 ts = "packages/schema/src/llm.ts"
 status = "ported"
 rust = "schema/llm.rs"
@@ -498,6 +556,67 @@ prioritizeFavorites = "redcode_app::schema::model_presentation::prioritize_favor
 recentModels = "redcode_app::schema::model_presentation::recent_models"
 sortModelOptions = "redcode_app::schema::model_presentation::sort_model_options"
 text = "redcode_app::schema::model_presentation::text"
+
+[[module]]
+ts = "packages/schema/src/model-suggestion.ts"
+status = "ported"
+rust = "schema/model_suggestion.rs"
+module = "redcode_app::schema::model_suggestion"
+ported_at = "2026-12-10T14:42:46Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/model-suggestion.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/model-suggestion.ts" = "4a3ec53929c2260e943cd9a1cb853bb5b1612361"
+"packages/schema/test/model-suggestion.test.ts" = "2e0e873c8381822a358cb4a2b6beb4e62c4a9aa0"
+
+[module.symbols]
+Choice = "redcode_app::schema::model_suggestion::Choice"
+Delta = "redcode_app::schema::model_suggestion::Delta"
+Info = "redcode_app::schema::model_suggestion::Info"
+METADATA_KEY = "redcode_app::schema::model_suggestion::METADATA_KEY"
+State = "redcode_app::schema::model_suggestion::State"
+Stored = "redcode_app::schema::model_suggestion::Stored"
+Trigger = "redcode_app::schema::model_suggestion::Trigger"
+answer = "redcode_app::schema::model_suggestion::answer"
+clock = "redcode_app::schema::model_suggestion::clock"
+deltaParts = "redcode_app::schema::model_suggestion::delta_parts"
+offer = "redcode_app::schema::model_suggestion::offer"
+quotaText = "redcode_app::schema::model_suggestion::quota_text"
+read = "redcode_app::schema::model_suggestion::read"
+
+[[module]]
+ts = "packages/schema/src/model.ts"
+status = "ported"
+rust = "schema/model.rs"
+module = "redcode_app::schema::model"
+ported_at = "2026-12-10T14:42:28Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/model.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/model.ts" = "460a86c88a365a3431d72df9d0346baa190a47ec"
+"packages/schema/test/model.test.ts" = "713225eb1b9d6613dd0b19b0f5dfab0cbb2affaa"
+
+[module.symbols]
+Capabilities = "redcode_app::schema::model::Capabilities"
+Catalog = "redcode_app::schema::model::Catalog"
+CatalogApi = "redcode_app::schema::model::CatalogApi"
+CatalogRate = "redcode_app::schema::model::CatalogRate"
+Compatibility = "redcode_app::schema::model::Compatibility"
+Cost = "redcode_app::schema::model::Cost"
+Event = "redcode_app::schema::model::Event"
+Family = "redcode_app::schema::model::Family"
+ID = "redcode_app::schema::model::ID"
+Info = "redcode_app::schema::model::Info"
+MaxTokensField = "redcode_app::schema::model::MaxTokensField"
+Overlays = "redcode_app::schema::model::Overlays"
+ReasoningField = "redcode_app::schema::model::ReasoningField"
+Ref = "redcode_app::schema::model::Ref"
+Settings = "redcode_app::schema::model::Settings"
+Status = "redcode_app::schema::model::Status"
+Variant = "redcode_app::schema::model::Variant"
+VariantID = "redcode_app::schema::model::VariantID"
 
 [[module]]
 ts = "packages/schema/src/models-dev.ts"
@@ -711,6 +830,30 @@ Result = "redcode_app::schema::provider_removal::Result"
 describe = "redcode_app::schema::provider_removal::describe"
 empty = "redcode_app::schema::provider_removal::empty"
 items = "redcode_app::schema::provider_removal::items"
+
+[[module]]
+ts = "packages/schema/src/provider.ts"
+status = "ported"
+rust = "schema/provider.rs"
+module = "redcode_app::schema::provider"
+ported_at = "2026-12-10T14:38:13Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/provider.ts" = "a34b4997886e6cbc4d8442f133300b8c2d45bcee"
+
+[module.symbols]
+Activation = "redcode_app::schema::provider::Activation"
+Catalog = "redcode_app::schema::provider::Catalog"
+Compaction = "redcode_app::schema::provider::Compaction"
+Event = "redcode_app::schema::provider::Event"
+ID = "redcode_app::schema::provider::ID"
+Info = "redcode_app::schema::provider::Info"
+Overlays = "redcode_app::schema::provider::Overlays"
+Package = "redcode_app::schema::provider::Package"
+Request = "redcode_app::schema::provider::Request"
+Settings = "redcode_app::schema::provider::Settings"
+Transport = "redcode_app::schema::provider::Transport"
 
 [[module]]
 ts = "packages/schema/src/router.ts"
@@ -933,6 +1076,21 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 Info = "redcode_app::schema::session_origin::Info"
 MetadataKey = "redcode_app::schema::session_origin::METADATA_KEY"
+
+[[module]]
+ts = "packages/schema/src/session-provider-context.ts"
+status = "ported"
+rust = "schema/session_provider_context.rs"
+module = "redcode_app::schema::session_provider_context"
+ported_at = "2026-12-10T14:43:03Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/session-provider-context.ts" = "660fe01566292afb2d2ffb8fdae188ec02e4eba0"
+
+[module.symbols]
+Info = "redcode_app::schema::session_provider_context::Info"
+Provenance = "redcode_app::schema::session_provider_context::Provenance"
 
 [[module]]
 ts = "packages/schema/src/shell.ts"
