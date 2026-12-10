@@ -47,6 +47,253 @@ displayNumberFormat = "redcode_app::runtime::i18n::numbers::display_number_forma
 displayPriceFormat = "redcode_app::runtime::i18n::numbers::display_price_format"
 
 [[module]]
+ts = "packages/schema/src/connection-check.ts"
+status = "ported"
+rust = "schema/connection_check.rs"
+module = "redcode_app::schema::connection_check"
+ported_at = "2026-12-10T13:48:15Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/connection-check.ts" = "0ae7ca28e5f86ad5bf1c0fa9ad7595cf9785730d"
+
+[module.symbols]
+Report = "redcode_app::schema::connection_check::Report"
+Request = "redcode_app::schema::connection_check::Request"
+describe = "redcode_app::schema::connection_check::describe"
+requestsFrom = "redcode_app::schema::connection_check::requests_from"
+
+[[module]]
+ts = "packages/schema/src/identifier.ts"
+status = "ported"
+rust = "schema/identifier.rs"
+module = "redcode_app::schema::identifier"
+ported_at = "2026-12-10T13:47:49Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/identifier.ts" = "9812a673fb06d00a262de2a6dba6d674ecd52365"
+
+[module.symbols]
+ascending = "redcode_app::schema::identifier::ascending"
+create = "redcode_app::schema::identifier::create"
+descending = "redcode_app::schema::identifier::descending"
+
+[[module]]
+ts = "packages/schema/src/instruction-entry.ts"
+status = "ported"
+rust = "schema/instruction_entry.rs"
+module = "redcode_app::schema::instruction_entry"
+ported_at = "2026-12-10T13:48:48Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/instruction-entry.ts" = "8d4050114afd186dc31f6d5c5ea0eda3bdd92cc8"
+
+[module.symbols]
+Info = "redcode_app::schema::instruction_entry::Info"
+Key = "redcode_app::schema::instruction_entry::Key"
+MaxValueBytes = "redcode_app::schema::instruction_entry::MAX_VALUE_BYTES"
+Snapshot = "redcode_app::schema::instruction_entry::Snapshot"
+ValueTooLargeError = "redcode_app::schema::instruction_entry::ValueTooLargeError"
+
+[[module]]
+ts = "packages/schema/src/instruction.ts"
+status = "ported"
+rust = "schema/instruction.rs"
+module = "redcode_app::schema::instruction"
+ported_at = "2026-12-10T13:48:39Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/instruction.ts" = "a2c1e93a1c9ddd3eb8cffd89015422fd3b0a08e5"
+
+[module.symbols]
+Delta = "redcode_app::schema::instruction::Delta"
+Hash = "redcode_app::schema::instruction::Hash"
+Key = "redcode_app::schema::instruction::Key"
+Removed = "redcode_app::schema::instruction::Removed"
+Values = "redcode_app::schema::instruction::Values"
+removed = "redcode_app::schema::instruction::removed"
+
+[[module]]
+ts = "packages/schema/src/integration-id.ts"
+status = "ported"
+rust = "schema/integration_id.rs"
+module = "redcode_app::schema::integration_id"
+ported_at = "2026-12-10T13:47:49Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/integration-id.ts" = "2590dfe9f691c0410a419326e03587e554e6ac88"
+
+[module.symbols]
+IntegrationID = "redcode_app::schema::integration_id::IntegrationID"
+IntegrationMethodID = "redcode_app::schema::integration_id::IntegrationMethodID"
+
+[[module]]
+ts = "packages/schema/src/llm.ts"
+status = "ported"
+rust = "schema/llm.rs"
+module = "redcode_app::schema::llm"
+ported_at = "2026-12-10T13:48:31Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/llm.ts" = "6e8886ba3c03be81882f3549f178038ed7bbda51"
+
+[module.symbols]
+FinishReason = "redcode_app::schema::llm::FinishReason"
+
+[[module]]
+ts = "packages/schema/src/provider-removal.ts"
+status = "ported"
+rust = "schema/provider_removal.rs"
+module = "redcode_app::schema::provider_removal"
+ported_at = "2026-12-10T13:47:57Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/provider-removal.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/provider-removal.ts" = "a66ec776b354dc4e11e2412f93773bb96ba2c4d6"
+"packages/schema/test/provider-removal.test.ts" = "529531f59ea80d25037ba25f51ece3c6fbc224c2"
+
+[module.symbols]
+Item = "redcode_app::schema::provider_removal::Item"
+Result = "redcode_app::schema::provider_removal::Result"
+describe = "redcode_app::schema::provider_removal::describe"
+empty = "redcode_app::schema::provider_removal::empty"
+items = "redcode_app::schema::provider_removal::items"
+
+[[module]]
+ts = "packages/schema/src/rpc.ts"
+status = "ported"
+rust = "schema/rpc.rs"
+module = "redcode_app::schema::rpc"
+ported_at = "2026-12-10T13:50:25Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/rpc.ts" = "2fed79a2cc5c1112235f7a0a3ae47d8349bcd778"
+
+[module.symbols]
+Definition = "redcode_app::schema::rpc::Definition"
+ErrorArguments = "redcode_app::schema::rpc::ErrorArguments"
+ErrorFactory = "redcode_app::schema::rpc::ErrorFactory"
+ErrorMap = "redcode_app::schema::rpc::ErrorMap"
+ErrorName = "redcode_app::schema::rpc::ErrorName"
+EventData = "redcode_app::schema::rpc::EventData"
+EventDefinition = "redcode_app::schema::rpc::EventDefinition"
+EventInput = "redcode_app::schema::rpc::EventInput"
+EventInputData = "redcode_app::schema::rpc::EventInputData"
+EventPayload = "redcode_app::schema::rpc::EventPayload"
+Failure = "redcode_app::schema::rpc::Failure"
+HandlerError = "redcode_app::schema::rpc::HandlerError"
+HandlerErrorFor = "redcode_app::schema::rpc::HandlerErrorFor"
+HandlerOutput = "redcode_app::schema::rpc::HandlerOutput"
+Input = "redcode_app::schema::rpc::Input"
+Method = "redcode_app::schema::rpc::Method"
+MethodError = "redcode_app::schema::rpc::MethodError"
+MethodErrorFor = "redcode_app::schema::rpc::MethodErrorFor"
+Output = "redcode_app::schema::rpc::Output"
+PortableDefinition = "redcode_app::schema::rpc::PortableDefinition"
+PortableEventDefinition = "redcode_app::schema::rpc::PortableEventDefinition"
+PortableMethod = "redcode_app::schema::rpc::PortableMethod"
+PortableValueSchema = "redcode_app::schema::rpc::PortableValueSchema"
+SystemError = "redcode_app::schema::rpc::SystemError"
+define = "redcode_app::schema::rpc::define"
+
+[[module]]
+ts = "packages/schema/src/schema.ts"
+status = "ported"
+rust = "schema/schema.rs"
+module = "redcode_app::schema::schema"
+ported_at = "2026-12-10T13:47:49Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/schema.ts" = "d19a39b9708cfcaeedc1d7c62503afbadfee5dd7"
+
+[module.symbols]
+AbsolutePath = "redcode_app::schema::schema::AbsolutePath"
+DateTimeUtcFromMillis = "redcode_app::schema::schema::DateTimeUtcFromMillis"
+NonNegativeInt = "redcode_app::schema::schema::NonNegativeInt"
+PositiveInt = "redcode_app::schema::schema::PositiveInt"
+RelativePath = "redcode_app::schema::schema::RelativePath"
+optional = "redcode_app::schema::schema::optional"
+statics = "redcode_app::schema::schema::statics"
+
+[[module]]
+ts = "packages/schema/src/session-metadata.ts"
+status = "ported"
+rust = "schema/session_metadata.rs"
+module = "redcode_app::schema::session_metadata"
+ported_at = "2026-12-10T13:47:49Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/session-metadata.ts" = "65a14c506ea1af721bccc83f3df3a4e334fb8716"
+
+[module.symbols]
+SessionMetadata = "redcode_app::schema::session_metadata::SessionMetadata"
+
+[[module]]
+ts = "packages/schema/src/snapshot.ts"
+status = "ported"
+rust = "schema/snapshot.rs"
+module = "redcode_app::schema::snapshot"
+ported_at = "2026-12-10T13:48:23Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/snapshot.ts" = "375981b41590043e231b64785292f89e2e5d2a72"
+
+[module.symbols]
+ID = "redcode_app::schema::snapshot::ID"
+
+[[module]]
+ts = "packages/schema/src/token-usage.ts"
+status = "ported"
+rust = "schema/token_usage.rs"
+module = "redcode_app::schema::token_usage"
+ported_at = "2026-12-10T13:48:06Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/token-usage.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/token-usage.ts" = "b8ce1d2ec9c866d6662a0bc4060d4257028da906"
+"packages/schema/test/token-usage.test.ts" = "ee5e850cb71a1df24ecacf083f9cbd70654b6ec5"
+
+[module.symbols]
+Info = "redcode_app::schema::token_usage::Info"
+total = "redcode_app::schema::token_usage::total"
+
+[[module]]
+ts = "packages/schema/src/tool.ts"
+status = "ported"
+rust = "schema/tool.rs"
+module = "redcode_app::schema::tool"
+ported_at = "2026-12-10T13:50:16Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/tool.ts" = "8131f846bf936b97c598565778b8cd6f87166781"
+
+[module.symbols]
+CallID = "redcode_app::schema::tool::CallID"
+Content = "redcode_app::schema::tool::Content"
+Context = "redcode_app::schema::tool::Context"
+Error = "redcode_app::schema::tool::Error"
+FileContent = "redcode_app::schema::tool::FileContent"
+Info = "redcode_app::schema::tool::Info"
+Metadata = "redcode_app::schema::tool::Metadata"
+Namespace = "redcode_app::schema::tool::Namespace"
+Options = "redcode_app::schema::tool::Options"
+Result = "redcode_app::schema::tool::Result"
+TextContent = "redcode_app::schema::tool::TextContent"
+ValueSchema = "redcode_app::schema::tool::ValueSchema"
+
+[[module]]
 ts = "packages/ui/src/data-display/project-avatar/data.ts"
 status = "ported"
 rust = "ui/data_display/project_avatar/data.rs"
