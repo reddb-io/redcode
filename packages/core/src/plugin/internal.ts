@@ -133,6 +133,7 @@ import { PlanPlugin } from "./plan.js"
 import { DesignPlugin } from "./design.js"
 import { QuestionPlugin } from "./question.js"
 import { CreatorPlugin } from "./creator.js"
+import { ReviewPlugin } from "./review.js"
 import { ModelSuggestionPlugin } from "./model-suggestion.js"
 import { ModelsDevPlugin } from "./models-dev.js"
 import { McpCodeModeDefaultsPlugin } from "./mcp-codemode-defaults.js"
@@ -341,6 +342,7 @@ const pre = [
   DesignPlugin.Plugin,
   QuestionPlugin.Plugin,
   CreatorPlugin.Plugin,
+  ReviewPlugin.Plugin,
   ModelSuggestionPlugin.Plugin,
   CommandPlugin.Plugin,
   SkillPlugin.Plugin,

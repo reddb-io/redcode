@@ -192,6 +192,54 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         ),
       },
     }),
+    Spec.make("review", {
+      description: "Run or schedule an autonomous read-only code/PR review (locally, on Workers, or via Automation)",
+      params: {
+        ...ServerParams,
+        target: Argument.string("target").pipe(
+          Argument.withDescription("PR URL, PR number, commit SHA, or branch (defaults to uncommitted changes)"),
+          Argument.optional,
+        ),
+        repo: Flag.string("repo").pipe(
+          Flag.optional,
+          Flag.withDescription("GitHub repository (owner/name) for PR inspection or watch mode"),
+        ),
+        focus: Flag.string("focus").pipe(
+          Flag.optional,
+          Flag.withDescription("Optional extra review focus (e.g. 'security and concurrency')"),
+        ),
+        post: Flag.boolean("post").pipe(
+          Flag.withDefault(false),
+          Flag.withDescription("Allow proposing GitHub PR comments (always gated behind a human checkpoint)"),
+        ),
+        worker: Flag.string("worker").pipe(
+          Flag.optional,
+          Flag.withDescription("Offload the review task to a specific Worker Pool worker ID"),
+        ),
+        tag: Flag.string("tag").pipe(
+          Flag.atMost(16),
+          Flag.withDescription("Offload the review task to any Worker Pool worker matching these tags (e.g. k8s, arm64)"),
+        ),
+        wait: Flag.boolean("wait").pipe(
+          Flag.withDefault(false),
+          Flag.withDescription("Wait for an offloaded Worker Pool review to finish and print its verdict"),
+        ),
+        watch: Flag.integer("watch").pipe(
+          Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1440 }))),
+          Flag.optional,
+          Flag.withDescription("Schedule a recurring autonomous PR watcher every N minutes via Redcode Automations"),
+        ),
+        model: Flag.string("model").pipe(
+          Flag.withAlias("m"),
+          Flag.optional,
+          Flag.withDescription("Model to use in provider/model format"),
+        ),
+        format: Flag.choice("format", ["default", "json"]).pipe(
+          Flag.withDefault("default"),
+          Flag.withDescription("Output format (use 'json' for structured CI output)"),
+        ),
+      },
+    }),
     Spec.make("api", {
       description: "Make a request to the running server",
       params: {

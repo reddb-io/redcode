@@ -63,6 +63,7 @@ export { Pty } from "./pty.js"
 export { PersistentPty } from "./persistent-pty.js"
 export { PtyTicket } from "./pty-ticket.js"
 export { Question } from "./question.js"
+export { Review } from "./review.js"
 export { Workspace } from "./workspace.js"
 export { Worker } from "./worker.js"
 export {

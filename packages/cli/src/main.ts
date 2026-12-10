@@ -34,6 +34,7 @@ const Handlers = Runtime.handlers(Commands, {
   upgrade: () => import("./commands/handlers/upgrade"),
   uninstall: () => import("./commands/handlers/uninstall"),
   acp: () => import("./commands/handlers/acp"),
+  review: () => import("./commands/handlers/review"),
   api: () => import("./commands/handlers/api"),
   auth: {
     export: () => import("./commands/handlers/auth/export"),
