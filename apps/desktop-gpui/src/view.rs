@@ -1,8 +1,8 @@
-//! RedCode Desktop native GPUI view — faithful 3-pane IDE layout (Icon Rail, Sessions Tree,
-//! calm editorial Thread Timeline with collapsed work summaries, floating Composer dock, and
-//! collapsible Right Inspector for Review/Diff/Terminal/Workers).
+//! Canonical `@reddb-io/design-system` GPUI view for Redcode Desktop (M0: zero hardcoded colors,
+//! powered by `ApplicationWorkspace`, `SidebarRail`, `SidebarPanel`, `WorkspaceTabs`, `SplitView`,
+//! `Toolbar`, `Tabs`, and DS spatial/palette tokens).
 
-use crate::app::{InterruptSession, RedcodeDesktop, RefreshAll, SendPrompt};
+use crate::app::{InterruptSession, RedcodeDesktop, RefreshAll, ReopenClosedTab, SendPrompt};
 use crate::daemon::format_terminal_lines;
 use crate::diff::parse_unified_patch;
 use crate::forms::{extract_checkpoint_details, option_is_recommended};
@@ -15,11 +15,15 @@ use crate::state::{
 };
 use redcode_client::{FormField, FormInfo, PermissionReply};
 use reddb_design_system_gpui::{
-    Appearance, ControlSize, Density, MotionLevel, Scheme, TextRole,
-    app::{ApprovalPrompt, CommandPalette, Diff, OpenCommandPalette, Pill, PropertyPanel},
+    Appearance, ButtonStyle, ControlSize, Density, IconName, MotionLevel, Scheme, TextRole,
+    app::{
+        ApprovalPrompt, CommandPalette, Diff, OpenCommandPalette, Pill, PropertyPanel,
+        SidebarPanel, SidebarRailItem, SplitView, ToolbarItem, WorkspaceDocuments, WorkspaceTab,
+        WorkspaceTabEvent,
+    },
     base::{
-        Badge, Button, ButtonVariant, Card, EmptyState, Eyebrow, Heading, StatusIndicator, Text,
-        Tone,
+        Alert, Badge, Button, ButtonVariant, Card, EmptyState, Eyebrow, Heading, StatusIndicator,
+        TabItem, Tabs, Text, Tone,
     },
     data::TerminalSession,
     gpui::{
@@ -29,86 +33,21 @@ use reddb_design_system_gpui::{
     },
 };
 
-/// Calm dark/light surfaces matching RedCode Desktop's exact visual hierarchy.
-struct ChromeColors {
-    rail_bg: Hsla,
-    sidebar_bg: Hsla,
-    canvas_bg: Hsla,
-    inspector_bg: Hsla,
-    composer_bg: Hsla,
-    surface_active: Hsla,
-    surface_hover: Hsla,
-    hairline: Hsla,
-    composer_border: Hsla,
-    ink: Hsla,
-    muted: Hsla,
-    faint: Hsla,
-    brand: Hsla,
-    success: Hsla,
-    danger: Hsla,
-}
-
-impl ChromeColors {
-    fn for_scheme(a: &Appearance) -> Self {
-        let p = a.palette();
-        match a.scheme() {
-            Scheme::Dark => Self {
-                rail_bg: rgb(0x090a0d).into(),
-                sidebar_bg: rgb(0x0d0f14).into(),
-                canvas_bg: rgb(0x13151b).into(),
-                inspector_bg: rgb(0x101218).into(),
-                composer_bg: rgb(0x181b23).into(),
-                surface_active: rgb(0x1d202a).into(),
-                surface_hover: rgb(0x161922).into(),
-                hairline: rgb(0x20232d).into(),
-                composer_border: rgb(0x2f3340).into(),
-                ink: rgb(0xe6e8f0).into(),
-                muted: rgb(0x8e95a6).into(),
-                faint: rgb(0x5e6474).into(),
-                brand: rgb(0xff2056).into(),
-                success: rgb(0x4ade80).into(),
-                danger: rgb(0xf87171).into(),
-            },
-            Scheme::Light => Self {
-                rail_bg: p.sunken.gpui(),
-                sidebar_bg: p.navigation.gpui(),
-                canvas_bg: p.canvas.gpui(),
-                inspector_bg: p.sunken.gpui(),
-                composer_bg: p.raised.gpui(),
-                surface_active: p.selected.gpui(),
-                surface_hover: p.hover.gpui(),
-                hairline: p.border.gpui(),
-                composer_border: p.border.gpui(),
-                ink: p.ink.gpui(),
-                muted: p.muted.gpui(),
-                faint: p.muted.gpui(),
-                brand: p.primary.gpui(),
-                success: p.success.gpui(),
-                danger: p.danger.gpui(),
-            },
-        }
-    }
-}
+const RAIL_HOME: usize = 0;
+const RAIL_SERVER: usize = 1;
+const RAIL_AGENTS: usize = 2;
+const RAIL_SETTINGS: usize = 3;
 
 impl Render for RedcodeDesktop {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = self.skin.clone();
-        let c = ChromeColors::for_scheme(&a);
         let palette_actions = self.build_palette_actions(cx);
         let palette_entity = cx.entity().downgrade();
+        let titlebar = self.render_titlebar(&a, cx);
+        let body = self.render_application_workspace(&a, window, cx);
 
-        let main_body = match self.page {
-            Page::Threads => self.render_workspace(&a, &c, cx),
-            Page::Workers => self.render_workers_page(&a, &c, cx),
-            Page::Harnesses => self.render_harnesses_page(&a, &c, cx),
-            Page::Connection => self.render_settings_page(&a, &c, cx),
-        };
-
-        div()
+        a.canvas()
             .size_full()
-            .bg(c.canvas_bg)
-            .text_color(c.ink)
-            .font_family(a.sans_family())
             .flex()
             .flex_col()
             .on_action(cx.listener(|app, _: &SendPrompt, window, cx| {
@@ -116,6 +55,9 @@ impl Render for RedcodeDesktop {
             }))
             .on_action(cx.listener(|app, _: &RefreshAll, window, cx| {
                 app.refresh_all(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ReopenClosedTab, window, cx| {
+                app.reopen_closed_tab(window, cx);
             }))
             .on_action(cx.listener(|app, _: &OpenCommandPalette, _, cx| {
                 app.palette_open = !app.palette_open;
@@ -129,31 +71,11 @@ impl Render for RedcodeDesktop {
                     app.interrupt_active_session(window, cx);
                 }
             }))
-            .child(self.render_titlebar(&a, &c, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .child(self.render_icon_rail(&c, cx))
-                    .when(self.page == Page::Threads && self.sidebar_open, |row| {
-                        row.child(self.render_sessions_sidebar(&a, &c, cx))
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .when_some(self.status_banner.clone(), |col, msg| {
-                                col.child(self.render_subtle_banner(&c, msg, cx))
-                            })
-                            .child(main_body),
-                    ),
-            )
+            .child(titlebar)
+            .when_some(self.status_banner.clone(), |root, msg| {
+                root.child(self.render_status_banner(&a, msg, cx))
+            })
+            .child(div().flex_1().min_h_0().w_full().child(body))
             .child(
                 CommandPalette::new(
                     &a,
@@ -174,551 +96,403 @@ impl Render for RedcodeDesktop {
 }
 
 impl RedcodeDesktop {
-    fn render_subtle_banner(
-        &self,
-        c: &ChromeColors,
-        msg: String,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let disconnected = matches!(self.connection, ConnectionState::Disconnected(_));
-        div()
-            .flex_none()
-            .px_4()
-            .py(px(6.))
-            .bg(c.surface_active)
-            .border_b_1()
-            .border_color(c.hairline)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(div().text_size(px(12.)).text_color(c.muted).child(msg))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .when(disconnected, |bar| {
-                        bar.child(
-                            div()
-                                .id("banner-start-daemon")
-                                .px_2()
-                                .py(px(2.))
-                                .rounded(px(4.))
-                                .bg(c.brand)
-                                .text_size(px(11.))
-                                .text_color(rgb(0xffffff))
-                                .cursor_pointer()
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.start_local_daemon(window, cx);
-                                }))
-                                .child(if self.starting_daemon {
-                                    "Starting…"
-                                } else {
-                                    "Start Daemon"
-                                }),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id("banner-dismiss")
-                            .px_1()
-                            .text_size(px(11.))
-                            .text_color(c.faint)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.status_banner = None;
-                                cx.notify();
-                            }))
-                            .child("×"),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn render_titlebar(
-        &self,
-        a: &Appearance,
-        c: &ChromeColors,
-        cx: &mut Context<Self>,
-    ) -> TitleBar {
-        let mut tabs_strip = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .items_center()
-            .overflow_hidden();
-
-        for tab_id in &self.open_tabs {
-            let Some(session) = self.sessions.iter().find(|s| &s.id == tab_id) else {
-                continue;
-            };
-            let active = self.page == Page::Threads
-                && self.selected_session_id.as_deref() == Some(tab_id.as_str());
-            let title = truncate_chars(&session_display_title(session), 22);
-            let sid_select = tab_id.clone();
-            let sid_close = tab_id.clone();
-
-            tabs_strip = tabs_strip.child(
-                div()
-                    .id(SharedString::from(format!("tab-{tab_id}")))
-                    .h_full()
-                    .max_w(px(195.))
-                    .px(px(10.))
-                    .border_r_1()
-                    .border_color(c.hairline)
-                    .bg(if active { c.canvas_bg } else { c.rail_bg })
-                    .hover(|s| s.bg(if active { c.canvas_bg } else { c.surface_hover }))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.select_session(sid_select.clone(), window, cx);
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_size(px(11.5))
-                            .font_weight(if active {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(if active { c.ink } else { c.muted })
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("tab-close-{tab_id}")))
-                            .px(px(3.))
-                            .rounded(px(3.))
-                            .text_size(px(11.))
-                            .text_color(c.faint)
-                            .hover(|s| s.text_color(c.ink).bg(c.surface_active))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                cx.stop_propagation();
-                                app.close_tab(&sid_close, window, cx);
-                            }))
-                            .child("×"),
-                    ),
-            );
-        }
-
-        // Subtle `+` new tab trigger
-        tabs_strip = tabs_strip.child(
-            div()
-                .id("titlebar-new-tab")
-                .px(px(9.))
-                .h_full()
-                .flex()
-                .items_center()
-                .text_size(px(13.))
-                .text_color(c.muted)
-                .hover(|s| s.text_color(c.ink).bg(c.surface_hover))
-                .cursor_pointer()
-                .on_click(cx.listener(|app, _, window, cx| {
-                    app.create_session_in(None, None, window, cx);
-                }))
-                .child("+"),
-        );
-
-        let scheme_glyph = match a.scheme() {
-            Scheme::Dark => "☀",
-            Scheme::Light => "☾",
+    fn render_titlebar(&self, a: &Appearance, cx: &mut Context<Self>) -> TitleBar {
+        let p = a.palette();
+        let s = a.spatial();
+        let scheme_label = match a.scheme() {
+            Scheme::Dark => "Light",
+            Scheme::Light => "Dark",
         };
+        let back_disabled = !self.can_go_back();
+        let fwd_disabled = !self.can_go_forward();
 
         TitleBar::new()
             .h(px(34.))
-            .bg(c.rail_bg)
-            .border_color(c.hairline)
+            .bg(p.sunken.gpui())
+            .border_color(p.border.gpui())
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
                     .flex()
                     .items_center()
+                    .gap(s.gap_sm())
+                    .child(a.brand_mark())
                     .child(
-                        // Compact Brand icon matching Screenshot 2
-                        div()
-                            .w(px(50.))
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .size(px(18.))
-                                    .rounded(px(4.))
-                                    .bg(c.brand)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(11.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(0xffffff))
-                                    .child("R"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("titlebar-toggle-sidebar")
-                            .px(px(8.))
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .border_r_1()
-                            .border_color(c.hairline)
-                            .text_size(px(12.))
-                            .text_color(if self.sidebar_open { c.ink } else { c.muted })
-                            .hover(|s| s.bg(c.surface_hover))
-                            .cursor_pointer()
+                        Button::new(a, "tb-sidebar", "Sidebar")
+                            .variant(if self.sidebar_open {
+                                ButtonVariant::Secondary
+                            } else {
+                                ButtonVariant::Ghost
+                            })
+                            .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.sidebar_open = !app.sidebar_open;
-                                cx.notify();
-                            }))
-                            .child("◧"),
+                                app.toggle_sidebar(cx);
+                            })),
                     )
-                    .child(tabs_strip),
+                    .child(
+                        Button::new(a, "tb-back", "←")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .disabled(back_disabled)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.navigate_back(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(a, "tb-forward", "→")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .disabled(fwd_disabled)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.navigate_forward(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(a, "tb-new-session", "+ New")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.create_session_in(None, None, window, cx);
+                            })),
+                    ),
             )
             .child(
                 div()
                     .mr_2()
                     .flex()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(px(4.))
                     .child(
-                        div()
-                            .id("titlebar-cmd-k")
-                            .px(px(7.))
-                            .py(px(3.))
-                            .rounded(px(4.))
-                            .text_size(px(11.))
-                            .text_color(c.muted)
-                            .hover(|s| s.text_color(c.ink).bg(c.surface_hover))
-                            .cursor_pointer()
+                        Button::new(a, "tb-palette", "Ctrl+K")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.palette_open = true;
                                 cx.notify();
-                            }))
-                            .child("Ctrl+K"),
+                            })),
                     )
                     .child(
-                        div()
-                            .id("titlebar-toggle-inspector")
-                            .px(px(7.))
-                            .py(px(3.))
-                            .rounded(px(4.))
-                            .text_size(px(12.))
-                            .text_color(if self.inspector_open { c.ink } else { c.muted })
-                            .hover(|s| s.bg(c.surface_hover))
-                            .cursor_pointer()
+                        Button::new(a, "tb-inspector", "Inspector")
+                            .variant(if self.inspector_open {
+                                ButtonVariant::Secondary
+                            } else {
+                                ButtonVariant::Ghost
+                            })
+                            .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.inspector_open = !app.inspector_open;
-                                cx.notify();
-                            }))
-                            .child("◨"),
+                                app.toggle_inspector(cx);
+                            })),
                     )
                     .child(
-                        div()
-                            .id("titlebar-scheme")
-                            .px(px(7.))
-                            .py(px(3.))
-                            .rounded(px(4.))
-                            .text_size(px(12.))
-                            .text_color(c.muted)
-                            .hover(|s| s.text_color(c.ink).bg(c.surface_hover))
-                            .cursor_pointer()
+                        Button::new(a, "tb-scheme", scheme_label)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.toggle_scheme(cx);
-                            }))
-                            .child(scheme_glyph),
+                            })),
                     ),
             )
     }
 
-    fn render_icon_rail(&self, c: &ChromeColors, cx: &mut Context<Self>) -> AnyElement {
-        let conn_dot = match self.connection {
-            ConnectionState::Connected(_) => c.success,
-            ConnectionState::Connecting => c.muted,
-            ConnectionState::Disconnected(_) => c.danger,
-        };
-
-        let rail_btn = |id: &'static str,
-                        glyph: &'static str,
-                        label: &'static str,
-                        active: bool,
-                        dot: Option<Hsla>,
-                        page: Page,
-                        cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .w(px(42.))
-                .py(px(7.))
-                .rounded(px(6.))
-                .bg(if active {
-                    c.surface_active
-                } else {
-                    transparent_black()
-                })
-                .hover(|s| s.bg(c.surface_hover))
-                .cursor_pointer()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(2.))
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.page = page;
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(3.))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(if active { c.ink } else { c.muted })
-                                .child(glyph),
-                        )
-                        .when_some(dot, |row, col| {
-                            row.child(div().size(px(5.)).rounded_full().bg(col))
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(9.5))
-                        .text_color(if active { c.ink } else { c.faint })
-                        .child(label),
-                )
-        };
-
+    fn render_status_banner(
+        &self,
+        a: &Appearance,
+        msg: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = a.spatial();
+        let disconnected = matches!(self.connection, ConnectionState::Disconnected(_));
         div()
             .flex_none()
-            .w(px(50.))
-            .h_full()
-            .bg(c.rail_bg)
-            .border_r_1()
-            .border_color(c.hairline)
-            .py(px(8.))
+            .px(s.inset_md())
+            .py(px(6.))
+            .border_b_1()
+            .border_color(a.palette().border.gpui())
+            .bg(a.palette().sunken.gpui())
             .flex()
-            .flex_col()
             .items_center()
             .justify_between()
+            .gap(s.gap_sm())
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(rail_btn(
-                        "rail-home",
-                        "⌂",
-                        "Home",
-                        self.page == Page::Threads,
-                        None,
-                        Page::Threads,
-                        cx,
-                    ))
-                    .child(rail_btn(
-                        "rail-server",
-                        "⌸",
-                        "Server",
-                        self.page == Page::Workers,
-                        Some(conn_dot),
-                        Page::Workers,
-                        cx,
-                    ))
-                    .child(rail_btn(
-                        "rail-agents",
-                        "✦",
-                        "Agents",
-                        self.page == Page::Harnesses,
-                        None,
-                        Page::Harnesses,
-                        cx,
-                    )),
+                div().flex_1().min_w_0().child(
+                    Alert::new(a, "workspace-status-banner", msg).tone(if disconnected {
+                        Tone::Warning
+                    } else {
+                        Tone::Info
+                    }),
+                ),
             )
             .child(
                 div()
                     .flex()
-                    .flex_col()
                     .items_center()
-                    .gap(px(4.))
-                    .child(rail_btn(
-                        "rail-settings",
-                        "⚙",
-                        "Settings",
-                        self.page == Page::Connection,
-                        None,
-                        Page::Connection,
-                        cx,
-                    )),
+                    .gap(s.gap_sm())
+                    .when(disconnected, |row| {
+                        row.child(
+                            Button::new(
+                                a,
+                                "banner-start-daemon",
+                                if self.starting_daemon {
+                                    "Starting…"
+                                } else {
+                                    "Start Daemon"
+                                },
+                            )
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .disabled(self.starting_daemon)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.start_local_daemon(window, cx);
+                            })),
+                        )
+                    })
+                    .child(
+                        Button::new(a, "banner-dismiss", "Dismiss")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.status_banner = None;
+                                cx.notify();
+                            })),
+                    ),
             )
             .into_any_element()
     }
 
-    fn render_sessions_sidebar(
-        &self,
-        _a: &Appearance,
-        c: &ChromeColors,
+    fn render_application_workspace(
+        &mut self,
+        a: &Appearance,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let filter = self.session_filter_input.read(cx).value().to_string();
-        let groups = group_sessions_by_project(&self.sessions, &filter);
+        let icon_size = a.spatial().icon_size_sm();
+        let pending_count =
+            self.active_session.permissions.len() + self.active_session.forms.len();
+        let online_workers = self.workers.as_ref().map_or(0, online_worker_count);
 
-        // Top filter bar + compact `+` new session trigger
-        let search_row = div()
-            .flex_none()
-            .px(px(10.))
-            .pt(px(10.))
-            .pb(px(6.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .bg(c.composer_bg)
-                    .border_1()
-                    .border_color(c.hairline)
-                    .flex()
-                    .items_center()
-                    .child(
-                        Input::new(&self.session_filter_input)
-                            .appearance(false)
-                            .w_full()
-                            .text_size(px(12.)),
-                    ),
-            )
-            .child(
-                div()
-                    .id("sidebar-quick-new")
-                    .size(px(28.))
-                    .rounded(px(6.))
+        let mut home_item =
+            SidebarRailItem::new(RAIL_HOME, "Home", IconName::Code.render(icon_size));
+        if pending_count > 0 {
+            home_item = home_item.badge(pending_count, "Pending session approvals");
+        }
+        let mut server_item =
+            SidebarRailItem::new(RAIL_SERVER, "Server", IconName::Database.render(icon_size));
+        if online_workers > 0 {
+            server_item = server_item.badge(online_workers, "Online workers");
+        }
+        let agents_item =
+            SidebarRailItem::new(RAIL_AGENTS, "Agents", IconName::Play.render(icon_size));
+        let settings_item =
+            SidebarRailItem::new(RAIL_SETTINGS, "Settings", IconName::Plug.render(icon_size));
+
+        let selected_rail = match self.page {
+            Page::Threads => Some(RAIL_HOME),
+            Page::Workers => Some(RAIL_SERVER),
+            Page::Harnesses => Some(RAIL_AGENTS),
+            Page::Connection => Some(RAIL_SETTINGS),
+        };
+        let rail_weak = cx.entity().downgrade();
+        let rail_view = self.rail.render(
+            a,
+            vec![home_item, server_item, agents_item, settings_item],
+            selected_rail,
+            move |id, _, cx| {
+                let _ = rail_weak.update(cx, |app, cx| {
+                    app.page = match id {
+                        RAIL_HOME => Page::Threads,
+                        RAIL_SERVER => Page::Workers,
+                        RAIL_AGENTS => Page::Harnesses,
+                        _ => Page::Connection,
+                    };
+                    cx.notify();
+                });
+            },
+            cx,
+        );
+
+        let sidebar_view = if self.page == Page::Threads && self.sidebar_open {
+            Some(self.render_sessions_sidebar_panel(a, cx))
+        } else {
+            None
+        };
+        let sidebar_width = self.sidebar_width;
+        let resize_weak = cx.entity().downgrade();
+
+        match self.page {
+            Page::Threads => {
+                // Build canonical `WorkspaceTab` list from `self.open_tabs`.
+                let tab_ids: Vec<String> = self
+                    .open_tabs
+                    .iter()
+                    .filter(|id| self.sessions.iter().any(|s| &s.id == *id))
+                    .cloned()
+                    .collect();
+                let tabs: Vec<WorkspaceTab> = tab_ids
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, id)| {
+                        let session = self.sessions.iter().find(|s| &s.id == id)?;
+                        let mut tab = WorkspaceTab::new(
+                            idx,
+                            truncate_chars(&session_display_title(session), 26),
+                        );
+                        tab.busy = self.selected_session_id.as_deref() == Some(id.as_str())
+                            && self.active_session.sending;
+                        Some(tab)
+                    })
+                    .collect();
+                let selected_idx = self
+                    .selected_session_id
+                    .as_deref()
+                    .and_then(|sid| tab_ids.iter().position(|id| id == sid));
+
+                let active_panel = selected_idx.map(|idx| {
+                    let content = self.render_thread_with_inspector(a, window, cx);
+                    (idx, content)
+                });
+                let empty = div()
+                    .size_full()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(15.))
-                    .text_color(c.muted)
-                    .hover(|s| s.text_color(c.ink).bg(c.surface_active))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.create_session_in(None, None, window, cx);
-                    }))
-                    .child("+"),
-            );
+                    .child(
+                        EmptyState::new(a, "workspace-empty-sessions", "No session open")
+                            .description(
+                                "Pick a session from the sidebar, press + New, or open a folder.",
+                            ),
+                    );
 
-        // Mode switcher: By attention | By project
-        let mode_bar = div()
-            .flex_none()
-            .px(px(10.))
-            .pb(px(6.))
-            .border_b_1()
-            .border_color(c.hairline)
+                let tab_weak = cx.entity().downgrade();
+                let tab_ids_cb = tab_ids.clone();
+                let mut docs = WorkspaceDocuments::new(&tabs, selected_idx, empty, move |ev, w, cx| {
+                    let _ = tab_weak.update(cx, |app, cx| match ev {
+                        WorkspaceTabEvent::Select(idx) => {
+                            if let Some(sid) = tab_ids_cb.get(idx).cloned() {
+                                app.select_session(sid, w, cx);
+                            }
+                        }
+                        WorkspaceTabEvent::Close(idx) => {
+                            if let Some(sid) = tab_ids_cb.get(idx).cloned() {
+                                app.close_tab(&sid, w, cx);
+                            }
+                        }
+                    });
+                });
+                if let Some((idx, panel)) = active_panel {
+                    docs = docs.panel(idx, panel);
+                }
+
+                let mut frame = self.workspace.frame(a).rail(rail_view);
+                if let Some(nav) = sidebar_view {
+                    frame = frame.resizable_navigation(
+                        "Sessions",
+                        "Resize sessions sidebar",
+                        sidebar_width,
+                        px(210.)..=px(420.),
+                        nav,
+                        move |next_width, _, cx| {
+                            let _ = resize_weak.update(cx, |app, cx| {
+                                app.set_sidebar_width(next_width, cx);
+                            });
+                        },
+                    );
+                }
+                frame.documents(docs, a, cx)
+            }
+            Page::Workers => {
+                let content = self.render_workers_page(a, cx);
+                self.workspace.frame(a).rail(rail_view).content(content)
+            }
+            Page::Harnesses => {
+                let content = self.render_harnesses_page(a, cx);
+                self.workspace.frame(a).rail(rail_view).content(content)
+            }
+            Page::Connection => {
+                let content = self.render_settings_page(a, cx);
+                self.workspace.frame(a).rail(rail_view).content(content)
+            }
+        }
+    }
+
+    fn render_sessions_sidebar_panel(
+        &self,
+        a: &Appearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = a.palette();
+        let s = a.spatial();
+        let filter = self.session_filter_input.read(cx).value().to_string();
+        let groups = group_sessions_by_project(&self.sessions, &filter);
+
+        let header = div()
+            .p(s.inset_sm())
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(px(6.))
+            .child(div().flex_1().min_w_0().child(a.field(
+                "sidebar-filter-sessions",
+                &self.session_filter_input,
+                "Filter sessions",
+            )))
             .child(
-                div()
-                    .id("mode-attention")
-                    .pb(px(4.))
-                    .border_b_2()
-                    .border_color(if self.sidebar_mode == SidebarMode::Attention {
-                        c.ink
-                    } else {
-                        transparent_black()
-                    })
-                    .text_size(px(11.5))
-                    .font_weight(if self.sidebar_mode == SidebarMode::Attention {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if self.sidebar_mode == SidebarMode::Attention {
-                        c.ink
-                    } else {
-                        c.muted
-                    })
-                    .cursor_pointer()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.sidebar_mode = SidebarMode::Attention;
-                        cx.notify();
-                    }))
-                    .child("By attention"),
+                Button::new(a, "sidebar-open-folder", "+")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.choose_project_folder(window, cx);
+                    })),
+            );
+
+        let controls = div()
+            .px(s.inset_sm())
+            .pb(s.gap_sm())
+            .border_b_1()
+            .border_color(p.border.gpui())
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                a.button(
+                    "mode-attention",
+                    "By attention",
+                    ButtonStyle::Segment {
+                        selected: self.sidebar_mode == SidebarMode::Attention,
+                    },
+                    None,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.sidebar_mode = SidebarMode::Attention;
+                    cx.notify();
+                })),
             )
             .child(
-                div()
-                    .id("mode-project")
-                    .pb(px(4.))
-                    .border_b_2()
-                    .border_color(if self.sidebar_mode == SidebarMode::ByProject {
-                        c.ink
-                    } else {
-                        transparent_black()
-                    })
-                    .text_size(px(11.5))
-                    .font_weight(if self.sidebar_mode == SidebarMode::ByProject {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if self.sidebar_mode == SidebarMode::ByProject {
-                        c.ink
-                    } else {
-                        c.muted
-                    })
-                    .cursor_pointer()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.sidebar_mode = SidebarMode::ByProject;
-                        cx.notify();
-                    }))
-                    .child("By project"),
+                a.button(
+                    "mode-project",
+                    "By project",
+                    ButtonStyle::Segment {
+                        selected: self.sidebar_mode == SidebarMode::ByProject,
+                    },
+                    None,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.sidebar_mode = SidebarMode::ByProject;
+                    cx.notify();
+                })),
             );
 
         let mut list = div()
-            .id("sidebar-tree-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px(px(8.))
-            .py(px(8.))
+            .p(s.inset_sm())
             .flex()
             .flex_col()
             .gap(px(4.));
 
         if self.sessions.is_empty() {
             list = list.child(
-                div()
-                    .px_2()
-                    .py_3()
-                    .text_size(px(12.))
-                    .text_color(c.faint)
-                    .child("No sessions yet"),
+                Text::new(a, "No sessions yet")
+                    .role(TextRole::Caption)
+                    .muted(true),
             );
         } else if self.sidebar_mode == SidebarMode::ByProject {
-            // Section header: Projects
-            list = list.child(
-                div()
-                    .px(px(6.))
-                    .pb(px(2.))
-                    .text_size(px(10.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(c.faint)
-                    .child("Projects"),
-            );
-
-            // Primary projects (more than 1 session or first 4 groups)
+            list = list.child(Eyebrow::new(a, "Projects"));
             let primary_count = groups
                 .iter()
                 .filter(|g| g.sessions.len() > 1)
@@ -738,8 +512,8 @@ impl RedcodeDesktop {
                         .id(SharedString::from(format!("proj-hdr-{g_idx}")))
                         .px(px(6.))
                         .py(px(4.))
-                        .rounded(px(5.))
-                        .hover(|s| s.bg(c.surface_hover))
+                        .rounded(a.radius())
+                        .hover(|st| st.bg(p.hover.gpui()))
                         .flex()
                         .items_center()
                         .justify_between()
@@ -756,48 +530,43 @@ impl RedcodeDesktop {
                                 .items_center()
                                 .gap(px(6.))
                                 .child(
-                                    div()
-                                        .text_size(px(10.))
-                                        .text_color(c.faint)
-                                        .child(if collapsed { "›" } else { "⌄" }),
+                                    Text::new(a, if collapsed { "›" } else { "⌄" })
+                                        .role(TextRole::Caption)
+                                        .muted(true),
                                 )
                                 .child(
                                     div()
-                                        .size(px(16.))
-                                        .rounded(px(4.))
-                                        .bg(c.surface_active)
+                                        .size(px(18.))
+                                        .rounded(a.radius())
+                                        .bg(p.raised.gpui())
+                                        .border_1()
+                                        .border_color(p.border.gpui())
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(9.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(c.muted)
-                                        .child(group.monogram.clone()),
+                                        .child(
+                                            a.text(TextRole::Caption)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.muted.gpui())
+                                                .child(group.monogram.clone()),
+                                        ),
                                 )
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(c.ink)
-                                        .child(truncate_chars(&group.label, 22)),
+                                    div().flex_1().min_w_0().overflow_hidden().child(
+                                        Text::new(a, truncate_chars(&group.label, 22))
+                                            .role(TextRole::Caption)
+                                            .medium(true),
+                                    ),
                                 ),
                         )
                         .child(
-                            div()
-                                .id(SharedString::from(format!("proj-add-{g_idx}")))
-                                .px(px(4.))
-                                .rounded(px(3.))
-                                .text_size(px(12.))
-                                .text_color(c.faint)
-                                .hover(|s| s.text_color(c.ink).bg(c.surface_active))
+                            Button::new(a, SharedString::from(format!("proj-add-{g_idx}")), "+")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Sm)
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     cx.stop_propagation();
                                     app.create_session_in(Some(dir_new.clone()), None, window, cx);
-                                }))
-                                .child("+"),
+                                })),
                         ),
                 );
 
@@ -806,7 +575,7 @@ impl RedcodeDesktop {
                     for session in group.sessions.iter().take(visible_limit) {
                         let sid = session.id.clone();
                         let active = self.selected_session_id.as_deref() == Some(sid.as_str());
-                        let title = truncate_chars(&session_display_title(session), 27);
+                        let title = truncate_chars(&session_display_title(session), 26);
                         let age = format_relative_age(
                             session.time.as_ref().and_then(|t| t.updated.or(t.created)),
                         );
@@ -817,17 +586,17 @@ impl RedcodeDesktop {
                                 .pl(px(22.))
                                 .pr(px(8.))
                                 .py(px(5.))
-                                .rounded(px(5.))
+                                .rounded(a.radius())
                                 .bg(if active {
-                                    c.surface_active
+                                    p.selected.gpui()
                                 } else {
                                     transparent_black()
                                 })
-                                .hover(|s| {
-                                    s.bg(if active {
-                                        c.surface_active
+                                .hover(|st| {
+                                    st.bg(if active {
+                                        p.selected.gpui()
                                     } else {
-                                        c.surface_hover
+                                        p.hover.gpui()
                                     })
                                 })
                                 .flex()
@@ -839,68 +608,50 @@ impl RedcodeDesktop {
                                     app.select_session(sid.clone(), window, cx);
                                 }))
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_size(px(12.))
-                                        .font_weight(if active {
-                                            FontWeight::MEDIUM
-                                        } else {
-                                            FontWeight::NORMAL
-                                        })
-                                        .text_color(if active { c.ink } else { c.muted })
-                                        .child(title),
+                                    div().flex_1().min_w_0().overflow_hidden().child(
+                                        Text::new(a, title)
+                                            .role(TextRole::Caption)
+                                            .medium(active)
+                                            .muted(!active),
+                                    ),
                                 )
                                 .when(!age.is_empty(), |row| {
-                                    row.child(
-                                        div().text_size(px(10.5)).text_color(c.faint).child(age),
-                                    )
+                                    row.child(Text::new(a, age).role(TextRole::Caption).muted(true))
                                 }),
                         );
                     }
                     if group.sessions.len() > 5 {
                         let extra = group.sessions.len() - 5;
                         list = list.child(
-                            div()
-                                .id(SharedString::from(format!("proj-more-{g_idx}")))
-                                .pl(px(22.))
-                                .py(px(3.))
-                                .text_size(px(11.))
-                                .text_color(c.faint)
-                                .hover(|s| s.text_color(c.muted))
-                                .cursor_pointer()
+                            div().pl(px(18.)).child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("proj-more-{g_idx}")),
+                                    if show_all {
+                                        "Show less".into()
+                                    } else {
+                                        format!("Show more {extra}")
+                                    },
+                                )
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Sm)
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.toggle_project_show_all(dir_more.clone(), cx);
-                                }))
-                                .child(if show_all {
-                                    "Show less".into()
-                                } else {
-                                    format!("Show more {extra}")
-                                }),
+                                })),
+                            ),
                         );
                     }
                 }
             }
 
-            // Recents section for remaining single-session / scratch directories (just like Screenshot 2!)
             if !rest.is_empty() {
-                list = list.child(
-                    div()
-                        .pt(px(10.))
-                        .px(px(6.))
-                        .pb(px(2.))
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(c.faint)
-                        .child("Recents"),
-                );
+                list = list.child(div().pt(s.gap_sm()).child(Eyebrow::new(a, "Recents")));
                 for group in rest.iter().take(12) {
                     for session in &group.sessions {
                         let sid = session.id.clone();
                         let active = self.selected_session_id.as_deref() == Some(sid.as_str());
-                        let title = truncate_chars(&session_display_title(session), 24);
-                        let sub = truncate_chars(&group.label, 26);
+                        let title = truncate_chars(&session_display_title(session), 23);
+                        let sub = truncate_chars(&group.label, 25);
                         let age = format_relative_age(
                             session.time.as_ref().and_then(|t| t.updated.or(t.created)),
                         );
@@ -910,13 +661,13 @@ impl RedcodeDesktop {
                                 .id(SharedString::from(format!("rec-{sid}")))
                                 .px(px(6.))
                                 .py(px(5.))
-                                .rounded(px(5.))
+                                .rounded(a.radius())
                                 .bg(if active {
-                                    c.surface_active
+                                    p.selected.gpui()
                                 } else {
                                     transparent_black()
                                 })
-                                .hover(|s| s.bg(c.surface_hover))
+                                .hover(|st| st.bg(p.hover.gpui()))
                                 .flex()
                                 .items_start()
                                 .gap(px(8.))
@@ -927,16 +678,20 @@ impl RedcodeDesktop {
                                 .child(
                                     div()
                                         .mt(px(2.))
-                                        .size(px(16.))
-                                        .rounded(px(4.))
-                                        .bg(c.surface_active)
+                                        .size(px(18.))
+                                        .rounded(a.radius())
+                                        .bg(p.raised.gpui())
+                                        .border_1()
+                                        .border_color(p.border.gpui())
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(9.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(c.muted)
-                                        .child(monogram(&group.label)),
+                                        .child(
+                                            a.text(TextRole::Caption)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.muted.gpui())
+                                                .child(monogram(&group.label)),
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -951,28 +706,23 @@ impl RedcodeDesktop {
                                                 .justify_between()
                                                 .gap(px(4.))
                                                 .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .overflow_hidden()
-                                                        .text_size(px(11.5))
-                                                        .text_color(if active { c.ink } else { c.muted })
-                                                        .child(title),
+                                                    div().flex_1().min_w_0().overflow_hidden().child(
+                                                        Text::new(a, title)
+                                                            .role(TextRole::Caption)
+                                                            .medium(active)
+                                                            .muted(!active),
+                                                    ),
                                                 )
                                                 .when(!age.is_empty(), |r| {
                                                     r.child(
-                                                        div()
-                                                            .text_size(px(10.))
-                                                            .text_color(c.faint)
-                                                            .child(age),
+                                                        Text::new(a, age)
+                                                            .role(TextRole::Caption)
+                                                            .muted(true),
                                                     )
                                                 }),
                                         )
                                         .child(
-                                            div()
-                                                .text_size(px(10.5))
-                                                .text_color(c.faint)
-                                                .child(sub),
+                                            Text::new(a, sub).role(TextRole::Caption).muted(true),
                                         ),
                                 ),
                         );
@@ -980,7 +730,6 @@ impl RedcodeDesktop {
                 }
             }
         } else {
-            // Flat chronological list ("By attention")
             let needle = filter.trim().to_lowercase();
             for session in &self.sessions {
                 let title_full = session_display_title(session);
@@ -1002,13 +751,13 @@ impl RedcodeDesktop {
                         .id(SharedString::from(format!("att-{sid}")))
                         .px(px(8.))
                         .py(px(6.))
-                        .rounded(px(5.))
+                        .rounded(a.radius())
                         .bg(if active {
-                            c.surface_active
+                            p.selected.gpui()
                         } else {
                             transparent_black()
                         })
-                        .hover(|s| s.bg(c.surface_hover))
+                        .hover(|st| st.bg(p.hover.gpui()))
                         .flex()
                         .flex_col()
                         .gap(px(2.))
@@ -1023,67 +772,72 @@ impl RedcodeDesktop {
                                 .justify_between()
                                 .gap(px(6.))
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(px(12.))
-                                        .text_color(if active { c.ink } else { c.muted })
-                                        .child(truncate_chars(&title_full, 26)),
+                                    Text::new(a, truncate_chars(&title_full, 26))
+                                        .role(TextRole::Caption)
+                                        .medium(active)
+                                        .muted(!active),
                                 )
                                 .when(!age.is_empty(), |r| {
-                                    r.child(div().text_size(px(10.)).text_color(c.faint).child(age))
+                                    r.child(Text::new(a, age).role(TextRole::Caption).muted(true))
                                 }),
                         )
                         .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(c.faint)
-                                .child(truncate_chars(&dir_name, 26)),
+                            Text::new(a, truncate_chars(&dir_name, 26))
+                                .role(TextRole::Caption)
+                                .muted(true),
                         ),
                 );
             }
         }
 
-        div()
-            .flex_none()
-            .w(px(252.))
-            .h_full()
-            .bg(c.sidebar_bg)
-            .border_r_1()
-            .border_color(c.hairline)
-            .flex()
-            .flex_col()
-            .child(search_row)
-            .child(mode_bar)
-            .child(list)
-            .into_any_element()
+        SidebarPanel::new("sessions-sidebar-panel", "Sessions", list)
+            .header(header)
+            .controls(controls)
+            .render(a)
     }
 
-    fn render_workspace(
+    fn render_thread_with_inspector(
         &self,
         a: &Appearance,
-        c: &ChromeColors,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .flex_row()
-            .child(self.render_thread_pane(a, c, cx))
-            .when(self.inspector_open, |row| {
-                row.child(self.render_inspector_pane(a, c, cx))
-            })
-            .into_any_element()
+        let thread = self.render_thread_pane(a, cx);
+        if !self.inspector_open {
+            return thread;
+        }
+        let inspector = self.render_inspector_pane(a, cx);
+
+        let viewport_w = window.viewport_size().width;
+        let reserved = px(64.) + if self.sidebar_open { self.sidebar_width } else { px(0.) };
+        let available = (viewport_w - reserved).max(px(640.));
+        let min_thread = px(380.);
+        let max_thread = (available - px(280.)).max(min_thread);
+        let thread_extent = (available - self.inspector_width).clamp(min_thread, max_thread);
+        let avail_for_cb = available;
+        let weak = cx.entity().downgrade();
+
+        SplitView::new(
+            "thread-inspector-split",
+            "Resize inspector panel",
+            Axis::Horizontal,
+            thread_extent,
+            min_thread..=max_thread,
+            self.inspector_divider.clone(),
+        )
+        .render(thread, inspector, move |new_thread_w, _, cx| {
+            let new_insp = (avail_for_cb - new_thread_w).clamp(px(280.), px(720.));
+            let _ = weak.update(cx, |app, cx| {
+                app.set_inspector_width(new_insp, cx);
+            });
+        })
+        .into_any_element()
     }
 
-    fn render_thread_pane(
-        &self,
-        a: &Appearance,
-        c: &ChromeColors,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_thread_pane(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let p = a.palette();
+        let s = a.spatial();
+
         let current = self
             .selected_session_id
             .as_deref()
@@ -1099,7 +853,7 @@ impl RedcodeDesktop {
                 .justify_center()
                 .child(
                     EmptyState::new(a, "no-session-selected", "No session selected").description(
-                        "Pick a session from the sidebar or press + to start a new thread.",
+                        "Pick a session from the sidebar or press + New.",
                     ),
                 )
                 .into_any_element();
@@ -1118,114 +872,80 @@ impl RedcodeDesktop {
         let project_name = directory_basename(&session.location.directory);
         let diff_count = self.active_session.diffs.len();
 
-        // Compact 36px quiet toolbar matching Screenshot 2
-        let toolbar = div()
+        let toolbar_items = vec![
+            ToolbarItem::new(
+                1,
+                a.button(
+                    "tb-review",
+                    if diff_count > 0 {
+                        format!("Review ({diff_count})")
+                    } else {
+                        "Review".into()
+                    },
+                    ButtonStyle::Segment {
+                        selected: self.inspector_open && self.inspector_tab == InspectorTab::Changes,
+                    },
+                    None,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.open_inspector(InspectorTab::Changes, cx);
+                })),
+            ),
+            ToolbarItem::new(
+                2,
+                a.button(
+                    "tb-term",
+                    "Terminal",
+                    ButtonStyle::Segment {
+                        selected: self.inspector_open
+                            && self.inspector_tab == InspectorTab::Terminal,
+                    },
+                    None,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.open_inspector(InspectorTab::Terminal, cx);
+                })),
+            ),
+            ToolbarItem::new(
+                3,
+                a.button("tb-stop", "Stop", ButtonStyle::Outline, None).on_click(
+                    cx.listener(|app, _, window, cx| {
+                        app.interrupt_active_session(window, cx);
+                    }),
+                ),
+            ),
+        ];
+
+        let header = div()
             .flex_none()
-            .h(px(36.))
-            .px(px(16.))
+            .px(s.inset_md())
+            .py(px(6.))
             .border_b_1()
-            .border_color(c.hairline)
-            .bg(c.canvas_bg)
+            .border_color(p.border.gpui())
+            .bg(p.canvas.gpui())
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(12.))
+            .gap(s.gap_md())
             .child(
                 div()
+                    .min_w_0()
+                    .flex_1()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(c.ink)
-                            .child(agent.clone()),
-                    )
+                    .gap(s.gap_sm())
+                    .child(Text::new(a, agent.clone()).role(TextRole::Caption).medium(true))
                     .when_some(cost_label, |row, cost| {
-                        row.child(div().text_size(px(11.5)).text_color(c.muted).child(cost))
+                        row.child(Text::new(a, cost).role(TextRole::Caption).muted(true))
                     })
                     .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(c.faint)
-                            .child(truncate_chars(&session_display_title(session), 34)),
+                        Text::new(a, truncate_chars(&session_display_title(session), 34))
+                            .role(TextRole::Caption)
+                            .muted(true),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .id("tb-changes")
-                            .px(px(8.))
-                            .py(px(3.))
-                            .rounded(px(5.))
-                            .bg(
-                                if self.inspector_open && self.inspector_tab == InspectorTab::Changes
-                                {
-                                    c.surface_active
-                                } else {
-                                    transparent_black()
-                                },
-                            )
-                            .hover(|s| s.bg(c.surface_hover))
-                            .text_size(px(11.5))
-                            .text_color(c.muted)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.open_inspector(InspectorTab::Changes, cx);
-                            }))
-                            .child(if diff_count > 0 {
-                                format!("Review ({diff_count})")
-                            } else {
-                                "Review".into()
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id("tb-terminal")
-                            .px(px(8.))
-                            .py(px(3.))
-                            .rounded(px(5.))
-                            .bg(
-                                if self.inspector_open
-                                    && self.inspector_tab == InspectorTab::Terminal
-                                {
-                                    c.surface_active
-                                } else {
-                                    transparent_black()
-                                },
-                            )
-                            .hover(|s| s.bg(c.surface_hover))
-                            .text_size(px(11.5))
-                            .text_color(c.muted)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.open_inspector(InspectorTab::Terminal, cx);
-                            }))
-                            .child("Terminal"),
-                    )
-                    .child(
-                        div()
-                            .id("tb-stop")
-                            .px(px(8.))
-                            .py(px(3.))
-                            .rounded(px(5.))
-                            .hover(|s| s.bg(c.surface_hover).text_color(c.danger))
-                            .text_size(px(11.5))
-                            .text_color(c.faint)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.interrupt_active_session(window, cx);
-                            }))
-                            .child("Stop"),
-                    ),
-            );
+            .child(self.thread_toolbar.render(a, toolbar_items, cx));
 
-        // Editorial centered timeline column
         let projected = project_timeline(&self.active_session.messages);
         let mut column = div()
             .w_full()
@@ -1237,31 +957,14 @@ impl RedcodeDesktop {
 
         if self.active_session.loading && projected.is_empty() {
             column = column.child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(c.muted)
-                    .child("Loading conversation…"),
+                Text::new(a, "Loading conversation…")
+                    .role(TextRole::Body)
+                    .muted(true),
             );
         } else if projected.is_empty() {
             column = column.child(
-                div()
-                    .py_8()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(c.ink)
-                            .child(session_display_title(session)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(c.muted)
-                            .child("Ask anything below with Ctrl+Enter."),
-                    ),
+                EmptyState::new(a, "empty-thread", session_display_title(session))
+                    .description("Ask anything below with Ctrl+Enter."),
             );
         } else {
             for entry in projected {
@@ -1273,23 +976,9 @@ impl RedcodeDesktop {
                                 .py(px(4.))
                                 .flex()
                                 .items_start()
-                                .gap(px(8.))
-                                .child(
-                                    div()
-                                        .pt(px(1.))
-                                        .text_size(px(13.))
-                                        .text_color(c.faint)
-                                        .child(">"),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(px(13.5))
-                                        .line_height(px(21.))
-                                        .text_color(c.ink)
-                                        .child(text),
-                                ),
+                                .gap(s.gap_sm())
+                                .child(Text::new(a, ">").role(TextRole::Body).muted(true))
+                                .child(div().flex_1().min_w_0().child(Text::new(a, text).role(TextRole::Body))),
                         );
                     }
                     TimelineEntry::WorkSummary {
@@ -1312,59 +1001,47 @@ impl RedcodeDesktop {
                                     app.toggle_work_expanded(toggle_id.clone(), cx);
                                 }))
                                 .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(if failed_count > 0 { c.ink } else { c.muted })
-                                        .hover(|s| s.text_color(c.ink))
-                                        .child(summary),
+                                    Text::new(a, summary)
+                                        .role(TextRole::Caption)
+                                        .medium(true)
+                                        .muted(failed_count == 0),
                                 )
                                 .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(c.faint)
-                                        .child(if expanded { "⌃" } else { "⌄" }),
+                                    Text::new(a, if expanded { "⌃" } else { "⌄" })
+                                        .role(TextRole::Caption)
+                                        .muted(true),
                                 ),
                         );
 
                         if expanded {
                             let mut step_list = div()
                                 .w_full()
-                                .pl(px(12.))
+                                .pl(s.inset_sm())
                                 .border_l_1()
-                                .border_color(c.hairline)
+                                .border_color(p.border.gpui())
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.));
                             for step in steps {
                                 let dot_color = match step.status.as_str() {
-                                    "completed" => c.success,
-                                    "error" => c.danger,
-                                    _ => c.muted,
+                                    "completed" => p.success.gpui(),
+                                    "error" => p.danger.gpui(),
+                                    _ => p.muted.gpui(),
                                 };
                                 step_list = step_list.child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(8.))
+                                        .gap(s.gap_sm())
                                         .child(div().size(px(5.)).rounded_full().bg(dot_color))
-                                        .child(
-                                            div()
-                                                .font_family(a.mono_family())
-                                                .text_size(px(11.5))
-                                                .text_color(c.ink)
-                                                .child(step.name),
-                                        )
+                                        .child(Text::new(a, step.name).role(TextRole::Code))
                                         .when_some(step.detail, |r, det| {
                                             r.child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .overflow_hidden()
-                                                    .font_family(a.mono_family())
-                                                    .text_size(px(11.))
-                                                    .text_color(c.faint)
-                                                    .child(det),
+                                                div().flex_1().min_w_0().overflow_hidden().child(
+                                                    Text::new(a, det)
+                                                        .role(TextRole::Caption)
+                                                        .muted(true),
+                                                ),
                                             )
                                         }),
                                 );
@@ -1379,23 +1056,14 @@ impl RedcodeDesktop {
                                 .w_full()
                                 .flex()
                                 .flex_col()
-                                .gap(px(8.))
+                                .gap(px(6.))
                                 .child(render_markdown_body(a, &id, &text))
-                                .child(
-                                    div()
-                                        .pt(px(2.))
-                                        .text_size(px(11.))
-                                        .text_color(c.faint)
-                                        .child(footer),
-                                ),
+                                .child(Text::new(a, footer).role(TextRole::Caption).muted(true)),
                         );
                     }
                     TimelineEntry::SystemNote { text } => {
                         column = column.child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(c.faint)
-                                .child(text),
+                            Text::new(a, text).role(TextRole::Caption).muted(true),
                         );
                     }
                 }
@@ -1407,16 +1075,15 @@ impl RedcodeDesktop {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(24.))
-            .py(px(20.))
+            .px(s.inset_lg())
+            .py(s.inset_md())
             .child(column);
 
-        // Floating centered Composer + Interaction Dock (matching Screenshot 2!)
         let dock_and_composer = div()
             .flex_none()
             .w_full()
-            .px(px(24.))
-            .pb(px(14.))
+            .px(s.inset_lg())
+            .pb(s.inset_md())
             .pt(px(6.))
             .child(
                 div()
@@ -1425,38 +1092,32 @@ impl RedcodeDesktop {
                     .mx_auto()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
+                    .gap(s.gap_sm())
                     .child(self.render_interaction_dock(a, cx))
                     .child(
                         div()
                             .w_full()
-                            .rounded(px(10.))
-                            .bg(c.composer_bg)
+                            .rounded(a.panel_radius())
+                            .bg(p.raised.gpui())
                             .border_1()
-                            .border_color(c.composer_border)
-                            .px(px(12.))
-                            .pt(px(10.))
-                            .pb(px(8.))
+                            .border_color(a.workspace_colors().edge.gpui())
+                            .px(s.inset_md())
+                            .py(s.inset_sm())
                             .flex()
                             .flex_col()
-                            .gap(px(10.))
+                            .gap(s.gap_sm())
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(c.faint)
-                                            .child(">"),
-                                    )
+                                    .child(Text::new(a, ">").role(TextRole::Body).muted(true))
                                     .child(
                                         div().flex_1().min_w_0().child(
                                             Input::new(&self.composer_input)
                                                 .appearance(false)
                                                 .w_full()
-                                                .text_size(px(13.)),
+                                                .text_size(a.text_size(TextRole::Body)),
                                         ),
                                     ),
                             )
@@ -1465,19 +1126,16 @@ impl RedcodeDesktop {
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(8.))
+                                    .gap(s.gap_sm())
                                     .child(
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(10.))
+                                            .gap(s.gap_sm())
                                             .child(
-                                                div()
-                                                    .id("composer-new-review")
-                                                    .text_size(px(11.5))
-                                                    .text_color(c.muted)
-                                                    .hover(|s| s.text_color(c.ink))
-                                                    .cursor_pointer()
+                                                Button::new(a, "composer-pr-review", "+ PR Review")
+                                                    .variant(ButtonVariant::Ghost)
+                                                    .size(ControlSize::Sm)
                                                     .on_click(cx.listener(|app, _, window, cx| {
                                                         app.create_session_in(
                                                             None,
@@ -1485,8 +1143,7 @@ impl RedcodeDesktop {
                                                             window,
                                                             cx,
                                                         );
-                                                    }))
-                                                    .child("+ PR Review"),
+                                                    })),
                                             )
                                             .child(
                                                 div()
@@ -1497,229 +1154,128 @@ impl RedcodeDesktop {
                                                         div()
                                                             .size(px(6.))
                                                             .rounded_full()
-                                                            .bg(rgb(0xfacc15)),
+                                                            .bg(a.palette().primary.gpui()),
                                                     )
                                                     .child(
-                                                        div()
-                                                            .text_size(px(11.5))
-                                                            .text_color(c.ink)
-                                                            .child(agent),
+                                                        Text::new(a, agent)
+                                                            .role(TextRole::Caption)
+                                                            .medium(true),
                                                     ),
                                             )
                                             .child(
-                                                div()
-                                                    .text_size(px(11.5))
-                                                    .text_color(c.muted)
-                                                    .child(truncate_chars(&model_label, 22)),
+                                                Text::new(a, truncate_chars(&model_label, 22))
+                                                    .role(TextRole::Caption)
+                                                    .muted(true),
                                             )
                                             .child(
-                                                div()
-                                                    .text_size(px(11.5))
-                                                    .text_color(c.faint)
-                                                    .child(project_name),
+                                                Text::new(a, project_name)
+                                                    .role(TextRole::Caption)
+                                                    .muted(true),
                                             ),
                                     )
                                     .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.))
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.))
-                                                    .text_color(c.faint)
-                                                    .child(if self.active_session.sending {
-                                                        "Sending…"
-                                                    } else {
-                                                        "Send"
-                                                    }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("btn-send-prompt")
-                                                    .size(px(26.))
-                                                    .rounded(px(6.))
-                                                    .bg(c.brand)
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_size(px(13.))
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(rgb(0xffffff))
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(|app, _, window, cx| {
-                                                        app.send_prompt(window, cx);
-                                                    }))
-                                                    .child("↑"),
-                                            ),
+                                        Button::new(
+                                            a,
+                                            "btn-send-prompt",
+                                            if self.active_session.sending {
+                                                "Sending…"
+                                            } else {
+                                                "Send ↑"
+                                            },
+                                        )
+                                        .variant(ButtonVariant::Primary)
+                                        .size(ControlSize::Sm)
+                                        .disabled(self.active_session.sending)
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.send_prompt(window, cx);
+                                        })),
                                     ),
                             ),
                     ),
             );
 
         div()
-            .flex_1()
+            .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(c.canvas_bg)
+            .bg(p.canvas.gpui())
             .flex()
             .flex_col()
-            .child(toolbar)
+            .child(header)
             .child(scroll_area)
             .child(dock_and_composer)
             .into_any_element()
     }
 
-    fn render_inspector_pane(
-        &self,
-        a: &Appearance,
-        c: &ChromeColors,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_inspector_pane(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let p = a.palette();
         let diff_count = self.active_session.diffs.len();
-        let tab_btn = |id: &'static str,
-                       label: String,
-                       tab: InspectorTab,
-                       cx: &mut Context<Self>| {
-            let active = self.inspector_tab == tab;
-            div()
-                .id(id)
-                .px(px(9.))
-                .py(px(5.))
-                .rounded(px(5.))
-                .bg(if active {
-                    c.surface_active
-                } else {
-                    transparent_black()
-                })
-                .hover(|s| s.bg(c.surface_hover))
-                .text_size(px(11.5))
-                .font_weight(if active {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if active { c.ink } else { c.muted })
-                .cursor_pointer()
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.inspector_tab = tab;
-                    cx.notify();
-                }))
-                .child(label)
+        let active_val = match self.inspector_tab {
+            InspectorTab::Changes => "changes",
+            InspectorTab::Terminal => "terminal",
+            InspectorTab::Workers => "workers",
+            InspectorTab::Harnesses => "harnesses",
         };
-
-        let header = div()
-            .flex_none()
-            .h(px(36.))
-            .px(px(10.))
-            .border_b_1()
-            .border_color(c.hairline)
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(tab_btn(
-                        "insp-changes",
-                        if diff_count > 0 {
-                            format!("Review ({diff_count})")
-                        } else {
-                            "Review".into()
-                        },
-                        InspectorTab::Changes,
-                        cx,
-                    ))
-                    .child(tab_btn(
-                        "insp-terminal",
-                        "Terminal".into(),
-                        InspectorTab::Terminal,
-                        cx,
-                    ))
-                    .child(tab_btn(
-                        "insp-workers",
-                        "Workers".into(),
-                        InspectorTab::Workers,
-                        cx,
-                    ))
-                    .child(tab_btn(
-                        "insp-harnesses",
-                        "ACP".into(),
-                        InspectorTab::Harnesses,
-                        cx,
-                    )),
-            )
-            .child(
-                div()
-                    .id("insp-close")
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded(px(4.))
-                    .text_size(px(13.))
-                    .text_color(c.faint)
-                    .hover(|s| s.text_color(c.ink).bg(c.surface_hover))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.inspector_open = false;
-                        cx.notify();
-                    }))
-                    .child("×"),
-            );
-
-        let body = match self.inspector_tab {
-            InspectorTab::Changes => self.render_changes_body(a, c),
-            InspectorTab::Terminal => self.render_terminal_body(a, c, cx),
-            InspectorTab::Workers => self.render_workers_page(a, c, cx),
-            InspectorTab::Harnesses => self.render_harnesses_page(a, c, cx),
-        };
+        let weak = cx.entity().downgrade();
+        let tabs = Tabs::new(
+            a,
+            "inspector-tabs",
+            "Inspector panels",
+            [
+                TabItem::new(
+                    "changes",
+                    if diff_count > 0 {
+                        format!("Review ({diff_count})")
+                    } else {
+                        "Review".into()
+                    },
+                    self.render_changes_body(a),
+                ),
+                TabItem::new("terminal", "Terminal", self.render_terminal_body(a, cx)),
+                TabItem::new("workers", "Workers", self.render_workers_page(a, cx)),
+                TabItem::new("harnesses", "ACP", self.render_harnesses_page(a, cx)),
+            ],
+        )
+        .value(active_val)
+        .on_change(move |val, _, cx| {
+            let next = match val.as_ref() {
+                "terminal" => InspectorTab::Terminal,
+                "workers" => InspectorTab::Workers,
+                "harnesses" => InspectorTab::Harnesses,
+                _ => InspectorTab::Changes,
+            };
+            let _ = weak.update(cx, |app, cx| app.set_inspector_tab(next, cx));
+        });
 
         div()
-            .flex_none()
-            .w(px(440.))
-            .h_full()
-            .bg(c.inspector_bg)
-            .border_l_1()
-            .border_color(c.hairline)
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(p.sunken.gpui())
             .flex()
             .flex_col()
-            .child(header)
-            .child(body)
+            .child(tabs)
             .into_any_element()
     }
 
-    fn render_changes_body(&self, a: &Appearance, c: &ChromeColors) -> AnyElement {
+    fn render_changes_body(&self, a: &Appearance) -> AnyElement {
+        let s = a.spatial();
         let mut list = div()
             .id("inspector-changes-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p(px(14.))
+            .p(s.inset_md())
             .flex()
             .flex_col()
-            .gap(px(12.));
+            .gap(s.gap_md());
 
         if self.active_session.diffs.is_empty() {
             return list
                 .child(
-                    div()
-                        .py_6()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(c.ink)
-                                .child("No file changes in this session"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(c.muted)
-                                .child("Modified files from Redcode snapshots appear here as unified diffs."),
+                    EmptyState::new(a, "no-session-diffs", "No file changes in this session")
+                        .description(
+                            "Modified files from Redcode snapshots appear here as unified diffs.",
                         ),
                 )
                 .into_any_element();
@@ -1727,137 +1283,85 @@ impl RedcodeDesktop {
 
         for (idx, file_diff) in self.active_session.diffs.iter().enumerate() {
             let (lines, truncated) = parse_unified_patch(&file_diff.patch, 140);
-            let mut block = div()
+            let mut card = Card::new(a)
                 .id(SharedString::from(format!("diff-card-{idx}")))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(c.hairline)
-                .bg(c.canvas_bg)
-                .p(px(10.))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(8.))
+                        .gap(s.gap_sm())
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .font_family(a.mono_family())
-                                .text_size(px(11.5))
-                                .text_color(c.ink)
-                                .child(file_diff.file.clone()),
+                                .child(Text::new(a, file_diff.file.clone()).role(TextRole::Code)),
                         )
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(6.))
+                                .gap(px(4.))
                                 .child(
-                                    div()
-                                        .font_family(a.mono_family())
-                                        .text_size(px(11.))
-                                        .text_color(c.success)
-                                        .child(format!("+{}", file_diff.additions)),
+                                    Pill::new(a, format!("+{}", file_diff.additions))
+                                        .tone(Tone::Success),
                                 )
                                 .child(
-                                    div()
-                                        .font_family(a.mono_family())
-                                        .text_size(px(11.))
-                                        .text_color(c.danger)
-                                        .child(format!("-{}", file_diff.deletions)),
+                                    Pill::new(a, format!("-{}", file_diff.deletions))
+                                        .tone(Tone::Danger),
                                 ),
                         ),
                 )
                 .child(Diff::new(a, lines));
 
             if truncated {
-                block = block.child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(c.faint)
-                        .child("Truncated to first 140 lines."),
+                card = card.child(
+                    Text::new(a, "Truncated to first 140 lines.")
+                        .role(TextRole::Caption)
+                        .muted(true),
                 );
             }
-            list = list.child(block);
+            list = list.child(card);
         }
 
         list.into_any_element()
     }
 
-    fn render_terminal_body(
-        &self,
-        a: &Appearance,
-        c: &ChromeColors,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_terminal_body(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let s = a.spatial();
         let mut list = div()
             .id("inspector-terminal-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p(px(14.))
+            .p(s.inset_md())
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(s.gap_md())
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(s.gap_sm())
+                    .child(div().flex_1().min_w_0().child(a.field(
+                        "terminal-command-input",
+                        &self.terminal_cmd_input,
+                        "Shell command",
+                    )))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(30.))
-                            .px(px(8.))
-                            .rounded(px(6.))
-                            .bg(c.composer_bg)
-                            .border_1()
-                            .border_color(c.composer_border)
-                            .flex()
-                            .items_center()
-                            .child(
-                                Input::new(&self.terminal_cmd_input)
-                                    .appearance(false)
-                                    .w_full()
-                                    .font_family(a.mono_family())
-                                    .text_size(px(12.)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("btn-run-terminal")
-                            .h(px(30.))
-                            .px(px(12.))
-                            .rounded(px(6.))
-                            .bg(c.surface_active)
-                            .border_1()
-                            .border_color(c.composer_border)
-                            .hover(|s| s.bg(c.surface_hover))
-                            .flex()
-                            .items_center()
-                            .text_size(px(12.))
-                            .text_color(c.ink)
-                            .cursor_pointer()
+                        Button::new(a, "btn-run-terminal", "Run")
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.run_terminal_command(window, cx);
-                            }))
-                            .child("Run"),
+                            })),
                     ),
             );
 
         if self.active_session.terminals.is_empty() {
             list = list.child(
-                div()
-                    .py_4()
-                    .text_size(px(12.))
-                    .text_color(c.muted)
-                    .child("Run commands in this session's directory via Redcode `/api/shell`."),
+                EmptyState::new(a, "no-terminals", "Run shell commands on the server")
+                    .description("Commands run via `/api/shell` in the active session directory."),
             );
         } else {
             for term in &self.active_session.terminals {
@@ -1889,7 +1393,7 @@ impl RedcodeDesktop {
                             .flex()
                             .items_center()
                             .justify_end()
-                            .gap(px(6.))
+                            .gap(s.gap_sm())
                             .child(Pill::new(a, "running").tone(Tone::Info))
                             .child(
                                 Button::new(
@@ -1914,7 +1418,7 @@ impl RedcodeDesktop {
     }
 
     fn render_interaction_dock(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        let mut dock = div().w_full().flex().flex_col().gap(px(8.));
+        let mut dock = div().w_full().flex().flex_col().gap(a.spatial().gap_sm());
 
         for perm in &self.active_session.permissions {
             let pid_once = perm.id.clone();
@@ -2353,19 +1857,14 @@ impl RedcodeDesktop {
         .into_any_element()
     }
 
-    fn render_workers_page(
-        &self,
-        a: &Appearance,
-        c: &ChromeColors,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_workers_page(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
         let mut root = div()
             .id("workers-page-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p(px(18.))
+            .p(s.inset_lg())
             .flex()
             .flex_col()
             .gap(s.gap_md());
@@ -2425,11 +1924,8 @@ impl RedcodeDesktop {
 
             if snapshot.workers.is_empty() {
                 root = root.child(
-                    div()
-                        .py_2()
-                        .text_size(px(12.))
-                        .text_color(c.muted)
-                        .child("No workers connected yet. Generate a tunnel invite below."),
+                    EmptyState::new(a, "no-workers", "No workers connected")
+                        .description("Generate a reverse-tunnel invitation below for your K8s / NAT worker."),
                 );
             } else {
                 for status in &snapshot.workers {
@@ -2488,10 +1984,9 @@ impl RedcodeDesktop {
             }
         } else {
             root = root.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(c.muted)
-                    .child("Connect to a Redcode daemon to inspect workers."),
+                Text::new(a, "Connect to a Redcode daemon to inspect workers.")
+                    .role(TextRole::Body)
+                    .muted(true),
             );
         }
 
@@ -2539,19 +2034,14 @@ impl RedcodeDesktop {
         root.child(invite_card).into_any_element()
     }
 
-    fn render_harnesses_page(
-        &self,
-        a: &Appearance,
-        c: &ChromeColors,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_harnesses_page(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
         let mut root = div()
             .id("harnesses-page-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p(px(18.))
+            .p(s.inset_lg())
             .flex()
             .flex_col()
             .gap(s.gap_md());
@@ -2648,22 +2138,16 @@ impl RedcodeDesktop {
             }
         } else {
             root = root.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(c.muted)
-                    .child("Connect to a Redcode server to inspect harnesses."),
+                Text::new(a, "Connect to a Redcode server to inspect harnesses.")
+                    .role(TextRole::Body)
+                    .muted(true),
             );
         }
 
         root.into_any_element()
     }
 
-    fn render_settings_page(
-        &self,
-        a: &Appearance,
-        _c: &ChromeColors,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_settings_page(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
         let mut props = PropertyPanel::new(a)
             .title("Active Daemon Connection")
@@ -2696,7 +2180,7 @@ impl RedcodeDesktop {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p(px(24.))
+            .p(s.inset_lg())
             .child(
                 div()
                     .w_full()
@@ -2775,7 +2259,7 @@ impl RedcodeDesktop {
                     .child(
                         Card::new(a)
                             .title("Appearance · @reddb-io/design-system v2026.12.22")
-                            .description("Live global Density and Motion axes.")
+                            .description("Persisted global Scheme, Density, and Motion axes.")
                             .child(
                                 div()
                                     .flex()

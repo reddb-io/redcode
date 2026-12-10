@@ -1,7 +1,8 @@
-//! Interactive GPUI root view state and async daemon bridge for `redcode-desktop`.
+//! Interactive GPUI root view state, persistent workspace preferences, and async daemon bridge.
 
 use crate::daemon::start_and_wait_local_daemon;
 use crate::forms::FormDraft;
+use crate::persistence::{DesktopPrefs, save_prefs};
 use crate::state::{
     ActiveSessionData, ConnectionState, InspectorTab, Page, SidebarMode, TerminalEntry,
     session_display_title, sse_event_targets,
@@ -10,6 +11,7 @@ use redcode_client::{
     Endpoint, HarnessSnapshot, PermissionReply, RedcodeClient, SessionInfo, WorkerInvitation,
     WorkerSnapshot,
 };
+use reddb_design_system_gpui::app::{ApplicationWorkspace, SidebarRail, Toolbar};
 use reddb_design_system_gpui::base::MenuAction;
 use reddb_design_system_gpui::gpui::{component::input::InputState, *};
 use reddb_design_system_gpui::{Appearance, Density, MotionLevel, Scheme};
@@ -20,7 +22,10 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
-actions!(redcode_desktop, [SendPrompt, RefreshAll, InterruptSession]);
+actions!(
+    redcode_desktop,
+    [SendPrompt, RefreshAll, InterruptSession, ReopenClosedTab]
+);
 
 pub struct AbortOnDrop(pub tokio::task::AbortHandle);
 
@@ -34,12 +39,21 @@ pub struct RedcodeDesktop {
     pub skin: Appearance,
     pub runtime: Arc<Runtime>,
     pub client: RedcodeClient,
+    pub workspace: ApplicationWorkspace,
+    pub rail: SidebarRail,
+    pub thread_toolbar: Toolbar,
+    pub inspector_divider: FocusHandle,
     pub page: Page,
     pub sidebar_open: bool,
+    pub sidebar_width: Pixels,
     pub sidebar_mode: SidebarMode,
     pub inspector_open: bool,
+    pub inspector_width: Pixels,
     pub inspector_tab: InspectorTab,
     pub open_tabs: Vec<String>,
+    pub closed_tabs: Vec<String>,
+    pub nav_history: Vec<String>,
+    pub nav_cursor: Option<usize>,
     pub collapsed_projects: BTreeSet<String>,
     pub expanded_projects: BTreeSet<String>,
     pub expanded_work: BTreeSet<String>,
@@ -73,6 +87,7 @@ impl RedcodeDesktop {
         skin: Appearance,
         runtime: Arc<Runtime>,
         endpoint: Endpoint,
+        prefs: DesktopPrefs,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -122,16 +137,29 @@ impl RedcodeDesktop {
                 .placeholder("Comma-separated tags (e.g. k8s,arm64)")
         });
 
+        let workspace = ApplicationWorkspace::new("redcode-workspace", "Redcode", "Sessions", cx);
+        let rail = SidebarRail::new("redcode-rail", "Primary navigation", px(60.));
+        let thread_toolbar = Toolbar::new("thread-toolbar", "Session actions");
+
         let mut app = Self {
             skin,
             runtime,
             client: RedcodeClient::new(endpoint),
+            workspace,
+            rail,
+            thread_toolbar,
+            inspector_divider: cx.focus_handle(),
             page: Page::Threads,
-            sidebar_open: true,
+            sidebar_open: prefs.sidebar_open,
+            sidebar_width: px(prefs.sidebar_width.clamp(210.0, 420.0)),
             sidebar_mode: SidebarMode::ByProject,
-            inspector_open: true,
-            inspector_tab: InspectorTab::Changes,
-            open_tabs: Vec::new(),
+            inspector_open: prefs.inspector_open,
+            inspector_width: px(prefs.inspector_width.clamp(300.0, 720.0)),
+            inspector_tab: prefs.parsed_inspector_tab(),
+            open_tabs: prefs.open_tabs,
+            closed_tabs: Vec::new(),
+            nav_history: Vec::new(),
+            nav_cursor: None,
             collapsed_projects: BTreeSet::new(),
             expanded_projects: BTreeSet::new(),
             expanded_work: BTreeSet::new(),
@@ -141,7 +169,7 @@ impl RedcodeDesktop {
             sse_connected: false,
             status_banner: None,
             sessions: Vec::new(),
-            selected_session_id: None,
+            selected_session_id: prefs.selected_session_id,
             active_session: ActiveSessionData::default(),
             form_drafts: BTreeMap::new(),
             workers: None,
@@ -164,22 +192,84 @@ impl RedcodeDesktop {
         app
     }
 
+    pub fn persist_prefs(&self) {
+        let mut prefs = DesktopPrefs {
+            sidebar_open: self.sidebar_open,
+            sidebar_width: self.sidebar_width.as_f32(),
+            inspector_open: self.inspector_open,
+            inspector_width: self.inspector_width.as_f32(),
+            open_tabs: self.open_tabs.clone(),
+            selected_session_id: self.selected_session_id.clone(),
+            ..Default::default()
+        };
+        prefs.set_scheme(self.skin.scheme());
+        prefs.set_density(self.skin.density());
+        prefs.set_motion(self.skin.motion());
+        prefs.set_inspector_tab(self.inspector_tab);
+        save_prefs(&prefs);
+    }
+
     pub fn toggle_scheme(&mut self, cx: &mut Context<Self>) {
         let next = match self.skin.scheme() {
             Scheme::Dark => Scheme::Light,
             Scheme::Light => Scheme::Dark,
         };
         self.skin.set_scheme(next, cx);
+        self.persist_prefs();
         cx.notify();
     }
 
     pub fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
         self.skin = self.skin.region(Some(density));
+        self.persist_prefs();
         cx.notify();
     }
 
     pub fn set_motion(&mut self, motion: MotionLevel, cx: &mut Context<Self>) {
         self.skin = self.skin.with_motion(motion);
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn set_sidebar_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        self.sidebar_width = width;
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn set_inspector_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        self.inspector_width = width;
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_open = !self.sidebar_open;
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
+        self.inspector_open = !self.inspector_open;
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn set_inspector_tab(&mut self, tab: InspectorTab, cx: &mut Context<Self>) {
+        self.inspector_tab = tab;
+        self.inspector_open = true;
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn open_inspector(&mut self, tab: InspectorTab, cx: &mut Context<Self>) {
+        if self.inspector_open && self.inspector_tab == tab {
+            self.inspector_open = false;
+        } else {
+            self.inspector_open = true;
+            self.inspector_tab = tab;
+        }
+        self.persist_prefs();
         cx.notify();
     }
 
@@ -204,19 +294,52 @@ impl RedcodeDesktop {
         cx.notify();
     }
 
-    pub fn open_inspector(&mut self, tab: InspectorTab, cx: &mut Context<Self>) {
-        if self.inspector_open && self.inspector_tab == tab {
-            self.inspector_open = false;
-        } else {
-            self.inspector_open = true;
-            self.inspector_tab = tab;
+    pub fn can_go_back(&self) -> bool {
+        self.nav_cursor.is_some_and(|idx| idx > 0)
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.nav_cursor
+            .is_some_and(|idx| idx + 1 < self.nav_history.len())
+    }
+
+    pub fn navigate_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(idx) = self.nav_cursor
+            && idx > 0
+        {
+            let target_idx = idx - 1;
+            if let Some(sid) = self.nav_history.get(target_idx).cloned() {
+                self.nav_cursor = Some(target_idx);
+                self.select_session_inner(sid, false, window, cx);
+            }
         }
-        cx.notify();
+    }
+
+    pub fn navigate_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(idx) = self.nav_cursor
+            && idx + 1 < self.nav_history.len()
+        {
+            let target_idx = idx + 1;
+            if let Some(sid) = self.nav_history.get(target_idx).cloned() {
+                self.nav_cursor = Some(target_idx);
+                self.select_session_inner(sid, false, window, cx);
+            }
+        }
+    }
+
+    pub fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(sid) = self.closed_tabs.pop() {
+            self.select_session(sid, window, cx);
+        }
     }
 
     pub fn close_tab(&mut self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(pos) = self.open_tabs.iter().position(|id| id == session_id) {
-            self.open_tabs.remove(pos);
+            let removed = self.open_tabs.remove(pos);
+            self.closed_tabs.push(removed);
+            if self.closed_tabs.len() > 20 {
+                self.closed_tabs.remove(0);
+            }
             if self.selected_session_id.as_deref() == Some(session_id) {
                 let next = self
                     .open_tabs
@@ -225,14 +348,13 @@ impl RedcodeDesktop {
                     .cloned();
                 if let Some(next_id) = next {
                     self.select_session(next_id, window, cx);
-                } else {
-                    self.selected_session_id = None;
-                    self.active_session = ActiveSessionData::default();
-                    cx.notify();
+                    return;
                 }
-            } else {
-                cx.notify();
+                self.selected_session_id = None;
+                self.active_session = ActiveSessionData::default();
             }
+            self.persist_prefs();
+            cx.notify();
         }
     }
 
@@ -352,6 +474,9 @@ impl RedcodeDesktop {
                         app.harnesses = harnesses;
                         app.status_banner = None;
 
+                        // Prune persisted tabs that no longer exist on the server.
+                        app.open_tabs
+                            .retain(|id| app.sessions.iter().any(|s| &s.id == id));
                         if app.open_tabs.is_empty() {
                             for s in app.sessions.iter().take(5) {
                                 app.open_tabs.push(s.id.clone());
@@ -360,6 +485,7 @@ impl RedcodeDesktop {
 
                         let target = selected
                             .filter(|id| app.sessions.iter().any(|s| &s.id == id))
+                            .or_else(|| app.open_tabs.first().cloned())
                             .or_else(|| app.sessions.first().map(|s| s.id.clone()));
                         if let Some(id) = target {
                             app.select_session(id, window, cx);
@@ -368,7 +494,7 @@ impl RedcodeDesktop {
                     Ok(Err(err)) => {
                         app.connection = ConnectionState::Disconnected(err.to_string());
                         app.status_banner = Some(format!(
-                            "Could not reach {}. Click Start Daemon or check Settings.",
+                            "Could not reach {}. Click Start Daemon or open Settings.",
                             app.client.endpoint().url
                         ));
                     }
@@ -388,10 +514,29 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.select_session_inner(session_id, true, window, cx);
+    }
+
+    fn select_session_inner(
+        &mut self,
+        session_id: String,
+        record_history: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.selected_session_id.as_deref() != Some(session_id.as_str()) {
             self.form_drafts.clear();
             self.expanded_work.clear();
             self.active_session.terminals.clear();
+            if record_history {
+                if let Some(idx) = self.nav_cursor {
+                    self.nav_history.truncate(idx + 1);
+                }
+                if self.nav_history.last().map(String::as_str) != Some(session_id.as_str()) {
+                    self.nav_history.push(session_id.clone());
+                    self.nav_cursor = Some(self.nav_history.len() - 1);
+                }
+            }
         }
         if !self.open_tabs.iter().any(|id| id == &session_id) {
             self.open_tabs.push(session_id.clone());
@@ -402,6 +547,7 @@ impl RedcodeDesktop {
         self.selected_session_id = Some(session_id.clone());
         self.active_session.loading = true;
         self.page = Page::Threads;
+        self.persist_prefs();
         cx.notify();
         self.reload_active_session(session_id, window, cx);
     }
@@ -480,6 +626,28 @@ impl RedcodeDesktop {
             .unwrap_or_else(|| self.new_session_dir_input.read(cx).value().trim().to_owned())
     }
 
+    pub fn choose_project_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chooser = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open project folder in Redcode".into()),
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(Some(paths))) = chooser.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let dir = path.display().to_string();
+                let _ = owner.update_in(cx, |app, window, cx| {
+                    app.new_session_dir_input
+                        .update(cx, |field, cx| field.set_value(dir.clone(), window, cx));
+                    app.create_session_in(Some(dir), None, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn create_session_in(
         &mut self,
         directory: Option<String>,
@@ -491,7 +659,7 @@ impl RedcodeDesktop {
             .filter(|d| !d.trim().is_empty())
             .unwrap_or_else(|| self.active_directory(cx));
         if dir.is_empty() {
-            self.status_banner = Some("Enter a directory path in Settings to create a session.".into());
+            self.status_banner = Some("Choose a project folder to create a session.".into());
             cx.notify();
             return;
         }
@@ -1061,47 +1229,97 @@ impl RedcodeDesktop {
             }),
             make(
                 &entity,
+                "Open Project Folder…",
+                &["folder", "directory", "project", "open"],
+                |app, w, cx| {
+                    app.choose_project_folder(w, cx);
+                },
+            ),
+            make(
+                &entity,
                 "New Autonomous PR Review",
                 &["review", "pr", "audit", "read-only"],
                 |app, w, cx| {
                     app.create_session_in(None, Some("review"), w, cx);
                 },
             ),
-            make(&entity, "Toggle Sidebar", &["left", "panel", "sessions"], |app, _, cx| {
-                app.sidebar_open = !app.sidebar_open;
-                cx.notify();
-            }),
-            make(&entity, "Toggle Inspector Panel", &["right", "review", "diff"], |app, _, cx| {
-                app.inspector_open = !app.inspector_open;
-                cx.notify();
-            }),
-            make(&entity, "Inspector: Changes (Diff)", &["diff", "git", "review"], |app, _, cx| {
-                app.page = Page::Threads;
-                app.inspector_open = true;
-                app.inspector_tab = InspectorTab::Changes;
-                cx.notify();
-            }),
-            make(&entity, "Inspector: Terminal", &["shell", "bash", "cmd"], |app, _, cx| {
-                app.page = Page::Threads;
-                app.inspector_open = true;
-                app.inspector_tab = InspectorTab::Terminal;
-                cx.notify();
-            }),
-            make(&entity, "Go to Server & Workers", &["workers", "k8s", "tunnel"], |app, _, cx| {
-                app.page = Page::Workers;
-                cx.notify();
-            }),
-            make(&entity, "Go to Agents & Harnesses", &["acp", "claude", "codex"], |app, _, cx| {
-                app.page = Page::Harnesses;
-                cx.notify();
-            }),
-            make(&entity, "Go to Settings", &["settings", "density", "motion", "theme"], |app, _, cx| {
-                app.page = Page::Connection;
-                cx.notify();
-            }),
-            make(&entity, "Toggle Light / Dark Theme", &["scheme", "dark", "light"], |app, _, cx| {
-                app.toggle_scheme(cx);
-            }),
+            make(
+                &entity,
+                "Reopen Closed Tab (Ctrl+Shift+T)",
+                &["tab", "reopen", "undo"],
+                |app, w, cx| {
+                    app.reopen_closed_tab(w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "Toggle Sidebar",
+                &["left", "panel", "sessions"],
+                |app, _, cx| {
+                    app.toggle_sidebar(cx);
+                },
+            ),
+            make(
+                &entity,
+                "Toggle Inspector Panel",
+                &["right", "review", "diff"],
+                |app, _, cx| {
+                    app.toggle_inspector(cx);
+                },
+            ),
+            make(
+                &entity,
+                "Inspector: Review (Diff)",
+                &["diff", "git", "review"],
+                |app, _, cx| {
+                    app.page = Page::Threads;
+                    app.set_inspector_tab(InspectorTab::Changes, cx);
+                },
+            ),
+            make(
+                &entity,
+                "Inspector: Terminal",
+                &["shell", "bash", "cmd"],
+                |app, _, cx| {
+                    app.page = Page::Threads;
+                    app.set_inspector_tab(InspectorTab::Terminal, cx);
+                },
+            ),
+            make(
+                &entity,
+                "Go to Server & Workers",
+                &["workers", "k8s", "tunnel"],
+                |app, _, cx| {
+                    app.page = Page::Workers;
+                    cx.notify();
+                },
+            ),
+            make(
+                &entity,
+                "Go to Agents & Harnesses",
+                &["acp", "claude", "codex"],
+                |app, _, cx| {
+                    app.page = Page::Harnesses;
+                    cx.notify();
+                },
+            ),
+            make(
+                &entity,
+                "Go to Settings",
+                &["settings", "density", "motion", "theme"],
+                |app, _, cx| {
+                    app.page = Page::Connection;
+                    cx.notify();
+                },
+            ),
+            make(
+                &entity,
+                "Toggle Light / Dark Theme",
+                &["scheme", "dark", "light"],
+                |app, _, cx| {
+                    app.toggle_scheme(cx);
+                },
+            ),
             make(&entity, "Refresh All", &["reload", "sync"], |app, w, cx| {
                 app.refresh_all(w, cx);
             }),
@@ -1113,9 +1331,14 @@ impl RedcodeDesktop {
                     app.start_local_daemon(w, cx);
                 },
             ),
-            make(&entity, "Interrupt Active Session", &["stop", "cancel"], |app, w, cx| {
-                app.interrupt_active_session(w, cx);
-            }),
+            make(
+                &entity,
+                "Interrupt Active Session",
+                &["stop", "cancel"],
+                |app, w, cx| {
+                    app.interrupt_active_session(w, cx);
+                },
+            ),
         ];
 
         for session in self.sessions.iter().take(12) {

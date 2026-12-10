@@ -1,0 +1,181 @@
+//! Persistent local workspace preferences (scheme, density, motion, split widths, open tabs).
+
+use crate::state::InspectorTab;
+use reddb_design_system_gpui::{Density, MotionLevel, Scheme};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DesktopPrefs {
+    pub scheme: String,
+    pub density: String,
+    pub motion: String,
+    pub sidebar_open: bool,
+    pub sidebar_width: f32,
+    pub inspector_open: bool,
+    pub inspector_width: f32,
+    pub inspector_tab: String,
+    pub open_tabs: Vec<String>,
+    pub selected_session_id: Option<String>,
+}
+
+impl Default for DesktopPrefs {
+    fn default() -> Self {
+        Self {
+            scheme: "dark".into(),
+            density: "compact".into(),
+            motion: "tactile".into(),
+            sidebar_open: true,
+            sidebar_width: 260.0,
+            inspector_open: true,
+            inspector_width: 420.0,
+            inspector_tab: "changes".into(),
+            open_tabs: Vec::new(),
+            selected_session_id: None,
+        }
+    }
+}
+
+impl DesktopPrefs {
+    pub fn parsed_scheme(&self) -> Scheme {
+        match self.scheme.as_str() {
+            "light" => Scheme::Light,
+            _ => Scheme::Dark,
+        }
+    }
+
+    pub fn parsed_density(&self) -> Density {
+        match self.density.as_str() {
+            "tiny" => Density::Tiny,
+            "comfortable" => Density::Comfortable,
+            "spacious" => Density::Spacious,
+            _ => Density::Compact,
+        }
+    }
+
+    pub fn parsed_motion(&self) -> MotionLevel {
+        match self.motion.as_str() {
+            "calm" => MotionLevel::Calm,
+            "expressive" => MotionLevel::Expressive,
+            "playful" => MotionLevel::Playful,
+            _ => MotionLevel::Tactile,
+        }
+    }
+
+    pub fn parsed_inspector_tab(&self) -> InspectorTab {
+        match self.inspector_tab.as_str() {
+            "terminal" => InspectorTab::Terminal,
+            "workers" => InspectorTab::Workers,
+            "harnesses" => InspectorTab::Harnesses,
+            _ => InspectorTab::Changes,
+        }
+    }
+
+    pub fn set_scheme(&mut self, scheme: Scheme) {
+        self.scheme = match scheme {
+            Scheme::Light => "light".into(),
+            Scheme::Dark => "dark".into(),
+        };
+    }
+
+    pub fn set_density(&mut self, density: Density) {
+        self.density = match density {
+            Density::Tiny => "tiny".into(),
+            Density::Compact => "compact".into(),
+            Density::Comfortable => "comfortable".into(),
+            Density::Spacious => "spacious".into(),
+        };
+    }
+
+    pub fn set_motion(&mut self, motion: MotionLevel) {
+        self.motion = match motion {
+            MotionLevel::Calm => "calm".into(),
+            MotionLevel::Tactile => "tactile".into(),
+            MotionLevel::Expressive => "expressive".into(),
+            MotionLevel::Playful => "playful".into(),
+        };
+    }
+
+    pub fn set_inspector_tab(&mut self, tab: InspectorTab) {
+        self.inspector_tab = match tab {
+            InspectorTab::Changes => "changes".into(),
+            InspectorTab::Terminal => "terminal".into(),
+            InspectorTab::Workers => "workers".into(),
+            InspectorTab::Harnesses => "harnesses".into(),
+        };
+    }
+}
+
+pub fn default_prefs_path() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("REDCODE_DESKTOP_PREFS")
+        && !explicit.trim().is_empty()
+    {
+        return Some(PathBuf::from(explicit));
+    }
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)?;
+    Some(home.join(".red").join("code").join("desktop-gpui.json"))
+}
+
+pub fn load_prefs_from(path: &Path) -> DesktopPrefs {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<DesktopPrefs>(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub fn load_prefs() -> DesktopPrefs {
+    default_prefs_path()
+        .map(|p| load_prefs_from(&p))
+        .unwrap_or_default()
+}
+
+pub fn save_prefs_to(path: &Path, prefs: &DesktopPrefs) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(prefs)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+    std::fs::write(path, json)
+}
+
+pub fn save_prefs(prefs: &DesktopPrefs) {
+    if let Some(path) = default_prefs_path() {
+        let _ = save_prefs_to(&path, prefs);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_desktop_preferences_on_disk() {
+        let dir = std::env::temp_dir().join(format!(
+            "redcode-gpui-prefs-test-{}",
+            std::process::id()
+        ));
+        let file = dir.join("desktop-gpui.json");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut prefs = DesktopPrefs::default();
+        prefs.set_scheme(Scheme::Light);
+        prefs.set_density(Density::Tiny);
+        prefs.set_motion(MotionLevel::Expressive);
+        prefs.sidebar_width = 290.0;
+        prefs.inspector_width = 480.0;
+        prefs.open_tabs = vec!["ses_a".into(), "ses_b".into()];
+        prefs.selected_session_id = Some("ses_b".into());
+
+        save_prefs_to(&file, &prefs).expect("save prefs");
+        let loaded = load_prefs_from(&file);
+        assert_eq!(loaded, prefs);
+        assert_eq!(loaded.parsed_scheme(), Scheme::Light);
+        assert_eq!(loaded.parsed_density(), Density::Tiny);
+        assert_eq!(loaded.parsed_motion(), MotionLevel::Expressive);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

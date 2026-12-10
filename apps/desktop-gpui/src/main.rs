@@ -5,15 +5,16 @@ mod daemon;
 mod diff;
 mod forms;
 mod markdown;
+mod persistence;
 mod state;
 mod view;
 
 use anyhow::Result;
-use app::{InterruptSession, RedcodeDesktop, RefreshAll, SendPrompt};
+use app::{InterruptSession, RedcodeDesktop, RefreshAll, ReopenClosedTab, SendPrompt};
+use persistence::load_prefs;
 use reddb_design_system_gpui::app::OpenCommandPalette;
 use reddb_design_system_gpui::gpui::component::TitleBar;
 use reddb_design_system_gpui::gpui::*;
-use reddb_design_system_gpui::{Density, Scheme};
 use state::resolve_initial_endpoint;
 use std::sync::Arc;
 
@@ -32,14 +33,21 @@ fn parse_cli_url() -> Option<String> {
 
 fn main() -> Result<()> {
     let endpoint = resolve_initial_endpoint(parse_cli_url());
+    let prefs = load_prefs();
+    let initial_scheme = prefs.parsed_scheme();
+    let initial_density = prefs.parsed_density();
+    let initial_motion = prefs.parsed_motion();
+
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?,
     );
 
-    reddb_design_system_gpui::run(Scheme::Dark, move |cx, skin| {
-        let skin = skin.region(Some(Density::Compact));
+    reddb_design_system_gpui::run(initial_scheme, move |cx, skin| {
+        let skin = skin
+            .region(Some(initial_density))
+            .with_motion(initial_motion);
         cx.bind_keys([
             KeyBinding::new("ctrl-enter", SendPrompt, None),
             KeyBinding::new("cmd-enter", SendPrompt, None),
@@ -47,14 +55,16 @@ fn main() -> Result<()> {
             KeyBinding::new("cmd-r", RefreshAll, None),
             KeyBinding::new("ctrl-k", OpenCommandPalette, None),
             KeyBinding::new("cmd-k", OpenCommandPalette, None),
+            KeyBinding::new("ctrl-shift-t", ReopenClosedTab, None),
+            KeyBinding::new("cmd-shift-t", ReopenClosedTab, None),
             KeyBinding::new("escape", InterruptSession, None),
         ]);
 
-        let bounds = Bounds::centered(None, size(px(1280.), px(840.)), cx);
+        let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
         if let Err(error) = reddb_design_system_gpui::gpui::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(900.), px(640.))),
+                window_min_size: Some(size(px(920.), px(640.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Redcode".into()),
                     ..TitleBar::title_bar_options()
@@ -63,7 +73,7 @@ fn main() -> Result<()> {
             },
             cx,
             |window, cx| {
-                cx.new(|cx| RedcodeDesktop::new(skin, runtime, endpoint, window, cx))
+                cx.new(|cx| RedcodeDesktop::new(skin, runtime, endpoint, prefs, window, cx))
             },
         ) {
             eprintln!("Could not open Redcode Desktop (GPUI): {error}");

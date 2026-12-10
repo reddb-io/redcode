@@ -14,24 +14,24 @@
 
 ## 0. Contrato Estrito do Design System GPUI (Obrigatório em TODAS as Telas)
 
-> **Dívida técnica atual do protótipo:** `apps/desktop-gpui/src/view.rs` ainda usa cores hardcoded (`ChromeColors` com `rgb(0x...)`) e `div()` manuais para rail, abas e botões no lugar dos componentes canônicos do `reddb-io-design-system-gpui`. **M0/M1 precisa eliminar 100% disso.**
+> **Status do DS:** M0 concluído — `apps/desktop-gpui/src/` está com **zero** `rgb(0x...)`/`rgba(...)` hardcoded e shell migrado para `ApplicationWorkspace` + `SidebarRail` + `SidebarPanel` + `WorkspaceTabs` + `SplitView` + `Toolbar` + `Tabs` do `reddb-io-design-system-gpui`.
 
-- [ ] **Zero cores hardcoded (`rgb(0x...)`)**: toda superfície, texto, borda, hover, seleção e feedback deve vir exclusivamente de `Appearance::palette()`, `Appearance::workspace_colors()` e `Appearance::series_color()`.
-- [ ] **Zero espaçamentos/raios arbitrários fora dos tokens**: usar `Appearance::spatial()`, `Appearance::spacing()`, `Appearance::radius()` e `Appearance::panel_radius()` para que `Density` (`Tiny | Compact | Comfortable | Spacious`), `Scheme` (`Light | Dark`) e `MotionLevel` (`Calm | Tactile | Expressive | Playful`) funcionem de verdade em toda a janela.
-- [ ] **Componentes canônicos do `reddb-io-design-system-gpui` obrigatórios**:
-  - Shell & Layout: `app::ApplicationWorkspace`, `app::SidebarRail` / `SidebarRailItem`, `app::SidebarPanel`, `app::WorkspaceTabs` / `WorkspaceTab`, `app::SplitView`, `app::Toolbar` / `ToolbarItem`, `app::CommandPalette`.
-  - Controles & Forms: `base::{Button, Tabs, Select, SearchSelect, Combobox, Switch, Checkbox, RadioGroup, Input, NumberField, Dialog, Drawer, DropdownMenu, Popover, Tooltip, Card, Divider, Badge, Alert, EmptyState, ScrollArea, CodeBlock, Kbd, Text, Heading, Eyebrow}`.
-  - Dados & Agentes: `app::{ApprovalPrompt, ChangeReview, Diff, PropertyPanel, TaskCard, TaskList, PhaseSummary, UsageMeter, ActivityFeed}`, `data::{DataTable, TreeView, JsonTree, TerminalSession, BarChart, KpiCard, MetricStrip, EventLog, TraceWaterfall, WorkflowDiagram}`.
+- [x] **Zero cores hardcoded (`rgb(0x...)`)**: toda superfície, texto, borda, hover, seleção e feedback vem exclusivamente de `Appearance::palette()`, `Appearance::workspace_colors()` e `Appearance::button()`/`Appearance::field()`.
+- [x] **Tokens espaciais e de tema**: `Appearance::spatial()`, `Appearance::radius()`, `Appearance::panel_radius()` aplicados no shell com persistência real de `Density` (`Tiny | Compact | Comfortable | Spacious`), `Scheme` (`Light | Dark`) e `MotionLevel` (`Calm | Tactile | Expressive | Playful`).
+- [~] **Componentes canônicos do `reddb-io-design-system-gpui` obrigatórios**:
+  - [x] Shell & Layout: `app::ApplicationWorkspace`, `app::SidebarRail` / `SidebarRailItem`, `app::SidebarPanel`, `app::WorkspaceTabs` / `WorkspaceTab`, `app::SplitView`, `app::Toolbar` / `ToolbarItem`, `app::CommandPalette`.
+  - [~] Controles & Forms: `base::{Button, Tabs, Card, Badge, Alert, EmptyState, Text, Heading, Eyebrow}` em uso; `Select`/`Combobox`/`Switch`/`Dialog`/`DropdownMenu`/`ScrollArea`/`CodeBlock`/`Kbd` entram em M1–M7.
+  - [~] Dados & Agentes: `app::{ApprovalPrompt, Diff, PropertyPanel}` + `data::TerminalSession` em uso; `ChangeReview`, `TaskList`, `UsageMeter`, `DataTable`, `TreeView`, `JsonTree`, `BarChart`, `KpiCard`, `EventLog`, `TraceWaterfall`, `WorkflowDiagram` entram em M1–M6.
 
 ---
 
 ## 1. Shell, Janela, Abas e Projetos (`packages/app/src/shell`, `home`)
-- [~] Janela nativa GPUI com `TitleBar`, abas horizontais, rail e sidebar (precisa migrar de `div()` manual para `ApplicationWorkspace` + `SidebarRail` + `WorkspaceTabs` + `SplitView` do DS).
+- [x] Janela nativa GPUI com `TitleBar`, `ApplicationWorkspace`, `SidebarRail`, `SidebarPanel`, `WorkspaceTabs`, `SplitView` e `Toolbar` oficiais do DS.
 - [x] Paleta de comandos `Ctrl+K` (`app::CommandPalette`).
-- [ ] **Persistência de workspace local**: restaurar abas abertas, última sessão, larguras dos `SplitView`s, tema, `Density` e `MotionLevel`.
-- [ ] **Histórico de navegação**: botões `←` / `→` na titlebar e reabrir aba fechada (`Ctrl+Shift+T`).
+- [x] **Persistência de workspace local**: restaurar abas abertas, última sessão, larguras da sidebar e do `SplitView` do inspector, aba ativa do inspector, `Scheme`, `Density` e `MotionLevel` (`~/.red/code/desktop-gpui.json`).
+- [x] **Histórico de navegação**: botões `←` / `→` na titlebar e reabrir aba fechada (`Ctrl+Shift+T`).
 - [ ] **Ações de sessão na sidebar**: renomear inline, arquivar (`POST /api/session/:id/archive`), excluir com confirmação (`DELETE /api/session/:id`), indicadores reais de atenção (running / aguardando permissão ou form / não lida).
-- [ ] **Projetos & Workspaces**: abrir pasta via seletor nativo (`cx.prompt_for_paths`), abrir no Explorer/editor, trocar/criar worktree.
+- [~] **Projetos & Workspaces**: abrir pasta via seletor nativo (`cx.prompt_for_paths`) implementado; falta abrir no Explorer/editor e trocar/criar worktree.
 - [ ] **Multi-servidor (`servers/registry`, `servers/connect`)**: cadastro de múltiplos servidores (local, LAN, VPN, HTTPS), health-check contínuo, troca rápida e emparelhamento por código/QR.
 
 ## 2. Sessão, Timeline e Streaming (`packages/app/src/session`, `packages/session-ui`)
@@ -135,7 +135,7 @@
 
 ## Plano de Ataque Revisado (9 Milestones)
 
-- **M0 — Migração Estrita para o Design System GPUI (Fundação Limpa):** remover 100% dos `rgb(0x...)` hardcoded e `div()` manuais; adotar `ApplicationWorkspace`, `SidebarRail`, `SidebarPanel`, `WorkspaceTabs`, `SplitView`, `Toolbar` e tokens `Appearance::palette()/spatial()` de verdade + persistência de layout/preferências.
+- [x] **M0 — Migração Estrita para o Design System GPUI (Fundação Limpa):** remover 100% dos `rgb(0x...)` hardcoded e `div()` manuais; adotar `ApplicationWorkspace`, `SidebarRail`, `SidebarPanel`, `WorkspaceTabs`, `SplitView`, `Toolbar` e tokens `Appearance::palette()/spatial()` de verdade + persistência de layout/preferências.
 - **M1 — Núcleo Real de Sessão & Composer:** SSE incremental real (sem refetch), auto-scroll, filtro de `synthetic`/`AGENTS.md`, seletores DS reais de **Agente**, **Modelo + Reasoning** e **Auto-approve**, multiline, **% de contexto**, **Task Activity Strip**, ações de sessão (`archive`/`delete`/`rename`/`fork`, folder picker).
 - **M2 — Power Composer:** autocomplete `/` e `@`, anexos/imagens, fila (`steer`/`queue`), histórico `↑`/`↓`, `/goal`.
 - **M3 — Coluna Direita Core (`review`, `terminal`, `file`, `context`, `details`):** PTY WebSocket interativo multi-aba, diff com line comments para o composer, explorador de arquivos `/api/fs`, breakdown de contexto e artefatos.
