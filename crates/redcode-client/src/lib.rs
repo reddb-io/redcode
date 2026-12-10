@@ -222,4 +222,70 @@ mod tests {
             }]
         );
     }
+
+    #[test]
+    fn deserializes_agents_models_todos_and_session_tokens() {
+        let agents: DataEnvelope<Vec<AgentInfo>> = serde_json::from_value(json!({
+            "data": [{
+                "id": "creator",
+                "name": "Creator",
+                "description": "Primary coding agent",
+                "mode": "primary",
+                "hidden": false,
+                "model": { "providerID": "openai", "id": "gpt-5.4", "variant": "high" }
+            }]
+        }))
+        .expect("decode AgentInfo");
+        assert_eq!(agents.data[0].id, "creator");
+        assert_eq!(
+            agents.data[0]
+                .model
+                .as_ref()
+                .and_then(|m| m.variant.as_deref()),
+            Some("high")
+        );
+
+        let models: DataEnvelope<Vec<ModelInfo>> = serde_json::from_value(json!({
+            "data": [{
+                "id": "gpt-5.4",
+                "modelID": "gpt-5.4",
+                "providerID": "openai",
+                "name": "GPT-5.4",
+                "enabled": true,
+                "status": "active",
+                "variants": [{ "id": "low" }, { "id": "high" }],
+                "reasoningVariantIDs": ["low", "medium", "high"],
+                "limit": { "context": 200000, "output": 16384 }
+            }]
+        }))
+        .expect("decode ModelInfo");
+        assert_eq!(models.data[0].limit.context, 200_000);
+        assert_eq!(
+            models.data[0].variant_ids(),
+            vec!["low".to_owned(), "medium".to_owned(), "high".to_owned()]
+        );
+
+        let session: SessionInfo = serde_json::from_value(json!({
+            "id": "ses_1",
+            "title": "Demo",
+            "location": { "directory": "/repo" },
+            "cost": 4.54,
+            "tokens": { "input": 40000, "output": 2000, "reasoning": 1000, "cache": { "read": 9000, "write": 0 } },
+            "model": { "providerID": "openai", "id": "gpt-5.4", "variant": "high" }
+        }))
+        .expect("decode SessionInfo with tokens");
+        assert_eq!(session.tokens.as_ref().map(TokenUsage::total), Some(52_000.0));
+
+        let todos: DataEnvelope<Vec<TodoInfo>> = serde_json::from_value(json!({
+            "data": [{
+                "id": "t_1",
+                "title": "Wire SSE streaming",
+                "content": "Full task body",
+                "status": "in_progress",
+                "priority": "high"
+            }]
+        }))
+        .expect("decode TodoInfo");
+        assert_eq!(todos.data[0].display_label(), "Wire SSE streaming");
+    }
 }

@@ -1,9 +1,9 @@
 //! Async HTTP + SSE client for communicating with a local or remote Redcode server.
 
 use crate::models::{
-    DataEnvelope, FileDiffInfo, FormInfo, HarnessSnapshot, PermissionReply, PermissionRequest,
-    ServerInfo, SessionInfo, SessionMessage, ShellInfo, ShellOutput, WorkerInvitation,
-    WorkerSnapshot,
+    ActiveSessionInfo, AgentInfo, DataEnvelope, FileDiffInfo, FormInfo, HarnessSnapshot, ModelInfo,
+    ModelRef, PermissionReply, PermissionRequest, ServerInfo, SessionInfo, SessionMessage,
+    ShellInfo, ShellOutput, TodoInfo, WorkerInvitation, WorkerSnapshot,
 };
 use crate::service::Endpoint;
 use crate::sse::{SseDecoder, SseEvent};
@@ -102,6 +102,121 @@ impl RedcodeClient {
     pub async fn list_sessions(&self) -> Result<Vec<SessionInfo>, ClientError> {
         let envelope: DataEnvelope<Vec<SessionInfo>> = self
             .send_json(self.request(Method::GET, "/api/session?limit=50&order=desc"))
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn list_active_sessions(
+        &self,
+    ) -> Result<BTreeMap<String, ActiveSessionInfo>, ClientError> {
+        let envelope: DataEnvelope<BTreeMap<String, ActiveSessionInfo>> = self
+            .send_json(self.request(Method::GET, "/api/session/active"))
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn list_agents(&self, directory: &str) -> Result<Vec<AgentInfo>, ClientError> {
+        let envelope: DataEnvelope<Vec<AgentInfo>> = self
+            .send_json(
+                self.request(Method::GET, "/api/agent")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn list_models(&self, directory: &str) -> Result<Vec<ModelInfo>, ClientError> {
+        let envelope: DataEnvelope<Vec<ModelInfo>> = self
+            .send_json(
+                self.request(Method::GET, "/api/model")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn default_model(&self, directory: &str) -> Result<Option<ModelInfo>, ClientError> {
+        let envelope: DataEnvelope<Option<ModelInfo>> = self
+            .send_json(
+                self.request(Method::GET, "/api/model/default")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn list_todos(&self, session_id: &str) -> Result<Vec<TodoInfo>, ClientError> {
+        let path = format!("/api/session/{session_id}/todo");
+        let envelope: DataEnvelope<Vec<TodoInfo>> =
+            self.send_json(self.request(Method::GET, &path)).await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn switch_agent(&self, session_id: &str, agent: &str) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/agent");
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .json(&json!({ "agent": agent })),
+        )
+        .await
+    }
+
+    pub async fn switch_model(
+        &self,
+        session_id: &str,
+        model: &ModelRef,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/model");
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .json(&json!({ "model": model })),
+        )
+        .await
+    }
+
+    pub async fn update_session_title(
+        &self,
+        session_id: &str,
+        title: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}");
+        self.send_empty(
+            self.request(Method::PATCH, &path)
+                .json(&json!({ "title": title })),
+        )
+        .await
+    }
+
+    pub async fn archive_session(
+        &self,
+        session_id: &str,
+        archived: bool,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/archive");
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .json(&json!({ "archived": archived })),
+        )
+        .await
+    }
+
+    pub async fn delete_session(&self, session_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn fork_session(
+        &self,
+        session_id: &str,
+        before: Option<&str>,
+    ) -> Result<SessionInfo, ClientError> {
+        let path = format!("/api/session/{session_id}/fork");
+        let payload = match before {
+            Some(msg_id) => json!({ "before": msg_id }),
+            None => json!({}),
+        };
+        let envelope: DataEnvelope<SessionInfo> = self
+            .send_json(self.request(Method::POST, &path).json(&payload))
             .await?;
         Ok(envelope.data)
     }

@@ -1,11 +1,12 @@
 //! Pure UI state, endpoint discovery, timeline turn projection, and formatting helpers.
 
 use redcode_client::{
-    AssistantContent, Endpoint, FileDiffInfo, FormInfo, HarnessDriver, PermissionRequest,
-    ServerInfo, SessionInfo, SessionMessage, WorkerInvitation, WorkerSnapshot,
-    discover_local_service,
+    AssistantContent, Endpoint, FileDiffInfo, FormInfo, HarnessDriver, MessageTime, ModelInfo,
+    ModelRef, PermissionRequest, ServerInfo, SessionInfo, SessionMessage, TodoInfo, TokenUsage,
+    WorkerInvitation, WorkerSnapshot, discover_local_service,
 };
-use std::collections::BTreeMap;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -57,9 +58,43 @@ pub struct ActiveSessionData {
     pub forms: Vec<FormInfo>,
     pub permissions: Vec<PermissionRequest>,
     pub diffs: Vec<FileDiffInfo>,
+    pub todos: Vec<TodoInfo>,
     pub terminals: Vec<TerminalEntry>,
     pub loading: bool,
     pub sending: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TodoSummary {
+    pub total: usize,
+    pub in_progress: usize,
+    pub waiting: usize,
+    pub blocked: usize,
+    pub completed: usize,
+    pub cancelled: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProjectedTimeline {
+    pub entries: Vec<TimelineEntry>,
+    pub hidden_system_count: usize,
+}
+
+/// Side effects requested by the pure incremental SSE reducer so the UI never refetches
+/// the whole conversation on every streamed token delta.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SseEffects {
+    pub reload_sessions: bool,
+    pub reload_messages: bool,
+    pub reload_diffs: bool,
+    pub reload_todos: bool,
+    pub reload_forms: bool,
+    pub reload_permissions: bool,
+    pub reload_workers: bool,
+    pub reload_harnesses: bool,
+    pub auto_approve_permission: Option<(String, String)>,
+    pub scroll_to_bottom: bool,
+    pub changed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -205,9 +240,14 @@ pub fn format_duration_ms(ms: u64) -> String {
 }
 
 /// Projects raw server messages into a calm editorial timeline: consecutive tool runs across
-/// assistant steps collapse into a single expandable `WorkSummary` line right above the reply.
-pub fn project_timeline(messages: &[SessionMessage]) -> Vec<TimelineEntry> {
+/// assistant steps collapse into a single expandable `WorkSummary` line right above the reply,
+/// and internal `Synthetic` / instruction-loaded / todo-reminder notices are hidden unless toggled.
+pub fn project_timeline(
+    messages: &[SessionMessage],
+    show_system_notices: bool,
+) -> ProjectedTimeline {
     let mut entries = Vec::new();
+    let mut hidden_system_count = 0usize;
     let mut pending_steps: Vec<ToolStep> = Vec::new();
     let mut pending_first_id: Option<String> = None;
     let mut pending_start_ms: Option<u64> = None;
@@ -298,7 +338,11 @@ pub fn project_timeline(messages: &[SessionMessage]) -> Vec<TimelineEntry> {
                     let mut footer_bits = Vec::new();
                     footer_bits.push(agent.clone().unwrap_or_else(|| "Assistant".into()));
                     if let Some(m) = model.as_ref().and_then(|m| m.model_id.as_deref()) {
-                        footer_bits.push(m.to_owned());
+                        let label = match model.as_ref().and_then(|m| m.variant.as_deref()) {
+                            Some(v) if !v.is_empty() => format!("{m} ({v})"),
+                            _ => m.to_owned(),
+                        };
+                        footer_bits.push(label);
                     }
                     if let Some(t) = time
                         && let (Some(c), Some(done)) = (t.created, t.completed)
@@ -327,21 +371,37 @@ pub fn project_timeline(messages: &[SessionMessage]) -> Vec<TimelineEntry> {
                     detail: Some(truncate_chars(command, 64)),
                 });
             }
-            SessionMessage::System {
-                id: _,
-                text,
-                description,
-            }
-            | SessionMessage::Synthetic {
+            SessionMessage::Synthetic {
                 id: _,
                 text,
                 description,
             } => {
                 let summary = description.clone().unwrap_or_else(|| text.clone());
                 if !summary.trim().is_empty() {
-                    entries.push(TimelineEntry::SystemNote {
-                        text: truncate_chars(&summary, 140),
-                    });
+                    if show_system_notices {
+                        entries.push(TimelineEntry::SystemNote {
+                            text: truncate_chars(&summary, 140),
+                        });
+                    } else {
+                        hidden_system_count += 1;
+                    }
+                }
+            }
+            SessionMessage::System {
+                id: _,
+                text,
+                description,
+            } => {
+                let summary = description.clone().unwrap_or_else(|| text.clone());
+                let trimmed = summary.trim();
+                if !trimmed.is_empty() {
+                    if is_internal_noise_notice(trimmed) && !show_system_notices {
+                        hidden_system_count += 1;
+                    } else {
+                        entries.push(TimelineEntry::SystemNote {
+                            text: truncate_chars(trimmed, 140),
+                        });
+                    }
                 }
             }
             SessionMessage::Other => {}
@@ -356,7 +416,61 @@ pub fn project_timeline(messages: &[SessionMessage]) -> Vec<TimelineEntry> {
         &mut pending_end_ms,
     );
 
-    entries
+    ProjectedTimeline {
+        entries,
+        hidden_system_count,
+    }
+}
+
+fn is_internal_noise_notice(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower.starts_with("loaded ") && (lower.contains("agents.md") || lower.contains("claude.md"))
+        || lower.contains("unfinished todo items")
+        || lower.contains("continue working instead of giving a final response")
+        || lower.starts_with("<system-reminder>")
+}
+
+pub fn summarize_todos(todos: &[TodoInfo]) -> TodoSummary {
+    let mut out = TodoSummary {
+        total: todos.len(),
+        ..TodoSummary::default()
+    };
+    for todo in todos {
+        match todo.status.as_str() {
+            "in_progress" => out.in_progress += 1,
+            "pending" => out.waiting += 1,
+            "blocked" => out.blocked += 1,
+            "completed" => out.completed += 1,
+            "cancelled" => out.cancelled += 1,
+            _ => out.waiting += 1,
+        }
+    }
+    out
+}
+
+/// Computes the percentage of the active model's context window currently occupied by the session.
+pub fn compute_context_percent(session: &SessionInfo, models: &[ModelInfo]) -> Option<u32> {
+    let tokens = session.tokens.as_ref()?;
+    let used = tokens.total();
+    if used <= 0.0 {
+        return None;
+    }
+    let context_limit = session
+        .model
+        .as_ref()
+        .and_then(|mref| {
+            let mid = mref.model_id.as_deref()?;
+            let pid = mref.provider_id.as_deref();
+            models.iter().find(|m| {
+                (m.id == mid || m.model_id.as_deref() == Some(mid))
+                    && (pid.is_none() || pid == Some(m.provider_id.as_str()))
+            })
+        })
+        .map(|m| m.limit.context)
+        .filter(|&limit| limit > 0)
+        .unwrap_or(200_000);
+    let pct = ((used / context_limit as f64) * 100.0).round();
+    Some(pct.clamp(0.0, 100.0) as u32)
 }
 
 fn extract_tool_detail(name: &str, state: &serde_json::Value) -> Option<String> {
@@ -498,18 +612,458 @@ pub fn build_tunnel_connect_command(server_url: &str, invite: &WorkerInvitation)
     cmd
 }
 
-/// Checks whether an incoming SSE event payload likely touches sessions, messages, forms,
-/// permissions, workers, or harnesses.
-pub fn sse_event_targets(event_type: Option<&str>, data: &str) -> (bool, bool, bool) {
-    let combined = format!("{} {}", event_type.unwrap_or_default(), data);
-    let session = combined.contains("session")
-        || combined.contains("message")
-        || combined.contains("form")
-        || combined.contains("permission")
-        || combined.contains("todo");
-    let workers = combined.contains("worker");
-    let harnesses = combined.contains("harness");
-    (session, workers, harnesses)
+/// Applies a raw `/api/event` SSE JSON frame incrementally to in-memory session & timeline state
+/// so streamed tokens and tool updates render smoothly at 120fps without refetching messages.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_sse_event(
+    raw_data: &str,
+    selected_session_id: Option<&str>,
+    auto_approve: bool,
+    sessions: &mut Vec<SessionInfo>,
+    active_messages: &mut Vec<SessionMessage>,
+    active_sessions: &mut BTreeSet<String>,
+    attention_sessions: &mut BTreeSet<String>,
+) -> SseEffects {
+    let mut fx = SseEffects::default();
+    let Ok(payload) = serde_json::from_str::<Value>(raw_data) else {
+        return fx;
+    };
+    let Some(event_type) = payload.get("type").and_then(Value::as_str) else {
+        return fx;
+    };
+    let data = payload.get("data").unwrap_or(&Value::Null);
+    let event_sid = data.get("sessionID").and_then(Value::as_str);
+    let is_selected = event_sid.is_some() && event_sid == selected_session_id;
+
+    match event_type {
+        "session.execution.started" => {
+            if let Some(sid) = event_sid {
+                active_sessions.insert(sid.to_owned());
+                fx.changed = true;
+            }
+        }
+        "session.execution.succeeded"
+        | "session.execution.failed"
+        | "session.execution.interrupted"
+        | "session.settled" => {
+            if let Some(sid) = event_sid {
+                active_sessions.remove(sid);
+                fx.changed = true;
+            }
+            if is_selected {
+                fx.reload_diffs = true;
+                fx.reload_todos = true;
+            }
+        }
+        "session.step.started" => {
+            if let Some(sid) = event_sid {
+                active_sessions.insert(sid.to_owned());
+                fx.changed = true;
+            }
+            if is_selected
+                && let Some(mid) = data.get("assistantMessageID").and_then(Value::as_str)
+            {
+                let agent = data.get("agent").and_then(Value::as_str).map(str::to_owned);
+                let model = data
+                    .get("model")
+                    .and_then(|v| serde_json::from_value::<ModelRef>(v.clone()).ok());
+                let started = data.get("started").and_then(Value::as_u64);
+                ensure_assistant_message(active_messages, mid, agent, model, started);
+                fx.scroll_to_bottom = true;
+                fx.changed = true;
+            }
+        }
+        "session.text.started" => {
+            if is_selected
+                && let Some(mid) = data.get("assistantMessageID").and_then(Value::as_str)
+            {
+                let content = ensure_assistant_message(active_messages, mid, None, None, None);
+                if !matches!(content.last(), Some(AssistantContent::Text { .. })) {
+                    content.push(AssistantContent::Text {
+                        text: String::new(),
+                    });
+                    fx.changed = true;
+                }
+            }
+        }
+        "session.text.delta" => {
+            if is_selected
+                && let (Some(mid), Some(delta)) = (
+                    data.get("assistantMessageID").and_then(Value::as_str),
+                    data.get("delta").and_then(Value::as_str),
+                )
+            {
+                let content = ensure_assistant_message(active_messages, mid, None, None, None);
+                if let Some(AssistantContent::Text { text }) = content.last_mut() {
+                    text.push_str(delta);
+                } else {
+                    content.push(AssistantContent::Text {
+                        text: delta.to_owned(),
+                    });
+                }
+                fx.scroll_to_bottom = true;
+                fx.changed = true;
+            }
+        }
+        "session.text.ended" => {
+            if is_selected
+                && let (Some(mid), Some(full)) = (
+                    data.get("assistantMessageID").and_then(Value::as_str),
+                    data.get("text").and_then(Value::as_str),
+                )
+            {
+                let content = ensure_assistant_message(active_messages, mid, None, None, None);
+                if let Some(AssistantContent::Text { text }) = content.last_mut() {
+                    *text = full.to_owned();
+                } else {
+                    content.push(AssistantContent::Text {
+                        text: full.to_owned(),
+                    });
+                }
+                fx.scroll_to_bottom = true;
+                fx.changed = true;
+            }
+        }
+        "session.reasoning.started" => {
+            if is_selected
+                && let Some(mid) = data.get("assistantMessageID").and_then(Value::as_str)
+            {
+                let content = ensure_assistant_message(active_messages, mid, None, None, None);
+                if !matches!(content.last(), Some(AssistantContent::Reasoning { .. })) {
+                    content.push(AssistantContent::Reasoning {
+                        text: String::new(),
+                    });
+                    fx.changed = true;
+                }
+            }
+        }
+        "session.reasoning.delta" => {
+            if is_selected
+                && let (Some(mid), Some(delta)) = (
+                    data.get("assistantMessageID").and_then(Value::as_str),
+                    data.get("delta").and_then(Value::as_str),
+                )
+            {
+                let content = ensure_assistant_message(active_messages, mid, None, None, None);
+                if let Some(AssistantContent::Reasoning { text }) = content.last_mut() {
+                    text.push_str(delta);
+                } else {
+                    content.push(AssistantContent::Reasoning {
+                        text: delta.to_owned(),
+                    });
+                }
+                fx.changed = true;
+            }
+        }
+        "session.reasoning.ended" => {
+            if is_selected
+                && let (Some(mid), Some(full)) = (
+                    data.get("assistantMessageID").and_then(Value::as_str),
+                    data.get("text").and_then(Value::as_str),
+                )
+            {
+                let content = ensure_assistant_message(active_messages, mid, None, None, None);
+                if let Some(AssistantContent::Reasoning { text }) = content.last_mut() {
+                    *text = full.to_owned();
+                } else {
+                    content.push(AssistantContent::Reasoning {
+                        text: full.to_owned(),
+                    });
+                }
+                fx.changed = true;
+            }
+        }
+        "session.tool.input.started" => {
+            if is_selected
+                && let (Some(mid), Some(tool_id), Some(name)) = (
+                    data.get("assistantMessageID").and_then(Value::as_str),
+                    data.get("id").and_then(Value::as_str),
+                    data.get("name").and_then(Value::as_str),
+                )
+            {
+                let content = ensure_assistant_message(active_messages, mid, None, None, None);
+                upsert_tool_block(
+                    content,
+                    tool_id,
+                    Some(name),
+                    serde_json::json!({ "status": "running" }),
+                );
+                fx.scroll_to_bottom = true;
+                fx.changed = true;
+            }
+        }
+        "session.tool.called" => {
+            if is_selected
+                && let (Some(mid), Some(tool_id)) = (
+                    data.get("assistantMessageID").and_then(Value::as_str),
+                    data.get("id").and_then(Value::as_str),
+                )
+            {
+                let content = ensure_assistant_message(active_messages, mid, None, None, None);
+                let input = data.get("input").cloned().unwrap_or(Value::Null);
+                upsert_tool_block(
+                    content,
+                    tool_id,
+                    None,
+                    serde_json::json!({ "status": "running", "input": input }),
+                );
+                fx.scroll_to_bottom = true;
+                fx.changed = true;
+            }
+        }
+        "session.tool.success" => {
+            if is_selected
+                && let (Some(mid), Some(tool_id)) = (
+                    data.get("assistantMessageID").and_then(Value::as_str),
+                    data.get("id").and_then(Value::as_str),
+                )
+            {
+                let content = ensure_assistant_message(active_messages, mid, None, None, None);
+                update_tool_status(content, tool_id, "completed");
+                fx.changed = true;
+            }
+        }
+        "session.tool.failed" => {
+            if is_selected
+                && let (Some(mid), Some(tool_id)) = (
+                    data.get("assistantMessageID").and_then(Value::as_str),
+                    data.get("id").and_then(Value::as_str),
+                )
+            {
+                let content = ensure_assistant_message(active_messages, mid, None, None, None);
+                update_tool_status(content, tool_id, "error");
+                fx.changed = true;
+            }
+        }
+        "session.step.ended" => {
+            if let Some(sid) = event_sid
+                && let Some(session) = sessions.iter_mut().find(|s| s.id == sid)
+            {
+                if let Some(cost) = data.get("cost").and_then(Value::as_f64) {
+                    session.cost = Some(session.cost.unwrap_or(0.0) + cost);
+                }
+                if let Some(tokens) = data
+                    .get("tokens")
+                    .and_then(|v| serde_json::from_value::<TokenUsage>(v.clone()).ok())
+                {
+                    session.tokens = Some(tokens);
+                }
+                fx.changed = true;
+            }
+            if is_selected {
+                fx.reload_diffs = true;
+            }
+        }
+        "session.usage.updated" => {
+            if let Some(sid) = event_sid
+                && let Some(session) = sessions.iter_mut().find(|s| s.id == sid)
+            {
+                if let Some(cost) = data.get("cost").and_then(Value::as_f64) {
+                    session.cost = Some(cost);
+                }
+                if let Some(tokens) = data
+                    .get("tokens")
+                    .and_then(|v| serde_json::from_value::<TokenUsage>(v.clone()).ok())
+                {
+                    session.tokens = Some(tokens);
+                }
+                fx.changed = true;
+            }
+        }
+        "session.agent.selected" => {
+            if let (Some(sid), Some(agent)) = (event_sid, data.get("agent").and_then(Value::as_str))
+                && let Some(session) = sessions.iter_mut().find(|s| s.id == sid)
+            {
+                session.agent = Some(agent.to_owned());
+                fx.changed = true;
+            }
+        }
+        "session.model.selected" => {
+            if let Some(sid) = event_sid
+                && let Some(model) = data
+                    .get("model")
+                    .and_then(|v| serde_json::from_value::<ModelRef>(v.clone()).ok())
+                && let Some(session) = sessions.iter_mut().find(|s| s.id == sid)
+            {
+                session.model = Some(model);
+                fx.changed = true;
+            }
+        }
+        "session.renamed" => {
+            if let (Some(sid), Some(title)) = (event_sid, data.get("title").and_then(Value::as_str))
+                && let Some(session) = sessions.iter_mut().find(|s| s.id == sid)
+            {
+                session.title = Some(title.to_owned());
+                fx.changed = true;
+            }
+        }
+        "session.archived" => {
+            if let Some(sid) = event_sid {
+                if data.get("archived").and_then(Value::as_bool) == Some(true) {
+                    sessions.retain(|s| s.id != sid);
+                    active_sessions.remove(sid);
+                    attention_sessions.remove(sid);
+                } else {
+                    fx.reload_sessions = true;
+                }
+                fx.changed = true;
+            }
+        }
+        "session.deleted" => {
+            if let Some(sid) = event_sid {
+                sessions.retain(|s| s.id != sid);
+                active_sessions.remove(sid);
+                attention_sessions.remove(sid);
+                fx.changed = true;
+            }
+        }
+        "session.created" | "session.forked" => {
+            fx.reload_sessions = true;
+        }
+        "session.inbox.delivered" | "session.message.content.updated" => {
+            if is_selected {
+                fx.reload_messages = true;
+            }
+        }
+        "permission.asked" => {
+            let sid = event_sid.map(str::to_owned);
+            let req_id = data.get("id").and_then(Value::as_str).map(str::to_owned);
+            if let Some(ref s) = sid {
+                if auto_approve {
+                    if let Some(rid) = req_id {
+                        fx.auto_approve_permission = Some((s.clone(), rid));
+                    }
+                } else {
+                    attention_sessions.insert(s.clone());
+                }
+                fx.changed = true;
+            }
+            if is_selected {
+                fx.reload_permissions = true;
+            }
+        }
+        "permission.replied" | "permission.cleared" => {
+            if is_selected {
+                fx.reload_permissions = true;
+            }
+        }
+        t if t.starts_with("form.") => {
+            if let Some(sid) = event_sid {
+                if t == "form.created" {
+                    attention_sessions.insert(sid.to_owned());
+                }
+                fx.changed = true;
+            }
+            if is_selected {
+                fx.reload_forms = true;
+            }
+        }
+        t if t.contains("todo") => {
+            if is_selected {
+                fx.reload_todos = true;
+            }
+        }
+        t if t.contains("worker") => {
+            fx.reload_workers = true;
+        }
+        t if t.contains("harness") => {
+            fx.reload_harnesses = true;
+        }
+        _ => {}
+    }
+
+    fx
+}
+
+fn ensure_assistant_message<'a>(
+    messages: &'a mut Vec<SessionMessage>,
+    message_id: &str,
+    agent: Option<String>,
+    model: Option<ModelRef>,
+    started: Option<u64>,
+) -> &'a mut Vec<AssistantContent> {
+    let idx = if let Some(pos) = messages
+        .iter()
+        .position(|m| matches!(m, SessionMessage::Assistant { id, .. } if id == message_id))
+    {
+        pos
+    } else {
+        messages.push(SessionMessage::Assistant {
+            id: message_id.to_owned(),
+            agent: None,
+            model: None,
+            cost: None,
+            time: started.map(|c| MessageTime {
+                created: Some(c),
+                completed: None,
+            }),
+            content: Vec::new(),
+        });
+        messages.len() - 1
+    };
+    match &mut messages[idx] {
+        SessionMessage::Assistant {
+            agent: existing_agent,
+            model: existing_model,
+            content,
+            ..
+        } => {
+            if agent.is_some() {
+                *existing_agent = agent;
+            }
+            if model.is_some() {
+                *existing_model = model;
+            }
+            content
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn upsert_tool_block(
+    content: &mut Vec<AssistantContent>,
+    tool_id: &str,
+    name: Option<&str>,
+    new_state: Value,
+) {
+    if let Some(AssistantContent::Tool {
+        name: existing_name,
+        state,
+        ..
+    }) = content
+        .iter_mut()
+        .find(|b| matches!(b, AssistantContent::Tool { id, .. } if id == tool_id))
+    {
+        if let Some(n) = name {
+            *existing_name = n.to_owned();
+        }
+        if let (Some(dst), Some(src)) = (state.as_object_mut(), new_state.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
+        } else {
+            *state = new_state;
+        }
+    } else {
+        content.push(AssistantContent::Tool {
+            id: tool_id.to_owned(),
+            name: name.unwrap_or("tool").to_owned(),
+            state: new_state,
+        });
+    }
+}
+
+fn update_tool_status(content: &mut [AssistantContent], tool_id: &str, status: &str) {
+    if let Some(AssistantContent::Tool { state, .. }) = content
+        .iter_mut()
+        .find(|b| matches!(b, AssistantContent::Tool { id, .. } if id == tool_id))
+    {
+        if let Some(obj) = state.as_object_mut() {
+            obj.insert("status".to_owned(), Value::String(status.to_owned()));
+        } else {
+            *state = serde_json::json!({ "status": status });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -531,7 +1085,10 @@ mod tests {
                 agent: Some("build".into()),
                 model: None,
                 cost: Some(1.25),
+                tokens: None,
+                outcome: None,
                 time: None,
+                share: None,
                 parent_id: None,
             },
             SessionInfo {
@@ -544,7 +1101,10 @@ mod tests {
                 agent: Some("review".into()),
                 model: None,
                 cost: None,
+                tokens: None,
+                outcome: None,
                 time: None,
+                share: None,
                 parent_id: None,
             },
             SessionInfo {
@@ -557,7 +1117,10 @@ mod tests {
                 agent: None,
                 model: None,
                 cost: None,
+                tokens: None,
+                outcome: None,
                 time: None,
+                share: None,
                 parent_id: None,
             },
         ];
@@ -612,9 +1175,10 @@ mod tests {
             },
         ];
 
-        let projected = project_timeline(&messages);
-        assert_eq!(projected.len(), 3);
-        match &projected[1] {
+        let projected = project_timeline(&messages, false);
+        assert_eq!(projected.entries.len(), 3);
+        assert_eq!(projected.hidden_system_count, 0);
+        match &projected.entries[1] {
             TimelineEntry::WorkSummary {
                 summary,
                 failed_count,
@@ -627,6 +1191,124 @@ mod tests {
             }
             other => panic!("expected WorkSummary, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn suppresses_synthetic_and_internal_notices_by_default() {
+        let messages = vec![
+            SessionMessage::Synthetic {
+                id: "s1".into(),
+                text: "You still have unfinished todo items. Continue working.".into(),
+                description: None,
+            },
+            SessionMessage::System {
+                id: "s2".into(),
+                text: "Loaded C:\\Users\\filip\\AGENTS.md".into(),
+                description: None,
+            },
+            SessionMessage::User {
+                id: "u1".into(),
+                text: "Hello".into(),
+            },
+        ];
+        let hidden = project_timeline(&messages, false);
+        assert_eq!(hidden.entries.len(), 1);
+        assert_eq!(hidden.hidden_system_count, 2);
+
+        let shown = project_timeline(&messages, true);
+        assert_eq!(shown.entries.len(), 3);
+        assert_eq!(shown.hidden_system_count, 0);
+    }
+
+    #[test]
+    fn applies_incremental_sse_deltas_without_refetching() {
+        let mut sessions = vec![SessionInfo {
+            id: "ses_1".into(),
+            title: Some("Initial".into()),
+            location: SessionLocation {
+                directory: "/repo".into(),
+                workspace_id: None,
+            },
+            agent: Some("build".into()),
+            model: Some(ModelRef::new("openai", "gpt-5.4", None)),
+            cost: Some(0.10),
+            tokens: None,
+            outcome: None,
+            time: None,
+            share: None,
+            parent_id: None,
+        }];
+        let mut messages = Vec::new();
+        let mut active = BTreeSet::new();
+        let mut attention = BTreeSet::new();
+
+        let fx1 = apply_sse_event(
+            r#"{"type":"session.step.started","data":{"sessionID":"ses_1","assistantMessageID":"msg_1","agent":"creator","model":{"providerID":"openai","id":"gpt-5.4","variant":"high"},"started":1000}}"#,
+            Some("ses_1"),
+            false,
+            &mut sessions,
+            &mut messages,
+            &mut active,
+            &mut attention,
+        );
+        assert!(!fx1.reload_messages);
+        assert!(active.contains("ses_1"));
+
+        let fx2 = apply_sse_event(
+            r#"{"type":"session.text.delta","data":{"sessionID":"ses_1","assistantMessageID":"msg_1","ordinal":0,"delta":"Hello "}}"#,
+            Some("ses_1"),
+            false,
+            &mut sessions,
+            &mut messages,
+            &mut active,
+            &mut attention,
+        );
+        let fx3 = apply_sse_event(
+            r#"{"type":"session.text.delta","data":{"sessionID":"ses_1","assistantMessageID":"msg_1","ordinal":0,"delta":"world!"}}"#,
+            Some("ses_1"),
+            false,
+            &mut sessions,
+            &mut messages,
+            &mut active,
+            &mut attention,
+        );
+        assert!(!fx2.reload_messages && !fx3.reload_messages && fx3.scroll_to_bottom);
+        match &messages[0] {
+            SessionMessage::Assistant { content, .. } => {
+                assert_eq!(
+                    content,
+                    &vec![AssistantContent::Text {
+                        text: "Hello world!".into()
+                    }]
+                );
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        let fx_perm = apply_sse_event(
+            r#"{"type":"permission.asked","data":{"id":"per_9","sessionID":"ses_1"}}"#,
+            Some("ses_1"),
+            true,
+            &mut sessions,
+            &mut messages,
+            &mut active,
+            &mut attention,
+        );
+        assert_eq!(
+            fx_perm.auto_approve_permission,
+            Some(("ses_1".into(), "per_9".into()))
+        );
+
+        apply_sse_event(
+            r#"{"type":"session.usage.updated","data":{"sessionID":"ses_1","cost":1.5,"tokens":{"input":50000,"output":2000,"reasoning":0,"cache":{"read":0,"write":0}}}}"#,
+            Some("ses_1"),
+            false,
+            &mut sessions,
+            &mut messages,
+            &mut active,
+            &mut attention,
+        );
+        assert_eq!(compute_context_percent(&sessions[0], &[]), Some(26));
     }
 
     #[test]

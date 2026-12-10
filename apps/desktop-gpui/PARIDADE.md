@@ -30,27 +30,26 @@
 - [x] Paleta de comandos `Ctrl+K` (`app::CommandPalette`).
 - [x] **Persistência de workspace local**: restaurar abas abertas, última sessão, larguras da sidebar e do `SplitView` do inspector, aba ativa do inspector, `Scheme`, `Density` e `MotionLevel` (`~/.red/code/desktop-gpui.json`).
 - [x] **Histórico de navegação**: botões `←` / `→` na titlebar e reabrir aba fechada (`Ctrl+Shift+T`).
-- [ ] **Ações de sessão na sidebar**: renomear inline, arquivar (`POST /api/session/:id/archive`), excluir com confirmação (`DELETE /api/session/:id`), indicadores reais de atenção (running / aguardando permissão ou form / não lida).
+- [x] **Ações de sessão na sidebar e header**: renomear inline (`PATCH /api/session/:id`), arquivar (`POST /api/session/:id/archive`), excluir (`DELETE /api/session/:id`), fork (`POST /api/session/:id/fork`), copiar ID e indicadores reais de atenção (`Running` / `Needs input` em `By attention` e `By project`).
 - [~] **Projetos & Workspaces**: abrir pasta via seletor nativo (`cx.prompt_for_paths`) implementado; falta abrir no Explorer/editor e trocar/criar worktree.
 - [ ] **Multi-servidor (`servers/registry`, `servers/connect`)**: cadastro de múltiplos servidores (local, LAN, VPN, HTTPS), health-check contínuo, troca rápida e emparelhamento por código/QR.
 
 ## 2. Sessão, Timeline e Streaming (`packages/app/src/session`, `packages/session-ui`)
-- [~] Projeção editorial com resumo colapsável `Worked for … ⌄` + Markdown (`**bold**`, `` `code` ``, `CodeBlock`, `ReviewReport`).
-- [ ] **Streaming SSE incremental real (`/api/event`)**: aplicar deltas de texto/tool/status em memória (120fps, zero refetch completo por evento, zero flicker).
-- [ ] **Auto-scroll inteligente + paginação**: manter colado ao fim durante streaming, pausar se usuário subir o scroll, botão "Voltar ao fim" e carregar mensagens antigas via `cursor`.
-- [ ] **Filtro de ruído interno**: ocultar/colapsar mensagens `synthetic` / `Loaded AGENTS.md` / lembretes internos de todo fora do fluxo editorial.
-- [ ] **Header real da sessão**: `%` da janela de contexto + custo real (`26% · $4.54`), indicador vivo de trabalho/retry, menu de ações (`Fork`, `Revert`, `Export`, `Share`, `Copy ID`).
-- [ ] **Task Activity Strip (`GET /api/session/:id/todo`)**: barra colapsável acima do composer (`14 waiting · 75 blocked`) com drawer do grafo de tarefas.
+- [x] Projeção editorial com resumo colapsável `Worked for … ⌄` + Markdown (`**bold**`, `` `code` ``, `CodeBlock`, `ReviewReport`).
+- [x] **Streaming SSE incremental real (`/api/event`)**: deltas de texto/reasoning/tool/usage/status aplicados em memória via `apply_sse_event` (zero refetch completo por token).
+- [~] **Auto-scroll inteligente + paginação**: `ScrollHandle` com sticky auto-scroll e botão `↓ Jump to latest` implementados; falta paginação de mensagens antigas via `cursor`.
+- [x] **Filtro de ruído interno**: mensagens `Synthetic`, `Loaded …AGENTS.md` e lembretes de todo ocultos por padrão fora do fluxo editorial, com toggle `Show/Hide Internal Notices` persistido.
+- [~] **Header real da sessão**: `%` da janela de contexto + custo real (`26% ctx · $4.54`), indicador vivo `Running`/`Waiting approval` e menu DS (`Rename`, `Fork`, `Archive`, `Copy ID`, `Delete`) implementados; falta `Revert`, `Export` e `Share`.
+- [x] **Task Activity Strip (`GET /api/session/:id/todo`)**: barra colapsável acima do composer (`Task activity · active · waiting · blocked · done`) com lista expansível das tasks.
 - [ ] **Subagentes & Child Sessions**: cards de subagente na timeline com status ao vivo e abertura da sessão filha em nova aba.
 - [ ] **Tool Renderers & Outputs ricos**: diff inline em `patch`/`edit`, saída resumida de `shell`, recibos de decisão/form/checkpoint, resumo + abrir externo para `present_view` / MCP Apps.
 - [ ] **Busca na conversa (`Ctrl+F`)** e banners de erro/retry com `Wake`/`Resume`.
 
 ## 3. Composer Completo (`packages/app/src/composer`, `session/composer`)
-- [~] Envio de prompt simples (`Ctrl+Enter`) e interrupção (`Esc`).
-- [ ] **Editor multiline real** (`Enter` / `Shift+Enter`, auto-grow).
-- [ ] **Seletor real de Agente** (`GET /api/agent`, `POST /api/session/:id/agent`) com `Combobox`/`DropdownMenu` do DS.
-- [ ] **Seletor real de Modelo + Reasoning Effort** (`GET /api/provider`, `POST /api/session/:id/model`) com busca, recentes e esforço (`Low`/`Medium`/`High`).
-- [ ] **Controle de Auto-approve / Permissão** no rodapé do composer.
+- [x] **Editor multiline real** (`Textarea` + `TextareaState::auto_grow(2, 8)` com soft-wrap, `Ctrl+Enter` para enviar, `Esc` para interromper).
+- [x] **Seletor real de Agente** (`GET /api/agent`, `POST /api/session/:id/agent`) com `DropdownMenu` do DS.
+- [x] **Seletor real de Modelo + Reasoning Effort** (`GET /api/model`, `POST /api/session/:id/model`, variantes `reasoningVariantIDs`) com `DropdownMenu` do DS.
+- [x] **Controle de Auto-approve / Permissão** (`Ask` / `Auto-approve`) persistido no rodapé do composer com auto-aprovação ao vivo de `permission.asked` e sweep de pendências.
 - [ ] **Slash Commands (`/`)**: autocomplete de `GET /api/command` e execução via `POST /api/session/:id/command`.
 - [ ] **Menções `@`**: autocomplete de arquivos do projeto, agentes e skills (`PromptInput.files/agents/skills`).
 - [ ] **Anexos & Imagens**: seletor de arquivos, colar imagem do clipboard e drag-and-drop.
@@ -136,7 +135,7 @@
 ## Plano de Ataque Revisado (9 Milestones)
 
 - [x] **M0 — Migração Estrita para o Design System GPUI (Fundação Limpa):** remover 100% dos `rgb(0x...)` hardcoded e `div()` manuais; adotar `ApplicationWorkspace`, `SidebarRail`, `SidebarPanel`, `WorkspaceTabs`, `SplitView`, `Toolbar` e tokens `Appearance::palette()/spatial()` de verdade + persistência de layout/preferências.
-- **M1 — Núcleo Real de Sessão & Composer:** SSE incremental real (sem refetch), auto-scroll, filtro de `synthetic`/`AGENTS.md`, seletores DS reais de **Agente**, **Modelo + Reasoning** e **Auto-approve**, multiline, **% de contexto**, **Task Activity Strip**, ações de sessão (`archive`/`delete`/`rename`/`fork`, folder picker).
+- [x] **M1 — Núcleo Real de Sessão & Composer:** SSE incremental real (sem refetch), auto-scroll, filtro de `synthetic`/`AGENTS.md`, seletores DS reais de **Agente**, **Modelo + Reasoning** e **Auto-approve**, multiline, **% de contexto**, **Task Activity Strip**, ações de sessão (`archive`/`delete`/`rename`/`fork`, folder picker).
 - **M2 — Power Composer:** autocomplete `/` e `@`, anexos/imagens, fila (`steer`/`queue`), histórico `↑`/`↓`, `/goal`.
 - **M3 — Coluna Direita Core (`review`, `terminal`, `file`, `context`, `details`):** PTY WebSocket interativo multi-aba, diff com line comments para o composer, explorador de arquivos `/api/fs`, breakdown de contexto e artefatos.
 - **M4 — Coluna Direita Avançada (`execution`, `delivery`, `btw`, `debug`, `creator`, `design`, `import`, `pairing`):** grafo de execução/monitors, entrega Git/PR, `/btw`, event log/JSON debug, Creator Components/Plugins, Design revisões + preview externo, importação e pairing.

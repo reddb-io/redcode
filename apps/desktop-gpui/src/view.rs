@@ -9,11 +9,11 @@ use crate::forms::{extract_checkpoint_details, option_is_recommended};
 use crate::markdown::render_markdown_body;
 use crate::state::{
     ConnectionState, InspectorTab, Page, SidebarMode, TimelineEntry, build_tunnel_connect_command,
-    directory_basename, format_relative_age, group_sessions_by_project, harness_driver_label,
-    monogram, online_worker_count, project_timeline, session_display_title, truncate_chars,
-    tunnel_worker_count,
+    compute_context_percent, directory_basename, format_relative_age, group_sessions_by_project,
+    harness_driver_label, monogram, online_worker_count, project_timeline, session_display_title,
+    summarize_todos, truncate_chars, tunnel_worker_count,
 };
-use redcode_client::{FormField, FormInfo, PermissionReply};
+use redcode_client::{FormField, FormInfo, ModelRef, PermissionReply};
 use reddb_design_system_gpui::{
     Appearance, ButtonStyle, ControlSize, Density, IconName, MotionLevel, Scheme, TextRole,
     app::{
@@ -22,12 +22,12 @@ use reddb_design_system_gpui::{
         WorkspaceTabEvent,
     },
     base::{
-        Alert, Badge, Button, ButtonVariant, Card, EmptyState, Eyebrow, Heading, StatusIndicator,
-        TabItem, Tabs, Text, Tone,
+        Alert, Badge, Button, ButtonVariant, Card, DropdownMenu, EmptyState, Eyebrow, Heading,
+        MenuAction, StatusIndicator, TabItem, Tabs, Text, Tone,
     },
     data::TerminalSession,
     gpui::{
-        component::{TitleBar, input::Input},
+        component::{TitleBar, input::Textarea},
         prelude::FluentBuilder as _,
         *,
     },
@@ -335,8 +335,9 @@ impl RedcodeDesktop {
                             idx,
                             truncate_chars(&session_display_title(session), 26),
                         );
-                        tab.busy = self.selected_session_id.as_deref() == Some(id.as_str())
-                            && self.active_session.sending;
+                        tab.busy = self.active_sessions.contains(id)
+                            || (self.selected_session_id.as_deref() == Some(id.as_str())
+                                && self.active_session.sending);
                         Some(tab)
                     })
                     .collect();
@@ -575,7 +576,9 @@ impl RedcodeDesktop {
                     for session in group.sessions.iter().take(visible_limit) {
                         let sid = session.id.clone();
                         let active = self.selected_session_id.as_deref() == Some(sid.as_str());
-                        let title = truncate_chars(&session_display_title(session), 26);
+                        let is_running = self.active_sessions.contains(&sid);
+                        let needs_attention = self.attention_sessions.contains(&sid);
+                        let title = truncate_chars(&session_display_title(session), 24);
                         let age = format_relative_age(
                             session.time.as_ref().and_then(|t| t.updated.or(t.created)),
                         );
@@ -608,12 +611,29 @@ impl RedcodeDesktop {
                                     app.select_session(sid.clone(), window, cx);
                                 }))
                                 .child(
-                                    div().flex_1().min_w_0().overflow_hidden().child(
-                                        Text::new(a, title)
-                                            .role(TextRole::Caption)
-                                            .medium(active)
-                                            .muted(!active),
-                                    ),
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .when(needs_attention || is_running, |r| {
+                                            r.child(div().size(px(6.)).rounded_full().bg(
+                                                if needs_attention {
+                                                    p.primary.gpui()
+                                                } else {
+                                                    p.success.gpui()
+                                                },
+                                            ))
+                                        })
+                                        .child(
+                                            div().flex_1().min_w_0().overflow_hidden().child(
+                                                Text::new(a, title)
+                                                    .role(TextRole::Caption)
+                                                    .medium(active || needs_attention)
+                                                    .muted(!active && !needs_attention && !is_running),
+                                            ),
+                                        ),
                                 )
                                 .when(!age.is_empty(), |row| {
                                     row.child(Text::new(a, age).role(TextRole::Caption).muted(true))
@@ -731,16 +751,35 @@ impl RedcodeDesktop {
             }
         } else {
             let needle = filter.trim().to_lowercase();
-            for session in &self.sessions {
-                let title_full = session_display_title(session);
-                if !needle.is_empty()
-                    && !title_full.to_lowercase().contains(&needle)
-                    && !session.location.directory.to_lowercase().contains(&needle)
-                {
-                    continue;
+            let mut prioritized: Vec<&redcode_client::SessionInfo> = self
+                .sessions
+                .iter()
+                .filter(|session| {
+                    if needle.is_empty() {
+                        return true;
+                    }
+                    let title_full = session_display_title(session);
+                    title_full.to_lowercase().contains(&needle)
+                        || session.location.directory.to_lowercase().contains(&needle)
+                })
+                .collect();
+            prioritized.sort_by_key(|s| {
+                if self.attention_sessions.contains(&s.id) {
+                    0u8
+                } else if self.active_sessions.contains(&s.id) {
+                    1u8
+                } else {
+                    2u8
                 }
+            });
+
+            for session in prioritized {
+                let title_full = session_display_title(session);
                 let sid = session.id.clone();
+                let sid_click = sid.clone();
                 let active = self.selected_session_id.as_deref() == Some(sid.as_str());
+                let is_running = self.active_sessions.contains(&sid);
+                let needs_attention = self.attention_sessions.contains(&sid);
                 let dir_name = directory_basename(&session.location.directory);
                 let age = format_relative_age(
                     session.time.as_ref().and_then(|t| t.updated.or(t.created)),
@@ -763,7 +802,7 @@ impl RedcodeDesktop {
                         .gap(px(2.))
                         .cursor_pointer()
                         .on_click(cx.listener(move |app, _, window, cx| {
-                            app.select_session(sid.clone(), window, cx);
+                            app.select_session(sid_click.clone(), window, cx);
                         }))
                         .child(
                             div()
@@ -772,19 +811,63 @@ impl RedcodeDesktop {
                                 .justify_between()
                                 .gap(px(6.))
                                 .child(
-                                    Text::new(a, truncate_chars(&title_full, 26))
-                                        .role(TextRole::Caption)
-                                        .medium(active)
-                                        .muted(!active),
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .when(needs_attention || is_running, |r| {
+                                            r.child(div().size(px(6.)).rounded_full().bg(
+                                                if needs_attention {
+                                                    p.primary.gpui()
+                                                } else {
+                                                    p.success.gpui()
+                                                },
+                                            ))
+                                        })
+                                        .child(
+                                            Text::new(a, truncate_chars(&title_full, 24))
+                                                .role(TextRole::Caption)
+                                                .medium(active || needs_attention)
+                                                .muted(!active && !needs_attention && !is_running),
+                                        ),
                                 )
                                 .when(!age.is_empty(), |r| {
                                     r.child(Text::new(a, age).role(TextRole::Caption).muted(true))
                                 }),
                         )
                         .child(
-                            Text::new(a, truncate_chars(&dir_name, 26))
-                                .role(TextRole::Caption)
-                                .muted(true),
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(4.))
+                                .child(
+                                    Text::new(a, truncate_chars(&dir_name, 22))
+                                        .role(TextRole::Caption)
+                                        .muted(true),
+                                )
+                                .when(needs_attention, |r| {
+                                    r.child(
+                                        Badge::new(
+                                            a,
+                                            SharedString::from(format!("att-badge-{sid}")),
+                                            "Needs input",
+                                        )
+                                        .tone(Tone::Warning),
+                                    )
+                                })
+                                .when(!needs_attention && is_running, |r| {
+                                    r.child(
+                                        Badge::new(
+                                            a,
+                                            SharedString::from(format!("run-badge-{sid}")),
+                                            "Running",
+                                        )
+                                        .tone(Tone::Success),
+                                    )
+                                }),
                         ),
                 );
             }
@@ -865,12 +948,79 @@ impl RedcodeDesktop {
             .as_ref()
             .and_then(|m| m.model_id.clone())
             .unwrap_or_else(|| "Default model".into());
+        let active_variant = session.model.as_ref().and_then(|m| m.variant.clone());
+        let context_pct = compute_context_percent(session, &self.models);
         let cost_label = session
             .cost
             .filter(|v| *v > 0.0001)
             .map(|v| format!("${v:.2}"));
         let project_name = directory_basename(&session.location.directory);
         let diff_count = self.active_session.diffs.len();
+        let is_running =
+            self.active_sessions.contains(&session.id) || self.active_session.sending;
+        let has_pending_requests =
+            !self.active_session.permissions.is_empty() || !self.active_session.forms.is_empty();
+        let is_renaming = self.renaming_session_id.as_deref() == Some(session.id.as_str());
+
+        let menu_weak = cx.entity().downgrade();
+        let sid_rename = session.id.clone();
+        let sid_archive = session.id.clone();
+        let sid_delete = session.id.clone();
+        let notices_label = if self.show_system_notices {
+            "Hide Internal Notices"
+        } else {
+            "Show Internal Notices"
+        };
+        let session_actions = vec![
+            MenuAction::new("Rename Session…", {
+                let weak = menu_weak.clone();
+                move |w, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.begin_rename_session(sid_rename.clone(), w, cx);
+                    });
+                }
+            }),
+            MenuAction::new("Fork Session", {
+                let weak = menu_weak.clone();
+                move |w, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.fork_active_session(w, cx);
+                    });
+                }
+            }),
+            MenuAction::new("Copy Session ID", {
+                let weak = menu_weak.clone();
+                move |_, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.copy_active_session_id(cx);
+                    });
+                }
+            }),
+            MenuAction::new(notices_label, {
+                let weak = menu_weak.clone();
+                move |_, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.toggle_system_notices(cx);
+                    });
+                }
+            }),
+            MenuAction::new("Archive Session", {
+                let weak = menu_weak.clone();
+                move |w, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.archive_session(sid_archive.clone(), w, cx);
+                    });
+                }
+            }),
+            MenuAction::new("Delete Session", {
+                let weak = menu_weak.clone();
+                move |w, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.delete_session(sid_delete.clone(), w, cx);
+                    });
+                }
+            }),
+        ];
 
         let toolbar_items = vec![
             ToolbarItem::new(
@@ -924,29 +1074,106 @@ impl RedcodeDesktop {
             .border_color(p.border.gpui())
             .bg(p.canvas.gpui())
             .flex()
-            .items_center()
-            .justify_between()
-            .gap(s.gap_md())
+            .flex_col()
+            .gap(px(6.))
             .child(
                 div()
-                    .min_w_0()
-                    .flex_1()
                     .flex()
                     .items_center()
-                    .gap(s.gap_sm())
-                    .child(Text::new(a, agent.clone()).role(TextRole::Caption).medium(true))
-                    .when_some(cost_label, |row, cost| {
-                        row.child(Text::new(a, cost).role(TextRole::Caption).muted(true))
-                    })
+                    .justify_between()
+                    .gap(s.gap_md())
                     .child(
-                        Text::new(a, truncate_chars(&session_display_title(session), 34))
-                            .role(TextRole::Caption)
-                            .muted(true),
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(
+                                Text::new(a, agent.clone())
+                                    .role(TextRole::Caption)
+                                    .medium(true),
+                            )
+                            .when_some(context_pct, |row, pct| {
+                                let tone = if pct >= 85 {
+                                    Tone::Danger
+                                } else if pct >= 65 {
+                                    Tone::Warning
+                                } else {
+                                    Tone::Neutral
+                                };
+                                row.child(
+                                    Badge::new(a, "session-ctx-pct", format!("{pct}% ctx"))
+                                        .tone(tone),
+                                )
+                            })
+                            .when_some(cost_label, |row, cost| {
+                                row.child(Text::new(a, cost).role(TextRole::Caption).muted(true))
+                            })
+                            .when(is_running, |row| {
+                                row.child(StatusIndicator::new(a, "Running").tone(Tone::Success))
+                            })
+                            .when(!is_running && has_pending_requests, |row| {
+                                row.child(
+                                    StatusIndicator::new(a, "Waiting approval").tone(Tone::Warning),
+                                )
+                            })
+                            .child(
+                                div().flex_1().min_w_0().overflow_hidden().child(
+                                    Text::new(
+                                        a,
+                                        truncate_chars(&session_display_title(session), 34),
+                                    )
+                                    .role(TextRole::Caption)
+                                    .muted(true),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(self.thread_toolbar.render(a, toolbar_items, cx))
+                            .child(DropdownMenu::new(
+                                a,
+                                "session-actions-menu",
+                                "•••",
+                                session_actions,
+                            )),
                     ),
             )
-            .child(self.thread_toolbar.render(a, toolbar_items, cx));
+            .when(is_renaming, |hdr| {
+                hdr.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(s.gap_sm())
+                        .child(div().flex_1().min_w_0().child(a.field(
+                            "rename-session-input",
+                            &self.rename_input,
+                            "Session title",
+                        )))
+                        .child(
+                            Button::new(a, "btn-rename-save", "Save")
+                                .variant(ButtonVariant::Primary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.commit_rename_session(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(a, "btn-rename-cancel", "Cancel")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.cancel_rename_session(cx);
+                                })),
+                        ),
+                )
+            });
 
-        let projected = project_timeline(&self.active_session.messages);
+        let projected = project_timeline(&self.active_session.messages, self.show_system_notices);
         let mut column = div()
             .w_full()
             .max_w(px(740.))
@@ -955,19 +1182,44 @@ impl RedcodeDesktop {
             .flex_col()
             .gap(px(18.));
 
-        if self.active_session.loading && projected.is_empty() {
+        if projected.hidden_system_count > 0 {
+            column = column.child(
+                div().flex().items_center().justify_end().child(
+                    Button::new(
+                        a,
+                        "btn-show-hidden-notices",
+                        format!(
+                            "{} internal notice{} hidden · Show",
+                            projected.hidden_system_count,
+                            if projected.hidden_system_count == 1 {
+                                ""
+                            } else {
+                                "s"
+                            }
+                        ),
+                    )
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.toggle_system_notices(cx);
+                    })),
+                ),
+            );
+        }
+
+        if self.active_session.loading && projected.entries.is_empty() {
             column = column.child(
                 Text::new(a, "Loading conversation…")
                     .role(TextRole::Body)
                     .muted(true),
             );
-        } else if projected.is_empty() {
+        } else if projected.entries.is_empty() {
             column = column.child(
                 EmptyState::new(a, "empty-thread", session_display_title(session))
-                    .description("Ask anything below with Ctrl+Enter."),
+                    .description("Ask anything below with Ctrl+Enter (Shift+Enter for new line)."),
             );
         } else {
-            for entry in projected {
+            for entry in projected.entries {
                 match entry {
                     TimelineEntry::User { text } => {
                         column = column.child(
@@ -1072,12 +1324,120 @@ impl RedcodeDesktop {
 
         let scroll_area = div()
             .id("thread-editorial-scroll")
+            .track_scroll(&self.timeline_scroll)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .px(s.inset_lg())
             .py(s.inset_md())
             .child(column);
+
+        let scrolled_up = self.is_timeline_scrolled_up();
+
+        // Build DS DropdownMenu items for Agent, Model, and Reasoning Effort.
+        let agent_weak = cx.entity().downgrade();
+        let mut agent_choices: Vec<(String, String)> = self
+            .agents
+            .iter()
+            .filter(|ag| !ag.hidden && ag.mode.as_deref() != Some("subagent"))
+            .map(|ag| (ag.id.clone(), ag.name.clone()))
+            .collect();
+        if agent_choices.is_empty() {
+            for fallback in ["creator", "build", "plan", "review"] {
+                agent_choices.push((fallback.to_owned(), fallback.to_owned()));
+            }
+        }
+        let agent_menu_actions: Vec<MenuAction> = agent_choices
+            .into_iter()
+            .map(|(id, name)| {
+                let weak = agent_weak.clone();
+                let label = if id == agent {
+                    format!("✓ {name}")
+                } else {
+                    name
+                };
+                MenuAction::new(label, move |w, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.switch_agent(id.clone(), w, cx);
+                    });
+                })
+            })
+            .collect();
+
+        let model_weak = cx.entity().downgrade();
+        let enabled_models: Vec<&redcode_client::ModelInfo> = self
+            .models
+            .iter()
+            .filter(|m| m.enabled)
+            .take(28)
+            .collect();
+        let model_menu_actions: Vec<MenuAction> = enabled_models
+            .iter()
+            .map(|m| {
+                let weak = model_weak.clone();
+                let pid = m.provider_id.clone();
+                let mid = m.id.clone();
+                let is_current = session.model.as_ref().is_some_and(|cur| {
+                    cur.model_id.as_deref() == Some(m.id.as_str())
+                        && (cur.provider_id.is_none()
+                            || cur.provider_id.as_deref() == Some(m.provider_id.as_str()))
+                });
+                let display = if is_current {
+                    format!("✓ {} · {}", m.name, m.provider_id)
+                } else {
+                    format!("{} · {}", m.name, m.provider_id)
+                };
+                MenuAction::new(display, move |w, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.switch_model(ModelRef::new(pid.clone(), mid.clone(), None), w, cx);
+                    });
+                })
+            })
+            .collect();
+
+        let current_model_variants: Vec<String> = session
+            .model
+            .as_ref()
+            .and_then(|mref| {
+                let mid = mref.model_id.as_deref()?;
+                self.models
+                    .iter()
+                    .find(|m| m.id == mid || m.model_id.as_deref() == Some(mid))
+                    .map(|m| m.variant_ids())
+            })
+            .unwrap_or_default();
+
+        let variant_weak = cx.entity().downgrade();
+        let variant_menu_actions: Vec<MenuAction> = if current_model_variants.is_empty() {
+            Vec::new()
+        } else {
+            let mut items = vec![MenuAction::new(
+                if active_variant.is_none() {
+                    "✓ Default effort"
+                } else {
+                    "Default effort"
+                },
+                {
+                    let weak = variant_weak.clone();
+                    move |w, cx| {
+                        let _ = weak.update(cx, |app, cx| {
+                            app.switch_reasoning_variant(None, w, cx);
+                        });
+                    }
+                },
+            )];
+            for v in current_model_variants {
+                let weak = variant_weak.clone();
+                let is_cur = active_variant.as_deref() == Some(v.as_str());
+                let label = if is_cur { format!("✓ {v}") } else { v.clone() };
+                items.push(MenuAction::new(label, move |w, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.switch_reasoning_variant(Some(v.clone()), w, cx);
+                    });
+                }));
+            }
+            items
+        };
 
         let dock_and_composer = div()
             .flex_none()
@@ -1093,6 +1453,19 @@ impl RedcodeDesktop {
                     .flex()
                     .flex_col()
                     .gap(s.gap_sm())
+                    .when(scrolled_up, |col| {
+                        col.child(
+                            div().flex().justify_center().child(
+                                Button::new(a, "btn-jump-latest", "↓ Jump to latest")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.scroll_timeline_to_bottom(cx);
+                                    })),
+                            ),
+                        )
+                    })
+                    .child(self.render_task_activity_strip(a, cx))
                     .child(self.render_interaction_dock(a, cx))
                     .child(
                         div()
@@ -1109,13 +1482,18 @@ impl RedcodeDesktop {
                             .child(
                                 div()
                                     .flex()
-                                    .items_center()
+                                    .items_start()
                                     .gap(px(6.))
-                                    .child(Text::new(a, ">").role(TextRole::Body).muted(true))
+                                    .child(
+                                        div()
+                                            .pt(px(4.))
+                                            .child(Text::new(a, ">").role(TextRole::Body).muted(true)),
+                                    )
                                     .child(
                                         div().flex_1().min_w_0().child(
-                                            Input::new(&self.composer_input)
+                                            Textarea::new(&self.composer_input)
                                                 .appearance(false)
+                                                .bordered(false)
                                                 .w_full()
                                                 .text_size(a.text_size(TextRole::Body)),
                                         ),
@@ -1124,48 +1502,63 @@ impl RedcodeDesktop {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .justify_between()
                                     .gap(s.gap_sm())
                                     .child(
                                         div()
                                             .flex()
+                                            .flex_wrap()
                                             .items_center()
-                                            .gap(s.gap_sm())
+                                            .gap(px(6.))
+                                            .child(DropdownMenu::new(
+                                                a,
+                                                "composer-agent-select",
+                                                format!("● {agent}"),
+                                                agent_menu_actions,
+                                            ))
+                                            .when(!model_menu_actions.is_empty(), |row| {
+                                                row.child(DropdownMenu::new(
+                                                    a,
+                                                    "composer-model-select",
+                                                    truncate_chars(&model_label, 22),
+                                                    model_menu_actions,
+                                                ))
+                                            })
+                                            .when(self.models.is_empty(), |row| {
+                                                row.child(
+                                                    Text::new(a, truncate_chars(&model_label, 22))
+                                                        .role(TextRole::Caption)
+                                                        .muted(true),
+                                                )
+                                            })
+                                            .when(!variant_menu_actions.is_empty(), |row| {
+                                                row.child(DropdownMenu::new(
+                                                    a,
+                                                    "composer-effort-select",
+                                                    active_variant
+                                                        .clone()
+                                                        .unwrap_or_else(|| "Effort".into()),
+                                                    variant_menu_actions,
+                                                ))
+                                            })
                                             .child(
-                                                Button::new(a, "composer-pr-review", "+ PR Review")
-                                                    .variant(ButtonVariant::Ghost)
-                                                    .size(ControlSize::Sm)
-                                                    .on_click(cx.listener(|app, _, window, cx| {
-                                                        app.create_session_in(
-                                                            None,
-                                                            Some("review"),
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    })),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(5.))
-                                                    .child(
-                                                        div()
-                                                            .size(px(6.))
-                                                            .rounded_full()
-                                                            .bg(a.palette().primary.gpui()),
-                                                    )
-                                                    .child(
-                                                        Text::new(a, agent)
-                                                            .role(TextRole::Caption)
-                                                            .medium(true),
-                                                    ),
-                                            )
-                                            .child(
-                                                Text::new(a, truncate_chars(&model_label, 22))
-                                                    .role(TextRole::Caption)
-                                                    .muted(true),
+                                                a.button(
+                                                    "composer-auto-approve",
+                                                    if self.auto_approve {
+                                                        "Auto-approve"
+                                                    } else {
+                                                        "Ask"
+                                                    },
+                                                    ButtonStyle::Segment {
+                                                        selected: self.auto_approve,
+                                                    },
+                                                    None,
+                                                )
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.toggle_auto_approve(window, cx);
+                                                })),
                                             )
                                             .child(
                                                 Text::new(a, project_name)
@@ -1205,6 +1598,120 @@ impl RedcodeDesktop {
             .child(scroll_area)
             .child(dock_and_composer)
             .into_any_element()
+    }
+
+    fn render_task_activity_strip(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        if self.active_session.todos.is_empty() {
+            return div().into_any_element();
+        }
+        let p = a.palette();
+        let s = a.spatial();
+        let summary = summarize_todos(&self.active_session.todos);
+        let mut counts = Vec::new();
+        if summary.in_progress > 0 {
+            counts.push(format!("{} active", summary.in_progress));
+        }
+        if summary.waiting > 0 {
+            counts.push(format!("{} waiting", summary.waiting));
+        }
+        if summary.blocked > 0 {
+            counts.push(format!("{} blocked", summary.blocked));
+        }
+        if summary.completed > 0 {
+            counts.push(format!("{} done", summary.completed));
+        }
+
+        let mut container = div()
+            .w_full()
+            .rounded(a.radius())
+            .bg(p.raised.gpui())
+            .border_1()
+            .border_color(p.border.gpui())
+            .px(s.inset_sm())
+            .py(px(6.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .id("task-activity-strip-toggle")
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(s.gap_sm())
+                    .cursor_pointer()
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.toggle_todos_expanded(cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(
+                                Text::new(a, "Task activity")
+                                    .role(TextRole::Caption)
+                                    .medium(true),
+                            )
+                            .child(
+                                Text::new(a, counts.join(" · "))
+                                    .role(TextRole::Caption)
+                                    .muted(true),
+                            ),
+                    )
+                    .child(
+                        Text::new(a, if self.todos_expanded { "⌃" } else { "⌄" })
+                            .role(TextRole::Caption)
+                            .muted(true),
+                    ),
+            );
+
+        if self.todos_expanded {
+            let mut list = div()
+                .max_h(px(200.))
+                .id("task-activity-list-scroll")
+                .overflow_y_scroll()
+                .pt(px(4.))
+                .border_t_1()
+                .border_color(p.border.gpui())
+                .flex()
+                .flex_col()
+                .gap(px(4.));
+            for (idx, todo) in self.active_session.todos.iter().take(40).enumerate() {
+                let tone = match todo.status.as_str() {
+                    "completed" => Tone::Success,
+                    "in_progress" => Tone::Info,
+                    "blocked" => Tone::Warning,
+                    "cancelled" => Tone::Danger,
+                    _ => Tone::Neutral,
+                };
+                list = list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(s.gap_sm())
+                        .child(
+                            div().flex_1().min_w_0().overflow_hidden().child(
+                                Text::new(a, truncate_chars(todo.display_label(), 72))
+                                    .role(TextRole::Caption)
+                                    .muted(todo.status == "completed" || todo.status == "cancelled"),
+                            ),
+                        )
+                        .child(
+                            Badge::new(
+                                a,
+                                SharedString::from(format!("todo-status-{idx}")),
+                                todo.status.clone(),
+                            )
+                            .tone(tone),
+                        ),
+                );
+            }
+            container = container.child(list);
+        }
+
+        container.into_any_element()
     }
 
     fn render_inspector_pane(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {

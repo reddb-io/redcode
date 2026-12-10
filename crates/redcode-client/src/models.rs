@@ -18,12 +18,54 @@ pub struct SessionLocation {
     pub workspace_id: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelRef {
     #[serde(default, rename = "providerID")]
     pub provider_id: Option<String>,
-    #[serde(default, rename = "modelID")]
+    #[serde(default, rename = "id", alias = "modelID")]
     pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+}
+
+impl ModelRef {
+    pub fn new(
+        provider_id: impl Into<String>,
+        model_id: impl Into<String>,
+        variant: Option<String>,
+    ) -> Self {
+        Self {
+            provider_id: Some(provider_id.into()),
+            model_id: Some(model_id.into()),
+            variant,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TokenCache {
+    #[serde(default)]
+    pub read: f64,
+    #[serde(default)]
+    pub write: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TokenUsage {
+    #[serde(default)]
+    pub input: f64,
+    #[serde(default)]
+    pub output: f64,
+    #[serde(default)]
+    pub reasoning: f64,
+    #[serde(default)]
+    pub cache: TokenCache,
+}
+
+impl TokenUsage {
+    pub fn total(&self) -> f64 {
+        self.input + self.output + self.reasoning + self.cache.read + self.cache.write
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +74,17 @@ pub struct SessionTime {
     pub created: Option<u64>,
     #[serde(default)]
     pub updated: Option<u64>,
+    #[serde(default)]
+    pub idle: Option<u64>,
+    #[serde(default)]
+    pub viewed: Option<u64>,
+    #[serde(default)]
+    pub archived: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionShareInfo {
+    pub url: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,9 +108,110 @@ pub struct SessionInfo {
     #[serde(default)]
     pub cost: Option<f64>,
     #[serde(default)]
+    pub tokens: Option<TokenUsage>,
+    #[serde(default)]
+    pub outcome: Option<String>,
+    #[serde(default)]
     pub time: Option<SessionTime>,
+    #[serde(default)]
+    pub share: Option<SessionShareInfo>,
     #[serde(default, rename = "parentID")]
     pub parent_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveSessionInfo {
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub model: Option<ModelRef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelVariant {
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelLimit {
+    #[serde(default)]
+    pub context: u64,
+    #[serde(default)]
+    pub input: Option<u64>,
+    #[serde(default)]
+    pub output: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    #[serde(default, rename = "modelID")]
+    pub model_id: Option<String>,
+    #[serde(rename = "providerID")]
+    pub provider_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub variants: Vec<ModelVariant>,
+    #[serde(default, rename = "reasoningVariantIDs")]
+    pub reasoning_variant_ids: Vec<String>,
+    #[serde(default)]
+    pub limit: ModelLimit,
+}
+
+impl ModelInfo {
+    pub fn variant_ids(&self) -> Vec<String> {
+        if !self.reasoning_variant_ids.is_empty() {
+            return self.reasoning_variant_ids.clone();
+        }
+        self.variants.iter().map(|v| v.id.clone()).collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoInfo {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    pub content: String,
+    pub status: String,
+    pub priority: String,
+    #[serde(default)]
+    pub phase: Option<String>,
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+    #[serde(default, rename = "parentID")]
+    pub parent_id: Option<String>,
+}
+
+impl TodoInfo {
+    pub fn display_label(&self) -> &str {
+        self.title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.content.lines().next().unwrap_or(&self.content))
+    }
 }
 
 /// Generic `{ "data": T }` wire envelope returned by Redcode HTTP endpoints.

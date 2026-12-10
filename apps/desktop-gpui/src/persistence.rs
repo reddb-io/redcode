@@ -18,6 +18,8 @@ pub struct DesktopPrefs {
     pub inspector_tab: String,
     pub open_tabs: Vec<String>,
     pub selected_session_id: Option<String>,
+    pub auto_approve: bool,
+    pub show_system_notices: bool,
 }
 
 impl Default for DesktopPrefs {
@@ -33,6 +35,8 @@ impl Default for DesktopPrefs {
             inspector_tab: "changes".into(),
             open_tabs: Vec::new(),
             selected_session_id: None,
+            auto_approve: false,
+            show_system_notices: false,
         }
     }
 }
@@ -168,6 +172,8 @@ mod tests {
         prefs.inspector_width = 480.0;
         prefs.open_tabs = vec!["ses_a".into(), "ses_b".into()];
         prefs.selected_session_id = Some("ses_b".into());
+        prefs.auto_approve = true;
+        prefs.show_system_notices = true;
 
         save_prefs_to(&file, &prefs).expect("save prefs");
         let loaded = load_prefs_from(&file);

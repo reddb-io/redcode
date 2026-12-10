@@ -5,15 +5,18 @@ use crate::forms::FormDraft;
 use crate::persistence::{DesktopPrefs, save_prefs};
 use crate::state::{
     ActiveSessionData, ConnectionState, InspectorTab, Page, SidebarMode, TerminalEntry,
-    session_display_title, sse_event_targets,
+    apply_sse_event, session_display_title,
 };
 use redcode_client::{
-    Endpoint, HarnessSnapshot, PermissionReply, RedcodeClient, SessionInfo, WorkerInvitation,
-    WorkerSnapshot,
+    AgentInfo, Endpoint, HarnessSnapshot, ModelInfo, ModelRef, PermissionReply, RedcodeClient,
+    SessionInfo, SessionMessage, WorkerInvitation, WorkerSnapshot,
 };
 use reddb_design_system_gpui::app::{ApplicationWorkspace, SidebarRail, Toolbar};
 use reddb_design_system_gpui::base::MenuAction;
-use reddb_design_system_gpui::gpui::{component::input::InputState, *};
+use reddb_design_system_gpui::gpui::{
+    component::input::{InputState, TextareaState},
+    *,
+};
 use reddb_design_system_gpui::{Appearance, Density, MotionLevel, Scheme};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,19 +60,31 @@ pub struct RedcodeDesktop {
     pub collapsed_projects: BTreeSet<String>,
     pub expanded_projects: BTreeSet<String>,
     pub expanded_work: BTreeSet<String>,
+    pub active_sessions: BTreeSet<String>,
+    pub attention_sessions: BTreeSet<String>,
+    pub auto_approve: bool,
+    pub show_system_notices: bool,
+    pub todos_expanded: bool,
+    pub timeline_scroll: ScrollHandle,
+    pub timeline_pinned_bottom: bool,
     pub palette_open: bool,
     pub starting_daemon: bool,
     pub connection: ConnectionState,
     pub sse_connected: bool,
     pub status_banner: Option<String>,
     pub sessions: Vec<SessionInfo>,
+    pub agents: Vec<AgentInfo>,
+    pub models: Vec<ModelInfo>,
+    pub catalog_directory: Option<String>,
     pub selected_session_id: Option<String>,
+    pub renaming_session_id: Option<String>,
     pub active_session: ActiveSessionData,
     pub form_drafts: BTreeMap<String, FormDraft>,
     pub workers: Option<WorkerSnapshot>,
     pub harnesses: Option<HarnessSnapshot>,
     pub latest_invite: Option<WorkerInvitation>,
-    pub composer_input: Entity<InputState>,
+    pub composer_input: Entity<TextareaState>,
+    pub rename_input: Entity<InputState>,
     pub session_filter_input: Entity<InputState>,
     pub _filter_observer: Subscription,
     pub terminal_cmd_input: Entity<InputState>,
@@ -99,9 +114,12 @@ impl RedcodeDesktop {
             .unwrap_or_else(|| ".".into());
 
         let composer_input = cx.new(|cx| {
-            InputState::new(window, cx)
+            TextareaState::new(window, cx)
+                .auto_grow(2, 8)
+                .soft_wrap(true)
                 .placeholder("Ask anything, / for commands, @ for context…")
         });
+        let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Session title"));
         let session_filter_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Filter sessions")
         });
@@ -163,19 +181,31 @@ impl RedcodeDesktop {
             collapsed_projects: BTreeSet::new(),
             expanded_projects: BTreeSet::new(),
             expanded_work: BTreeSet::new(),
+            active_sessions: BTreeSet::new(),
+            attention_sessions: BTreeSet::new(),
+            auto_approve: prefs.auto_approve,
+            show_system_notices: prefs.show_system_notices,
+            todos_expanded: false,
+            timeline_scroll: ScrollHandle::new(),
+            timeline_pinned_bottom: true,
             palette_open: false,
             starting_daemon: false,
             connection: ConnectionState::Connecting,
             sse_connected: false,
             status_banner: None,
             sessions: Vec::new(),
+            agents: Vec::new(),
+            models: Vec::new(),
+            catalog_directory: None,
             selected_session_id: prefs.selected_session_id,
+            renaming_session_id: None,
             active_session: ActiveSessionData::default(),
             form_drafts: BTreeMap::new(),
             workers: None,
             harnesses: None,
             latest_invite: None,
             composer_input,
+            rename_input,
             session_filter_input,
             _filter_observer,
             terminal_cmd_input,
@@ -200,6 +230,8 @@ impl RedcodeDesktop {
             inspector_width: self.inspector_width.as_f32(),
             open_tabs: self.open_tabs.clone(),
             selected_session_id: self.selected_session_id.clone(),
+            auto_approve: self.auto_approve,
+            show_system_notices: self.show_system_notices,
             ..Default::default()
         };
         prefs.set_scheme(self.skin.scheme());
@@ -207,6 +239,84 @@ impl RedcodeDesktop {
         prefs.set_motion(self.skin.motion());
         prefs.set_inspector_tab(self.inspector_tab);
         save_prefs(&prefs);
+    }
+
+    pub fn scroll_timeline_to_bottom(&mut self, cx: &mut Context<Self>) {
+        self.timeline_pinned_bottom = true;
+        self.timeline_scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    pub fn is_timeline_scrolled_up(&self) -> bool {
+        let max = self.timeline_scroll.max_offset().y;
+        let current = -self.timeline_scroll.offset().y;
+        max > px(24.) && (max - current) > px(48.)
+    }
+
+    pub fn toggle_system_notices(&mut self, cx: &mut Context<Self>) {
+        self.show_system_notices = !self.show_system_notices;
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn toggle_todos_expanded(&mut self, cx: &mut Context<Self>) {
+        self.todos_expanded = !self.todos_expanded;
+        cx.notify();
+    }
+
+    pub fn toggle_auto_approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.auto_approve = !self.auto_approve;
+        self.persist_prefs();
+        if self.auto_approve {
+            self.sweep_pending_permissions(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn sweep_pending_permissions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.auto_approve {
+            return;
+        }
+        let pending: Vec<(String, String)> = self
+            .active_session
+            .permissions
+            .iter()
+            .map(|p| (p.session_id.clone(), p.id.clone()))
+            .collect();
+        for (sid, rid) in pending {
+            self.auto_approve_permission(sid, rid, window, cx);
+        }
+    }
+
+    fn auto_approve_permission(
+        &mut self,
+        session_id: String,
+        request_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let rid = request_id.clone();
+        let task = self.runtime.spawn(async move {
+            client
+                .reply_permission(&sid, &rid, PermissionReply::Once)
+                .await
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(())) = task.await {
+                let _ = owner.update_in(cx, |app, window, cx| {
+                    if app.generation != generation {
+                        return;
+                    }
+                    if app.selected_session_id.as_deref() == Some(session_id.as_str()) {
+                        app.reload_session_permissions(session_id, window, cx);
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn toggle_scheme(&mut self, cx: &mut Context<Self>) {
@@ -433,8 +543,14 @@ impl RedcodeDesktop {
         self.connection = ConnectionState::Connecting;
         self.sse_connected = false;
         self.sessions.clear();
+        self.agents.clear();
+        self.models.clear();
+        self.catalog_directory = None;
+        self.active_sessions.clear();
+        self.attention_sessions.clear();
         self.open_tabs.clear();
         self.selected_session_id = None;
+        self.renaming_session_id = None;
         self.active_session = ActiveSessionData::default();
         self.form_drafts.clear();
         self.expanded_work.clear();
@@ -455,9 +571,10 @@ impl RedcodeDesktop {
         let task = self.runtime.spawn(async move {
             let info = client.server_info().await?;
             let sessions = client.list_sessions().await.unwrap_or_default();
+            let active = client.list_active_sessions().await.unwrap_or_default();
             let workers = client.list_workers().await.ok();
             let harnesses = client.list_harnesses().await.ok();
-            Ok::<_, redcode_client::ClientError>((info, sessions, workers, harnesses))
+            Ok::<_, redcode_client::ClientError>((info, sessions, active, workers, harnesses))
         });
 
         cx.spawn_in(window, async move |owner, cx| {
@@ -467,9 +584,10 @@ impl RedcodeDesktop {
                     return;
                 }
                 match result {
-                    Ok(Ok((info, sessions, workers, harnesses))) => {
+                    Ok(Ok((info, sessions, active, workers, harnesses))) => {
                         app.connection = ConnectionState::Connected(info);
                         app.sessions = sessions;
+                        app.active_sessions = active.into_keys().collect();
                         app.workers = workers;
                         app.harnesses = harnesses;
                         app.status_banner = None;
@@ -489,6 +607,11 @@ impl RedcodeDesktop {
                             .or_else(|| app.sessions.first().map(|s| s.id.clone()));
                         if let Some(id) = target {
                             app.select_session(id, window, cx);
+                        } else {
+                            let dir = app.active_directory(cx);
+                            if !dir.is_empty() {
+                                app.load_catalog_for_directory(dir, window, cx);
+                            }
                         }
                     }
                     Ok(Err(err)) => {
@@ -567,7 +690,8 @@ impl RedcodeDesktop {
             let forms = client.list_forms(&sid).await.unwrap_or_default();
             let permissions = client.list_permissions(&sid).await.unwrap_or_default();
             let diffs = client.list_session_diffs(&sid).await.unwrap_or_default();
-            Ok::<_, redcode_client::ClientError>((messages, forms, permissions, diffs))
+            let todos = client.list_todos(&sid).await.unwrap_or_default();
+            Ok::<_, redcode_client::ClientError>((messages, forms, permissions, diffs, todos))
         });
 
         cx.spawn_in(window, async move |owner, cx| {
@@ -580,12 +704,29 @@ impl RedcodeDesktop {
                 }
                 app.active_session.loading = false;
                 match result {
-                    Ok(Ok((messages, forms, permissions, diffs))) => {
+                    Ok(Ok((messages, forms, permissions, diffs, todos))) => {
                         app.sync_form_drafts(&forms, window, cx);
+                        if forms.is_empty() && permissions.is_empty() {
+                            app.attention_sessions.remove(&session_id);
+                        } else {
+                            app.attention_sessions.insert(session_id.clone());
+                        }
                         app.active_session.messages = messages;
                         app.active_session.forms = forms;
                         app.active_session.permissions = permissions;
                         app.active_session.diffs = diffs;
+                        app.active_session.todos = todos;
+                        if app.auto_approve {
+                            app.sweep_pending_permissions(window, cx);
+                        }
+                        let dir = app.active_directory(cx);
+                        if !dir.is_empty() && app.catalog_directory.as_deref() != Some(dir.as_str())
+                        {
+                            app.load_catalog_for_directory(dir, window, cx);
+                        }
+                        if app.timeline_pinned_bottom {
+                            app.timeline_scroll.scroll_to_bottom();
+                        }
                     }
                     Ok(Err(err)) => {
                         app.status_banner = Some(format!("Failed to load session: {err}"));
@@ -598,6 +739,281 @@ impl RedcodeDesktop {
             });
         })
         .detach();
+    }
+
+    pub fn load_catalog_for_directory(
+        &mut self,
+        directory: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.catalog_directory = Some(directory.clone());
+        let client = self.client.clone();
+        let generation = self.generation;
+        let dir = directory.clone();
+        let task = self.runtime.spawn(async move {
+            let agents = client.list_agents(&dir).await.unwrap_or_default();
+            let models = client.list_models(&dir).await.unwrap_or_default();
+            (agents, models)
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok((agents, models)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation != generation {
+                        return;
+                    }
+                    app.agents = agents;
+                    app.models = models;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn switch_agent(&mut self, agent_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session_id) = self.selected_session_id.clone() else {
+            return;
+        };
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
+            s.agent = Some(agent_id.clone());
+        }
+        cx.notify();
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.switch_agent(&session_id, &agent_id).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Err(err)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation {
+                        app.status_banner = Some(format!("Could not switch agent: {err}"));
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn switch_model(&mut self, model: ModelRef, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session_id) = self.selected_session_id.clone() else {
+            return;
+        };
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
+            s.model = Some(model.clone());
+        }
+        cx.notify();
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.switch_model(&session_id, &model).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Err(err)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation {
+                        app.status_banner = Some(format!("Could not switch model: {err}"));
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn switch_reasoning_variant(
+        &mut self,
+        variant: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut model) = self
+            .selected_session_id
+            .as_deref()
+            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
+            .and_then(|s| s.model.clone())
+        else {
+            return;
+        };
+        model.variant = variant;
+        self.switch_model(model, window, cx);
+    }
+
+    pub fn begin_rename_session(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self
+            .sessions
+            .iter()
+            .find(|s| s.id == session_id)
+            .and_then(|s| s.title.clone())
+            .unwrap_or_default();
+        self.renaming_session_id = Some(session_id);
+        self.rename_input
+            .update(cx, |field, cx| field.set_value(current, window, cx));
+        cx.notify();
+    }
+
+    pub fn cancel_rename_session(&mut self, cx: &mut Context<Self>) {
+        self.renaming_session_id = None;
+        cx.notify();
+    }
+
+    pub fn commit_rename_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session_id) = self.renaming_session_id.take() else {
+            return;
+        };
+        let title = self.rename_input.read(cx).value().trim().to_owned();
+        if title.is_empty() {
+            cx.notify();
+            return;
+        }
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
+            s.title = Some(title.clone());
+        }
+        cx.notify();
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.update_session_title(&session_id, &title).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Err(err)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation {
+                        app.status_banner = Some(format!("Could not rename session: {err}"));
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn archive_session(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.archive_session(&sid, true).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(())) => {
+                        app.sessions.retain(|s| s.id != session_id);
+                        app.active_sessions.remove(&session_id);
+                        app.attention_sessions.remove(&session_id);
+                        app.close_tab(&session_id, window, cx);
+                        app.status_banner = Some("Session archived.".into());
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("Could not archive session: {err}"));
+                    }
+                    Err(err) => {
+                        app.status_banner = Some(format!("Archive task stopped: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn delete_session(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.delete_session(&sid).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(())) => {
+                        app.sessions.retain(|s| s.id != session_id);
+                        app.active_sessions.remove(&session_id);
+                        app.attention_sessions.remove(&session_id);
+                        app.close_tab(&session_id, window, cx);
+                        app.status_banner = Some("Session deleted.".into());
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("Could not delete session: {err}"));
+                    }
+                    Err(err) => {
+                        app.status_banner = Some(format!("Delete task stopped: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn fork_active_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session_id) = self.selected_session_id.clone() else {
+            return;
+        };
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.fork_session(&session_id, None).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(forked)) => {
+                        let id = forked.id.clone();
+                        app.sessions.insert(0, forked);
+                        app.status_banner = Some("Forked session opened.".into());
+                        app.select_session(id, window, cx);
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("Could not fork session: {err}"));
+                    }
+                    Err(err) => {
+                        app.status_banner = Some(format!("Fork task stopped: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn copy_active_session_id(&mut self, cx: &mut Context<Self>) {
+        if let Some(sid) = self.selected_session_id.clone() {
+            cx.write_to_clipboard(ClipboardItem::new_string(sid.clone()));
+            self.status_banner = Some(format!("Copied session ID {sid}"));
+            cx.notify();
+        }
     }
 
     fn sync_form_drafts(
@@ -713,6 +1129,12 @@ impl RedcodeDesktop {
         self.active_session.sending = true;
         self.composer_input
             .update(cx, |field, cx| field.set_value("", window, cx));
+        self.active_session.messages.push(SessionMessage::User {
+            id: format!("local-{}", self.active_session.messages.len()),
+            text: text.clone(),
+        });
+        self.timeline_pinned_bottom = true;
+        self.timeline_scroll.scroll_to_bottom();
         cx.notify();
 
         let client = self.client.clone();
@@ -732,7 +1154,9 @@ impl RedcodeDesktop {
                 match result {
                     Ok(Ok(())) => {
                         app.status_banner = None;
-                        app.reload_active_session(session_id, window, cx);
+                        if !app.sse_connected {
+                            app.reload_active_session(session_id, window, cx);
+                        }
                     }
                     Ok(Err(err)) => {
                         app.status_banner = Some(format!("Failed to send prompt: {err}"));
@@ -1333,6 +1757,30 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "Toggle Auto-approve Permissions",
+                &["auto", "approve", "permissions", "yolo"],
+                |app, w, cx| {
+                    app.toggle_auto_approve(w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "Fork Active Session",
+                &["fork", "branch", "duplicate"],
+                |app, w, cx| {
+                    app.fork_active_session(w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "Toggle Internal System Notices",
+                &["system", "synthetic", "agents.md", "noise"],
+                |app, _, cx| {
+                    app.toggle_system_notices(cx);
+                },
+            ),
+            make(
+                &entity,
                 "Interrupt Active Session",
                 &["stop", "cancel"],
                 |app, w, cx| {
@@ -1374,8 +1822,7 @@ impl RedcodeDesktop {
         self.sse_task = Some(cx.spawn_in(window, async move |owner, cx| {
             let _abort_on_drop = abort;
             while let Some(event) = rx.recv().await {
-                let (refresh_session, refresh_workers, refresh_harnesses) =
-                    sse_event_targets(event.event.as_deref(), &event.data);
+                let data = event.data;
                 let alive = owner.update_in(cx, |app, window, cx| {
                     if app.generation != generation {
                         return false;
@@ -1384,13 +1831,47 @@ impl RedcodeDesktop {
                         app.sse_connected = true;
                         cx.notify();
                     }
-                    if refresh_session
-                        && let Some(sid) = app.selected_session_id.clone()
-                    {
-                        app.reload_active_session(sid, window, cx);
+                    let selected_id = app.selected_session_id.clone();
+                    let fx = apply_sse_event(
+                        &data,
+                        selected_id.as_deref(),
+                        app.auto_approve,
+                        &mut app.sessions,
+                        &mut app.active_session.messages,
+                        &mut app.active_sessions,
+                        &mut app.attention_sessions,
+                    );
+                    if fx.scroll_to_bottom && !app.is_timeline_scrolled_up() {
+                        app.timeline_scroll.scroll_to_bottom();
                     }
-                    if refresh_workers || refresh_harnesses {
+                    if let Some((sid, rid)) = fx.auto_approve_permission {
+                        app.auto_approve_permission(sid, rid, window, cx);
+                    }
+                    if fx.reload_sessions {
+                        app.refresh_sessions_list(window, cx);
+                    }
+                    if let Some(sid) = selected_id {
+                        if fx.reload_messages {
+                            app.reload_session_messages(sid.clone(), window, cx);
+                        }
+                        if fx.reload_diffs {
+                            app.reload_session_diffs(sid.clone(), window, cx);
+                        }
+                        if fx.reload_todos {
+                            app.reload_session_todos(sid.clone(), window, cx);
+                        }
+                        if fx.reload_forms {
+                            app.reload_session_forms(sid.clone(), window, cx);
+                        }
+                        if fx.reload_permissions {
+                            app.reload_session_permissions(sid, window, cx);
+                        }
+                    }
+                    if fx.reload_workers || fx.reload_harnesses {
                         app.refresh_fleet(window, cx);
+                    }
+                    if fx.changed {
+                        cx.notify();
                     }
                     true
                 });
@@ -1399,6 +1880,185 @@ impl RedcodeDesktop {
                 }
             }
         }));
+    }
+
+    fn refresh_sessions_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self.runtime.spawn(async move {
+            let sessions = client.list_sessions().await.ok();
+            let active = client.list_active_sessions().await.ok();
+            (sessions, active)
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok((sessions, active)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation != generation {
+                        return;
+                    }
+                    if let Some(list) = sessions {
+                        app.sessions = list;
+                    }
+                    if let Some(act) = active {
+                        app.active_sessions = act.into_keys().collect();
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn reload_session_messages(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.list_messages(&sid).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(messages)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation
+                        && app.selected_session_id.as_deref() == Some(session_id.as_str())
+                    {
+                        app.active_session.messages = messages;
+                        if !app.is_timeline_scrolled_up() {
+                            app.timeline_scroll.scroll_to_bottom();
+                        }
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn reload_session_diffs(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.list_session_diffs(&sid).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(diffs)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation
+                        && app.selected_session_id.as_deref() == Some(session_id.as_str())
+                    {
+                        app.active_session.diffs = diffs;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn reload_session_todos(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.list_todos(&sid).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(todos)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation
+                        && app.selected_session_id.as_deref() == Some(session_id.as_str())
+                    {
+                        app.active_session.todos = todos;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn reload_session_forms(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.list_forms(&sid).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(forms)) = task.await {
+                let _ = owner.update_in(cx, |app, window, cx| {
+                    if app.generation == generation
+                        && app.selected_session_id.as_deref() == Some(session_id.as_str())
+                    {
+                        app.sync_form_drafts(&forms, window, cx);
+                        app.active_session.forms = forms;
+                        if app.active_session.forms.is_empty()
+                            && app.active_session.permissions.is_empty()
+                        {
+                            app.attention_sessions.remove(&session_id);
+                        }
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn reload_session_permissions(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.list_permissions(&sid).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(permissions)) = task.await {
+                let _ = owner.update_in(cx, |app, window, cx| {
+                    if app.generation == generation
+                        && app.selected_session_id.as_deref() == Some(session_id.as_str())
+                    {
+                        app.active_session.permissions = permissions;
+                        if app.auto_approve {
+                            app.sweep_pending_permissions(window, cx);
+                        }
+                        if app.active_session.forms.is_empty()
+                            && app.active_session.permissions.is_empty()
+                        {
+                            app.attention_sessions.remove(&session_id);
+                        }
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn refresh_fleet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
