@@ -212,6 +212,37 @@ Info = "redcode_app::schema::cost_assessment::Info"
 Summary = "redcode_app::schema::cost_assessment::Summary"
 
 [[module]]
+ts = "packages/schema/src/creator-plugin.ts"
+status = "ported"
+rust = "schema/creator_plugin.rs"
+module = "redcode_app::schema::creator_plugin"
+ported_at = "2026-12-10T15:15:19Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/creator-plugin.ts" = "afb5145b5c7950b125da31474760c7af4b3f88aa"
+
+[module.symbols]
+Candidate = "redcode_app::schema::creator_plugin::Candidate"
+Control = "redcode_app::schema::creator_plugin::Control"
+Entry = "redcode_app::schema::creator_plugin::Entry"
+Event = "redcode_app::schema::creator_plugin::Event"
+Expected = "redcode_app::schema::creator_plugin::Expected"
+ID = "redcode_app::schema::creator_plugin::ID"
+Info = "redcode_app::schema::creator_plugin::Info"
+Install = "redcode_app::schema::creator_plugin::Install"
+Panel = "redcode_app::schema::creator_plugin::Panel"
+Presentation = "redcode_app::schema::creator_plugin::Presentation"
+Report = "redcode_app::schema::creator_plugin::Report"
+Review = "redcode_app::schema::creator_plugin::Review"
+Scope = "redcode_app::schema::creator_plugin::Scope"
+Source = "redcode_app::schema::creator_plugin::Source"
+colors = "redcode_app::schema::creator_plugin::COLORS"
+icons = "redcode_app::schema::creator_plugin::ICONS"
+placements = "redcode_app::schema::creator_plugin::PLACEMENTS"
+shortcuts = "redcode_app::schema::creator_plugin::SHORTCUTS"
+
+[[module]]
 ts = "packages/schema/src/credential.ts"
 status = "ported"
 rust = "schema/credential.rs"
@@ -231,6 +262,34 @@ ID = "redcode_app::schema::credential::ID"
 Key = "redcode_app::schema::credential::Key"
 OAuth = "redcode_app::schema::credential::OAuth"
 Value = "redcode_app::schema::credential::Value"
+
+[[module]]
+ts = "packages/schema/src/design-notice.ts"
+status = "ported"
+rust = "schema/design_notice.rs"
+module = "redcode_app::schema::design_notice"
+ported_at = "2026-12-10T15:15:10Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/design-notice.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/design-notice.ts" = "a6865932a19a74f7c503184074deed7186edbef6"
+"packages/schema/test/design-notice.test.ts" = "03bf343d2b0123cd71881c44cb228b351089415e"
+
+[module.symbols]
+CLOSE = "redcode_app::schema::design_notice::CLOSE"
+LABEL = "redcode_app::schema::design_notice::LABEL"
+SECTION = "redcode_app::schema::design_notice::SECTION"
+approval = "redcode_app::schema::design_notice::approval"
+approvalLine = "redcode_app::schema::design_notice::approval_line"
+attachment = "redcode_app::schema::design_notice::attachment"
+feedback = "redcode_app::schema::design_notice::feedback"
+noteHeading = "redcode_app::schema::design_notice::note_heading"
+notesHeading = "redcode_app::schema::design_notice::notes_heading"
+notesSummary = "redcode_app::schema::design_notice::notes_summary"
+open = "redcode_app::schema::design_notice::open"
+snapshotRequest = "redcode_app::schema::design_notice::snapshot_request"
+userText = "redcode_app::schema::design_notice::user_text"
 
 [[module]]
 ts = "packages/schema/src/design.ts"
@@ -1702,6 +1761,45 @@ Claim = "redcode_app::schema::worker_lease::Claim"
 Fence = "redcode_app::schema::worker_lease::Fence"
 Info = "redcode_app::schema::worker_lease::Info"
 Result = "redcode_app::schema::worker_lease::Result"
+
+[[module]]
+ts = "packages/schema/src/worker.ts"
+status = "ported"
+rust = "schema/worker.rs"
+module = "redcode_app::schema::worker"
+ported_at = "2026-12-10T15:15:27Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/worker.ts" = "82536b3e9100cb36c84dc47a647bf449fd27cd8a"
+
+[module.symbols]
+Answer = "redcode_app::schema::worker::Answer"
+Artifact = "redcode_app::schema::worker::Artifact"
+Batch = "redcode_app::schema::worker::Batch"
+Config = "redcode_app::schema::worker::Config"
+Control = "redcode_app::schema::worker::Control"
+Enrollment = "redcode_app::schema::worker::Enrollment"
+Entry = "redcode_app::schema::worker::Entry"
+Inbox = "redcode_app::schema::worker::Inbox"
+Invitation = "redcode_app::schema::worker::Invitation"
+InvitationRequest = "redcode_app::schema::worker::InvitationRequest"
+LocalRegistration = "redcode_app::schema::worker::LocalRegistration"
+Manifest = "redcode_app::schema::worker::Manifest"
+Name = "redcode_app::schema::worker::Name"
+Pending = "redcode_app::schema::worker::Pending"
+QueueReason = "redcode_app::schema::worker::QueueReason"
+RecoveryReason = "redcode_app::schema::worker::RecoveryReason"
+Register = "redcode_app::schema::worker::Register"
+Registration = "redcode_app::schema::worker::Registration"
+RemoteRegistration = "redcode_app::schema::worker::RemoteRegistration"
+Report = "redcode_app::schema::worker::Report"
+Resources = "redcode_app::schema::worker::Resources"
+Snapshot = "redcode_app::schema::worker::Snapshot"
+State = "redcode_app::schema::worker::State"
+Status = "redcode_app::schema::worker::Status"
+Task = "redcode_app::schema::worker::Task"
+TunnelRegistration = "redcode_app::schema::worker::TunnelRegistration"
 
 [[module]]
 ts = "packages/schema/src/workspace-id.ts"
