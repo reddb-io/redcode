@@ -55,6 +55,7 @@ pub mod session_metadata;
 pub mod session_origin;
 pub mod session_provider_context;
 pub mod session_revert;
+pub mod session_todo;
 pub mod shell;
 pub mod skill;
 pub mod snapshot;

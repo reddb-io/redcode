@@ -1312,6 +1312,73 @@ Revert = "redcode_app::schema::session_revert::Revert"
 RevertV1 = "redcode_app::schema::session_revert::RevertV1"
 
 [[module]]
+ts = "packages/schema/src/session-todo.ts"
+status = "ported"
+rust = "schema/session_todo.rs"
+module = "redcode_app::schema::session_todo"
+ported_at = "2026-12-10T15:02:35Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/schema/test/session-todo.test.ts"]
+
+[module.ts_blobs]
+"packages/schema/src/session-todo.ts" = "4cac2eaeccafc75c517024a562f12d4a7a3db039"
+"packages/schema/test/session-todo.test.ts" = "3a13414704f3654b87e7e7204a6939b696cbe743"
+
+[module.symbols]
+ApplyIntegrationInput = "redcode_app::schema::session_todo::ApplyIntegrationInput"
+Assignment = "redcode_app::schema::session_todo::Assignment"
+Contribution = "redcode_app::schema::session_todo::Contribution"
+Convergence = "redcode_app::schema::session_todo::Convergence"
+Error = "redcode_app::schema::session_todo::Error"
+Event = "redcode_app::schema::session_todo::Event"
+Evidence = "redcode_app::schema::session_todo::Evidence"
+EvidenceInput = "redcode_app::schema::session_todo::EvidenceInput"
+ExternalInputs = "redcode_app::schema::session_todo::ExternalInputs"
+ExternalReport = "redcode_app::schema::session_todo::ExternalReport"
+Graph = "redcode_app::schema::session_todo::Graph"
+GraphNode = "redcode_app::schema::session_todo::GraphNode"
+Info = "redcode_app::schema::session_todo::Info"
+Input = "redcode_app::schema::session_todo::Input"
+Integration = "redcode_app::schema::session_todo::Integration"
+IntegrationApplication = "redcode_app::schema::session_todo::IntegrationApplication"
+IntegrationPreparation = "redcode_app::schema::session_todo::IntegrationPreparation"
+IntegrationSource = "redcode_app::schema::session_todo::IntegrationSource"
+IntegrationVerification = "redcode_app::schema::session_todo::IntegrationVerification"
+ModelInput = "redcode_app::schema::session_todo::ModelInput"
+Phase = "redcode_app::schema::session_todo::Phase"
+PlanTask = "redcode_app::schema::session_todo::PlanTask"
+PrepareIntegrationInput = "redcode_app::schema::session_todo::PrepareIntegrationInput"
+Priority = "redcode_app::schema::session_todo::Priority"
+Reconciliation = "redcode_app::schema::session_todo::Reconciliation"
+ReconciliationInput = "redcode_app::schema::session_todo::ReconciliationInput"
+Source = "redcode_app::schema::session_todo::Source"
+Status = "redcode_app::schema::session_todo::Status"
+TITLE_LIMIT = "redcode_app::schema::session_todo::TITLE_LIMIT"
+forAgent = "redcode_app::schema::session_todo::for_agent"
+label = "redcode_app::schema::session_todo::label"
+phase = "redcode_app::schema::session_todo::phase"
+
+[[module]]
+ts = "packages/schema/src/session.ts"
+status = "ported"
+rust = "schema/session.rs"
+module = "redcode_app::schema::session"
+ported_at = "2026-12-10T15:02:26Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/schema/src/session.ts" = "89b7232b1d9f8b8bdc5fe90f24c2ca6d45b9d64d"
+
+[module.symbols]
+Event = "redcode_app::schema::session::event"
+ForkBoundary = "redcode_app::schema::session::ForkBoundary"
+ID = "redcode_app::schema::session::ID"
+Info = "redcode_app::schema::session::Info"
+ListAnchor = "redcode_app::schema::session::ListAnchor"
+Metadata = "redcode_app::schema::session::Metadata"
+Revert = "redcode_app::schema::session::Revert"
+
+[[module]]
 ts = "packages/schema/src/shell.ts"
 status = "ported"
 rust = "schema/shell.rs"
