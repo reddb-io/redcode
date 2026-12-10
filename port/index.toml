@@ -1283,6 +1283,130 @@ workspaceInventory = "redcode_app::workspaces::paths::workspace_inventory"
 workspaceSelectionDestination = "redcode_app::workspaces::paths::workspace_selection_destination"
 
 [[module]]
+ts = "packages/gui-extensions/src/browser/history.ts"
+status = "ported"
+rust = "gui_extensions/browser/history.rs"
+module = "redcode_app::gui_extensions::browser::history"
+ported_at = "2026-12-10T17:21:23Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/browser/history.ts" = "9a418df9a7f30ba66f0b36dfeb52d2c715f8098e"
+
+[module.symbols]
+History = "redcode_app::gui_extensions::browser::history::History"
+Visit = "redcode_app::gui_extensions::browser::history::Visit"
+bare = "redcode_app::gui_extensions::browser::history::bare"
+completes = "redcode_app::gui_extensions::browser::history::completes"
+highlight = "redcode_app::gui_extensions::browser::history::highlight"
+recordable = "redcode_app::gui_extensions::browser::history::recordable"
+remember = "redcode_app::gui_extensions::browser::history::remember"
+suggest = "redcode_app::gui_extensions::browser::history::suggest"
+withIcon = "redcode_app::gui_extensions::browser::history::with_icon"
+
+[[module]]
+ts = "packages/gui-extensions/src/browser/policy.ts"
+status = "ported"
+rust = "gui_extensions/browser/policy.rs"
+module = "redcode_app::gui_extensions::browser::policy"
+ported_at = "2026-12-10T17:21:15Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/browser/policy.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/browser/policy.test.ts" = "accbb0d32ea3db5b446af4bf71ac4c2404902952"
+"packages/gui-extensions/src/browser/policy.ts" = "cfa7afaa66411349cc924369718b892dad31b2db"
+
+[module.symbols]
+Policy = "redcode_app::gui_extensions::browser::policy::Policy"
+allowedDestination = "redcode_app::gui_extensions::browser::policy::allowed_destination"
+destinationOrigin = "redcode_app::gui_extensions::browser::policy::destination_origin"
+fileURLWithin = "gui_extensions::browser::policy::file_url_within"
+localFileURL = "gui_extensions::browser::policy::local_file_url"
+normalizeURL = "gui_extensions::browser::policy::normalize_url"
+refusal = "redcode_app::gui_extensions::browser::policy::refusal"
+reviewAuthorization = "redcode_app::gui_extensions::browser::policy::review_authorization"
+serverBypass = "redcode_app::gui_extensions::browser::policy::server_bypass"
+
+[[module]]
+ts = "packages/gui-extensions/src/delivery/artifact-preview.ts"
+status = "ported"
+rust = "gui_extensions/delivery/artifact_preview.rs"
+module = "redcode_app::gui_extensions::delivery::artifact_preview"
+ported_at = "2026-12-10T17:21:31Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/delivery/artifact-preview.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/delivery/artifact-preview.test.ts" = "b4e966a4c0b271468de673012a756b0b48ddb577"
+"packages/gui-extensions/src/delivery/artifact-preview.ts" = "1aaf31436e6a9aab2116b2d5064cae2e08f93d54"
+
+[module.symbols]
+isolatedArtifactHtml = "redcode_app::gui_extensions::delivery::artifact_preview::isolated_artifact_html"
+
+[[module]]
+ts = "packages/gui-extensions/src/microsoft-office/paper.ts"
+status = "ported"
+rust = "gui_extensions/microsoft_office/paper.rs"
+module = "redcode_app::gui_extensions::microsoft_office::paper"
+ported_at = "2026-12-10T17:21:40Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/microsoft-office/paper.ts" = "cd87e2bec16e9f45909f7aa6f7e91c406923df48"
+
+[module.symbols]
+paper = "gui_extensions::microsoft_office::paper::PAPER"
+
+[[module]]
+ts = "packages/gui-extensions/src/microsoft-office/sheet-cells.ts"
+status = "ported"
+rust = "gui_extensions/microsoft_office/sheet_cells.rs"
+module = "redcode_app::gui_extensions::microsoft_office::sheet_cells"
+ported_at = "2026-12-10T17:21:49Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/microsoft-office/sheet-cells.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/microsoft-office/sheet-cells.test.ts" = "eaf3eebf1a3958bd48e17b03890e51d3c3eaac8d"
+"packages/gui-extensions/src/microsoft-office/sheet-cells.ts" = "97fe8a834a558d7d9aae73f7d0031f05402ef453"
+
+[module.symbols]
+Span = "redcode_app::gui_extensions::microsoft_office::sheet_cells::Span"
+anchorRange = "redcode_app::gui_extensions::microsoft_office::sheet_cells::anchor_range"
+attempt = "redcode_app::gui_extensions::microsoft_office::sheet_cells::attempt"
+columnName = "redcode_app::gui_extensions::microsoft_office::sheet_cells::column_name"
+contains = "redcode_app::gui_extensions::microsoft_office::sheet_cells::contains"
+coverMerges = "redcode_app::gui_extensions::microsoft_office::sheet_cells::cover_merges"
+hiddenAt = "redcode_app::gui_extensions::microsoft_office::sheet_cells::hidden_at"
+lastCell = "gui_extensions::microsoft_office::sheet_cells::LAST_CELL"
+parseRange = "redcode_app::gui_extensions::microsoft_office::sheet_cells::parse_range"
+parseSpans = "redcode_app::gui_extensions::microsoft_office::sheet_cells::parse_spans"
+settleMerges = "redcode_app::gui_extensions::microsoft_office::sheet_cells::settle_merges"
+skipHidden = "redcode_app::gui_extensions::microsoft_office::sheet_cells::skip_hidden"
+
+[[module]]
+ts = "packages/gui-extensions/src/microsoft-office/worker-rpc.ts"
+status = "ported"
+rust = "gui_extensions/microsoft_office/worker_rpc.rs"
+module = "redcode_app::gui_extensions::microsoft_office::worker_rpc"
+ported_at = "2026-12-10T17:22:32Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/microsoft-office/worker-rpc.ts" = "52a9a6e57547864c9648f0382e182f61145429f1"
+
+[module.symbols]
+Method = "redcode_app::gui_extensions::microsoft_office::worker_rpc::Method"
+Methods = "redcode_app::gui_extensions::microsoft_office::worker_rpc::Methods"
+SupersededError = "redcode_app::gui_extensions::microsoft_office::worker_rpc::SupersededError"
+Transfer = "redcode_app::gui_extensions::microsoft_office::worker_rpc::Transfer"
+WorkerClosedError = "redcode_app::gui_extensions::microsoft_office::worker_rpc::WorkerClosedError"
+createWorkerClient = "redcode_app::gui_extensions::microsoft_office::worker_rpc::create_worker_client"
+movableBuffer = "redcode_app::gui_extensions::microsoft_office::worker_rpc::movable_buffer"
+serveWorker = "redcode_app::gui_extensions::microsoft_office::worker_rpc::serve_worker"
+
+[[module]]
 ts = "packages/plugin-browser/src/rpc.ts"
 status = "ported"
 rust = "plugin_browser/rpc.rs"
