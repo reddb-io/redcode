@@ -1,6 +1,123 @@
 # Port progress. Maintained by `rustify start|done|skip`; edit notes by hand.
 
 [[module]]
+ts = "packages/app/src/composer/client-slash-command.ts"
+status = "ported"
+rust = "composer/client_slash_command.rs"
+module = "redcode_app::composer::client_slash_command"
+ported_at = "2026-12-10T15:29:08Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/client-slash-command.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/client-slash-command.test.ts" = "ea6ecedd9f98517430336e0b109955968e74288b"
+"packages/app/src/composer/client-slash-command.ts" = "b149796de2fa6cd49fb3602ae7303c5dd486ea23"
+
+[module.symbols]
+parseClientSlashCommand = "redcode_app::composer::client_slash_command::parse_client_slash_command"
+parseSlashCommand = "redcode_app::composer::client_slash_command::parse_slash_command"
+
+[[module]]
+ts = "packages/app/src/composer/comment-note.ts"
+status = "ported"
+rust = "composer/comment_note.rs"
+module = "redcode_app::composer::comment_note"
+ported_at = "2026-12-10T15:29:32Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/comment-note.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/comment-note.test.ts" = "3571bac20f92fe5e6704d8a05b2c910c33523691"
+"packages/app/src/composer/comment-note.ts" = "a3499250daf0f7edc08102741baf30aac0959805"
+
+[module.symbols]
+PromptAttachmentReference = "redcode_app::composer::comment_note::PromptAttachmentReference"
+PromptComment = "redcode_app::composer::comment_note::PromptComment"
+PromptFileComment = "redcode_app::composer::comment_note::PromptFileComment"
+commentContextItem = "redcode_app::composer::comment_note::comment_context_item"
+formatAttachmentReference = "redcode_app::composer::comment_note::format_attachment_reference"
+formatCommentNote = "redcode_app::composer::comment_note::format_comment_note"
+formatNoteComment = "redcode_app::composer::comment_note::format_note_comment"
+parseCommentNote = "redcode_app::composer::comment_note::parse_comment_note"
+readPromptPresentation = "redcode_app::composer::comment_note::read_prompt_presentation"
+
+[[module]]
+ts = "packages/app/src/composer/reload-machine.ts"
+status = "ported"
+rust = "composer/reload_machine.rs"
+module = "redcode_app::composer::reload_machine"
+ported_at = "2026-12-10T15:29:16Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/reload-machine.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/reload-machine.test.ts" = "0d617836cb0cc054871cb3074749c6424884e0af"
+"packages/app/src/composer/reload-machine.ts" = "2cd7006a98d19a9e5102caf7f7c1f29026b0e501"
+
+[module.symbols]
+ConfigReloadEffect = "redcode_app::composer::reload_machine::ConfigReloadEffect"
+ConfigReloadEvent = "redcode_app::composer::reload_machine::ConfigReloadEvent"
+ConfigReloadState = "redcode_app::composer::reload_machine::ConfigReloadState"
+createConfigReloadState = "redcode_app::composer::reload_machine::create_config_reload_state"
+transitionConfigReload = "redcode_app::composer::reload_machine::transition_config_reload"
+
+[[module]]
+ts = "packages/app/src/composer/request.ts"
+status = "ported"
+rust = "composer/request.rs"
+module = "redcode_app::composer::request"
+ported_at = "2026-12-10T15:29:40Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/request.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/request.test.ts" = "68dee53511813e5b43842414141ec06e1ac96177"
+"packages/app/src/composer/request.ts" = "66b0c3c3917f322c5bbc888725c4d6e098cd1866"
+
+[module.symbols]
+buildPromptRequest = "redcode_app::composer::request::build_prompt_request"
+commentMentions = "redcode_app::composer::request::comment_mentions"
+noteComment = "redcode_app::composer::request::note_comment"
+
+[[module]]
+ts = "packages/app/src/composer/schema.ts"
+status = "ported"
+rust = "composer/schema.rs"
+module = "redcode_app::composer::schema"
+ported_at = "2026-12-10T15:28:59Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/schema.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/schema.test.ts" = "48a2dcc0ec9c7c6d66998795d52eaf767a20b762"
+"packages/app/src/composer/schema.ts" = "99f36c9c4528fded1e35dec78874664a4622c943"
+
+[module.symbols]
+AgentPart = "redcode_app::composer::schema::AgentPart"
+CommentStore = "redcode_app::composer::schema::CommentStore"
+ComposerStore = "redcode_app::composer::schema::ComposerStore"
+ContentPart = "redcode_app::composer::schema::ContentPart"
+ContextItem = "redcode_app::composer::schema::ContextItem"
+DEFAULT_PROMPT = "redcode_app::composer::schema::default_prompt"
+FileAttachmentPart = "redcode_app::composer::schema::FileAttachmentPart"
+FileContextItem = "redcode_app::composer::schema::FileContextItem"
+ImageAttachmentPart = "redcode_app::composer::schema::ImageAttachmentPart"
+LegacyBrowserNote = "redcode_app::composer::schema::LegacyBrowserNote"
+LineComment = "redcode_app::composer::schema::LineComment"
+NoteComment = "redcode_app::composer::schema::NoteComment"
+NoteContextItem = "redcode_app::composer::schema::NoteContextItem"
+PathAttachmentPart = "redcode_app::composer::schema::PathAttachmentPart"
+Prompt = "redcode_app::composer::schema::Prompt"
+PromptHistoryComment = "redcode_app::composer::schema::PromptHistoryComment"
+PromptHistoryEntry = "redcode_app::composer::schema::PromptHistoryEntry"
+PromptHistoryState = "redcode_app::composer::schema::PromptHistoryState"
+PromptModel = "redcode_app::composer::schema::PromptModel"
+SkillPart = "redcode_app::composer::schema::SkillPart"
+TextPart = "redcode_app::composer::schema::TextPart"
+contextItemKey = "redcode_app::composer::schema::context_item_key"
+durableNote = "redcode_app::composer::schema::durable_note"
+
+[[module]]
 ts = "packages/app/src/runtime/i18n/desktop-native.ts"
 status = "ported"
 rust = "runtime/i18n/desktop_native.rs"
@@ -45,6 +162,58 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 DISPLAY_FRACTION_DIGITS = "redcode_app::runtime::i18n::numbers::DISPLAY_FRACTION_DIGITS"
 displayNumberFormat = "redcode_app::runtime::i18n::numbers::display_number_format"
 displayPriceFormat = "redcode_app::runtime::i18n::numbers::display_price_format"
+
+[[module]]
+ts = "packages/app/src/runtime/persistence/schema.ts"
+status = "ported"
+rust = "runtime/persistence/schema.rs"
+module = "redcode_app::runtime::persistence::schema"
+ported_at = "2026-12-10T15:28:36Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/persistence/schema.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/persistence/schema.test.ts" = "f492bd763e96f6a863f3dc5bbb248a6e66ab80a6"
+"packages/app/src/runtime/persistence/schema.ts" = "0818b8609b2ca25898c89ddecec46a378bd6a45b"
+
+[module.symbols]
+Migrated = "redcode_app::runtime::persistence::schema::Migrated"
+array = "redcode_app::runtime::persistence::schema::array"
+fallback = "redcode_app::runtime::persistence::schema::fallback"
+migrate = "redcode_app::runtime::persistence::schema::migrate"
+optional = "redcode_app::runtime::persistence::schema::optional"
+record = "redcode_app::runtime::persistence::schema::record"
+struct = "redcode_app::runtime::persistence::schema::struct_value"
+withInitial = "redcode_app::runtime::persistence::schema::with_initial"
+
+[[module]]
+ts = "packages/app/src/runtime/persistence/uuid.ts"
+status = "ported"
+rust = "runtime/persistence/uuid.rs"
+module = "redcode_app::runtime::persistence::uuid"
+ported_at = "2026-12-10T15:28:44Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/persistence/uuid.ts" = "5cb1011db511233a73402d873fcb226210d9ff93"
+
+[[module]]
+ts = "packages/app/src/workspaces/files/types.ts"
+status = "ported"
+rust = "workspaces/files/types.rs"
+module = "redcode_app::workspaces::files::types"
+ported_at = "2026-12-10T15:28:51Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/workspaces/files/types.ts" = "02d914033872310d8560317fb639e14a94022061"
+
+[module.symbols]
+FileSelection = "redcode_app::workspaces::files::types::FileSelection"
+FileState = "redcode_app::workspaces::files::types::FileState"
+FileViewState = "redcode_app::workspaces::files::types::FileViewState"
+SelectedLineRange = "redcode_app::workspaces::files::types::SelectedLineRange"
+selectionFromLines = "redcode_app::workspaces::files::types::selection_from_lines"
 
 [[module]]
 ts = "packages/schema/src/agent-tools.ts"
