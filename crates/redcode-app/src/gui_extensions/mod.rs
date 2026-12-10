@@ -1,6 +1,9 @@
 pub mod browser;
+pub mod debug;
 pub mod delivery;
+pub mod design;
 pub mod details;
+pub mod execution;
 pub mod file;
 pub mod import;
 pub mod microsoft_office;

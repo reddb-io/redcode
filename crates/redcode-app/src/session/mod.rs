@@ -1,3 +1,4 @@
+pub mod commands;
 pub mod composer;
 pub mod design;
 pub mod handoff_machine;
@@ -8,4 +9,5 @@ pub mod session_domain;
 pub mod session_model_helpers;
 pub mod session_ownership;
 pub mod session_panel_width;
+pub mod timeline;
 pub mod title;

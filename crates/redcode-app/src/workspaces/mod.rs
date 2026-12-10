@@ -1,3 +1,4 @@
 pub mod files;
+pub mod inventory;
 pub mod path_key;
 pub mod paths;
