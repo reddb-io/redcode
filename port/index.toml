@@ -1825,6 +1825,26 @@ workspaceInventory = "redcode_app::workspaces::paths::workspace_inventory"
 workspaceSelectionDestination = "redcode_app::workspaces::paths::workspace_selection_destination"
 
 [[module]]
+ts = "packages/gui-extensions/src/browser/address.ts"
+status = "ported"
+rust = "gui_extensions/browser/address.rs"
+module = "redcode_app::gui_extensions::browser::address"
+ported_at = "2026-12-10T18:25:46Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/browser/address.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/browser/address.test.ts" = "777e1c240409521a4d0a7b1e821a5d8c9450f362"
+"packages/gui-extensions/src/browser/address.ts" = "0a8ac351a5dcefd02e105dc8e122e4c3eb008d4c"
+
+[module.symbols]
+addressParts = "redcode_app::gui_extensions::browser::address::address_parts"
+connection = "redcode_app::gui_extensions::browser::address::connection"
+loopback = "redcode_app::gui_extensions::browser::address::loopback"
+resolveAddress = "redcode_app::gui_extensions::browser::address::resolve_address"
+searches = "redcode_app::gui_extensions::browser::address::searches"
+
+[[module]]
 ts = "packages/gui-extensions/src/browser/history.ts"
 status = "ported"
 rust = "gui_extensions/browser/history.rs"
@@ -1887,6 +1907,101 @@ tests = ["packages/gui-extensions/src/delivery/artifact-preview.test.ts"]
 isolatedArtifactHtml = "redcode_app::gui_extensions::delivery::artifact_preview::isolated_artifact_html"
 
 [[module]]
+ts = "packages/gui-extensions/src/delivery/resources-model.ts"
+status = "ported"
+rust = "gui_extensions/delivery/resources_model.rs"
+module = "redcode_app::gui_extensions::delivery::resources_model"
+ported_at = "2026-12-10T18:27:36Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/delivery/resources-model.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/delivery/resources-model.test.ts" = "fadabaf1ccbe786b0a1ef5b467e1d2876828f5ea"
+"packages/gui-extensions/src/delivery/resources-model.ts" = "33a3c5ba58979f1ef13eb6b0c00339b16749a0c3"
+
+[module.symbols]
+DeliverySection = "redcode_app::gui_extensions::delivery::resources_model::DeliverySection"
+RESOURCE_KEY = "redcode_app::gui_extensions::delivery::resources_model::RESOURCE_KEY"
+ResourceChange = "redcode_app::gui_extensions::delivery::resources_model::ResourceChange"
+changeResources = "redcode_app::gui_extensions::delivery::resources_model::change_resources"
+deliveryResources = "redcode_app::gui_extensions::delivery::resources_model::delivery_resources"
+pullRequestURL = "gui_extensions::delivery::resources_model::pull_request_url"
+
+[[module]]
+ts = "packages/gui-extensions/src/details/configured-lsp.ts"
+status = "ported"
+rust = "gui_extensions/details/configured_lsp.rs"
+module = "redcode_app::gui_extensions::details::configured_lsp"
+ported_at = "2026-12-10T18:25:39Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/details/configured-lsp.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/details/configured-lsp.test.ts" = "369d13ad1e6016f4c18b65420d284d5bd68e604f"
+"packages/gui-extensions/src/details/configured-lsp.ts" = "d7ab89b9f4adb7ef607fcb25ea4334470ac870c2"
+
+[module.symbols]
+configuredLsps = "redcode_app::gui_extensions::details::configured_lsp::configured_lsps"
+
+[[module]]
+ts = "packages/gui-extensions/src/file/path.ts"
+status = "ported"
+rust = "gui_extensions/file/path.rs"
+module = "redcode_app::gui_extensions::file::path"
+ported_at = "2026-12-10T18:27:21Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/file/path.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/file/path.test.ts" = "8632352f159aa38cd2dff233d99988c50ee29380"
+"packages/gui-extensions/src/file/path.ts" = "a8aa7b3ec107ed13bb89d251af4fcc90c04664f7"
+
+[module.symbols]
+fileTabId = "redcode_app::gui_extensions::file::path::file_tab_id"
+fileTabPath = "redcode_app::gui_extensions::file::path::file_tab_path"
+isFileTab = "redcode_app::gui_extensions::file::path::is_file_tab"
+openInAppParentPath = "redcode_app::gui_extensions::file::path::open_in_app_parent_path"
+pathToFileUrl = "redcode_app::gui_extensions::file::path::path_to_file_url"
+resolveOpenInAppPath = "redcode_app::gui_extensions::file::path::resolve_open_in_app_path"
+workspaceFileUrl = "redcode_app::gui_extensions::file::path::workspace_file_url"
+
+[[module]]
+ts = "packages/gui-extensions/src/import/model.ts"
+status = "ported"
+rust = "gui_extensions/import/model.rs"
+module = "redcode_app::gui_extensions::import::model"
+ported_at = "2026-12-10T18:27:29Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/import/model.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/import/model.test.ts" = "efd704cb5d5e1e4a61afecc5db83ee32e5ed0544"
+"packages/gui-extensions/src/import/model.ts" = "d711fb028bd61b798d87ba4f383b334f9fd159b2"
+
+[module.symbols]
+ago = "redcode_app::gui_extensions::import::model::ago"
+existingSession = "redcode_app::gui_extensions::import::model::existing_session"
+missingDirectory = "redcode_app::gui_extensions::import::model::missing_directory"
+shortFolder = "redcode_app::gui_extensions::import::model::short_folder"
+
+[[module]]
+ts = "packages/gui-extensions/src/microsoft-office/links.ts"
+status = "ported"
+rust = "gui_extensions/microsoft_office/links.rs"
+module = "redcode_app::gui_extensions::microsoft_office::links"
+ported_at = "2026-12-10T18:26:35Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/microsoft-office/links.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/microsoft-office/links.test.ts" = "430e4f64a8b41ccf4255b2be33c4de6b4ab2cfe5"
+"packages/gui-extensions/src/microsoft-office/links.ts" = "2df3c9c4d6ff90c6abf00db48e6d29a34bb348e7"
+
+[module.symbols]
+externalUrl = "redcode_app::gui_extensions::microsoft_office::links::external_url"
+wordLink = "redcode_app::gui_extensions::microsoft_office::links::word_link"
+
+[[module]]
 ts = "packages/gui-extensions/src/microsoft-office/paper.ts"
 status = "ported"
 rust = "gui_extensions/microsoft_office/paper.rs"
@@ -1947,6 +2062,78 @@ WorkerClosedError = "redcode_app::gui_extensions::microsoft_office::worker_rpc::
 createWorkerClient = "redcode_app::gui_extensions::microsoft_office::worker_rpc::create_worker_client"
 movableBuffer = "redcode_app::gui_extensions::microsoft_office::worker_rpc::movable_buffer"
 serveWorker = "redcode_app::gui_extensions::microsoft_office::worker_rpc::serve_worker"
+
+[[module]]
+ts = "packages/gui-extensions/src/pairing/routes.ts"
+status = "ported"
+rust = "gui_extensions/pairing/routes.rs"
+module = "redcode_app::gui_extensions::pairing::routes"
+ported_at = "2026-12-10T18:27:51Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/pairing/routes.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/pairing/routes.test.ts" = "b9cde8dffb677463aa33ddaa176ba278f00f59b7"
+"packages/gui-extensions/src/pairing/routes.ts" = "b9df9e8dd986e31b09a43afedfd87c2d05cf1e60"
+
+[module.symbols]
+PairingRoute = "redcode_app::gui_extensions::pairing::routes::PairingRoute"
+RouteKind = "redcode_app::gui_extensions::pairing::routes::RouteKind"
+customAddress = "redcode_app::gui_extensions::pairing::routes::custom_address"
+pairingRoutes = "redcode_app::gui_extensions::pairing::routes::pairing_routes"
+
+[[module]]
+ts = "packages/gui-extensions/src/terminal/state.ts"
+status = "ported"
+rust = "gui_extensions/terminal/state.rs"
+module = "redcode_app::gui_extensions::terminal::state"
+ported_at = "2026-12-10T18:28:14Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/terminal/state.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/terminal/state.test.ts" = "2833ac61f87bfb5a22dd8122f32b6e6361952e31"
+"packages/gui-extensions/src/terminal/state.ts" = "7cf4472057a9fead4faa10a5bad8651be3118f1d"
+
+[module.symbols]
+LocalPTY = "gui_extensions::terminal::state::LocalPty"
+MAX_TERMINAL_SESSIONS = "redcode_app::gui_extensions::terminal::state::MAX_TERMINAL_SESSIONS"
+TerminalState = "redcode_app::gui_extensions::terminal::state::TerminalState"
+numberFromTitle = "redcode_app::gui_extensions::terminal::state::number_from_title"
+
+[[module]]
+ts = "packages/gui-extensions/src/terminal/title.ts"
+status = "ported"
+rust = "gui_extensions/terminal/title.rs"
+module = "redcode_app::gui_extensions::terminal::title"
+ported_at = "2026-12-10T18:27:58Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/terminal/title.ts" = "d3983e128eff47fffe37c928106c349cb94b941d"
+
+[module.symbols]
+defaultTitle = "redcode_app::gui_extensions::terminal::title::default_title"
+isDefaultTitle = "redcode_app::gui_extensions::terminal::title::is_default_title"
+terminalTabLabel = "redcode_app::gui_extensions::terminal::title::terminal_tab_label"
+titleNumber = "redcode_app::gui_extensions::terminal::title::title_number"
+
+[[module]]
+ts = "packages/gui-extensions/src/updater/release.ts"
+status = "ported"
+rust = "gui_extensions/updater/release.rs"
+module = "redcode_app::gui_extensions::updater::release"
+ported_at = "2026-12-10T18:27:44Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/updater/release.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/updater/release.test.ts" = "72650eff8918af551e729c59756590e87b745b4a"
+"packages/gui-extensions/src/updater/release.ts" = "ddace8e3f0aafdabb31b9d97b7ebc7c2967b11db"
+
+[module.symbols]
+RELEASES_URL = "redcode_app::gui_extensions::updater::release::RELEASES_URL"
+newerRelease = "redcode_app::gui_extensions::updater::release::newer_release"
 
 [[module]]
 ts = "packages/plugin-browser/src/rpc.ts"

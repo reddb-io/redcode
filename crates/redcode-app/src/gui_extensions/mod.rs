@@ -1,3 +1,10 @@
 pub mod browser;
 pub mod delivery;
+pub mod details;
+pub mod file;
+pub mod import;
 pub mod microsoft_office;
+pub mod pairing;
+pub mod sdk;
+pub mod terminal;
+pub mod updater;
