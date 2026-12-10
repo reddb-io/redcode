@@ -1,128 +1,146 @@
 # Paridade do RedCode Desktop Nativo (Rust / GPUI)
 
-> **Referência:** `packages/app` (`754` arquivos) + `packages/session-ui` (`121` arquivos) sobre o daemon `redcode serve --service` (`:35555`).
-> **Base GPUI:** `@reddb-io/design-system` `v2026.12.22` (`reddb-io-design-system-gpui`) + `crates/redcode-client`.
-> **Regra de ouro:** não marcar `[x]` enquanto o fluxo real contra o daemon não existir, não estiver conectado aos endpoints verdadeiros e não estiver validado.
+> **Referência auditada (código real do repo):**
+> - `packages/app` (`754` arquivos)
+> - `packages/session-ui` (`121` arquivos)
+> - `packages/gui-extensions` (**18 extensões built-in** da coluna direita e plataforma)
+> - `packages/app/src/settings/pages.ts` (**16 páginas de Settings**)
+> - `packages/app/src/shell/navigation/agents-menu-model.ts` (**12 views da Central `Agents`**)
+>
+> **Base GPUI:** `@reddb-io/design-system` `v2026.12.22` (`reddb-io-design-system-gpui`, 231 componentes nativos) + `crates/redcode-client`.
+> **Regra de ouro:** não marcar `[x]` enquanto o fluxo real contra o daemon não existir, não usar os componentes/tokens oficiais do Design System e não estiver validado.
 
 ---
 
-## Resumo de Cobertura Atual
+## 0. Contrato Estrito do Design System GPUI (Obrigatório em TODAS as Telas)
 
-| Domínio | Status atual | O que já funciona | Maior lacuna |
-| :--- | :---: | :--- | :--- |
-| **1. Shell, Abas & Projetos** | ~35% | Rail `Home/Server/Agents/Settings`, abas horizontais, filtro de sessões, árvore `Projects`/`Recents`, `Ctrl+K`, Light/Dark, `Density`/`MotionLevel` | Persistência de estado (abas/layout/tema), histórico `←`/`→`, reabrir aba fechada (`Ctrl+Shift+T`), arquivar/deletar sessão, seletor nativo de pastas, multi-servidor |
-| **2. Sessão, Timeline & Streaming** | ~25% | Histórico paginado, agrupamento de tools em `Worked · ...`, Markdown com `**bold**`/`code`/`CodeBlock`/`ReviewReport`, SSE básico | Streaming incremental real (sem refetch completo/flicker), auto-scroll inteligente + botão "Ir ao fim", filtros de mensagens sintéticas (`Loaded AGENTS.md`), busca na conversa (`Ctrl+F`), `Task Activity Strip` (`todo`), medidor real de contexto (`%`), subagentes inline, fork/revert/export/share |
-| **3. Composer & Controles de Turno** | ~15% | Envio simples (`POST /api/session/:id/prompt`), `Ctrl+Enter`, `Esc` para interromper | Seletor real de **Agente**, seletor real de **Modelo + Reasoning Effort**, modo **Auto-approve / Permissão**, **Slash Commands** (`/`), menções **`@arquivo`/`@agente`/`@skill`**, anexos/imagens/drag-drop, fila de prompts (`steer`/`queue`), histórico com `↑`/`↓`, modo `/goal`, voz |
-| **4. Docks de Interação (Thread)** | ~55% | `Permission` (`once`/`always`/`reject`), `Checkpoint` (`approve`/`request_changes`/`reject` + nota), `Form` (`string`/`boolean`/`number`/`multiselect`/`external`) | Teclas rápidas `1..9` no Decision Card, evidência/tradeoff completos do `question-decision`, `Plan Approval`, MCP OAuth dock, Vault dock, WebSearch dock, recibos inline na timeline |
-| **5. Painel Direito (Review / Files / Terminal / Creator / Design)** | ~20% | `Review` (diff unificado básico), `Terminal` (`/api/shell` one-shot com polling), `Workers`, `ACP` | Comentários inline por linha no diff, árvore de arquivos + preview de código (`/api/fs`), **PTY interativo real** via WebSocket (`/api/pty/:id/connect`), abas de **Creator Components / Plugins** e **Design Mode** |
-| **6. Central de Agentes, Tasks & Fleet** | ~20% | Lista de Workers (`local`/`remote`/`tunnel`), gerador de convite reverse-tunnel, lista de Harnesses (`claude`/`codex`/`acp`) | **Agents Inbox** unificada, **Task Graph & Reconciliation** (aprovar/aplicar worktree de subagente), **Usage & Cost Projection**, **Automations** (cron / PR `--watch`), **Worktrees** (inventário/limpeza), **Environments**, gráficos de CPU/RAM e inspeção de batches/tasks |
-| **7. Providers, MCP & Settings** | ~10% | Conexão URL/senha, `Discover Local`, `Start Local Daemon`, `Density`/`Motion` | Catálogo & conexão de **Providers** (OAuth/API key/contas), gestão de **Modelos**, gestão de **MCP Servers**, **Keybinds**, **Notifications/Sound**, **Agent Tools**, **Workspaces/LSP**, **Remote Access / Pairing QR** |
-| **8. Empacotamento, Auto-update & Testes Visuais** | ~10% | `cargo test` (12 testes unitários), `cargo clippy -D warnings`, binário debug local | Testes headless GPUI (`gpui-kit/test-support`) com screenshots de evidência, instalador Windows/macOS/Linux, protocolo `redcode://`, lifecycle completo do sidecar |
+> **Dívida técnica atual do protótipo:** `apps/desktop-gpui/src/view.rs` ainda usa cores hardcoded (`ChromeColors` com `rgb(0x...)`) e `div()` manuais para rail, abas e botões no lugar dos componentes canônicos do `reddb-io-design-system-gpui`. **M0/M1 precisa eliminar 100% disso.**
+
+- [ ] **Zero cores hardcoded (`rgb(0x...)`)**: toda superfície, texto, borda, hover, seleção e feedback deve vir exclusivamente de `Appearance::palette()`, `Appearance::workspace_colors()` e `Appearance::series_color()`.
+- [ ] **Zero espaçamentos/raios arbitrários fora dos tokens**: usar `Appearance::spatial()`, `Appearance::spacing()`, `Appearance::radius()` e `Appearance::panel_radius()` para que `Density` (`Tiny | Compact | Comfortable | Spacious`), `Scheme` (`Light | Dark`) e `MotionLevel` (`Calm | Tactile | Expressive | Playful`) funcionem de verdade em toda a janela.
+- [ ] **Componentes canônicos do `reddb-io-design-system-gpui` obrigatórios**:
+  - Shell & Layout: `app::ApplicationWorkspace`, `app::SidebarRail` / `SidebarRailItem`, `app::SidebarPanel`, `app::WorkspaceTabs` / `WorkspaceTab`, `app::SplitView`, `app::Toolbar` / `ToolbarItem`, `app::CommandPalette`.
+  - Controles & Forms: `base::{Button, Tabs, Select, SearchSelect, Combobox, Switch, Checkbox, RadioGroup, Input, NumberField, Dialog, Drawer, DropdownMenu, Popover, Tooltip, Card, Divider, Badge, Alert, EmptyState, ScrollArea, CodeBlock, Kbd, Text, Heading, Eyebrow}`.
+  - Dados & Agentes: `app::{ApprovalPrompt, ChangeReview, Diff, PropertyPanel, TaskCard, TaskList, PhaseSummary, UsageMeter, ActivityFeed}`, `data::{DataTable, TreeView, JsonTree, TerminalSession, BarChart, KpiCard, MetricStrip, EventLog, TraceWaterfall, WorkflowDiagram}`.
 
 ---
 
-## Matriz 1-a-1 de Features (Checklist de Paridade)
-
-### 1. Shell, Janela, Abas e Projetos
-- [x] Janela nativa GPUI com `TitleBar` customizada e alternância Light/Dark (`@reddb-io/design-system v2026.12.22`).
-- [x] Rail vertical (`Home`, `Server`, `Agents`, `Settings`) + sidebar colapsável (`◧`) + inspetor direito colapsável (`◨`).
-- [x] Abas horizontais de sessões na titlebar com seleção, fechamento (`×`) e criação rápida (`+`).
-- [x] Sidebar com `Filter sessions`, alternância `By attention | By project`, árvore colapsável `Projects` (`Show more N`) e seção `Recents`.
+## 1. Shell, Janela, Abas e Projetos (`packages/app/src/shell`, `home`)
+- [~] Janela nativa GPUI com `TitleBar`, abas horizontais, rail e sidebar (precisa migrar de `div()` manual para `ApplicationWorkspace` + `SidebarRail` + `WorkspaceTabs` + `SplitView` do DS).
 - [x] Paleta de comandos `Ctrl+K` (`app::CommandPalette`).
-- [ ] **Persistência de workspace local**: restaurar abas abertas, última sessão ativa, larguras dos painéis, tema, `Density` e `MotionLevel` ao reabrir.
-- [ ] **Histórico de navegação**: botões `←` / `→` no topo e reabrir aba fechada (`Ctrl+Shift+T`).
-- [ ] **Gerenciamento de sessões na sidebar**: renomear inline, arquivar (`POST /api/session/:id/archive`), excluir com confirmação (`DELETE /api/session/:id`), badge real de **atenção** (aguardando permissão/form/rodando/não lida).
-- [ ] **Gerenciamento de projetos**: abrir pasta via seletor nativo do OS (`cx.prompt_for_paths`), abrir projeto no Explorer/terminal, gerenciar worktrees vinculadas.
-- [ ] **Multi-servidor**: lista de servidores salvos (`servers/registry`), troca rápida entre localhost / LAN / VPN, status de saúde em tempo real e emparelhamento por código/QR (`/api/remote-access`).
+- [ ] **Persistência de workspace local**: restaurar abas abertas, última sessão, larguras dos `SplitView`s, tema, `Density` e `MotionLevel`.
+- [ ] **Histórico de navegação**: botões `←` / `→` na titlebar e reabrir aba fechada (`Ctrl+Shift+T`).
+- [ ] **Ações de sessão na sidebar**: renomear inline, arquivar (`POST /api/session/:id/archive`), excluir com confirmação (`DELETE /api/session/:id`), indicadores reais de atenção (running / aguardando permissão ou form / não lida).
+- [ ] **Projetos & Workspaces**: abrir pasta via seletor nativo (`cx.prompt_for_paths`), abrir no Explorer/editor, trocar/criar worktree.
+- [ ] **Multi-servidor (`servers/registry`, `servers/connect`)**: cadastro de múltiplos servidores (local, LAN, VPN, HTTPS), health-check contínuo, troca rápida e emparelhamento por código/QR.
 
-### 2. Sessão, Timeline e Streaming em Tempo Real
-- [x] Projeção editorial sem bordas nas mensagens + resumo colapsável `Worked for … ⌄` para chamadas de ferramentas.
-- [x] Markdown com headings, listas, blockquotes, `**negrito**`, `` `code` ``, `CodeBlock` e promoção automática de `ReviewReport` em card nativo.
-- [ ] **Streaming incremental real via SSE (`/api/event`)**: aplicar deltas de texto/tool/status em memória (120fps, zero refetch completo por token, zero flicker).
-- [ ] **Auto-scroll inteligente + virtualização**: acompanhar o fim enquanto gera, pausar se o usuário subir o scroll, botão flutuante "Voltar ao fim" e paginação de histórico antigo (`cursor`).
-- [ ] **Limpeza de ruído na timeline**: ocultar/colapsar mensagens internas (`Loaded AGENTS.md`, lembretes `synthetic` de todo) em indicador discreto em vez de jogar no meio da conversa.
-- [ ] **Header real da sessão**: porcentagem real da janela de contexto (`tokens / context_limit`, ex. `26% · $4.54`), indicador de execução ativo (spinner/elapsed), menu de ações (`Fork`, `Revert`, `Export`, `Share`, `Copy ID`).
-- [ ] **Task Activity Strip (`GET /api/session/:id/todo`)**: barra colapsável acima do composer (`Task activity · 14 waiting · 75 blocked`) com drawer do grafo de tarefas.
-- [ ] **Subagentes & Child Sessions**: cards de subagente na timeline com status ao vivo e clique para abrir a sessão filha em aba.
-- [ ] **Outputs & Tool Renderers ricos**: preview de diff inline em `patch`/`edit`, preview de stdout em `shell`, recibos compactos de `decision`/`ask_form`/`checkpoint`, resumo + abrir no browser para `present_view` / MCP Apps.
-- [ ] **Busca na conversa (`Ctrl+F`)**, banners de erro/retry com backoff e botão `Wake`/`Resume`.
+## 2. Sessão, Timeline e Streaming (`packages/app/src/session`, `packages/session-ui`)
+- [~] Projeção editorial com resumo colapsável `Worked for … ⌄` + Markdown (`**bold**`, `` `code` ``, `CodeBlock`, `ReviewReport`).
+- [ ] **Streaming SSE incremental real (`/api/event`)**: aplicar deltas de texto/tool/status em memória (120fps, zero refetch completo por evento, zero flicker).
+- [ ] **Auto-scroll inteligente + paginação**: manter colado ao fim durante streaming, pausar se usuário subir o scroll, botão "Voltar ao fim" e carregar mensagens antigas via `cursor`.
+- [ ] **Filtro de ruído interno**: ocultar/colapsar mensagens `synthetic` / `Loaded AGENTS.md` / lembretes internos de todo fora do fluxo editorial.
+- [ ] **Header real da sessão**: `%` da janela de contexto + custo real (`26% · $4.54`), indicador vivo de trabalho/retry, menu de ações (`Fork`, `Revert`, `Export`, `Share`, `Copy ID`).
+- [ ] **Task Activity Strip (`GET /api/session/:id/todo`)**: barra colapsável acima do composer (`14 waiting · 75 blocked`) com drawer do grafo de tarefas.
+- [ ] **Subagentes & Child Sessions**: cards de subagente na timeline com status ao vivo e abertura da sessão filha em nova aba.
+- [ ] **Tool Renderers & Outputs ricos**: diff inline em `patch`/`edit`, saída resumida de `shell`, recibos de decisão/form/checkpoint, resumo + abrir externo para `present_view` / MCP Apps.
+- [ ] **Busca na conversa (`Ctrl+F`)** e banners de erro/retry com `Wake`/`Resume`.
 
-### 3. Composer Completo
-- [x] Campo de prompt conectado a `POST /api/session/:id/prompt` (`Ctrl+Enter`) e interrupção (`Esc`).
-- [ ] **Input multiline real**: `Enter` envia (ou `Ctrl+Enter` configurável), `Shift+Enter` quebra linha com crescimento automático de altura.
-- [ ] **Seletor real de Agente** (`GET /api/agent` + `POST /api/session/:id/agent`): trocar entre `build`, `plan`, `creator`, `review`, etc. direto no rodapé do composer.
-- [ ] **Seletor real de Modelo + Reasoning Effort** (`GET /api/provider` + `POST /api/session/:id/model`): busca de modelos, favoritos/recentes, seletor de esforço (`Low`/`Medium`/`High`).
-- [ ] **Controle de Auto-approve / Modo de Permissão** no rodapé do composer.
-- [ ] **Slash Commands (`/`)**: popup de autocomplete carregado de `GET /api/command` (`/review`, `/compact`, `/goal`, comandos de skills/plugins) + execução via `POST /api/session/:id/command`.
-- [ ] **Menções `@`**: autocomplete de arquivos do projeto, agentes e skills (`files`, `agents`, `skills` no `PromptInput`).
-- [ ] **Anexos & Imagens**: botão `+` para anexar arquivos/imagens, colar imagem do clipboard e drag-and-drop na janela.
-- [ ] **Fila de prompts & Steering**: enfileirar mensagens ou fazer `steer` enquanto o agente está rodando + painel de fila editável (`GET /api/session/:id/inbox`).
-- [ ] **Histórico de prompts** (`↑` / `↓` no composer) + **Diálogo `/goal`** (iniciar/pausar/retomar/cancelar objetivo autônomo).
+## 3. Composer Completo (`packages/app/src/composer`, `session/composer`)
+- [~] Envio de prompt simples (`Ctrl+Enter`) e interrupção (`Esc`).
+- [ ] **Editor multiline real** (`Enter` / `Shift+Enter`, auto-grow).
+- [ ] **Seletor real de Agente** (`GET /api/agent`, `POST /api/session/:id/agent`) com `Combobox`/`DropdownMenu` do DS.
+- [ ] **Seletor real de Modelo + Reasoning Effort** (`GET /api/provider`, `POST /api/session/:id/model`) com busca, recentes e esforço (`Low`/`Medium`/`High`).
+- [ ] **Controle de Auto-approve / Permissão** no rodapé do composer.
+- [ ] **Slash Commands (`/`)**: autocomplete de `GET /api/command` e execução via `POST /api/session/:id/command`.
+- [ ] **Menções `@`**: autocomplete de arquivos do projeto, agentes e skills (`PromptInput.files/agents/skills`).
+- [ ] **Anexos & Imagens**: seletor de arquivos, colar imagem do clipboard e drag-and-drop.
+- [ ] **Fila de prompts & Steering** (`delivery: "steer" | "queue"`, painel de fila via `/api/session/:id/inbox`).
+- [ ] **Histórico de prompts (`↑`/`↓`)**, **Diálogo `/goal`** e **Voice input**.
 
-### 4. Docks de Interação Humana (Thread)
-- [x] Dock de **Permission** (`Approve once`, `Always allow`, `Deny`).
-- [x] Dock de **Checkpoint** (`summary`, `checklist`, `files`, nota opcional, `Approve` / `Request changes` / `Reject`).
-- [x] Dock interativo de **`ask_form` / `question`** (`string`, `boolean`, `number`, `integer`, `multiselect`, `external`, validação e `Cancel`).
-- [ ] **Decision Card completo**: renderizar `description`, `tradeoff`, `evidence` de cada opção + atalhos de teclado `1..9` + suporte a condições `when` entre campos.
-- [ ] **Docks especializados**: `Plan Approval`, `MCP OAuth / Elicitation`, `Vault / Credenciais` e `WebSearch`.
+## 4. Docks de Interação Humana (`packages/app/src/session/requests`)
+- [x] `Permission` (`Approve once`, `Always allow`, `Deny`).
+- [x] `Checkpoint` (`summary`, `checklist`, `files`, nota opcional, `Approve` / `Request changes` / `Reject`).
+- [x] `ask_form` / `question` (`string`, `boolean`, `number`, `integer`, `multiselect`, `external`, validação e `Cancel`).
+- [ ] **Decision Card completo**: `description`, `tradeoff`, `evidence`, atalhos `1..9`, condições `when` entre campos.
+- [ ] **Docks especializados**: `Plan Approval`, `MCP OAuth / Elicitation`, `Vault / Credenciais`, `WebSearch`.
 
-### 5. Painel Direito (Workbench / Inspector)
-- [x] Aba **Review** exibindo diffs unificados da sessão (`GET /api/session/:id/diff`).
-- [x] Aba **Terminal** executando comandos via `/api/shell` com saída incremental e `Kill`.
-- [ ] **Review avançado**: árvore de arquivos modificados, filtro por arquivo, expandir/colapsar hunks, **comentários inline por linha** (que vão direto como contexto para o composer!) e revert por arquivo.
-- [ ] **Terminal PTY Interativo real**: conectar via WebSocket autenticado (`POST /api/pty/:id/connect-token` → `WS /api/pty/:id/connect`) com múltiplas abas de terminal, stdin interativo, resize e persistência de PTY.
-- [ ] **Explorador de Arquivos (`/api/fs`)**: navegar na árvore do projeto e abrir arquivos em abas de leitura com highlight.
-- [ ] **Creator Components & Plugins**: listar componentes/plugins instalados no projeto (`/api/creator-component`, `/api/creator-plugin`), instalar/atualizar e abrir preview.
-- [ ] **Design Mode**: listar sessões/revisões/feedback de Design (`/api/experimental/session/:id/design`) e abrir o preview interativo no browser/WebView do OS.
+## 5. Coluna da Direita — Todas as 18 GUI Extensions (`packages/gui-extensions/src/renderer.ts`)
 
-### 6. Central de Agentes, Tasks, Workers e Automations
-- [x] Lista de Workers (`local`, `remote`, `tunnel`), status online/latência e gerador de convite Reverse-Tunnel K8s/NAT.
-- [x] Lista de Harnesses (`claude`, `codex`, `acp`) e execuções ativas.
-- [ ] **Agents Inbox**: caixa unificada de todas as sessões aguardando permissão, decisão, checkpoint ou revisão.
-- [ ] **Task Graph & Reconciliation**: visualizar tasks/subagentes, inspecionar diff da worktree da task e preparar/aplicar integração (`prepareIntegration` / `applyIntegration`).
-- [ ] **Usage & Cost Dashboard**: gráficos nativos (`Data` kit: `BarChart`, `MetricStrip`, `KpiCard`) de custo/tokens por dia e por modelo (`GET /api/experimental/session/stats`).
-- [ ] **Automations**: criar/editar/ativar/pausar/executar automações recorrentes (incluindo PR `--watch`) e inspecionar histórico de runs (`GET/POST /api/automation`).
-- [ ] **Worktrees**: inventário completo, criação, limpeza e troca de worktree por sessão (`GET /api/worktree`).
-- [ ] **Worker Pool avançado**: adicionar/remover workers locais e remotos, submeter batches concorrentes pela UI, inspecionar tarefas de um batch, monitorar CPU/memória de hosts (`/api/workers/:id/resources`).
-- [ ] **Harnesses avançado**: configurar argumentos/instâncias `acp`/`claude`/`codex`, rodar `probe`, fluxo de login e controle de runs (`interrupt`/`resume`/`fork`/`close`).
+| # | Extensão | Papel no RedCode | Estratégia GPUI | Status |
+| :-: | :--- | :--- | :--- | :-: |
+| 1 | `review` | Diff por arquivo, hunks, **line comments** para o composer, revert | Nativo GPUI (`Diff`, `ChangeReview`, `TreeView`) | `[~]` (só diff básico) |
+| 2 | `terminal` | Terminal **PTY interativo multi-aba** (`WS /api/pty/:id/connect`) | Nativo GPUI (`tokio-tungstenite` + `TerminalSession` / terminal grid) | `[~]` (só `/api/shell` one-shot) |
+| 3 | `file` | Árvore de arquivos do projeto + viewer + busca (`/api/fs`) | Nativo GPUI (`TreeView` + `CodeBlock` / `Editor`) | `[ ]` |
+| 4 | `context` | Breakdown da janela de contexto (tokens por sistema/tools/arquivos/mensagens) | Nativo GPUI (`BreakdownBar`, `UsageMeter`, `DataTable`) | `[ ]` |
+| 5 | `execution` | Grafo de execução, subagentes vivos e monitors (`/execution-graph`, `/monitor`) | Nativo GPUI (`WorkflowDiagram`, `TraceWaterfall`, `TaskList`) | `[ ]` |
+| 6 | `delivery` | Entrega Git / PR / integração de worktree | Nativo GPUI (`Card`, `ChangeReview`, `Steps`) | `[ ]` |
+| 7 | `details` | Metadados da sessão, artefatos publicados (`/artifact`), custos | Nativo GPUI (`PropertyPanel`, `DataTable`) | `[ ]` |
+| 8 | `btw` | Scratchpad de pergunta paralela `/btw` | Nativo GPUI (`ChatMessage` + `InputState`) | `[ ]` |
+| 9 | `debug` | Event log SSE, chamadas HTTP/RPC e inspetor JSON | Nativo GPUI (`EventLog`, `JsonTree`, `DataTable`) | `[ ]` |
+| 10 | `creator` | Abas **Visual** e **Plugins** (Creator Components & Plugins do projeto) | Lista/gestão nativa + preview web sob demanda | `[ ]` |
+| 11 | `design` | Design Mode (sessões, revisões, feedback, whiteboard) | Revisões/feedback nativos + abrir preview no browser/WebView | `[ ]` |
+| 12 | `browser` | Automação / inspeção de browser | Status/controles nativos + janela browser do OS | `[ ]` |
+| 13 | `pairing` | Emparelhamento remoto / QR Code (`/api/remote-access`) | Nativo GPUI (`Dialog`, código + link) | `[ ]` |
+| 14 | `import` | Importar sessões estrangeiras (Claude Code, Codex, Cursor) | Nativo GPUI (`Dialog` + `/api/experimental/session/import`) | `[ ]` |
+| 15 | `ssh` | Túneis e hosts remotos via SSH | Nativo GPUI | `[ ]` |
+| 16 | `wsl` | Integração Windows WSL (descoberta de distros e caminhos) | Nativo GPUI (Windows) | `[ ]` |
+| 17 | `updater` | Verificação e aplicação de atualização do desktop | Nativo GPUI | `[ ]` |
+| 18 | `microsoft-office` | Visualização/integração de documentos Office | Abrir via OS / fallback WebView | `[ ]` |
 
-### 7. Providers, MCP e Settings Completos
-- [x] Tela de conexão (URL/senha, `Discover Local`, `Start Local Daemon`) + `Density` e `MotionLevel`.
-- [ ] **Providers & Contas**: listar providers disponíveis, conectar via API Key ou OAuth, remover contas e gerenciar catálogo de modelos.
-- [ ] **MCP Servers**: listar servidores configurados, status conectado/erro, reconectar, inspecionar tools e adicionar novo servidor MCP.
-- [ ] **Settings completos**: Geral, Aparência (persistida), Modelos & Reasoning padrão, Keybinds, Notificações/Sons, Environments de projeto/worker, Experimental, Sobre/Licenças.
+## 6. Central `Agents` — Todas as 12 Views (`agents-menu-model.ts`)
 
-### 8. Qualidade, Evidências e Distribuição
-- [x] Testes unitários Rust (`cargo test --workspace --offline`) e lint rigoroso (`cargo clippy -- -D warnings`).
-- [ ] **Suíte de verificação visual/headless GPUI** (`gpui-kit/test-support`): abrir fluxos reais contra um daemon de teste, validar estado e salvar evidências (mesmo padrão de `red-ui/apps/desktop-gpui`).
-- [ ] **Sidecar lifecycle & empacotamento**: build `--release` com ícone da marca, gerenciamento limpo do processo `redcode serve --service`, protocolo `redcode://` e instalador.
+### Execution (6)
+- [ ] `sessions` — Visão de frota de sessões com filtros, busca e ações rápidas (`steer`/`queue`).
+- [ ] `tasks` — Grafo de tasks, revisão de diff de worktree e integração (`prepareIntegration` / `applyIntegration`).
+- [ ] `automations` — CRUD de automações recorrentes (incl. PR `--watch`), histórico de runs, pausar/executar.
+- [ ] `inbox` — Caixa unificada de todas as permissões, perguntas e checkpoints pendentes entre sessões.
+- [~] `harness` — Lista de `claude`/`codex`/`acp` (falta: configurar argumentos/instâncias, `probe`, fluxo de login e controle de runs).
+- [ ] `usage` — Dashboard de uso e projeção de custos com gráficos nativos (`BarChart`, `KpiCard`, `MetricStrip` via `/api/experimental/session/stats`).
+
+### Workspaces (3)
+- [ ] `project-environments` — Variáveis de ambiente por projeto.
+- [ ] `environments` — Ambientes configuráveis para execução/workers.
+- [ ] `worktrees` — Inventário, criação, limpeza e troca de worktrees Git.
+
+### Infrastructure (3)
+- [~] `servers` — Lista de Workers e convite Reverse-Tunnel K8s (falta: adicionar/remover workers, disparar/inspecionar batches e tarefas).
+- [ ] `hosts` — Histórico de CPU/RAM de hosts e workers (`/api/resources`, `/api/workers/:id/resources`).
+- [ ] `memory` — Capturas diagnósticas de memória do servidor/desktop (`/api/memory/captures`).
+
+## 7. Settings — Todas as 16 Páginas (`packages/app/src/settings/pages.ts`)
+
+- [ ] **1. `general` (Preferences)** — Comportamento geral, idioma, envio `Enter`/`Ctrl+Enter`, auto-update.
+- [~] **2. `appearance`** — Tema Light/Dark, `Density`, `MotionLevel` (falta: persistir preferências + controle de `timeline-detail`).
+- [ ] **3. `voice`** — Entrada de voz / transcrição.
+- [ ] **4. `notifications`** — Alertas nativos do OS e sons ao terminar/pedir aprovação.
+- [ ] **5. `shortcuts` (Keybinds)** — Visualizar e customizar atalhos de teclado.
+- [ ] **6. `projects`** — Lista de projetos, opções, ações e status de LSP por projeto.
+- [ ] **7. `workspaces`** — Estratégias e regras de worktrees/workspaces.
+- [ ] **8. `providers`** — Conectar/desconectar providers (API key / OAuth / contas múltiplas).
+- [ ] **9. `models`** — Catálogo de modelos, habilitar/ocultar, modelo padrão e reasoning effort padrão.
+- [ ] **10. `reporting`** — Configuração de usage reporting.
+- [ ] **11. `agent-tools`** — Políticas e permissões salvas de ferramentas (`/api/permission/saved`).
+- [ ] **12. `extensions`** — Servidores **MCP** (listar, conectar, reconectar, tools, adicionar/remover) e extensões de agente.
+- [~] **13. `servers`** — URL/senha, `Discover Local`, `Start Local Daemon` (falta: inventário multi-servidor e Remote Access / Pairing).
+- [ ] **14. `experimental`** — Flags experimentais do servidor/cliente.
+- [ ] **15. `gui-extensions`** — Habilitar/desabilitar extensões de painel e modo dev.
+- [ ] **16. `about`** — Versão, licenças de crates/fontes e informações do sistema (`/api/system`).
+
+## 8. Qualidade, Evidências e Distribuição
+- [x] Testes unitários Rust (`cargo test --workspace --offline`) + `cargo clippy -- -D warnings`.
+- [ ] **Suíte headless GPUI (`gpui-kit/test-support`)** com evidências visuais contra daemon real (mesmo padrão do `red-ui`).
+- [ ] **Build release, ícone, protocolo `redcode://` e instalador**.
 
 ---
 
-## Plano de Ataque em 8 Milestones (Ordem por Impacto Diário)
+## Plano de Ataque Revisado (9 Milestones)
 
-> Após **M1 + M2 + M3**, o GPUI já substitui o uso diário principal de chat/código/review/terminal. **M4 → M8** fecham o restante da plataforma até permitir aposentar o Electron.
-
-1. **M1 — Núcleo Real de Sessão & Composer (Daily Driver Base)**
-   - Streaming SSE incremental real (sem refetch completo) + auto-scroll inteligente + filtragem de mensagens `synthetic`/`AGENTS.md`.
-   - Seletor real de **Agente** + **Modelo / Reasoning Effort** + **Auto-approve** no composer + input multiline.
-   - Header real com **% de contexto + custo** + **Task Activity Strip** (`GET /api/session/:id/todo`).
-   - Ações de sessão na sidebar/header: renomear, arquivar, deletar, fork, abrir pasta via OS picker, persistência de abas/tema/densidade.
-2. **M2 — Power Composer (`/`, `@`, Anexos, Fila/Steering, Histórico)**
-   - Autocomplete de **Slash Commands (`/`)** e menções **`@arquivo`/`@agente`/`@skill`**.
-   - Anexos/imagens (picker + clipboard), fila de prompts (`steer`/`queue`), histórico (`↑`/`↓`) e `/goal`.
-3. **M3 — Workbench Direito Real (Review com Line Comments + PTY Interativo + Files)**
-   - **PTY WebSocket real** (`/api/pty/:id/connect` com múltiplas abas interativas via `tokio-tungstenite`).
-   - **Review** com árvore de arquivos, hunks e comentários por linha enviados ao composer.
-   - **Explorador de Arquivos** (`/api/fs`) com preview de código.
-4. **M4 — Docks Completos & Subagentes/Outputs na Timeline**
-   - Decision Card completo (`tradeoff`/`evidence`, atalhos `1..9`, campos condicionais `when`), `Plan Approval`, MCP/Vault/WebSearch docks.
-   - Cards de subagentes com drilldown para sessão filha, inline diffs/shell previews e recibos de decisão.
-5. **M5 — Central de Agentes (`Inbox`, `Tasks/Reconciliation`, `Automations`, `Worktrees`, `Usage`)**
-   - Todas as telas da navegação `Agents` com gráficos nativos (`Data` kit) de custo/tokens e reconciliação de worktrees.
-6. **M6 — Fleet Completo (`Workers`, `Batches`, `Resources`, `Harnesses ACP/Claude/Codex`)**
-   - Gestão completa de workers locais/remotos/túneis, disparo e inspeção de batches, telemetria de host e gestão/login de harnesses.
-7. **M7 — Providers, MCP, Multi-Servidor, Creator/Design & Settings Completos**
-   - Fluxos completos de conexão de Providers/MCP, registro multi-servidor + pairing, abas de Creator/Design e todas as seções de Settings.
-8. **M8 — Testes Headless GPUI (`test-support`), Empacotamento & Aposentadoria do Electron**
-   - Suíte automatizada de paridade visual/funcional contra daemon real, build release assinado, ícone e instalador.
+- **M0 — Migração Estrita para o Design System GPUI (Fundação Limpa):** remover 100% dos `rgb(0x...)` hardcoded e `div()` manuais; adotar `ApplicationWorkspace`, `SidebarRail`, `SidebarPanel`, `WorkspaceTabs`, `SplitView`, `Toolbar` e tokens `Appearance::palette()/spatial()` de verdade + persistência de layout/preferências.
+- **M1 — Núcleo Real de Sessão & Composer:** SSE incremental real (sem refetch), auto-scroll, filtro de `synthetic`/`AGENTS.md`, seletores DS reais de **Agente**, **Modelo + Reasoning** e **Auto-approve**, multiline, **% de contexto**, **Task Activity Strip**, ações de sessão (`archive`/`delete`/`rename`/`fork`, folder picker).
+- **M2 — Power Composer:** autocomplete `/` e `@`, anexos/imagens, fila (`steer`/`queue`), histórico `↑`/`↓`, `/goal`.
+- **M3 — Coluna Direita Core (`review`, `terminal`, `file`, `context`, `details`):** PTY WebSocket interativo multi-aba, diff com line comments para o composer, explorador de arquivos `/api/fs`, breakdown de contexto e artefatos.
+- **M4 — Coluna Direita Avançada (`execution`, `delivery`, `btw`, `debug`, `creator`, `design`, `import`, `pairing`):** grafo de execução/monitors, entrega Git/PR, `/btw`, event log/JSON debug, Creator Components/Plugins, Design revisões + preview externo, importação e pairing.
+- **M5 — Docks Completos & Subagentes na Timeline:** Decision Card completo (`1..9`, `tradeoff`, `evidence`, `when`), `Plan Approval`, MCP/Vault/WebSearch docks, drilldown de subagentes e previews inline.
+- **M6 — Central `Agents` (todas as 12 views):** `sessions`, `tasks` (reconciliação), `automations`, `inbox`, `harness` completo, `usage` (gráficos), `project-environments`, `environments`, `worktrees`, `servers` (batches), `hosts` (CPU/RAM), `memory`.
+- **M7 — Settings Completos (todas as 16 páginas) + Multi-Servidor + Providers & MCP:** Shell de Settings com busca e navegação lateral cobrindo as 16 seções.
+- **M8 — Suíte Headless GPUI (`test-support`), `ssh`/`wsl`/`updater` & Empacotamento Release:** paridade verificada com evidências visuais e instalador para aposentar o Electron.
