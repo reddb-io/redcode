@@ -4,3 +4,4 @@ pub mod errors;
 pub mod persistence;
 pub mod refcount;
 pub mod request_queue_machine;
+pub mod scope;

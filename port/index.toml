@@ -287,6 +287,20 @@ displayNumberFormat = "redcode_app::runtime::i18n::numbers::display_number_forma
 displayPriceFormat = "redcode_app::runtime::i18n::numbers::display_price_format"
 
 [[module]]
+ts = "packages/app/src/runtime/persistence/base64.ts"
+status = "ported"
+rust = "runtime/persistence/base64.rs"
+module = "redcode_app::runtime::persistence::base64"
+ported_at = "2026-12-10T16:31:17Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/persistence/base64.ts" = "092eb2ffd2c1addc9c9b216bc86e7f7e38bcbd39"
+
+[module.symbols]
+decode64 = "redcode_app::runtime::persistence::base64::decode64"
+
+[[module]]
 ts = "packages/app/src/runtime/persistence/schema.ts"
 status = "ported"
 rust = "runtime/persistence/schema.rs"
@@ -455,6 +469,25 @@ selectQueuedCount = "redcode_app::runtime::server::request_queue_machine::select
 transitionRequestQueue = "redcode_app::runtime::server::request_queue_machine::transition_request_queue"
 
 [[module]]
+ts = "packages/app/src/runtime/server/scope.ts"
+status = "ported"
+rust = "runtime/server/scope.rs"
+module = "redcode_app::runtime::server::scope"
+ported_at = "2026-12-10T16:30:08Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/scope.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/scope.test.ts" = "d323657f241fe02af29ff00576a94a4d4e2accd6"
+"packages/app/src/runtime/server/scope.ts" = "038bb2d2cb864d0538923c1757ce4a92e23df4f5"
+
+[module.symbols]
+ScopedKey = "redcode_app::runtime::server::scope::ScopedKey"
+ServerScope = "redcode_app::runtime::server::scope::ServerScope"
+SessionRouteKey = "redcode_app::runtime::server::scope::SessionRouteKey"
+SessionStateKey = "redcode_app::runtime::server::scope::SessionStateKey"
+
+[[module]]
 ts = "packages/app/src/servers/connect/pairing.ts"
 status = "ported"
 rust = "servers/connect/pairing.rs"
@@ -599,6 +632,42 @@ sessionLabel = "redcode_app::session::title::session_label"
 sessionTitle = "redcode_app::session::title::session_title"
 
 [[module]]
+ts = "packages/app/src/settings/model-data.ts"
+status = "ported"
+rust = "settings/model_data.rs"
+module = "redcode_app::settings::model_data"
+ported_at = "2026-12-10T16:30:37Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/settings/model.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/settings/model-data.ts" = "540657004fcfaf98967ba27c27d047b5195da67a"
+"packages/app/src/settings/model.test.ts" = "ebfb35fdbaaf63ca82a17ecc3f04e808d4487106"
+
+[module.symbols]
+AppearanceDensity = "redcode_app::settings::model_data::AppearanceDensity"
+FollowUpBehavior = "redcode_app::settings::model_data::FollowUpBehavior"
+NotificationSettings = "redcode_app::settings::model_data::NotificationSettings"
+Settings = "redcode_app::settings::model_data::Settings"
+SoundSettings = "redcode_app::settings::model_data::SoundSettings"
+TerminalPlacement = "redcode_app::settings::model_data::TerminalPlacement"
+TimelineWidth = "redcode_app::settings::model_data::TimelineWidth"
+WorkspaceDefaultDestination = "redcode_app::settings::model_data::WorkspaceDefaultDestination"
+WorkspaceLastUsed = "redcode_app::settings::model_data::WorkspaceLastUsed"
+defaultSettings = "redcode_app::settings::model_data::default_settings"
+monoDefault = "redcode_app::settings::model_data::MONO_DEFAULT"
+monoFontFamily = "redcode_app::settings::model_data::mono_font_family"
+monoInput = "redcode_app::settings::model_data::mono_input"
+sansDefault = "redcode_app::settings::model_data::SANS_DEFAULT"
+sansFontFamily = "redcode_app::settings::model_data::sans_font_family"
+sansInput = "redcode_app::settings::model_data::sans_input"
+settingsPersistence = "redcode_app::settings::model_data::settings_persistence"
+settingsSchema = "redcode_app::settings::model_data::settings_schema_decode"
+terminalDefault = "redcode_app::settings::model_data::TERMINAL_DEFAULT"
+terminalFontFamily = "redcode_app::settings::model_data::terminal_font_family"
+terminalInput = "redcode_app::settings::model_data::terminal_input"
+
+[[module]]
 ts = "packages/app/src/shell/layout/helpers.ts"
 status = "ported"
 rust = "shell/layout/helpers.rs"
@@ -723,6 +792,24 @@ recordHistory = "redcode_app::shell::navigation::resource_history::record_histor
 setHistoryRetention = "redcode_app::shell::navigation::resource_history::set_history_retention"
 
 [[module]]
+ts = "packages/app/src/shell/routes/session.ts"
+status = "ported"
+rust = "shell/routes/session.rs"
+module = "redcode_app::shell::routes::session"
+ported_at = "2026-12-10T16:30:18Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/routes/session.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/routes/session.test.ts" = "3b7a0ce127a4cf2bae193f8713f04721ec6ee1ea"
+"packages/app/src/shell/routes/session.ts" = "f711479de45eb3d662cac07dd2c10a550c78f875"
+
+[module.symbols]
+requireServerKey = "redcode_app::shell::routes::session::require_server_key"
+rootSession = "redcode_app::shell::routes::session::root_session"
+sessionHref = "redcode_app::shell::routes::session::session_href"
+
+[[module]]
 ts = "packages/app/src/shell/state/session-tabs.ts"
 status = "ported"
 rust = "shell/state/session_tabs.rs"
@@ -741,6 +828,67 @@ SessionTabs = "redcode_app::shell::state::session_tabs::SessionTabs"
 closeSessionTab = "redcode_app::shell::state::session_tabs::close_session_tab"
 openSessionTab = "redcode_app::shell::state::session_tabs::open_session_tab"
 previewSessionTab = "redcode_app::shell::state::session_tabs::preview_session_tab"
+
+[[module]]
+ts = "packages/app/src/shell/tabs/closed.ts"
+status = "ported"
+rust = "shell/tabs/closed.rs"
+module = "redcode_app::shell::tabs::closed"
+ported_at = "2026-12-10T16:31:17Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/shell/tabs/closed.ts" = "d176df48f243837f1584740f57d8b5235b698824"
+
+[module.symbols]
+ClosedTab = "redcode_app::shell::tabs::closed::ClosedTab"
+TakenClosedTab = "redcode_app::shell::tabs::closed::TakenClosedTab"
+listClosedTabs = "redcode_app::shell::tabs::closed::list_closed_tabs"
+nextTabAfterClose = "redcode_app::shell::tabs::closed::next_tab_after_close"
+pushClosedTab = "redcode_app::shell::tabs::closed::push_closed_tab"
+removeClosedTabs = "redcode_app::shell::tabs::closed::remove_closed_tabs"
+takeClosedTab = "redcode_app::shell::tabs::closed::take_closed_tab"
+
+[[module]]
+ts = "packages/app/src/shell/tabs/schema.ts"
+status = "ported"
+rust = "shell/tabs/schema.rs"
+module = "redcode_app::shell::tabs::schema"
+ported_at = "2026-12-10T16:30:27Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/shell/tabs/schema.ts" = "e11ce4940523f7c842bd0a1012d5cd58684c7fb2"
+
+[module.symbols]
+Closed = "redcode_app::shell::tabs::schema::Closed"
+ClosedTab = "redcode_app::shell::tabs::schema::ClosedTab"
+Draft = "redcode_app::shell::tabs::schema::Draft"
+Info = "redcode_app::shell::tabs::schema::Info"
+Infos = "redcode_app::shell::tabs::schema::Infos"
+Recent = "redcode_app::shell::tabs::schema::Recent"
+Regions = "redcode_app::shell::tabs::schema::Regions"
+ServerKey = "redcode_app::shell::tabs::schema::ServerKey"
+Session = "redcode_app::shell::tabs::schema::Session"
+Tab = "redcode_app::shell::tabs::schema::Tab"
+Tabs = "redcode_app::shell::tabs::schema::Tabs"
+
+[[module]]
+ts = "packages/app/src/shell/titlebar/session-events.ts"
+status = "ported"
+rust = "shell/titlebar/session_events.rs"
+module = "redcode_app::shell::titlebar::session_events"
+ported_at = "2026-12-10T16:31:17Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/shell/titlebar/session-events.ts" = "eaaf826c64df9b2aa2aac750a55fd859bd0ba45b"
+
+[module.symbols]
+SESSION_TABS_REMOVED_EVENT = "redcode_app::shell::titlebar::session_events::SESSION_TABS_REMOVED_EVENT"
+SessionTabsRemovedDetail = "redcode_app::shell::titlebar::session_events::SessionTabsRemovedDetail"
+notifySessionTabsRemoved = "redcode_app::shell::titlebar::session_events::notify_session_tabs_removed"
+readSessionTabsRemovedDetail = "redcode_app::shell::titlebar::session_events::read_session_tabs_removed_detail"
 
 [[module]]
 ts = "packages/app/src/workspaces/files/types.ts"

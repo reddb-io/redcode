@@ -8,7 +8,7 @@ This crate is a 1:1 `rustify`-tracked port of `packages/app/src` (`@opencode/app
 3. **Async Runtime:** Use `tokio` (already in workspace). Pure synchronous state transitions stay synchronous (`fn`) and deterministic.
 4. **Naming:** Mirror TypeScript file paths to Rust module paths (`kebab-case.ts` -> `snake_case.rs`). Convert `camelCase` functions/fields to `snake_case` (`#[serde(rename_all = "camelCase")]` on wire types) and record any renamed exports via `rustify done --map`.
 5. **1:1 Tests:** Port every `*.test.ts` case one-for-one as a Rust `#[test]` inside the corresponding module (or `#[cfg(test)] mod tests`) with the same scenario and assertions.
-6. **Design System & Zero Hardcoded Colors:** UI views in `apps/desktop-gpui` MUST use `reddb-io-design-system-gpui` (`Appearance`, `Palette`, `SeriesRole`, `WorkspaceColors`) and NEVER hardcode `rgb()`/`rgba()` values.
+6. **Design System Exclusivo (Zero Componentes Customizados & Zero Cores Hardcoded):** Toda a UI em `apps/desktop-gpui` (e qualquer tela/painel portado) MUST usar **exclusivamente** os componentes e tokens do nosso Design System (`reddb-io-design-system-gpui` — botões, inputs, selects, tabs, menus, dialogs, cards, badges, tooltips, tokens `Appearance`, `Palette`, `SeriesRole`, `WorkspaceColors`). **É proibido criar componentes de UI customizados** (sem reimplementar controles ou widgets na mão) e proibido hardcodar `rgb()`/`rgba()`. Se algum componente parecer ausente, consultar `vendor/design-system-gpui/rust/reddb-io-design-system-gpui` primeiro e alinhar antes de qualquer contorno.
 7. **Verification Gate:** Every ported batch must pass:
    - `cargo test -p redcode-app --offline`
    - `cargo clippy --workspace --offline --all-targets -- -D warnings`

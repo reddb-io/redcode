@@ -9,6 +9,7 @@ pub mod schema;
 pub mod servers;
 pub mod session;
 pub mod session_ui;
+pub mod settings;
 pub mod shell;
 pub mod ui;
 pub mod util;
