@@ -89,10 +89,41 @@ mod tests {
             "sessionID": "ses_1",
             "title": "Publish PR Review",
             "metadata": { "kind": "checkpoint", "summary": "Ready to post" },
-            "fields": []
+            "fields": [
+                {
+                    "key": "decision",
+                    "type": "string",
+                    "title": "Decision",
+                    "required": true,
+                    "options": [
+                        { "value": "approve", "label": "Approve" },
+                        { "value": "reject", "label": "Reject" }
+                    ]
+                },
+                {
+                    "key": "publish",
+                    "type": "boolean",
+                    "title": "Publish immediately",
+                    "default": false
+                }
+            ]
         }))
         .expect("decode FormInfo");
         assert!(form.is_checkpoint());
+        assert_eq!(form.fields.len(), 2);
+        assert_eq!(form.fields[0].key(), Some("decision"));
+
+        let diff: DataEnvelope<Vec<FileDiffInfo>> = serde_json::from_value(json!({
+            "data": [{
+                "file": "src/main.rs",
+                "patch": "@@ -1,1 +1,2 @@\n fn main() {}\n+// hello",
+                "additions": 1,
+                "deletions": 0,
+                "status": "modified"
+            }]
+        }))
+        .expect("decode FileDiffInfo envelope");
+        assert_eq!(diff.data[0].additions, 1);
 
         let report: ReviewReport = serde_json::from_value(json!({
             "target": "#42",

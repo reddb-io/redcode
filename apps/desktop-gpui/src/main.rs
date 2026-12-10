@@ -1,6 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod diff;
+mod forms;
+mod markdown;
 mod state;
 mod view;
 

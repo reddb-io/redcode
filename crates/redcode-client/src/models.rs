@@ -272,6 +272,122 @@ pub struct WorkerSnapshot {
     pub batches: Vec<WorkerBatch>,
 }
 
+/// Typed option inside a `string` or `multiselect` form field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormOption {
+    pub value: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// Typed interactive field matching `@opencode/schema/form` (`Form.Field`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum FormField {
+    String {
+        key: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        required: Option<bool>,
+        #[serde(default)]
+        placeholder: Option<String>,
+        #[serde(default)]
+        default: Option<String>,
+        #[serde(default)]
+        options: Option<Vec<FormOption>>,
+        #[serde(default)]
+        custom: Option<bool>,
+    },
+    Number {
+        key: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        required: Option<bool>,
+        #[serde(default)]
+        default: Option<f64>,
+    },
+    Integer {
+        key: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        required: Option<bool>,
+        #[serde(default)]
+        default: Option<i64>,
+    },
+    Boolean {
+        key: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        required: Option<bool>,
+        #[serde(default)]
+        default: Option<bool>,
+    },
+    Multiselect {
+        key: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        required: Option<bool>,
+        #[serde(default)]
+        options: Vec<FormOption>,
+        #[serde(default)]
+        custom: Option<bool>,
+        #[serde(default)]
+        default: Option<Vec<String>>,
+    },
+    External {
+        key: String,
+        url: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+impl FormField {
+    pub fn key(&self) -> Option<&str> {
+        match self {
+            Self::String { key, .. }
+            | Self::Number { key, .. }
+            | Self::Integer { key, .. }
+            | Self::Boolean { key, .. }
+            | Self::Multiselect { key, .. }
+            | Self::External { key, .. } => Some(key.as_str()),
+            Self::Other => None,
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        match self {
+            Self::String { title, key, .. }
+            | Self::Number { title, key, .. }
+            | Self::Integer { title, key, .. }
+            | Self::Boolean { title, key, .. }
+            | Self::Multiselect { title, key, .. }
+            | Self::External { title, key, .. } => title.as_deref().unwrap_or(key.as_str()),
+            Self::Other => "Field",
+        }
+    }
+}
+
 /// Pending interactive form (`question`, `ask_form`, `checkpoint`, or MCP elicitation).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -283,7 +399,7 @@ pub struct FormInfo {
     #[serde(default)]
     pub metadata: BTreeMap<String, Value>,
     #[serde(default)]
-    pub fields: Vec<Value>,
+    pub fields: Vec<FormField>,
 }
 
 impl FormInfo {
@@ -294,6 +410,16 @@ impl FormInfo {
     pub fn is_checkpoint(&self) -> bool {
         self.kind() == Some("checkpoint")
     }
+}
+
+/// Per-file diff entry returned by `GET /api/session/:sessionID/diff`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileDiffInfo {
+    pub file: String,
+    pub patch: String,
+    pub additions: u32,
+    pub deletions: u32,
+    pub status: String,
 }
 
 /// Structured autonomous PR / code review report (`@opencode/schema/review`).

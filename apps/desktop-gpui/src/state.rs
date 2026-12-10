@@ -1,8 +1,9 @@
 //! Pure UI state, endpoint discovery, and projection helpers for `redcode-desktop`.
 
 use redcode_client::{
-    Endpoint, FormInfo, HarnessDriver, HarnessSnapshot, PermissionRequest, ServerInfo, SessionInfo,
-    SessionMessage, WorkerInvitation, WorkerSnapshot, discover_local_service,
+    Endpoint, FileDiffInfo, FormInfo, HarnessDriver, HarnessSnapshot, PermissionRequest,
+    ServerInfo, SessionInfo, SessionMessage, WorkerInvitation, WorkerSnapshot,
+    discover_local_service,
 };
 use std::collections::BTreeMap;
 
@@ -23,11 +24,19 @@ pub enum ConnectionState {
     Disconnected(String),
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ThreadTab {
+    #[default]
+    Timeline,
+    Changes,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ActiveSessionData {
     pub messages: Vec<SessionMessage>,
     pub forms: Vec<FormInfo>,
     pub permissions: Vec<PermissionRequest>,
+    pub diffs: Vec<FileDiffInfo>,
     pub loading: bool,
     pub sending: bool,
 }

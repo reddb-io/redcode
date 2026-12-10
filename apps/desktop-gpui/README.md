@@ -5,12 +5,12 @@ Native GPU-accelerated desktop client for Redcode powered by `@reddb-io/design-s
 ## Architecture
 
 - **Engine daemon:** Connects to an existing `redcode serve --service` (`~/.red/code/service.json`, default `http://127.0.0.1:35555`) or any remote Redcode server over LAN/VPN (`--url` or `REDCODE_URL`).
-- **Live updates:** Subscribes to `GET /api/event` (SSE) on a background Tokio runtime and updates threads, pending permissions/checkpoints, workers, and harnesses without blocking the GPUI render thread.
-- **Included surfaces (Phase 2):**
-  - **Threads:** Project-grouped session sidebar, live timeline (`ChatMessage`, `ToolActivity`), native `ApprovalPrompt` docks for permissions & `checkpoint` cards, and interactive `InputState` composer (`Ctrl+Enter` to send, `Esc` to interrupt).
-  - **Workers & K8s:** Live fleet status (`online`, `Reverse tunnel` badges, latency) + one-click generator for `redcode workers connect --standalone` K8s/NAT tunnel invitations.
+- **Live updates:** Subscribes to `GET /api/event` (SSE) on a background Tokio runtime and updates threads, session diffs, pending permissions/forms/checkpoints, workers, and harnesses without blocking the GPUI render thread.
+- **Included surfaces:**
+  - **Threads (Timeline & Changes):** Project-grouped session sidebar (`+ Session` & `+ PR Review`), Markdown + `CodeBlock` + automatic `ReviewReport` card rendering, native `Diff` view (`GET /api/session/:id/diff`), interactive docks for **Permission** (`Approve` / `Always allow` / `Deny`), **Checkpoint** (`checklist`, `files`, optional note, `Approve` / `Request changes` / `Reject`), and **Decision / `ask_form`** (`string` options with `★` recommended markers, `boolean`, `number`/`integer`, `multiselect`, `external` URLs, `Submit` / `Cancel`), plus live `InputState` composer (`Ctrl+Enter` to send, `Esc` to interrupt).
+  - **Workers & K8s:** Live fleet status (`online`, `Reverse tunnel` badges, latency), concurrent batches list, and one-click generator for `redcode workers connect --standalone` K8s/NAT tunnel invitations.
   - **Harnesses (ACP):** Status of `claude`, `codex`, and `acp` providers and active delegated runs.
-  - **Server Connection:** Local daemon discovery (`:35555`) or custom remote URL + password, plus Light/Dark scheme toggle.
+  - **Server & Appearance:** Local daemon discovery (`:35555`), custom remote URL + password, Light/Dark scheme toggle, and live global **Density** (`Tiny | Compact | Comfortable | Spacious`) and **Motion** (`Calm | Tactile | Expressive | Playful`) controls from `@reddb-io/design-system v2026.12.22`.
 
 ## Running locally
 
@@ -29,4 +29,5 @@ cargo run -p redcode-desktop-gpui --bin redcode-desktop -- --url http://192.168.
 
 ```powershell
 cargo test --workspace --offline
+cargo clippy --workspace --offline --all-targets
 ```

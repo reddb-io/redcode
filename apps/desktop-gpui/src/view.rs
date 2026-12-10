@@ -1,24 +1,26 @@
 //! GPUI rendering views for `redcode-desktop`, composed from `@reddb-io/design-system` GPUI kits.
 
 use crate::app::{InterruptSession, RedcodeDesktop, RefreshAll, SendPrompt};
+use crate::diff::parse_unified_patch;
+use crate::forms::{extract_checkpoint_details, option_is_recommended};
+use crate::markdown::render_markdown_body;
 use crate::state::{
-    ConnectionState, Page, build_tunnel_connect_command, group_sessions_by_project,
+    ConnectionState, Page, ThreadTab, build_tunnel_connect_command, group_sessions_by_project,
     harness_driver_label, installed_harness_count, online_worker_count, session_display_title,
     tunnel_worker_count,
 };
-use redcode_client::{AssistantContent, PermissionReply, SessionMessage};
+use redcode_client::{AssistantContent, FormField, FormInfo, PermissionReply, SessionMessage};
 use reddb_design_system_gpui::{
-    ControlSize, Scheme, TextRole,
-    app::{ApplicationShell, ApprovalPrompt, ChatMessage, NavItem, Pill, PropertyPanel, ToolActivity},
+    ControlSize, Density, MotionLevel, Scheme, TextRole,
+    app::{
+        ApplicationShell, ApprovalPrompt, ChatMessage, Diff, NavItem, Pill, PropertyPanel,
+        ToolActivity,
+    },
     base::{
-        Alert, Badge, Button, ButtonVariant, Card, Divider, EmptyState, Eyebrow, Heading,
+        Alert, Avatar, Badge, Button, ButtonVariant, Card, Divider, EmptyState, Eyebrow, Heading,
         StatusIndicator, Text, Tone,
     },
-    gpui::{
-        component::TitleBar,
-        prelude::FluentBuilder as _,
-        *,
-    },
+    gpui::{component::TitleBar, prelude::FluentBuilder as _, *},
 };
 
 impl Render for RedcodeDesktop {
@@ -59,9 +61,13 @@ impl Render for RedcodeDesktop {
                                 .flex_col()
                                 .when_some(self.status_banner.clone(), |root, msg| {
                                     root.child(
-                                        div().px(a.spatial().inset_md()).pt(a.spatial().gap_sm()).child(
-                                            Alert::new(&a, "status-banner", msg).tone(Tone::Info),
-                                        ),
+                                        div()
+                                            .px(a.spatial().inset_md())
+                                            .pt(a.spatial().gap_sm())
+                                            .child(
+                                                Alert::new(&a, "status-banner", msg)
+                                                    .tone(Tone::Info),
+                                            ),
                                     )
                                 })
                                 .child(page_view),
@@ -203,7 +209,7 @@ impl RedcodeDesktop {
         }
 
         div()
-            .w(px(272.))
+            .w(px(276.))
             .h_full()
             .bg(p.sunken.gpui())
             .p(s.inset_sm())
@@ -243,7 +249,7 @@ impl RedcodeDesktop {
                             })),
                     )
                     .child(
-                        NavItem::new(a, "nav-connection", "Server")
+                        NavItem::new(a, "nav-connection", "Server & UI")
                             .active(self.page == Page::Connection)
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.page = Page::Connection;
@@ -260,13 +266,32 @@ impl RedcodeDesktop {
                     .child(Eyebrow::new(a, "New Thread"))
                     .child(a.field("new-session-dir", &self.new_session_dir_input, "Directory"))
                     .child(
-                        Button::new(a, "btn-new-session", "+ New Session")
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Sm)
-                            .block(true)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.create_new_session(window, cx);
-                            })),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div().flex_1().child(
+                                    Button::new(a, "btn-new-session", "+ Session")
+                                        .variant(ButtonVariant::Primary)
+                                        .size(ControlSize::Sm)
+                                        .block(true)
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.create_new_session(None, window, cx);
+                                        })),
+                                ),
+                            )
+                            .child(
+                                div().flex_1().child(
+                                    Button::new(a, "btn-new-review", "PR Review")
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .block(true)
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.create_new_session(Some("review"), window, cx);
+                                        })),
+                                ),
+                            ),
                     ),
             )
             .child(Divider::new(a, "sidebar-divider-sessions"))
@@ -296,13 +321,8 @@ impl RedcodeDesktop {
                 .items_center()
                 .justify_center()
                 .child(
-                    EmptyState::new(
-                        a,
-                        "no-session-selected",
-                        "No session selected",
-                    )
-                    .description(
-                        "Create a new session from the sidebar or start `redcode serve --service` to load existing threads.",
+                    EmptyState::new(a, "no-session-selected", "No session selected").description(
+                        "Create a new session or PR Review from the sidebar, or start `redcode serve --service`.",
                     ),
                 )
                 .into_any_element();
@@ -311,8 +331,9 @@ impl RedcodeDesktop {
         let title = session_display_title(session);
         let dir = session.location.directory.clone();
         let agent_label = session.agent.clone().unwrap_or_else(|| "build".into());
+        let diff_count = self.active_session.diffs.len();
 
-        // Header bar
+        // Header bar with Timeline / Changes tabs + Stop
         let header = div()
             .flex_none()
             .px(s.inset_md())
@@ -347,6 +368,40 @@ impl RedcodeDesktop {
                     .items_center()
                     .gap(s.gap_sm())
                     .child(
+                        Button::new(a, "tab-timeline", "Timeline")
+                            .variant(if self.thread_tab == ThreadTab::Timeline {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Ghost
+                            })
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.thread_tab = ThreadTab::Timeline;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new(
+                            a,
+                            "tab-changes",
+                            if diff_count > 0 {
+                                format!("Changes ({diff_count})")
+                            } else {
+                                "Changes".into()
+                            },
+                        )
+                        .variant(if self.thread_tab == ThreadTab::Changes {
+                            ButtonVariant::Primary
+                        } else {
+                            ButtonVariant::Ghost
+                        })
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.thread_tab = ThreadTab::Changes;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
                         Button::new(a, "btn-interrupt", "Stop")
                             .variant(ButtonVariant::Secondary)
                             .tone(Tone::Danger)
@@ -357,7 +412,62 @@ impl RedcodeDesktop {
                     ),
             );
 
-        // Timeline body
+        let body = match self.thread_tab {
+            ThreadTab::Timeline => self.render_timeline_body(a),
+            ThreadTab::Changes => self.render_changes_body(a),
+        };
+
+        let dock = self.render_interaction_dock(a, cx);
+
+        let composer = div()
+            .flex_none()
+            .p(s.inset_md())
+            .border_t_1()
+            .border_color(p.border.gpui())
+            .bg(p.raised.gpui())
+            .flex()
+            .items_center()
+            .gap(s.gap_sm())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(a.field("prompt-composer", &self.composer_input, "Prompt")),
+            )
+            .child(
+                Button::new(
+                    a,
+                    "btn-send-prompt",
+                    if self.active_session.sending {
+                        "Sending…"
+                    } else {
+                        "Send"
+                    },
+                )
+                .variant(ButtonVariant::Primary)
+                .size(ControlSize::Md)
+                .disabled(self.active_session.sending)
+                .on_click(cx.listener(|app, _, window, cx| {
+                    app.send_prompt(window, cx);
+                })),
+            );
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(body)
+            .child(dock)
+            .child(composer)
+            .into_any_element()
+    }
+
+    fn render_timeline_body(&self, a: &reddb_design_system_gpui::Appearance) -> AnyElement {
+        let s = a.spatial();
+        let p = a.palette();
         let mut timeline = div()
             .id("thread-timeline-scroll")
             .flex_1()
@@ -384,8 +494,13 @@ impl RedcodeDesktop {
                 match msg {
                     SessionMessage::User { id, text } => {
                         timeline = timeline.child(
-                            ChatMessage::new(a, SharedString::from(format!("u-{id}")), "You", text.clone())
-                                .is_user(true),
+                            ChatMessage::new(
+                                a,
+                                SharedString::from(format!("u-{id}")),
+                                "You",
+                                text.clone(),
+                            )
+                            .is_user(true),
                         );
                     }
                     SessionMessage::Assistant { id, agent, content } => {
@@ -409,12 +524,51 @@ impl RedcodeDesktop {
                             }
                         }
                         if !text_parts.is_empty() {
-                            timeline = timeline.child(ChatMessage::new(
-                                a,
-                                SharedString::from(format!("a-{id}")),
-                                author,
-                                text_parts.join("\n\n"),
-                            ));
+                            let combined = text_parts.join("\n\n");
+                            let initials: String = author
+                                .split_whitespace()
+                                .filter_map(|w| w.chars().next())
+                                .take(2)
+                                .collect::<String>()
+                                .to_uppercase();
+                            let fallback = if initials.is_empty() {
+                                "AI".into()
+                            } else {
+                                initials
+                            };
+                            timeline = timeline.child(
+                                div()
+                                    .w_full()
+                                    .p(s.inset_md())
+                                    .rounded(a.panel_radius())
+                                    .border_1()
+                                    .border_color(p.border.gpui())
+                                    .bg(p.sunken.gpui())
+                                    .flex()
+                                    .flex_row()
+                                    .items_start()
+                                    .gap(s.gap_sm())
+                                    .child(Avatar::new(
+                                        a,
+                                        SharedString::from(format!("av-{id}")),
+                                        author.clone(),
+                                        fallback,
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(s.gap_sm())
+                                            .child(
+                                                Text::new(a, author)
+                                                    .role(TextRole::Caption)
+                                                    .medium(true),
+                                            )
+                                            .child(render_markdown_body(a, id, &combined)),
+                                    ),
+                            );
                         }
                         for (tid, name, status) in tools {
                             let tone = match status.as_str() {
@@ -428,7 +582,7 @@ impl RedcodeDesktop {
                         }
                     }
                     SessionMessage::Shell {
-                        id,
+                        id: _,
                         command,
                         status,
                     } => {
@@ -440,7 +594,6 @@ impl RedcodeDesktop {
                             )
                             .tone(Tone::Neutral),
                         );
-                        let _ = id;
                     }
                     SessionMessage::System {
                         id,
@@ -464,8 +617,103 @@ impl RedcodeDesktop {
             }
         }
 
-        // Pending Permissions & Checkpoints dock
-        let mut dock = div().flex_none().px(s.inset_md()).flex().flex_col().gap(s.gap_sm());
+        timeline.into_any_element()
+    }
+
+    fn render_changes_body(&self, a: &reddb_design_system_gpui::Appearance) -> AnyElement {
+        let s = a.spatial();
+        let mut list = div()
+            .id("thread-changes-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(s.inset_md())
+            .flex()
+            .flex_col()
+            .gap(s.gap_md());
+
+        if self.active_session.diffs.is_empty() {
+            return list
+                .child(
+                    EmptyState::new(a, "no-session-diffs", "No file changes in this session yet")
+                        .description(
+                            "Modified files captured by Redcode session snapshots will appear here as native unified diffs.",
+                        ),
+                )
+                .into_any_element();
+        }
+
+        for (idx, file_diff) in self.active_session.diffs.iter().enumerate() {
+            let tone = match file_diff.status.as_str() {
+                "added" => Tone::Success,
+                "deleted" => Tone::Danger,
+                _ => Tone::Info,
+            };
+            let (lines, truncated) = parse_unified_patch(&file_diff.patch, 140);
+            let mut card = Card::new(a)
+                .id(SharedString::from(format!("diff-card-{idx}")))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(s.gap_sm())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(s.gap_sm())
+                                .child(Pill::new(a, file_diff.status.clone()).tone(tone))
+                                .child(Text::new(a, file_diff.file.clone()).role(TextRole::Code)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    Pill::new(a, format!("+{}", file_diff.additions))
+                                        .tone(Tone::Success),
+                                )
+                                .child(
+                                    Pill::new(a, format!("-{}", file_diff.deletions))
+                                        .tone(Tone::Danger),
+                                ),
+                        ),
+                )
+                .child(Diff::new(a, lines));
+
+            if truncated {
+                card = card.child(
+                    Text::new(a, "Diff truncated to first 140 lines for smooth scrolling.")
+                        .role(TextRole::Caption)
+                        .muted(true),
+                );
+            }
+            list = list.child(card);
+        }
+
+        list.into_any_element()
+    }
+
+    fn render_interaction_dock(
+        &self,
+        a: &reddb_design_system_gpui::Appearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = a.spatial();
+        let mut dock = div()
+            .flex_none()
+            .px(s.inset_md())
+            .pb(if self.active_session.permissions.is_empty() && self.active_session.forms.is_empty() {
+                px(0.)
+            } else {
+                s.gap_sm()
+            })
+            .flex()
+            .flex_col()
+            .gap(s.gap_sm());
+
         for perm in &self.active_session.permissions {
             let pid_once = perm.id.clone();
             let pid_always = perm.id.clone();
@@ -530,108 +778,362 @@ impl RedcodeDesktop {
         }
 
         for form in &self.active_session.forms {
-            let fid_ok = form.id.clone();
-            let fid_changes = form.id.clone();
-            let fid_reject = form.id.clone();
-            let summary = RedcodeDesktop::checkpoint_summary(form);
             if form.is_checkpoint() {
-                dock = dock.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            ApprovalPrompt::new(
-                                a,
-                                SharedString::from(format!("chk-{}", form.id)),
-                                format!("Checkpoint · {}", form.title),
-                                summary,
-                            )
-                            .tone(Tone::Info)
-                            .on_approve(cx.listener(move |app, _, window, cx| {
-                                app.reply_checkpoint(fid_ok.clone(), "approve", window, cx);
-                            }))
-                            .on_deny(cx.listener(move |app, _, window, cx| {
-                                app.reply_checkpoint(fid_reject.clone(), "reject", window, cx);
-                            })),
-                        )
-                        .child(
-                            div().flex().justify_end().child(
-                                Button::new(
-                                    a,
-                                    SharedString::from(format!("chk-changes-{}", form.id)),
-                                    "Request changes",
-                                )
-                                .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    app.reply_checkpoint(
-                                        fid_changes.clone(),
-                                        "request_changes",
-                                        window,
-                                        cx,
-                                    );
-                                })),
-                            ),
-                        ),
-                );
+                dock = dock.child(self.render_checkpoint_card(a, form, cx));
             } else {
-                dock = dock.child(
-                    Alert::new(
-                        a,
-                        SharedString::from(format!("form-{}", form.id)),
-                        format!("Pending interactive form: {} ({} fields)", form.title, form.fields.len()),
-                    )
-                    .tone(Tone::Warning),
-                );
+                dock = dock.child(self.render_interactive_form_card(a, form, cx));
             }
         }
 
-        // Composer bar using real interactive InputState
-        let composer = div()
-            .flex_none()
-            .p(s.inset_md())
-            .border_t_1()
-            .border_color(p.border.gpui())
-            .bg(p.raised.gpui())
-            .flex()
-            .items_center()
-            .gap(s.gap_sm())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(a.field("prompt-composer", &self.composer_input, "Prompt")),
-            )
-            .child(
-                Button::new(
-                    a,
-                    "btn-send-prompt",
-                    if self.active_session.sending {
-                        "Sending…"
-                    } else {
-                        "Send"
-                    },
-                )
-                .variant(ButtonVariant::Primary)
-                .size(ControlSize::Md)
-                .disabled(self.active_session.sending)
-                .on_click(cx.listener(|app, _, window, cx| {
-                    app.send_prompt(window, cx);
-                })),
-            );
+        dock.into_any_element()
+    }
 
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(timeline)
-            .child(dock)
-            .child(composer)
-            .into_any_element()
+    fn render_checkpoint_card(
+        &self,
+        a: &reddb_design_system_gpui::Appearance,
+        form: &FormInfo,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = a.spatial();
+        let details = extract_checkpoint_details(form);
+        let fid_ok = form.id.clone();
+        let fid_changes = form.id.clone();
+        let fid_reject = form.id.clone();
+
+        let mut card = Card::new(a)
+            .id(SharedString::from(format!("chk-card-{}", form.id)))
+            .tone(Tone::Info)
+            .title(format!("Checkpoint · {}", form.title))
+            .description(details.summary);
+
+        if !details.checklist.is_empty() {
+            let mut list = div().flex().flex_col().gap(px(3.));
+            for item in details.checklist {
+                list = list.child(Text::new(a, format!("✓ {item}")).role(TextRole::Caption));
+            }
+            card = card.child(list);
+        }
+
+        if !details.files.is_empty() {
+            let mut files_row = div().flex().flex_wrap().gap(px(4.));
+            for (i, file) in details.files.into_iter().enumerate() {
+                files_row = files_row.child(Badge::new(
+                    a,
+                    SharedString::from(format!("chk-file-{}-{i}", form.id)),
+                    file,
+                ));
+            }
+            card = card.child(files_row);
+        }
+
+        if let Some(draft) = self.form_drafts.get(&form.id)
+            && let Some(note_input) = &draft.checkpoint_note
+        {
+            card = card.child(a.field(
+                SharedString::from(format!("chk-note-{}", form.id)),
+                note_input,
+                "Optional note",
+            ));
+        }
+
+        card.child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(s.gap_sm())
+                .child(
+                    Button::new(
+                        a,
+                        SharedString::from(format!("chk-reject-{}", form.id)),
+                        "Reject",
+                    )
+                    .variant(ButtonVariant::Ghost)
+                    .tone(Tone::Danger)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.reply_checkpoint(fid_reject.clone(), "reject", window, cx);
+                    })),
+                )
+                .child(
+                    Button::new(
+                        a,
+                        SharedString::from(format!("chk-changes-{}", form.id)),
+                        "Request changes",
+                    )
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.reply_checkpoint(fid_changes.clone(), "request_changes", window, cx);
+                    })),
+                )
+                .child(
+                    Button::new(
+                        a,
+                        SharedString::from(format!("chk-approve-{}", form.id)),
+                        "Approve",
+                    )
+                    .variant(ButtonVariant::Primary)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.reply_checkpoint(fid_ok.clone(), "approve", window, cx);
+                    })),
+                ),
+        )
+        .into_any_element()
+    }
+
+    fn render_interactive_form_card(
+        &self,
+        a: &reddb_design_system_gpui::Appearance,
+        form: &FormInfo,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = a.spatial();
+        let draft = self.form_drafts.get(&form.id);
+        let fid_submit = form.id.clone();
+        let fid_cancel = form.id.clone();
+
+        let mut card = Card::new(a)
+            .id(SharedString::from(format!("form-card-{}", form.id)))
+            .tone(Tone::Warning)
+            .title(form.title.clone());
+
+        for (f_idx, field) in form.fields.iter().enumerate() {
+            match field {
+                FormField::String {
+                    key,
+                    description,
+                    options,
+                    ..
+                } => {
+                    let mut col = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(Text::new(a, field.label().to_owned()).role(TextRole::Body).medium(true));
+                    if let Some(desc) = description {
+                        col = col.child(Text::new(a, desc.clone()).role(TextRole::Caption).muted(true));
+                    }
+                    if let Some(opts) = options
+                        && !opts.is_empty()
+                    {
+                        let selected = draft
+                            .and_then(|d| d.values.strings.get(key))
+                            .map(String::as_str);
+                        let mut opts_row = div().flex().flex_wrap().gap(px(6.));
+                        for (o_idx, opt) in opts.iter().enumerate() {
+                            let is_sel = selected == Some(opt.value.as_str());
+                            let recommended = option_is_recommended(form, key, &opt.value);
+                            let label = if recommended {
+                                format!("★ {}", opt.label)
+                            } else {
+                                opt.label.clone()
+                            };
+                            let fid = form.id.clone();
+                            let k = key.clone();
+                            let v = opt.value.clone();
+                            opts_row = opts_row.child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("f-{}-{f_idx}-o-{o_idx}", form.id)),
+                                    label,
+                                )
+                                .variant(if is_sel {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Secondary
+                                })
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.set_form_string(&fid, k.clone(), v.clone(), cx);
+                                })),
+                            );
+                        }
+                        col = col.child(opts_row);
+                    }
+                    if let Some(input) = draft.and_then(|d| d.inputs.get(key)) {
+                        col = col.child(a.field(
+                            SharedString::from(format!("f-in-{}-{f_idx}", form.id)),
+                            input,
+                            field.label().to_owned(),
+                        ));
+                    }
+                    card = card.child(col);
+                }
+                FormField::Boolean {
+                    key, description, ..
+                } => {
+                    let checked = draft
+                        .and_then(|d| d.values.bools.get(key))
+                        .copied()
+                        .unwrap_or(false);
+                    let fid = form.id.clone();
+                    let k = key.clone();
+                    let row = div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(s.gap_sm())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    Text::new(a, field.label().to_owned())
+                                        .role(TextRole::Body)
+                                        .medium(true),
+                                )
+                                .when_some(description.clone(), |c, desc| {
+                                    c.child(Text::new(a, desc).role(TextRole::Caption).muted(true))
+                                }),
+                        )
+                        .child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("f-bool-{}-{f_idx}", form.id)),
+                                if checked { "Enabled" } else { "Disabled" },
+                            )
+                            .variant(if checked {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Secondary
+                            })
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.toggle_form_bool(&fid, k.clone(), cx);
+                            })),
+                        );
+                    card = card.child(row);
+                }
+                FormField::Number {
+                    key, description, ..
+                }
+                | FormField::Integer {
+                    key, description, ..
+                } => {
+                    let mut col = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(Text::new(a, field.label().to_owned()).role(TextRole::Body).medium(true));
+                    if let Some(desc) = description {
+                        col = col.child(Text::new(a, desc.clone()).role(TextRole::Caption).muted(true));
+                    }
+                    if let Some(input) = draft.and_then(|d| d.inputs.get(key)) {
+                        col = col.child(a.field(
+                            SharedString::from(format!("f-num-{}-{f_idx}", form.id)),
+                            input,
+                            field.label().to_owned(),
+                        ));
+                    }
+                    card = card.child(col);
+                }
+                FormField::Multiselect {
+                    key,
+                    description,
+                    options,
+                    ..
+                } => {
+                    let mut col = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(Text::new(a, field.label().to_owned()).role(TextRole::Body).medium(true));
+                    if let Some(desc) = description {
+                        col = col.child(Text::new(a, desc.clone()).role(TextRole::Caption).muted(true));
+                    }
+                    let selected_set = draft.and_then(|d| d.values.multiselects.get(key));
+                    let mut chips = div().flex().flex_wrap().gap(px(6.));
+                    for (o_idx, opt) in options.iter().enumerate() {
+                        let active = selected_set.is_some_and(|set| set.contains(&opt.value));
+                        let fid = form.id.clone();
+                        let k = key.clone();
+                        let v = opt.value.clone();
+                        chips = chips.child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("f-ms-{}-{f_idx}-{o_idx}", form.id)),
+                                opt.label.clone(),
+                            )
+                            .variant(if active {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Secondary
+                            })
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.toggle_form_multiselect(&fid, k.clone(), v.clone(), cx);
+                            })),
+                        );
+                    }
+                    col = col.child(chips);
+                    if let Some(input) = draft.and_then(|d| d.inputs.get(key)) {
+                        col = col.child(a.field(
+                            SharedString::from(format!("f-ms-in-{}-{f_idx}", form.id)),
+                            input,
+                            "Custom option",
+                        ));
+                    }
+                    card = card.child(col);
+                }
+                FormField::External { url, .. } => {
+                    let target_url = url.clone();
+                    card = card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(Text::new(a, field.label().to_owned()).role(TextRole::Body))
+                            .child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("f-ext-{}-{f_idx}", form.id)),
+                                    "Open in browser",
+                                )
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.open_url(&target_url);
+                                })),
+                            ),
+                    );
+                }
+                FormField::Other => {}
+            }
+        }
+
+        card.child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(s.gap_sm())
+                .child(
+                    Button::new(
+                        a,
+                        SharedString::from(format!("form-cancel-{}", form.id)),
+                        "Cancel",
+                    )
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.cancel_form(fid_cancel.clone(), window, cx);
+                    })),
+                )
+                .child(
+                    Button::new(
+                        a,
+                        SharedString::from(format!("form-submit-{}", form.id)),
+                        "Submit",
+                    )
+                    .variant(ButtonVariant::Primary)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.submit_form(fid_submit.clone(), window, cx);
+                    })),
+                ),
+        )
+        .into_any_element()
     }
 
     fn render_workers_page(
@@ -687,11 +1189,8 @@ impl RedcodeDesktop {
                     .items_center()
                     .gap(s.gap_sm())
                     .child(
-                        Pill::new(
-                            a,
-                            format!("{} online", online_worker_count(snapshot)),
-                        )
-                        .tone(Tone::Success),
+                        Pill::new(a, format!("{} online", online_worker_count(snapshot)))
+                            .tone(Tone::Success),
                     )
                     .child(
                         Pill::new(
@@ -708,13 +1207,18 @@ impl RedcodeDesktop {
 
             if snapshot.workers.is_empty() {
                 root = root.child(
-                    EmptyState::new(a, "no-workers", "No workers registered")
-                        .description("Generate a reverse-tunnel invitation below to connect a Raspberry Pi or Kubernetes pod."),
+                    EmptyState::new(a, "no-workers", "No workers registered").description(
+                        "Generate a reverse-tunnel invitation below to connect a Raspberry Pi or Kubernetes pod.",
+                    ),
                 );
             } else {
                 for status in &snapshot.workers {
                     let is_online = status.connection == "online";
-                    let tone = if is_online { Tone::Success } else { Tone::Warning };
+                    let tone = if is_online {
+                        Tone::Success
+                    } else {
+                        Tone::Warning
+                    };
                     let mut badges = div().flex().items_center().gap(s.gap_sm());
                     if status.worker.is_tunnel() {
                         badges = badges.child(Pill::new(a, "Reverse tunnel").tone(Tone::Info));
@@ -769,6 +1273,36 @@ impl RedcodeDesktop {
                                 )
                                 .child(badges),
                         ),
+                    );
+                }
+            }
+
+            if !snapshot.batches.is_empty() {
+                root = root.child(Eyebrow::new(a, "Concurrent Worker Batches"));
+                for batch in &snapshot.batches {
+                    let tone = if batch.error.is_some() {
+                        Tone::Danger
+                    } else if batch.observing {
+                        Tone::Info
+                    } else {
+                        Tone::Success
+                    };
+                    root = root.child(
+                        ToolActivity::new(
+                            a,
+                            format!("Batch {} ({})", batch.id, batch.created_at),
+                            batch
+                                .error
+                                .clone()
+                                .unwrap_or_else(|| {
+                                    if batch.observing {
+                                        "running".into()
+                                    } else {
+                                        "completed".into()
+                                    }
+                                }),
+                        )
+                        .tone(tone),
                     );
                 }
             }
@@ -911,10 +1445,7 @@ impl RedcodeDesktop {
                                                     format!(
                                                         "{} {}",
                                                         provider.executable,
-                                                        provider
-                                                            .version
-                                                            .as_deref()
-                                                            .unwrap_or("")
+                                                        provider.version.as_deref().unwrap_or("")
                                                     ),
                                                 )
                                                 .role(TextRole::Code)
@@ -1007,6 +1538,83 @@ impl RedcodeDesktop {
             }
         }
 
+        let current_density = a.density();
+        let current_motion = a.motion();
+
+        let appearance_card = Card::new(a)
+            .title("Appearance · @reddb-io/design-system v2026.12.22")
+            .description("Live global Density and Motion axes backed by the unified Token IR.")
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(s.gap_sm())
+                    .child(Eyebrow::new(a, "Density"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .children(
+                                [
+                                    (Density::Tiny, "Tiny"),
+                                    (Density::Compact, "Compact"),
+                                    (Density::Comfortable, "Comfortable"),
+                                    (Density::Spacious, "Spacious"),
+                                ]
+                                .into_iter()
+                                .map(|(density, label)| {
+                                    Button::new(
+                                        a,
+                                        SharedString::from(format!("density-{label}")),
+                                        label,
+                                    )
+                                    .variant(if current_density == density {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Secondary
+                                    })
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.set_density(density, cx);
+                                    }))
+                                }),
+                            ),
+                    )
+                    .child(Eyebrow::new(a, "Motion Level"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .children(
+                                [
+                                    (MotionLevel::Calm, "Calm"),
+                                    (MotionLevel::Tactile, "Tactile"),
+                                    (MotionLevel::Expressive, "Expressive"),
+                                    (MotionLevel::Playful, "Playful"),
+                                ]
+                                .into_iter()
+                                .map(|(motion, label)| {
+                                    Button::new(
+                                        a,
+                                        SharedString::from(format!("motion-{label}")),
+                                        label,
+                                    )
+                                    .variant(if current_motion == motion {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Secondary
+                                    })
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.set_motion(motion, cx);
+                                    }))
+                                }),
+                            ),
+                    ),
+            );
+
         div()
             .id("connection-page-scroll")
             .flex_1()
@@ -1016,7 +1624,7 @@ impl RedcodeDesktop {
             .flex()
             .flex_col()
             .gap(s.gap_md())
-            .child(Heading::new(a, "Server Connection"))
+            .child(Heading::new(a, "Server & Appearance"))
             .child(props)
             .child(
                 Card::new(a)
@@ -1047,16 +1655,21 @@ impl RedcodeDesktop {
                                             })),
                                     )
                                     .child(
-                                        Button::new(a, "btn-discover-local", "Discover Local (:35555)")
-                                            .variant(ButtonVariant::Secondary)
-                                            .size(ControlSize::Sm)
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.discover_local(window, cx);
-                                            })),
+                                        Button::new(
+                                            a,
+                                            "btn-discover-local",
+                                            "Discover Local (:35555)",
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.discover_local(window, cx);
+                                        })),
                                     ),
                             ),
                     ),
             )
+            .child(appearance_card)
             .into_any_element()
     }
 }

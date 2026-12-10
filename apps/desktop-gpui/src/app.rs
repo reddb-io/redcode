@@ -1,19 +1,15 @@
 //! Interactive GPUI root view state and async daemon bridge for `redcode-desktop`.
 
-use crate::state::{
-    ActiveSessionData, ConnectionState, Page, sse_event_targets,
-};
+use crate::forms::FormDraft;
+use crate::state::{ActiveSessionData, ConnectionState, Page, ThreadTab, sse_event_targets};
 use redcode_client::{
     Endpoint, HarnessSnapshot, PermissionReply, RedcodeClient, SessionInfo, WorkerInvitation,
     WorkerSnapshot,
 };
-use reddb_design_system_gpui::gpui::{
-    component::input::InputState,
-    *,
-};
-use reddb_design_system_gpui::{Appearance, Scheme};
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use reddb_design_system_gpui::gpui::{component::input::InputState, *};
+use reddb_design_system_gpui::{Appearance, Density, MotionLevel, Scheme};
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
@@ -33,12 +29,14 @@ pub struct RedcodeDesktop {
     pub runtime: Arc<Runtime>,
     pub client: RedcodeClient,
     pub page: Page,
+    pub thread_tab: ThreadTab,
     pub connection: ConnectionState,
     pub sse_connected: bool,
     pub status_banner: Option<String>,
     pub sessions: Vec<SessionInfo>,
     pub selected_session_id: Option<String>,
     pub active_session: ActiveSessionData,
+    pub form_drafts: BTreeMap<String, FormDraft>,
     pub workers: Option<WorkerSnapshot>,
     pub harnesses: Option<HarnessSnapshot>,
     pub latest_invite: Option<WorkerInvitation>,
@@ -68,8 +66,7 @@ impl RedcodeDesktop {
             .unwrap_or_else(|| ".".into());
 
         let composer_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Ask Redcode… (Ctrl+Enter to send)")
+            InputState::new(window, cx).placeholder("Ask Redcode… (Ctrl+Enter to send)")
         });
         let new_session_dir_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -103,12 +100,14 @@ impl RedcodeDesktop {
             runtime,
             client: RedcodeClient::new(endpoint),
             page: Page::Threads,
+            thread_tab: ThreadTab::Timeline,
             connection: ConnectionState::Connecting,
             sse_connected: false,
             status_banner: None,
             sessions: Vec::new(),
             selected_session_id: None,
             active_session: ActiveSessionData::default(),
+            form_drafts: BTreeMap::new(),
             workers: None,
             harnesses: None,
             latest_invite: None,
@@ -132,6 +131,16 @@ impl RedcodeDesktop {
             Scheme::Light => Scheme::Dark,
         };
         self.skin.set_scheme(next, cx);
+        cx.notify();
+    }
+
+    pub fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
+        self.skin = self.skin.region(Some(density));
+        cx.notify();
+    }
+
+    pub fn set_motion(&mut self, motion: MotionLevel, cx: &mut Context<Self>) {
+        self.skin = self.skin.with_motion(motion);
         cx.notify();
     }
 
@@ -173,6 +182,7 @@ impl RedcodeDesktop {
         self.sessions.clear();
         self.selected_session_id = None;
         self.active_session = ActiveSessionData::default();
+        self.form_drafts.clear();
         self.workers = None;
         self.harnesses = None;
         self.latest_invite = None;
@@ -219,7 +229,7 @@ impl RedcodeDesktop {
                     Ok(Err(err)) => {
                         app.connection = ConnectionState::Disconnected(err.to_string());
                         app.status_banner = Some(format!(
-                            "Could not reach {}. Start `redcode serve --service` or update the URL in Connection.",
+                            "Could not reach {}. Start `redcode serve --service` or update the URL in Server.",
                             app.client.endpoint().url
                         ));
                     }
@@ -233,7 +243,16 @@ impl RedcodeDesktop {
         .detach();
     }
 
-    pub fn select_session(&mut self, session_id: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn select_session(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_session_id.as_deref() != Some(session_id.as_str()) {
+            self.form_drafts.clear();
+            self.thread_tab = ThreadTab::Timeline;
+        }
         self.selected_session_id = Some(session_id.clone());
         self.active_session.loading = true;
         self.page = Page::Threads;
@@ -255,12 +274,13 @@ impl RedcodeDesktop {
             let messages = client.list_messages(&sid).await?;
             let forms = client.list_forms(&sid).await.unwrap_or_default();
             let permissions = client.list_permissions(&sid).await.unwrap_or_default();
-            Ok::<_, redcode_client::ClientError>((messages, forms, permissions))
+            let diffs = client.list_session_diffs(&sid).await.unwrap_or_default();
+            Ok::<_, redcode_client::ClientError>((messages, forms, permissions, diffs))
         });
 
         cx.spawn_in(window, async move |owner, cx| {
             let result = task.await;
-            let _ = owner.update_in(cx, |app, _, cx| {
+            let _ = owner.update_in(cx, |app, window, cx| {
                 if app.generation != generation
                     || app.selected_session_id.as_deref() != Some(session_id.as_str())
                 {
@@ -268,10 +288,12 @@ impl RedcodeDesktop {
                 }
                 app.active_session.loading = false;
                 match result {
-                    Ok(Ok((messages, forms, permissions))) => {
+                    Ok(Ok((messages, forms, permissions, diffs))) => {
+                        app.sync_form_drafts(&forms, window, cx);
                         app.active_session.messages = messages;
                         app.active_session.forms = forms;
                         app.active_session.permissions = permissions;
+                        app.active_session.diffs = diffs;
                     }
                     Ok(Err(err)) => {
                         app.status_banner = Some(format!("Failed to load session: {err}"));
@@ -286,7 +308,29 @@ impl RedcodeDesktop {
         .detach();
     }
 
-    pub fn create_new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_form_drafts(
+        &mut self,
+        forms: &[redcode_client::FormInfo],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active_ids: BTreeSet<&str> = forms.iter().map(|f| f.id.as_str()).collect();
+        self.form_drafts
+            .retain(|id, _| active_ids.contains(id.as_str()));
+        for form in forms {
+            if !self.form_drafts.contains_key(&form.id) {
+                let draft = FormDraft::new(form, window, cx);
+                self.form_drafts.insert(form.id.clone(), draft);
+            }
+        }
+    }
+
+    pub fn create_new_session(
+        &mut self,
+        agent: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let directory = self.new_session_dir_input.read(cx).value().trim().to_owned();
         if directory.is_empty() {
             self.status_banner = Some("Enter a directory path to create a session.".into());
@@ -295,9 +339,16 @@ impl RedcodeDesktop {
         }
         let client = self.client.clone();
         let generation = self.generation;
-        let task = self
-            .runtime
-            .spawn(async move { client.create_session(&directory, None, None).await });
+        let title = if agent == Some("review") {
+            Some("Autonomous PR Review".to_owned())
+        } else {
+            None
+        };
+        let task = self.runtime.spawn(async move {
+            client
+                .create_session(&directory, title.as_deref(), agent)
+                .await
+        });
 
         cx.spawn_in(window, async move |owner, cx| {
             let result = task.await;
@@ -447,6 +498,135 @@ impl RedcodeDesktop {
         .detach();
     }
 
+    pub fn set_form_string(
+        &mut self,
+        form_id: &str,
+        key: String,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(draft) = self.form_drafts.get_mut(form_id) {
+            draft.values.strings.insert(key, value);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_form_bool(&mut self, form_id: &str, key: String, cx: &mut Context<Self>) {
+        if let Some(draft) = self.form_drafts.get_mut(form_id) {
+            let next = !draft.values.bools.get(&key).copied().unwrap_or(false);
+            draft.values.bools.insert(key, next);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_form_multiselect(
+        &mut self,
+        form_id: &str,
+        key: String,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(draft) = self.form_drafts.get_mut(form_id) {
+            let entry = draft.values.multiselects.entry(key).or_default();
+            if !entry.remove(&value) {
+                entry.insert(value);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn submit_form(&mut self, form_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session_id) = self.selected_session_id.clone() else {
+            return;
+        };
+        let Some(form) = self
+            .active_session
+            .forms
+            .iter()
+            .find(|f| f.id == form_id)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(draft) = self.form_drafts.get(&form_id) else {
+            return;
+        };
+        let answer = match draft.build_answer(&form, cx) {
+            Ok(ans) => ans,
+            Err(msg) => {
+                self.status_banner = Some(msg);
+                cx.notify();
+                return;
+            }
+        };
+
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let fid = form_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.reply_form(&sid, &fid, &answer).await });
+
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(Ok(())) => {
+                        app.status_banner = None;
+                        app.form_drafts.remove(&form_id);
+                        app.reload_active_session(session_id, window, cx);
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("Form submission failed: {err}"));
+                    }
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn cancel_form(&mut self, form_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session_id) = self.selected_session_id.clone() else {
+            return;
+        };
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let fid = form_id.clone();
+        let task = self.runtime.spawn(async move {
+            client
+                .cancel_form(&sid, &fid, Some("Dismissed from GPUI desktop"))
+                .await
+        });
+
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(Ok(())) => {
+                        app.form_drafts.remove(&form_id);
+                        app.reload_active_session(session_id, window, cx);
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("Could not cancel form: {err}"));
+                    }
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn reply_checkpoint(
         &mut self,
         form_id: String,
@@ -459,12 +639,21 @@ impl RedcodeDesktop {
         };
         let mut answer = BTreeMap::new();
         answer.insert("decision".to_owned(), json!(decision));
+        if let Some(note) = self
+            .form_drafts
+            .get(&form_id)
+            .and_then(|d| d.checkpoint_note_text(cx))
+        {
+            answer.insert("note".to_owned(), json!(note));
+        }
+
         let client = self.client.clone();
         let generation = self.generation;
         let sid = session_id.clone();
+        let fid = form_id.clone();
         let task = self
             .runtime
-            .spawn(async move { client.reply_form(&sid, &form_id, &answer).await });
+            .spawn(async move { client.reply_form(&sid, &fid, &answer).await });
 
         cx.spawn_in(window, async move |owner, cx| {
             let result = task.await;
@@ -474,6 +663,8 @@ impl RedcodeDesktop {
                 }
                 match result {
                     Ok(Ok(())) => {
+                        app.status_banner = None;
+                        app.form_drafts.remove(&form_id);
                         app.reload_active_session(session_id, window, cx);
                     }
                     Ok(Err(err)) => {
@@ -607,13 +798,5 @@ impl RedcodeDesktop {
             }
         })
         .detach();
-    }
-
-    pub fn checkpoint_summary(form: &redcode_client::FormInfo) -> String {
-        form.metadata
-            .get("summary")
-            .and_then(Value::as_str)
-            .unwrap_or("Review the proposed action before continuing.")
-            .to_owned()
     }
 }

@@ -1,8 +1,8 @@
 //! Async HTTP + SSE client for communicating with a local or remote Redcode server.
 
 use crate::models::{
-    DataEnvelope, FormInfo, HarnessSnapshot, PermissionReply, PermissionRequest, ServerInfo,
-    SessionInfo, SessionMessage, WorkerInvitation, WorkerSnapshot,
+    DataEnvelope, FileDiffInfo, FormInfo, HarnessSnapshot, PermissionReply, PermissionRequest,
+    ServerInfo, SessionInfo, SessionMessage, WorkerInvitation, WorkerSnapshot,
 };
 use crate::service::Endpoint;
 use crate::sse::{SseDecoder, SseEvent};
@@ -135,6 +135,16 @@ impl RedcodeClient {
         Ok(envelope.data)
     }
 
+    pub async fn list_session_diffs(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<FileDiffInfo>, ClientError> {
+        let path = format!("/api/session/{session_id}/diff?scope=session&context=3");
+        let envelope: DataEnvelope<Vec<FileDiffInfo>> =
+            self.send_json(self.request(Method::GET, &path)).await?;
+        Ok(envelope.data)
+    }
+
     pub async fn send_prompt(&self, session_id: &str, text: &str) -> Result<(), ClientError> {
         let path = format!("/api/session/{session_id}/prompt");
         self.send_empty(
@@ -172,6 +182,20 @@ impl RedcodeClient {
                 .json(&json!({ "answer": answer })),
         )
         .await
+    }
+
+    pub async fn cancel_form(
+        &self,
+        session_id: &str,
+        form_id: &str,
+        message: Option<&str>,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/form/{form_id}");
+        let mut req = self.request(Method::DELETE, &path);
+        if let Some(msg) = message {
+            req = req.query(&[("message", msg)]);
+        }
+        self.send_empty(req).await
     }
 
     pub async fn list_permissions(
