@@ -1,7 +1,6 @@
 //! 1:1 port of `packages/session-ui/src/components/clock.ts`.
 
-use crate::ui::context::i18n::UiI18n;
-use std::collections::BTreeMap;
+use crate::ui::context::i18n::{UiI18nParamValue, UiI18nParams, UiI18nSource};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -39,43 +38,55 @@ pub fn tick_clock() -> bool {
 }
 
 /// "12s", "4m 50s", "1h 3m": the elapsed-time format of turn headers and live timers.
-pub fn format_elapsed<I: UiI18n + ?Sized>(ms: i64, i18n: &I) -> String {
+pub fn format_elapsed<I: UiI18nSource + ?Sized>(ms: i64, i18n: &I) -> String {
     let total = (ms / 1000).max(0);
     if total < 60 {
-        let mut params = BTreeMap::new();
-        params.insert("count", total.to_string());
-        return i18n.t("ui.message.duration.seconds", &params);
+        let mut params = UiI18nParams::new();
+        params.insert("count".to_owned(), UiI18nParamValue::from(total));
+        return i18n.t("ui.message.duration.seconds", Some(&params));
     }
     if total < 3600 {
-        let mut params = BTreeMap::new();
-        params.insert("minutes", (total / 60).to_string());
-        params.insert("seconds", (total % 60).to_string());
-        return i18n.t("ui.message.duration.minutesSeconds", &params);
+        let mut params = UiI18nParams::new();
+        params.insert("minutes".to_owned(), UiI18nParamValue::from(total / 60));
+        params.insert("seconds".to_owned(), UiI18nParamValue::from(total % 60));
+        return i18n.t("ui.message.duration.minutesSeconds", Some(&params));
     }
-    let mut params = BTreeMap::new();
-    params.insert("hours", (total / 3600).to_string());
-    params.insert("minutes", ((total % 3600) / 60).to_string());
-    i18n.t("ui.message.duration.hoursMinutes", &params)
+    let mut params = UiI18nParams::new();
+    params.insert("hours".to_owned(), UiI18nParamValue::from(total / 3600));
+    params.insert(
+        "minutes".to_owned(),
+        UiI18nParamValue::from((total % 3600) / 60),
+    );
+    i18n.t("ui.message.duration.hoursMinutes", Some(&params))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::context::i18n::use_i18n;
 
     struct TestI18n;
 
-    impl UiI18n for TestI18n {
-        fn t(&self, key: &str, params: &BTreeMap<&str, String>) -> String {
+    impl UiI18nSource for TestI18n {
+        fn t(&self, key: &str, params: Option<&UiI18nParams>) -> String {
+            let p = |name: &str| {
+                params
+                    .and_then(|map| map.get(name))
+                    .map(UiI18nParamValue::as_display_string)
+                    .unwrap_or_default()
+            };
             match key {
-                "ui.message.duration.seconds" => format!("{}s", params["count"]),
+                "ui.message.duration.seconds" => format!("{}s", p("count")),
                 "ui.message.duration.minutesSeconds" => {
-                    format!("{}m {}s", params["minutes"], params["seconds"])
+                    format!("{}m {}s", p("minutes"), p("seconds"))
                 }
-                "ui.message.duration.hoursMinutes" => {
-                    format!("{}h {}m", params["hours"], params["minutes"])
-                }
+                "ui.message.duration.hoursMinutes" => format!("{}h {}m", p("hours"), p("minutes")),
                 other => other.to_string(),
             }
+        }
+
+        fn plural(&self, key: &str, _count: u64, _params: Option<&UiI18nParams>) -> String {
+            key.to_owned()
         }
 
         fn locale(&self) -> &str {
@@ -90,5 +101,9 @@ mod tests {
         assert_eq!(format_elapsed(12_900, &i18n), "12s");
         assert_eq!(format_elapsed(290_000, &i18n), "4m 50s");
         assert_eq!(format_elapsed(3_780_000, &i18n), "1h 3m");
+
+        // Also works directly with the full UiI18n fallback context
+        let default_i18n = use_i18n();
+        assert_eq!(format_elapsed(12_900, &default_i18n), "12s");
     }
 }

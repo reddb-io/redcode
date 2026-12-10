@@ -5374,6 +5374,22 @@ HoverCommentLine = "redcode_app::session_ui::pierre::comment_hover::HoverComment
 createHoverComment = "redcode_app::session_ui::pierre::comment_hover::create_hover_comment"
 
 [[module]]
+ts = "packages/session-ui/src/pierre/commented-lines.ts"
+status = "ported"
+rust = "session_ui/pierre/commented_lines.rs"
+module = "redcode_app::session_ui::pierre::commented_lines"
+ported_at = "2026-12-10T23:28:31Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/pierre/commented-lines.ts" = "f60eee9f4fc3ea21b0fca5301e37b3dfdb051569"
+
+[module.symbols]
+CommentSide = "redcode_app::session_ui::pierre::commented_lines::CommentSide"
+markCommentedDiffLines = "redcode_app::session_ui::pierre::commented_lines::mark_commented_diff_lines"
+markCommentedFileLines = "redcode_app::session_ui::pierre::commented_lines::mark_commented_file_lines"
+
+[[module]]
 ts = "packages/session-ui/src/pierre/diff-selection.ts"
 status = "ported"
 rust = "session_ui/pierre/diff_selection.rs"
@@ -5412,6 +5428,61 @@ notifyShadowReady = "redcode_app::session_ui::pierre::file_runtime::notify_shado
 observeViewerScheme = "redcode_app::session_ui::pierre::file_runtime::observe_viewer_scheme"
 
 [[module]]
+ts = "packages/session-ui/src/pierre/file-selection.ts"
+status = "ported"
+rust = "session_ui/pierre/file_selection.rs"
+module = "redcode_app::session_ui::pierre::file_selection"
+ported_at = "2026-12-10T23:28:23Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/pierre/file-selection.ts" = "1ad6f2804b8adea6da67501b1a49eacdd8dd4238"
+
+[module.symbols]
+findCodeSelectionSide = "redcode_app::session_ui::pierre::file_selection::find_code_selection_side"
+findDiffLineNumber = "redcode_app::session_ui::pierre::file_selection::find_diff_line_number"
+findElement = "redcode_app::session_ui::pierre::file_selection::find_element"
+findFileLineNumber = "redcode_app::session_ui::pierre::file_selection::find_file_line_number"
+readShadowLineSelection = "redcode_app::session_ui::pierre::file_selection::read_shadow_line_selection"
+
+[[module]]
+ts = "packages/session-ui/src/pierre/index.ts"
+status = "ported"
+rust = "session_ui/pierre/mod.rs"
+module = "redcode_app::session_ui::pierre"
+ported_at = "2026-12-10T23:28:38Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/pierre/index.ts" = "01e572b9a4783e95bad0254c693a826206663418"
+
+[module.symbols]
+DiffProps = "redcode_app::session_ui::pierre::DiffProps"
+createDefaultOptions = "redcode_app::session_ui::pierre::create_default_options"
+styleVariables = "session_ui::pierre::STYLE_VARIABLES"
+
+[[module]]
+ts = "packages/session-ui/src/pierre/media.ts"
+status = "ported"
+rust = "session_ui/pierre/media.rs"
+module = "redcode_app::session_ui::pierre::media"
+ported_at = "2026-12-10T23:28:08Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/pierre/media.ts" = "180589505866f4748e275d27a15a07e7e5e24a5f"
+
+[module.symbols]
+MediaKind = "redcode_app::session_ui::pierre::media::MediaKind"
+dataUrlFromMediaValue = "redcode_app::session_ui::pierre::media::data_url_from_media_value"
+fileExtension = "redcode_app::session_ui::pierre::media::file_extension"
+hasMediaValue = "redcode_app::session_ui::pierre::media::has_media_value"
+isBinaryContent = "redcode_app::session_ui::pierre::media::is_binary_content"
+mediaKindFromPath = "redcode_app::session_ui::pierre::media::media_kind_from_path"
+normalizeMimeType = "redcode_app::session_ui::pierre::media::normalize_mime_type"
+svgTextFromValue = "redcode_app::session_ui::pierre::media::svg_text_from_value"
+
+[[module]]
 ts = "packages/session-ui/src/pierre/selection-bridge.ts"
 status = "ported"
 rust = "session_ui/pierre/selection_bridge.rs"
@@ -5446,6 +5517,22 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 acquireVirtualizer = "redcode_app::session_ui::pierre::virtualizer::acquire_virtualizer"
 virtualMetrics = "session_ui::pierre::virtualizer::VIRTUAL_METRICS"
+
+[[module]]
+ts = "packages/session-ui/src/pierre/worker.ts"
+status = "ported"
+rust = "session_ui/pierre/worker.rs"
+module = "redcode_app::session_ui::pierre::worker"
+ported_at = "2026-12-10T23:28:16Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/pierre/worker.ts" = "0dbfb06d00606f71f96b7f88e9c2b7c5da2329a7"
+
+[module.symbols]
+getWorkerPool = "redcode_app::session_ui::pierre::worker::get_worker_pool"
+getWorkerPools = "redcode_app::session_ui::pierre::worker::get_worker_pools"
+workerFactory = "redcode_app::session_ui::pierre::worker::worker_factory"
 
 [[module]]
 ts = "packages/session-ui/src/timeline/detail.ts"
@@ -5663,6 +5750,68 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 IconName = "redcode_app::ui::components::provider_icons::types::IconName"
 iconNames = "ui::components::provider_icons::types::ICON_NAMES"
+
+[[module]]
+ts = "packages/ui/src/context/dialog.tsx"
+status = "ported"
+rust = "ui/context/dialog.rs"
+module = "redcode_app::ui::context::dialog"
+ported_at = "2026-12-10T23:28:01Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/context/dialog.tsx" = "6446d1d4096c96417c67262b717f388ab5d91efe"
+
+[module.symbols]
+DialogProvider = "redcode_app::ui::context::dialog::DialogProvider"
+useDialog = "redcode_app::ui::context::dialog::use_dialog"
+useDialogLayer = "redcode_app::ui::context::dialog::use_dialog_layer"
+useNativeDialog = "redcode_app::ui::context::dialog::use_native_dialog"
+
+[[module]]
+ts = "packages/ui/src/context/helper.tsx"
+status = "ported"
+rust = "ui/context/helper.rs"
+module = "redcode_app::ui::context::helper"
+ported_at = "2026-12-10T23:27:52Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/context/helper.tsx" = "d6d1b4b7df24e5654003b92aa06ceb605a2f5b41"
+
+[module.symbols]
+createSimpleContext = "redcode_app::ui::context::helper::create_simple_context"
+
+[[module]]
+ts = "packages/ui/src/context/i18n.tsx"
+status = "ported"
+rust = "ui/context/i18n.rs"
+module = "redcode_app::ui::context::i18n"
+ported_at = "2026-12-10T23:27:39Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/ui/src/context/i18n.test.ts"]
+
+[module.ts_blobs]
+"packages/ui/src/context/i18n.test.ts" = "8fac26e7205f0c0a2ec6aed00572350eba0dc11a"
+"packages/ui/src/context/i18n.tsx" = "016e01ed865f55ba0992545222b45915d3b5a393"
+
+[module.symbols]
+I18nProvider = "redcode_app::ui::context::i18n::I18nProvider"
+UiI18n = "redcode_app::ui::context::i18n::UiI18n"
+UiI18nKey = "redcode_app::ui::context::i18n::UiI18nKey"
+UiI18nLocaleKey = "redcode_app::ui::context::i18n::UiI18nLocaleKey"
+UiI18nOrdinaryKey = "redcode_app::ui::context::i18n::UiI18nOrdinaryKey"
+UiI18nParams = "redcode_app::ui::context::i18n::UiI18nParams"
+UiI18nPluralKey = "redcode_app::ui::context::i18n::UiI18nPluralKey"
+UiI18nPluralLookupKey = "redcode_app::ui::context::i18n::UiI18nPluralLookupKey"
+UiI18nSource = "redcode_app::ui::context::i18n::UiI18nSource"
+UiPluralCategory = "redcode_app::ui::context::i18n::UiPluralCategory"
+UiTranslate = "redcode_app::ui::context::i18n::UiTranslate"
+createUiI18n = "redcode_app::ui::context::i18n::create_ui_i18n"
+localizedListSeparator = "redcode_app::ui::context::i18n::localized_list_separator"
+pluralCategory = "redcode_app::ui::context::i18n::plural_category"
+pluralKey = "redcode_app::ui::context::i18n::plural_key"
+useI18n = "redcode_app::ui::context::i18n::use_i18n"
 
 [[module]]
 ts = "packages/ui/src/data-display/project-avatar/data.ts"
