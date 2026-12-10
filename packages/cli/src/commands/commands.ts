@@ -473,6 +473,28 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
             ),
           },
         }),
+        Spec.make("connect", {
+          description: "Connect this machine to a coordinator over an outbound reverse WebSocket tunnel (NAT/K8s friendly)",
+          params: {
+            invitation: Argument.string("invitation").pipe(Argument.optional),
+            coordinator: Flag.string("coordinator").pipe(
+              Flag.optional,
+              Flag.withDescription("Coordinator base URL when reconnecting with --id and --token"),
+            ),
+            id: Flag.string("id").pipe(
+              Flag.optional,
+              Flag.withDescription("Registered tunnel worker ID when reconnecting"),
+            ),
+            token: Flag.string("token").pipe(
+              Flag.optional,
+              Flag.withDescription("Scoped worker reconnect token (or set REDCODE_WORKER_TOKEN)"),
+            ),
+            directory: Flag.string("directory").pipe(
+              Flag.optional,
+              Flag.withDescription("Absolute checkout directory to expose on initial invitation enrollment"),
+            ),
+          },
+        }),
         Spec.make("add", {
           description: "Register a worker checkout; credentials stay in an environment variable",
           params: {

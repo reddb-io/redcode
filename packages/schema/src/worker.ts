@@ -37,7 +37,12 @@ export const LocalRegistration = Schema.Struct({
   ...Slot,
   kind: Schema.Literal("local"),
 }).annotate({ identifier: "Worker.LocalRegistration" })
-export const Registration = Schema.Union([LocalRegistration, RemoteRegistration]).annotate({
+export const TunnelRegistration = Schema.Struct({
+  ...Slot,
+  tokenEnv: Name,
+  kind: Schema.Literal("tunnel"),
+}).annotate({ identifier: "Worker.TunnelRegistration" })
+export const Registration = Schema.Union([LocalRegistration, TunnelRegistration, RemoteRegistration]).annotate({
   identifier: "Worker.Registration",
 })
 export type Registration = typeof Registration.Type

@@ -65,7 +65,10 @@ export default function AgentHosts(props: { server: ServerConnection.Any; memory
               id: status.worker.id,
               name: status.worker.id,
               description: status.worker.directories.join(" · "),
-              keywords: [status.worker.url, ...status.worker.tags],
+              keywords: [
+                status.worker.kind === "tunnel" ? `tunnel://${status.worker.id}` : status.worker.url,
+                ...status.worker.tags,
+              ],
               connection:
                 connected() && !workers.isError && workers.data?.available ? status.connection : ("unchecked" as const),
             },

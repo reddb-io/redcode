@@ -506,6 +506,7 @@ import type {
   WorkersRevokeInvitationOutput,
   WorkersEnrollInput,
   WorkersEnrollOutput,
+  WorkersTunnelOutput,
   WorkersControlInput,
   WorkersControlOutput,
   WorkersMemoryInput,
@@ -4331,6 +4332,17 @@ export function make(options: ClientOptions) {
               password: input["password"],
               directories: input["directories"],
             },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      tunnel: (requestOptions?: RequestOptions) =>
+        request<WorkersTunnelOutput>(
+          {
+            method: "GET",
+            path: `/api/workers/tunnel`,
             successStatus: 200,
             declaredStatuses: [400, 401, 403, 409],
             empty: false,

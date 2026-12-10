@@ -8,11 +8,12 @@ import { Flock } from "@opencode/util/flock"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Schema } from "effect"
 import { mkdir, readdir, rename, rm } from "node:fs/promises"
-import { randomBytes, randomUUID } from "node:crypto"
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import path from "node:path"
 import type { OpenCodeClient } from "@opencode/client/promise"
 import { realpath } from "node:fs/promises"
 import { WorkerPool } from "./worker-pool"
+import { createWorkerTunnelHub, type WorkerTunnelHub } from "./worker-tunnel"
 import { InfrastructureAccess } from "./infrastructure-access"
 import { ServerAccess } from "@opencode/protocol/server-access"
 import { UnauthorizedError } from "@opencode/protocol/errors"
@@ -25,6 +26,12 @@ export interface Interface {
   readonly invite: (input: Worker.InvitationRequest, scope?: ServerAccess.Principal) => Promise<Worker.Invitation>
   readonly revokeInvitation: (code: string, scope?: ServerAccess.Principal) => Promise<void>
   readonly enroll: (input: Worker.Enrollment) => Promise<Worker.Status>
+  readonly enrollTunnel: (input: {
+    code: string
+    directories: readonly string[]
+  }) => Promise<{ worker: typeof Worker.TunnelRegistration.Type; token: string }>
+  readonly authenticateTunnel: (workerID: string, token: string) => Promise<typeof Worker.TunnelRegistration.Type>
+  readonly tunnel: WorkerTunnelHub
   readonly list: (scope?: ServerAccess.Principal) => Promise<Worker.Snapshot>
   readonly add: (
     input: Worker.Register | typeof Worker.LocalRegistration.Type,
@@ -116,6 +123,8 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
         error: undefined as string | undefined,
       }
       const coordinator = randomUUID()
+      const tunnelHub = createWorkerTunnelHub()
+      const tunnelFetch = (workerID: string) => tunnelHub.fetch(workerID)
       const connections = new Map<string, Worker.Status>()
       const failures = new Map<string, string>()
       const name = (id: string) => Schema.decodeUnknownSync(Worker.Name)(id)
@@ -127,7 +136,7 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
         const registry = await WorkerPool.readConfig(file)
         const secrets = await Promise.all(
           registry.workers
-            .filter((worker) => worker.kind !== "local")
+            .filter((worker) => worker.kind !== "local" && worker.kind !== "tunnel")
             .map(async (worker) => {
               const stored = await run(credential.get(Credential.ID.make(worker.passwordEnv)))
               return [
@@ -175,6 +184,7 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
       const input = async (id: string) => ({
         coordinator,
         local: local?.client,
+        tunnel: tunnelFetch,
         config: path.join(folder(id), "registry.json"),
         manifest: path.join(folder(id), "manifest.json"),
         report: path.join(folder(id), "report.json"),
@@ -222,7 +232,7 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
             !(
               await Promise.all(
                 registry.workers
-                  .filter((worker) => worker.kind !== "local")
+                  .filter((worker) => worker.kind !== "local" && worker.kind !== "tunnel")
                   .map(async (worker) => {
                     const allowed = await permitted(worker, scope)
                     return !!allowed && allowed.directories.length === worker.directories.length
@@ -234,6 +244,35 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
         }
         return item
       }
+      const crossBatchState = async (excludeBatchID: string) => {
+        const busySlots = new Set<string>()
+        const reservedByOrigin = new Map<string, { cpu: number; memoryBytes: number }>()
+        const others = (await all()).filter((item) => item.id !== excludeBatchID && !terminal(item.report))
+        for (const item of others) {
+          if (!item.report) continue
+          const registry = await WorkerPool.readConfig(path.join(folder(item.id), "registry.json")).catch(() => undefined)
+          for (const entry of item.report.tasks) {
+            if (entry.state === "queued" || ["succeeded", "failed", "interrupted"].includes(entry.state)) continue
+            const worker = registry?.workers.find((candidate) => candidate.id === entry.worker)
+            if (worker && entry.directory) busySlots.add(WorkerPool.slotKey(worker, entry.directory))
+            if (entry.url) {
+              const resources = item.manifest.tasks.find((task) => task.id === entry.id)?.resources
+              if (resources) {
+                const current = reservedByOrigin.get(entry.url) ?? { cpu: 0, memoryBytes: 0 }
+                reservedByOrigin.set(entry.url, {
+                  cpu: current.cpu + resources.cpu,
+                  memoryBytes: current.memoryBytes + resources.memoryBytes,
+                })
+              }
+            }
+          }
+        }
+        return {
+          busySlots,
+          externalReserved: (worker: Worker.Registration) =>
+            reservedByOrigin.get(WorkerPool.placement(worker)) ?? { cpu: 0, memoryBytes: 0 },
+        }
+      }
       const pump = async () => {
         if (state.error || state.busy || abort.signal.aborted || (local && !local.ready())) return
         state.busy = true
@@ -242,12 +281,18 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
             .filter((item) => !terminal(item.report))
             .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
           for (const item of pending) {
-            await WorkerPool.run({ ...(await input(item.id)), timeoutMs: 500, pollMs: 100 }).then(
+            const cross = await crossBatchState(item.id)
+            await WorkerPool.run({
+              ...(await input(item.id)),
+              busySlots: cross.busySlots,
+              externalReserved: cross.externalReserved,
+              timeoutMs: 500,
+              pollMs: 100,
+            }).then(
               () => failures.delete(item.id),
               () => failures.set(item.id, "Could not observe this batch. Check worker connections and credentials."),
             )
-            // One durable batch reserves the registry until all of its tasks are terminal.
-            if (!terminal((await batch(item.id)).report)) break
+            if (!terminal((await batch(item.id)).report)) continue
             const metadata = Schema.decodeUnknownSync(Metadata)(
               await Bun.file(path.join(folder(item.id), "batch.json")).json(),
             )
@@ -284,7 +329,7 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
           const secrets = await environment()
           await Promise.all(
             registry.workers.map(async (worker) => {
-              const health = await WorkerPool.health(worker, secrets, local?.client).catch(() => undefined)
+              const health = await WorkerPool.health(worker, secrets, local?.client, tunnelFetch).catch(() => undefined)
               connections.set(worker.id, {
                 worker,
                 connection: health ? "online" : "offline",
@@ -305,7 +350,12 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
           Effect.forkScoped,
         )
         // Abort dispatch before joining the pump, then release ownership after its journal writes finish.
-        yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            abort.abort()
+            tunnelHub.closeAll()
+          }),
+        )
       }
       const mutate = <A>(operation: () => Promise<A>) => {
         ready()
@@ -331,8 +381,6 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
           const access = await verify(scope.token, resourceID)
           if (access.ownerRole !== "admin" || access.ownerID !== scope.access.ownerID) throw denied()
         }
-        if ((await all()).some((item) => !terminal(item.report)))
-          throw new Error("Finish the current batch before changing workers")
         if ("kind" in value) {
           if (!local?.ready()) throw new Error("Local batches require a ready server listener")
           const worker = {
@@ -357,6 +405,7 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
           (await WorkerPool.readConfig(config)).workers.some(
             (item) =>
               item.kind !== "local" &&
+              item.kind !== "tunnel" &&
               item.resourceID === value.resourceID &&
               item.environmentID !== value.environmentID &&
               (item.environmentID || value.environmentID),
@@ -421,49 +470,49 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
           ready()
           const worker = (await WorkerPool.readConfig(config)).workers.find((worker) => worker.id === id)
           if (!worker || !(await permitted(worker, scope))) throw denied()
-          return WorkerPool.resources(worker, await environment(), local?.client)
+          return WorkerPool.resources(worker, await environment(), local?.client, tunnelFetch)
         },
         memory: async (id, scope) => {
           ready()
           const worker = (await WorkerPool.readConfig(config)).workers.find((worker) => worker.id === id)
           if (!worker || !(await permitted(worker, scope)) || (scope && scope.access.ownerRole !== "admin"))
             throw denied()
-          return WorkerPool.memory(worker, await environment(), local?.client)
+          return WorkerPool.memory(worker, await environment(), local?.client, tunnelFetch)
         },
         memoryCaptures: async (id, scope) => {
           ready()
           const worker = (await WorkerPool.readConfig(config)).workers.find((worker) => worker.id === id)
           if (!worker || !(await permitted(worker, scope)) || (scope && scope.access.ownerRole !== "admin"))
             throw denied()
-          return WorkerPool.memoryCaptures(worker, await environment(), local?.client)
+          return WorkerPool.memoryCaptures(worker, await environment(), local?.client, tunnelFetch)
         },
         startMemoryCapture: async (id, capture, scope) => {
           ready()
           const worker = (await WorkerPool.readConfig(config)).workers.find((worker) => worker.id === id)
           if (!worker || !(await permitted(worker, scope)) || (scope && scope.access.ownerRole !== "admin"))
             throw denied()
-          return WorkerPool.startMemoryCapture(worker, await environment(), capture, local?.client)
+          return WorkerPool.startMemoryCapture(worker, await environment(), capture, local?.client, tunnelFetch)
         },
         cancelMemoryCapture: async (id, captureID, scope) => {
           ready()
           const worker = (await WorkerPool.readConfig(config)).workers.find((worker) => worker.id === id)
           if (!worker || !(await permitted(worker, scope)) || (scope && scope.access.ownerRole !== "admin"))
             throw denied()
-          return WorkerPool.cancelMemoryCapture(worker, await environment(), captureID, local?.client)
+          return WorkerPool.cancelMemoryCapture(worker, await environment(), captureID, local?.client, tunnelFetch)
         },
         deleteMemoryCapture: async (id, captureID, scope) => {
           ready()
           const worker = (await WorkerPool.readConfig(config)).workers.find((worker) => worker.id === id)
           if (!worker || !(await permitted(worker, scope)) || (scope && scope.access.ownerRole !== "admin"))
             throw denied()
-          return WorkerPool.deleteMemoryCapture(worker, await environment(), captureID, local?.client)
+          return WorkerPool.deleteMemoryCapture(worker, await environment(), captureID, local?.client, tunnelFetch)
         },
         downloadMemoryCapture: async (id, captureID, scope) => {
           ready()
           const worker = (await WorkerPool.readConfig(config)).workers.find((worker) => worker.id === id)
           if (!worker || !(await permitted(worker, scope)) || (scope && scope.access.ownerRole !== "admin"))
             throw denied()
-          return WorkerPool.downloadMemoryCapture(worker, await environment(), captureID, local?.client)
+          return WorkerPool.downloadMemoryCapture(worker, await environment(), captureID, local?.client, tunnelFetch)
         },
         list: async (scope) => {
           if (state.error) return { available: false, reason: state.error, workers: [], batches: [] }
@@ -536,14 +585,79 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
             invitations.delete(value.code)
             return result
           }),
+        tunnel: tunnelHub,
+        enrollTunnel: (value) =>
+          mutate(async () => {
+            const invitation = invitations.get(value.code)
+            if (!invitation || invitation.expiresAt <= Date.now()) {
+              invitations.delete(value.code)
+              throw new UnauthorizedError({ message: "Worker invitation expired, revoked or already used" })
+            }
+            if ((await WorkerPool.readConfig(config)).workers.some((worker) => worker.id === invitation.id))
+              throw new Error("This worker ID is already registered")
+            const directories = Schema.decodeUnknownSync(Worker.TunnelRegistration.fields.directories)(value.directories)
+            const token = randomBytes(32).toString("base64url")
+            const stored = await run(
+              credential.create({
+                integrationID: Integration.ID.make(`redcode-worker-tunnel:${invitation.id}`),
+                value: { type: "key", key: token },
+                activate: false,
+              }),
+            )
+            const worker: typeof Worker.TunnelRegistration.Type = {
+              id: invitation.id,
+              kind: "tunnel",
+              directories,
+              tags: invitation.tags,
+              tokenEnv: stored.id,
+            }
+            await WorkerPool.add(config, worker).catch(async (error: unknown) => {
+              await run(credential.remove(stored.id))
+              throw error
+            })
+            invitations.delete(value.code)
+            connections.set(worker.id, { worker, connection: "online" })
+            return { worker, token }
+          }),
+        authenticateTunnel: async (id, token) => {
+          ready()
+          const worker = (await WorkerPool.readConfig(config)).workers.find((entry) => entry.id === id)
+          if (!worker || worker.kind !== "tunnel")
+            throw new UnauthorizedError({ message: "Tunnel worker is not registered" })
+          const stored = await run(credential.get(Credential.ID.make(worker.tokenEnv)))
+          if (
+            !stored ||
+            stored.integrationID !== `redcode-worker-tunnel:${worker.id}` ||
+            stored.value.type !== "key"
+          )
+            throw new UnauthorizedError({ message: "Tunnel worker credential is invalid" })
+          const actual = Buffer.from(token)
+          const expected = Buffer.from(stored.value.key)
+          if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
+            throw new UnauthorizedError({ message: "Tunnel worker token is invalid" })
+          connections.set(worker.id, { worker, connection: "online" })
+          return worker
+        },
         remove: (id, scope) =>
           mutate(async () => {
             manage(scope)
-            if ((await all()).some((item) => !terminal(item.report)))
-              throw new Error("Finish the current batch before changing workers")
+            const activeBatches = (await all()).filter((item) => !terminal(item.report))
+            const busy = activeBatches.some(
+              (item) =>
+                item.report?.tasks.some(
+                  (entry) =>
+                    entry.worker === id && !["succeeded", "failed", "interrupted"].includes(entry.state),
+                ) || item.manifest.tasks.some((task) => task.worker === id),
+            )
+            if (busy) throw new Error("Wait for active tasks assigned to this worker to finish before removing it")
             const worker = (await WorkerPool.readConfig(config)).workers.find((entry) => entry.id === id)
             await WorkerPool.remove(config, id)
-            if (worker && worker.kind !== "local") await run(credential.remove(Credential.ID.make(worker.passwordEnv)))
+            if (worker?.kind === "tunnel") {
+              tunnelHub.disconnect(id)
+              await run(credential.remove(Credential.ID.make(worker.tokenEnv)))
+            } else if (worker && worker.kind !== "local") {
+              await run(credential.remove(Credential.ID.make(worker.passwordEnv)))
+            }
             connections.delete(id)
           }),
         probe: async (id, scope) => {
@@ -552,7 +666,9 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
           if (!worker) throw new Error("Worker does not exist")
           const authorized = await permitted(worker, scope)
           if (!authorized) throw denied()
-          const health = await WorkerPool.health(worker, await environment(), local?.client).catch(() => undefined)
+          const health = await WorkerPool.health(worker, await environment(), local?.client, tunnelFetch).catch(
+            () => undefined,
+          )
           const status: Worker.Status = {
             worker: authorized,
             connection: health ? "online" : "offline",
@@ -569,8 +685,6 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
         },
         submit: (manifest, scope) =>
           mutate(async () => {
-            if (state.busy || (await all()).some((item) => !terminal(item.report)))
-              throw new Error("Finish the current batch before submitting another")
             const original = await WorkerPool.readConfig(config)
             const registry = {
               workers: (await Promise.all(original.workers.map((worker) => permitted(worker, scope)))).filter(
@@ -586,7 +700,11 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
                   (worker) =>
                     (!task.worker || task.worker === worker.id) &&
                     (task.tags ?? []).every((tag) => worker.tags.includes(tag)) &&
-                    (worker.kind === "local" ? local?.ready() : secrets[worker.passwordEnv]),
+                    (worker.kind === "local"
+                      ? local?.ready()
+                      : worker.kind === "tunnel"
+                        ? true
+                        : secrets[worker.passwordEnv]),
                 )
               )
                 throw new Error(`No authenticated eligible worker for task ${task.id}`)
@@ -627,7 +745,15 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
             if (state.busy) throw new Error("The coordinator is observing this batch; try again shortly")
             state.busy = true
             try {
-              await WorkerPool.run({ ...(await input(id)), recoverTask: name(task), timeoutMs: 500, pollMs: 100 })
+              const cross = await crossBatchState(id)
+              await WorkerPool.run({
+                ...(await input(id)),
+                busySlots: cross.busySlots,
+                externalReserved: cross.externalReserved,
+                recoverTask: name(task),
+                timeoutMs: 500,
+                pollMs: 100,
+              })
               failures.delete(id)
             } finally {
               state.busy = false

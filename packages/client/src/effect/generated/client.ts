@@ -508,6 +508,7 @@ import type {
   WorkersRevokeInvitationOutput,
   WorkersEnrollInput,
   WorkersEnrollOutput,
+  WorkersTunnelOutput,
   WorkersControlInput,
   WorkersControlOutput,
   WorkersMemoryInput,
@@ -3223,6 +3224,9 @@ const EndpointWorkersEnroll = (raw: RawClient["server.workers"]) => (input: Work
     }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointWorkersTunnel = (raw: RawClient["server.workers"]) => () =>
+  preserveEffect<WorkersTunnelOutput>()(raw["workers.tunnel"]({}).pipe(Effect.mapError(mapClientError)))
+
 type WorkersControlRequest = Parameters<RawClient["server.workers"]["workers.control"]>[0]
 const EndpointWorkersControl = (raw: RawClient["server.workers"]) => (input: WorkersControlInput) =>
   preserveEffect<WorkersControlOutput>()(
@@ -3362,6 +3366,7 @@ const adaptGroupWorkers = (raw: RawClient["server.workers"]) => ({
   invite: EndpointWorkersInvite(raw),
   revokeInvitation: EndpointWorkersRevokeInvitation(raw),
   enroll: EndpointWorkersEnroll(raw),
+  tunnel: EndpointWorkersTunnel(raw),
   control: EndpointWorkersControl(raw),
   memory: EndpointWorkersMemory(raw),
   memoryCaptures: EndpointWorkersMemoryCaptures(raw),

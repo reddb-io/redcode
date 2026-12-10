@@ -47,6 +47,7 @@ const Handlers = Runtime.handlers(Commands, {
   },
   workers: {
     join: () => import("./commands/handlers/workers/join"),
+    connect: () => import("./commands/handlers/workers/connect"),
     add: () => import("./commands/handlers/workers/add"),
     list: () => import("./commands/handlers/workers/list"),
     remove: () => import("./commands/handlers/workers/remove"),

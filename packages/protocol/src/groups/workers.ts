@@ -6,11 +6,18 @@ import { ConsoleForbiddenError } from "../console.js"
 import { HostResources } from "@opencode/schema/host-resources"
 import { Memory } from "@opencode/schema/memory"
 
-/** Public instructions and capability redemption only; every other worker operation requires host authentication. */
+export const WORKER_TUNNEL_PATH = "/api/workers/tunnel"
+export const WORKER_TUNNEL_INVITATION_HEADER = "x-redcode-worker-invitation"
+export const WORKER_TUNNEL_DIRECTORIES_HEADER = "x-redcode-worker-directories"
+export const WORKER_TUNNEL_ID_HEADER = "x-redcode-worker-id"
+export const WORKER_TUNNEL_TOKEN_HEADER = "x-redcode-worker-token"
+
+/** Public instructions, enrollment redemption, and worker-authenticated reverse tunnel only; every other worker operation requires host authentication. */
 export function isWorkerEnrollmentRequest(method: string, url: URL) {
   return (
     (method === "POST" && url.pathname === "/api/workers/enroll") ||
-    (method === "GET" && url.pathname === "/auth/worker")
+    (method === "GET" && url.pathname === "/auth/worker") ||
+    (method === "GET" && url.pathname === WORKER_TUNNEL_PATH)
   )
 }
 
@@ -55,6 +62,21 @@ export const WorkersGroup = HttpApiGroup.make("server.workers")
       OpenApi.annotations({
         identifier: "workers.enroll",
         summary: "Enroll a reachable worker using a single-use invitation",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("workers.tunnel", WORKER_TUNNEL_PATH, {
+      success: Schema.Boolean,
+      error: [InvalidRequestError, UnauthorizedError],
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "workers.tunnel",
+        summary: "Connect a NAT or Kubernetes worker over an outbound reverse WebSocket tunnel",
+        transform: (operation) => ({
+          ...operation,
+          "x-websocket": true,
+        }),
       }),
     ),
   )

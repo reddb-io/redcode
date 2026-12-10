@@ -3228,6 +3228,15 @@ export type WorkerLocalRegistration = {
   kind: "local"
 }
 
+export type WorkerTunnelRegistration = {
+  id: WorkerName
+  directories: Array<string>
+  tags: Array<string>
+  resourceID?: string
+  tokenEnv: WorkerName
+  kind: "tunnel"
+}
+
 export type WorkerEnvironmentInfo = {
   id: WorkerName
   repository: string
@@ -3876,7 +3885,7 @@ export type WorkerEnvironmentSnapshot = {
   environments: Array<WorkerEnvironmentInfo>
 }
 
-export type WorkerRegistration = WorkerLocalRegistration | WorkerRemoteRegistration
+export type WorkerRegistration = WorkerLocalRegistration | WorkerTunnelRegistration | WorkerRemoteRegistration
 
 export type WorkerReport = { fingerprint: string; tasks: Array<WorkerEntry> }
 
@@ -13734,6 +13743,8 @@ export type WorkersEnrollInput = {
 }
 
 export type WorkersEnrollOutput = WorkerStatus
+
+export type WorkersTunnelOutput = boolean
 
 export type WorkersControlInput = {
   readonly id: { readonly id: string }["id"]

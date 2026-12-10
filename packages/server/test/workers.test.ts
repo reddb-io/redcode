@@ -854,9 +854,18 @@ it.live(
       expect(running.report!.tasks.find((item) => item.id === "three")!.state).toBe("queued")
       expect(assigned.map((item) => item.url)).toEqual(["local", "local"])
       yield* Effect.promise(async () => {
+        await expect(api.workers.remove({ id: "first" })).rejects.toThrow("active tasks")
         await expect(
-          api.workers.local.add({ kind: "local", id: "while-busy", directories: [directory.path], tags: [] }),
-        ).rejects.toThrow("Finish")
+          api.workers.local.add({ kind: "local", id: "duplicate-slot", directories: [first.path], tags: [] }),
+        ).rejects.toThrow("already registered")
+        const added = await api.workers.local.add({
+          kind: "local",
+          id: "while-busy",
+          directories: [directory.path],
+          tags: [],
+        })
+        expect(added.worker.id).toBe("while-busy")
+        await api.workers.remove({ id: "while-busy" })
       })
       yield* llm.always(TestLLM.text("Native result", "native-result"))
       yield* Effect.promise(() => api.workers.control({ id: batch.id, payload: { kind: "interrupt", task: "one" } }))

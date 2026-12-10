@@ -8130,6 +8130,9 @@ export type WorkersEnrollInput = {
 export type WorkersEnrollOutput = Worker.Status
 export type WorkersEnrollOperation<E = never> = (input: WorkersEnrollInput) => Effect.Effect<WorkersEnrollOutput, E>
 
+export type WorkersTunnelOutput = boolean
+export type WorkersTunnelOperation<E = never> = () => Effect.Effect<WorkersTunnelOutput, E>
+
 export type WorkersControlInput = { readonly id: Worker.Name; readonly payload: Worker.Control }
 export type WorkersControlOutput = void
 export type WorkersControlOperation<E = never> = (input: WorkersControlInput) => Effect.Effect<WorkersControlOutput, E>
@@ -8306,6 +8309,7 @@ export interface WorkersApi<E = never> {
   readonly invite: WorkersInviteOperation<E>
   readonly revokeInvitation: WorkersRevokeInvitationOperation<E>
   readonly enroll: WorkersEnrollOperation<E>
+  readonly tunnel: WorkersTunnelOperation<E>
   readonly control: WorkersControlOperation<E>
   readonly memory: WorkersMemoryOperation<E>
   readonly memoryCaptures: WorkersMemoryCapturesOperation<E>

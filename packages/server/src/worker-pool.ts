@@ -11,6 +11,7 @@ import { WorkerLease } from "@opencode/schema/worker-lease"
 import { ServerCapabilities } from "@opencode/schema/server-capabilities"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { resourceQueueReason } from "./worker-placement"
+import type { WorkerTunnelFetch } from "./worker-tunnel"
 import {
   OpenCode,
   isInvalidRequestError,
@@ -52,18 +53,23 @@ type BatchInput = {
   /** A coordinator runtime incarnation, never restored from its task journal. */
   coordinator?: string
   local?: () => OpenCodeClient
+  tunnel?: WorkerTunnelFetch
 }
 const localCoordinator = randomUUID()
+
+export function slotKey(worker: Worker.Registration, directory: string) {
+  return JSON.stringify([
+    placement(worker),
+    worker.kind === "local" || worker.kind === "tunnel" ? null : (worker.environmentID ?? null),
+    directory,
+  ])
+}
 
 export async function readConfig(file: string): Promise<Config> {
   const config = await read(file, Config, { workers: [] })
   const ids = config.workers.map((worker) => worker.id)
   if (new Set(ids).size !== ids.length) throw new Error("Worker IDs must be unique")
-  const slots = config.workers.flatMap((worker) =>
-    worker.directories.map((directory) =>
-      JSON.stringify([placement(worker), (worker.kind === "local" ? null : worker.environmentID) ?? null, directory]),
-    ),
-  )
+  const slots = config.workers.flatMap((worker) => worker.directories.map((directory) => slotKey(worker, directory)))
   if (new Set(slots).size !== slots.length) throw new Error("Each server checkout may belong to only one worker slot")
   config.workers.forEach((worker) => placement(worker))
   return config
@@ -86,12 +92,8 @@ export async function add(file: string, worker: Worker.Registration) {
       const config = await readConfig(file)
       if (config.workers.some((item) => item.id === worker.id)) throw new Error(`Worker ${worker.id} already exists`)
       if (
-        config.workers.some(
-          (item) =>
-            placement(item) === placement(worker) &&
-            (item.kind === "local" ? undefined : item.environmentID) ===
-              (worker.kind === "local" ? undefined : worker.environmentID) &&
-            item.directories.some((dir) => worker.directories.includes(dir)),
+        config.workers.some((item) =>
+          item.directories.some((dir) => worker.directories.some((next) => slotKey(item, dir) === slotKey(worker, next))),
         )
       )
         throw new Error("This server checkout is already registered")
@@ -119,9 +121,10 @@ export async function health(
   worker: Worker.Registration,
   environment: Readonly<Record<string, string | undefined>> = process.env,
   local?: () => OpenCodeClient,
+  tunnel?: WorkerTunnelFetch,
 ) {
   const started = performance.now()
-  const api = client(worker, environment, local)
+  const api = client(worker, environment, local, tunnel)
   const signal = AbortSignal.timeout(5_000)
   const [system, info] = await Promise.all([api.server.system({ signal }), api.server.info({ signal })])
   const capabilities = info.capabilities
@@ -142,6 +145,8 @@ export async function run(
     recoverTask?: string
     onUpdate?: (entry: Entry) => void
     authorize?: (worker: Worker.Registration, directory: string) => Promise<void>
+    busySlots?: ReadonlySet<string>
+    externalReserved?: (worker: Worker.Registration) => { cpu: number; memoryBytes: number }
   },
 ) {
   if (
@@ -184,7 +189,7 @@ export async function run(
   })
   // Missing credentials fail before any remote Session is created; they are never persisted in the registry/report.
   const clients = new Map(
-    config.workers.map((worker) => [worker.id, client(worker, input.environment ?? process.env, input.local)]),
+    config.workers.map((worker) => [worker.id, client(worker, input.environment ?? process.env, input.local, input.tunnel)]),
   )
   if (report.tasks.every(terminal)) {
     await rm(`${input.config}.batch.json`, { force: true })
@@ -226,8 +231,9 @@ export async function run(
     samples.set(origin, { startedAt: Date.now(), pending })
     return pending
   }
-  const reserved = (worker: Worker.Registration) =>
-    report.tasks
+  const reserved = (worker: Worker.Registration) => {
+    const external = input.externalReserved?.(worker) ?? { cpu: 0, memoryBytes: 0 }
+    return report.tasks
       .filter((entry) => entry.url === placement(worker) && entry.state !== "queued" && !terminal(entry))
       .reduce(
         (budget, entry) => {
@@ -237,8 +243,9 @@ export async function run(
             memoryBytes: budget.memoryBytes + (resources?.memoryBytes ?? 0),
           }
         },
-        { cpu: 0, memoryBytes: 0 },
+        external,
       )
+  }
   const update = async (entry: Entry) => {
     const index = report.tasks.findIndex((item) => item.id === entry.id)
     if (JSON.stringify(report.tasks[index]) === JSON.stringify(entry)) return
@@ -561,6 +568,7 @@ export async function run(
       .flatMap(({ worker }) =>
         worker.directories.map(async (directory) => {
           if (
+            input.busySlots?.has(slotKey(worker, directory)) ||
             report.tasks.some(
               (entry) => entry.worker === worker.id && entry.directory === directory && !terminal(entry),
             )
@@ -692,6 +700,7 @@ export async function run(
     const free = candidates.filter(({ worker }) =>
       worker.directories.some(
         (directory) =>
+          !input.busySlots?.has(slotKey(worker, directory)) &&
           !report.tasks.some(
             (item) =>
               item.url === placement(worker) &&
@@ -737,7 +746,7 @@ export async function collect(input: BatchInput & { task: string; output: string
     throw new Error("Collect requires a terminal task with recorded Session and message IDs")
   const worker = config.workers.find((worker) => worker.id === entry.worker)
   if (!worker || placement(worker) !== entry.url) throw new Error("Saved worker placement does not match the registry")
-  const api = client(worker, input.environment ?? process.env, input.local)
+  const api = client(worker, input.environment ?? process.env, input.local, input.tunnel)
   const options = { signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(input.signal ? [input.signal] : [])]) }
   const session = await api.session.get({ sessionID: entry.sessionID }, options)
   const active = await api.session.active(options)
@@ -839,24 +848,27 @@ export async function resources(
   worker: Worker.Registration,
   environment: Readonly<Record<string, string | undefined>>,
   local?: () => OpenCodeClient,
+  tunnel?: WorkerTunnelFetch,
 ) {
-  return client(worker, environment, local).server.resources({ signal: AbortSignal.timeout(5_000) })
+  return client(worker, environment, local, tunnel).server.resources({ signal: AbortSignal.timeout(5_000) })
 }
 
 export async function memory(
   worker: Worker.Registration,
   environment: Readonly<Record<string, string | undefined>>,
   local?: () => OpenCodeClient,
+  tunnel?: WorkerTunnelFetch,
 ) {
-  return client(worker, environment, local).server.memory({ signal: AbortSignal.timeout(15_000) })
+  return client(worker, environment, local, tunnel).server.memory({ signal: AbortSignal.timeout(15_000) })
 }
 
 export async function memoryCaptures(
   worker: Worker.Registration,
   environment: Readonly<Record<string, string | undefined>>,
   local?: () => OpenCodeClient,
+  tunnel?: WorkerTunnelFetch,
 ) {
-  return client(worker, environment, local)
+  return client(worker, environment, local, tunnel)
     .server.memoryCaptures({ signal: AbortSignal.timeout(15_000) })
     .then(Schema.decodeUnknownSync(Schema.Array(Memory.Capture)))
 }
@@ -866,8 +878,9 @@ export async function startMemoryCapture(
   environment: Readonly<Record<string, string | undefined>>,
   input: Memory.CaptureStart,
   local?: () => OpenCodeClient,
+  tunnel?: WorkerTunnelFetch,
 ) {
-  return client(worker, environment, local)
+  return client(worker, environment, local, tunnel)
     .server.startMemoryCapture(input, { signal: AbortSignal.timeout(15_000) })
     .then(Schema.decodeUnknownSync(Memory.Capture))
 }
@@ -877,8 +890,9 @@ export async function cancelMemoryCapture(
   environment: Readonly<Record<string, string | undefined>>,
   id: Memory.CaptureID,
   local?: () => OpenCodeClient,
+  tunnel?: WorkerTunnelFetch,
 ) {
-  return client(worker, environment, local)
+  return client(worker, environment, local, tunnel)
     .server.cancelMemoryCapture({ id }, { signal: AbortSignal.timeout(15_000) })
     .then(Schema.decodeUnknownSync(Memory.Capture))
 }
@@ -888,8 +902,9 @@ export async function deleteMemoryCapture(
   environment: Readonly<Record<string, string | undefined>>,
   id: Memory.CaptureID,
   local?: () => OpenCodeClient,
+  tunnel?: WorkerTunnelFetch,
 ) {
-  return client(worker, environment, local).server.deleteMemoryCapture({ id }, { signal: AbortSignal.timeout(15_000) })
+  return client(worker, environment, local, tunnel).server.deleteMemoryCapture({ id }, { signal: AbortSignal.timeout(15_000) })
 }
 
 export async function downloadMemoryCapture(
@@ -897,8 +912,9 @@ export async function downloadMemoryCapture(
   environment: Readonly<Record<string, string | undefined>>,
   id: Memory.CaptureID,
   local?: () => OpenCodeClient,
+  tunnel?: WorkerTunnelFetch,
 ) {
-  return client(worker, environment, local).server.downloadMemoryCapture(
+  return client(worker, environment, local, tunnel).server.downloadMemoryCapture(
     { id },
     { signal: AbortSignal.timeout(120_000) },
   )
@@ -946,7 +962,7 @@ async function assignedSession(input: BatchInput, task: string) {
   const worker = config.workers.find((worker) => worker.id === entry.worker)
   if (!worker || placement(worker) !== entry.url || !worker.directories.includes(entry.directory))
     throw new Error("Saved worker placement does not match the registry")
-  const api = client(worker, input.environment ?? process.env, input.local)
+  const api = client(worker, input.environment ?? process.env, input.local, input.tunnel)
   const options = { signal: AbortSignal.any([AbortSignal.timeout(5_000), ...(input.signal ? [input.signal] : [])]) }
   const session = await api.session.get({ sessionID: entry.sessionID }, options)
   if (!sameDirectory(session.location.directory, entry.directory))
@@ -1030,17 +1046,31 @@ export function address(value: string) {
 
 /** Stable placement identity; a local server's listening port is never journal identity. */
 export function placement(worker: Worker.Registration) {
-  return worker.kind === "local" ? "local" : address(worker.url)
+  if (worker.kind === "local") return "local"
+  if (worker.kind === "tunnel") return `tunnel://${worker.id}`
+  return address(worker.url)
 }
 
 function client(
   worker: Worker.Registration,
   environment: Readonly<Record<string, string | undefined>>,
   local?: () => OpenCodeClient,
+  tunnel?: WorkerTunnelFetch,
 ) {
   if (worker.kind === "local") {
     if (!local) throw new Error("Local execution requires this server's active listener")
     return local()
+  }
+  if (worker.kind === "tunnel") {
+    if (!tunnel) throw new Error("Reverse-tunnel workers require an active coordinator tunnel hub")
+    return OpenCode.make({
+      baseUrl: "http://tunnel.redcode.internal",
+      headers: {
+        [ClientPresence.SURFACE_HEADER]: "worker",
+        [ClientPresence.CLIENT_ID_HEADER]: workerClientID,
+      },
+      fetch: tunnel(worker.id),
+    })
   }
   const password = environment[worker.passwordEnv]
   if (!password) throw new Error(`Set ${worker.passwordEnv} to this worker's server password or pairing token`)

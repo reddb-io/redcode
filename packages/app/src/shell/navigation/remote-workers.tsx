@@ -146,7 +146,11 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
     field.scrollIntoView({ block: "center", inline: "nearest" })
   }
   const workerAddress = (worker: Worker.Registration) =>
-    worker.kind === "local" ? language.t("harness.driver.redcode") : worker.url
+    worker.kind === "local"
+      ? language.t("harness.driver.redcode")
+      : worker.kind === "tunnel"
+        ? `tunnel://${worker.id}`
+        : worker.url
   const missingWorker = (id: string) => !!id && !query.data?.workers.some((status) => status.worker.id === id)
   const unavailable = () =>
     !query.data?.workers.length ||
