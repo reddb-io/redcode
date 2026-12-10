@@ -19,6 +19,30 @@ pub struct SessionLocation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelRef {
+    #[serde(default, rename = "providerID")]
+    pub provider_id: Option<String>,
+    #[serde(default, rename = "modelID")]
+    pub model_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTime {
+    #[serde(default)]
+    pub created: Option<u64>,
+    #[serde(default)]
+    pub updated: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageTime {
+    #[serde(default)]
+    pub created: Option<u64>,
+    #[serde(default)]
+    pub completed: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub id: String,
     #[serde(default)]
@@ -26,6 +50,12 @@ pub struct SessionInfo {
     pub location: SessionLocation,
     #[serde(default)]
     pub agent: Option<String>,
+    #[serde(default)]
+    pub model: Option<ModelRef>,
+    #[serde(default)]
+    pub cost: Option<f64>,
+    #[serde(default)]
+    pub time: Option<SessionTime>,
     #[serde(default, rename = "parentID")]
     pub parent_id: Option<String>,
 }
@@ -48,6 +78,12 @@ pub enum SessionMessage {
         id: String,
         #[serde(default)]
         agent: Option<String>,
+        #[serde(default)]
+        model: Option<ModelRef>,
+        #[serde(default)]
+        cost: Option<f64>,
+        #[serde(default)]
+        time: Option<MessageTime>,
         #[serde(default)]
         content: Vec<AssistantContent>,
     },

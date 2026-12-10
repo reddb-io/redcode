@@ -3,8 +3,8 @@
 use crate::daemon::start_and_wait_local_daemon;
 use crate::forms::FormDraft;
 use crate::state::{
-    ActiveSessionData, ConnectionState, Page, TerminalEntry, ThreadTab, session_display_title,
-    sse_event_targets,
+    ActiveSessionData, ConnectionState, InspectorTab, Page, SidebarMode, TerminalEntry,
+    session_display_title, sse_event_targets,
 };
 use redcode_client::{
     Endpoint, HarnessSnapshot, PermissionReply, RedcodeClient, SessionInfo, WorkerInvitation,
@@ -35,7 +35,14 @@ pub struct RedcodeDesktop {
     pub runtime: Arc<Runtime>,
     pub client: RedcodeClient,
     pub page: Page,
-    pub thread_tab: ThreadTab,
+    pub sidebar_open: bool,
+    pub sidebar_mode: SidebarMode,
+    pub inspector_open: bool,
+    pub inspector_tab: InspectorTab,
+    pub open_tabs: Vec<String>,
+    pub collapsed_projects: BTreeSet<String>,
+    pub expanded_projects: BTreeSet<String>,
+    pub expanded_work: BTreeSet<String>,
     pub palette_open: bool,
     pub starting_daemon: bool,
     pub connection: ConnectionState,
@@ -49,6 +56,8 @@ pub struct RedcodeDesktop {
     pub harnesses: Option<HarnessSnapshot>,
     pub latest_invite: Option<WorkerInvitation>,
     pub composer_input: Entity<InputState>,
+    pub session_filter_input: Entity<InputState>,
+    pub _filter_observer: Subscription,
     pub terminal_cmd_input: Entity<InputState>,
     pub new_session_dir_input: Entity<InputState>,
     pub server_url_input: Entity<InputState>,
@@ -75,11 +84,16 @@ impl RedcodeDesktop {
             .unwrap_or_else(|| ".".into());
 
         let composer_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Ask Redcode… (Ctrl+Enter to send)")
+            InputState::new(window, cx)
+                .placeholder("Ask anything, / for commands, @ for context…")
         });
+        let session_filter_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Filter sessions")
+        });
+        let _filter_observer = cx.observe(&session_filter_input, |_, _, cx| cx.notify());
         let terminal_cmd_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Run command in session directory (e.g. git status, cargo test)")
+                .placeholder("Run shell command (e.g. git status, cargo test)")
         });
         let new_session_dir_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -113,7 +127,14 @@ impl RedcodeDesktop {
             runtime,
             client: RedcodeClient::new(endpoint),
             page: Page::Threads,
-            thread_tab: ThreadTab::Timeline,
+            sidebar_open: true,
+            sidebar_mode: SidebarMode::ByProject,
+            inspector_open: true,
+            inspector_tab: InspectorTab::Changes,
+            open_tabs: Vec::new(),
+            collapsed_projects: BTreeSet::new(),
+            expanded_projects: BTreeSet::new(),
+            expanded_work: BTreeSet::new(),
             palette_open: false,
             starting_daemon: false,
             connection: ConnectionState::Connecting,
@@ -127,6 +148,8 @@ impl RedcodeDesktop {
             harnesses: None,
             latest_invite: None,
             composer_input,
+            session_filter_input,
+            _filter_observer,
             terminal_cmd_input,
             new_session_dir_input,
             server_url_input,
@@ -158,6 +181,59 @@ impl RedcodeDesktop {
     pub fn set_motion(&mut self, motion: MotionLevel, cx: &mut Context<Self>) {
         self.skin = self.skin.with_motion(motion);
         cx.notify();
+    }
+
+    pub fn toggle_project_collapsed(&mut self, dir: String, cx: &mut Context<Self>) {
+        if !self.collapsed_projects.remove(&dir) {
+            self.collapsed_projects.insert(dir);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_project_show_all(&mut self, dir: String, cx: &mut Context<Self>) {
+        if !self.expanded_projects.remove(&dir) {
+            self.expanded_projects.insert(dir);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_work_expanded(&mut self, work_id: String, cx: &mut Context<Self>) {
+        if !self.expanded_work.remove(&work_id) {
+            self.expanded_work.insert(work_id);
+        }
+        cx.notify();
+    }
+
+    pub fn open_inspector(&mut self, tab: InspectorTab, cx: &mut Context<Self>) {
+        if self.inspector_open && self.inspector_tab == tab {
+            self.inspector_open = false;
+        } else {
+            self.inspector_open = true;
+            self.inspector_tab = tab;
+        }
+        cx.notify();
+    }
+
+    pub fn close_tab(&mut self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pos) = self.open_tabs.iter().position(|id| id == session_id) {
+            self.open_tabs.remove(pos);
+            if self.selected_session_id.as_deref() == Some(session_id) {
+                let next = self
+                    .open_tabs
+                    .get(pos)
+                    .or_else(|| pos.checked_sub(1).and_then(|i| self.open_tabs.get(i)))
+                    .cloned();
+                if let Some(next_id) = next {
+                    self.select_session(next_id, window, cx);
+                } else {
+                    self.selected_session_id = None;
+                    self.active_session = ActiveSessionData::default();
+                    cx.notify();
+                }
+            } else {
+                cx.notify();
+            }
+        }
     }
 
     pub fn reconnect_from_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -229,293 +305,21 @@ impl RedcodeDesktop {
         .detach();
     }
 
-    pub fn run_terminal_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(directory) = self
-            .selected_session_id
-            .as_deref()
-            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
-            .map(|s| s.location.directory.clone())
-        else {
-            self.status_banner = Some("Select a session to run terminal commands in its directory.".into());
-            cx.notify();
-            return;
-        };
-
-        let command = self.terminal_cmd_input.read(cx).value().trim().to_owned();
-        if command.is_empty() {
-            return;
-        }
-        self.terminal_cmd_input
-            .update(cx, |field, cx| field.set_value("", window, cx));
-
-        let client = self.client.clone();
-        let generation = self.generation;
-        let dir = directory.clone();
-        let cmd_for_api = command.clone();
-        let spawn_task = self
-            .runtime
-            .spawn(async move { client.run_shell(&dir, &cmd_for_api).await });
-
-        cx.spawn_in(window, async move |owner, cx| {
-            let result = spawn_task.await;
-            let _ = owner.update_in(cx, |app, window, cx| {
-                if app.generation != generation {
-                    return;
-                }
-                match result {
-                    Ok(Ok(info)) => {
-                        let shell_id = info.id.clone();
-                        app.active_session.terminals.insert(
-                            0,
-                            TerminalEntry {
-                                id: info.id,
-                                command: info.command,
-                                status: info.status,
-                                exit_code: info.exit,
-                                output: String::new(),
-                                cursor: 0,
-                            },
-                        );
-                        app.poll_terminal_output(directory, shell_id, window, cx);
-                    }
-                    Ok(Err(err)) => {
-                        app.status_banner = Some(format!("Failed to start shell command: {err}"));
-                    }
-                    Err(err) => {
-                        app.status_banner = Some(format!("Shell task stopped: {err}"));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn poll_terminal_output(
-        &mut self,
-        directory: String,
-        shell_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let client = self.client.clone();
-        let generation = self.generation;
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let sid = shell_id.clone();
-        let dir = directory.clone();
-
-        let poller = self.runtime.spawn(async move {
-            let mut cursor: u64 = 0;
-            for _ in 0..240 {
-                let info = client.get_shell(&dir, &sid).await.ok();
-                let out = client.shell_output(&dir, &sid, cursor, 65536).await.ok();
-                if let Some(ref o) = out {
-                    cursor = o.cursor;
-                }
-                let done = info
-                    .as_ref()
-                    .is_some_and(|i| i.status != "running")
-                    && out.as_ref().is_none_or(|o| o.cursor >= o.size);
-                if tx.send((info, out)).is_err() || done {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-        });
-        let abort = AbortOnDrop(poller.abort_handle());
-
-        cx.spawn_in(window, async move |owner, cx| {
-            let _abort = abort;
-            while let Some((info, out)) = rx.recv().await {
-                let alive = owner.update_in(cx, |app, _, cx| {
-                    if app.generation != generation {
-                        return false;
-                    }
-                    if let Some(entry) = app
-                        .active_session
-                        .terminals
-                        .iter_mut()
-                        .find(|t| t.id == shell_id)
-                    {
-                        if let Some(i) = info {
-                            entry.status = i.status;
-                            entry.exit_code = i.exit;
-                        }
-                        if let Some(o) = out {
-                            if !o.output.is_empty() {
-                                entry.output.push_str(&o.output);
-                            }
-                            entry.cursor = o.cursor;
-                        }
-                        cx.notify();
-                        true
-                    } else {
-                        false
-                    }
-                });
-                if !matches!(alive, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
-    pub fn kill_terminal(&mut self, shell_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(directory) = self
-            .selected_session_id
-            .as_deref()
-            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
-            .map(|s| s.location.directory.clone())
-        else {
-            return;
-        };
-        let client = self.client.clone();
-        let sid = shell_id.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.kill_shell(&directory, &sid).await });
-
-        cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(())) = task.await {
-                let _ = owner.update_in(cx, |app, _, cx| {
-                    if let Some(entry) = app
-                        .active_session
-                        .terminals
-                        .iter_mut()
-                        .find(|t| t.id == shell_id)
-                    {
-                        entry.status = "killed".into();
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn build_palette_actions(&self, cx: &mut Context<Self>) -> Vec<MenuAction> {
-        let entity = cx.entity().downgrade();
-        fn make(
-            entity: &WeakEntity<RedcodeDesktop>,
-            label: &str,
-            keywords: &[&str],
-            f: impl Fn(&mut RedcodeDesktop, &mut Window, &mut Context<RedcodeDesktop>) + 'static,
-        ) -> MenuAction {
-            let weak = entity.clone();
-            MenuAction::new(label.to_owned(), move |window, cx| {
-                let _ = weak.update(cx, |app, cx| f(app, window, cx));
-            })
-            .keywords(keywords.iter().copied())
-        }
-
-        let mut actions = vec![
-            make(&entity, "New Session", &["thread", "create", "chat"], |app, w, cx| {
-                app.create_new_session(None, w, cx);
-            }),
-            make(
-                &entity,
-                "New Autonomous PR Review",
-                &["review", "pr", "audit", "read-only"],
-                |app, w, cx| {
-                    app.create_new_session(Some("review"), w, cx);
-                },
-            ),
-            make(&entity, "Go to Threads", &["chat", "sessions"], |app, _, cx| {
-                app.page = Page::Threads;
-                cx.notify();
-            }),
-            make(
-                &entity,
-                "Go to Workers & K8s Tunnels",
-                &["workers", "k8s", "raspberry", "tunnel", "pool"],
-                |app, _, cx| {
-                    app.page = Page::Workers;
-                    cx.notify();
-                },
-            ),
-            make(
-                &entity,
-                "Go to Harnesses (ACP / Claude / Codex)",
-                &["acp", "claude", "codex", "harness"],
-                |app, _, cx| {
-                    app.page = Page::Harnesses;
-                    cx.notify();
-                },
-            ),
-            make(
-                &entity,
-                "Go to Server & Appearance",
-                &["server", "settings", "density", "motion", "theme"],
-                |app, _, cx| {
-                    app.page = Page::Connection;
-                    cx.notify();
-                },
-            ),
-            make(&entity, "Thread Tab: Timeline", &["messages", "chat"], |app, _, cx| {
-                app.page = Page::Threads;
-                app.thread_tab = ThreadTab::Timeline;
-                cx.notify();
-            }),
-            make(&entity, "Thread Tab: Changes (Diff)", &["diff", "git", "patch"], |app, _, cx| {
-                app.page = Page::Threads;
-                app.thread_tab = ThreadTab::Changes;
-                cx.notify();
-            }),
-            make(&entity, "Thread Tab: Terminal", &["shell", "bash", "pty", "cmd"], |app, _, cx| {
-                app.page = Page::Threads;
-                app.thread_tab = ThreadTab::Terminal;
-                cx.notify();
-            }),
-            make(&entity, "Toggle Light / Dark Theme", &["scheme", "dark", "light"], |app, _, cx| {
-                app.toggle_scheme(cx);
-            }),
-            make(&entity, "Refresh All From Server", &["reload", "sync"], |app, w, cx| {
-                app.refresh_all(w, cx);
-            }),
-            make(
-                &entity,
-                "Start Local Daemon (redcode serve --service)",
-                &["daemon", "start", "35555", "serve"],
-                |app, w, cx| {
-                    app.start_local_daemon(w, cx);
-                },
-            ),
-            make(&entity, "Interrupt Active Session", &["stop", "cancel", "abort"], |app, w, cx| {
-                app.interrupt_active_session(w, cx);
-            }),
-        ];
-
-        for session in self.sessions.iter().take(12) {
-            let sid = session.id.clone();
-            let title = session_display_title(session);
-            let weak = entity.clone();
-            actions.push(
-                MenuAction::new(format!("Session: {title}"), move |window, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.select_session(sid.clone(), window, cx);
-                    });
-                })
-                .keywords([session.location.directory.as_str(), session.id.as_str()]),
-            );
-        }
-
-        actions
-    }
-
     fn switch_endpoint(&mut self, endpoint: Endpoint, window: &mut Window, cx: &mut Context<Self>) {
         self.generation += 1;
         self.client = RedcodeClient::new(endpoint);
         self.connection = ConnectionState::Connecting;
         self.sse_connected = false;
         self.sessions.clear();
+        self.open_tabs.clear();
         self.selected_session_id = None;
         self.active_session = ActiveSessionData::default();
         self.form_drafts.clear();
+        self.expanded_work.clear();
         self.workers = None;
         self.harnesses = None;
         self.latest_invite = None;
-        self.status_banner = Some(format!("Connecting to {}…", self.client.endpoint().url));
+        self.status_banner = None;
         cx.notify();
         self.refresh_all(window, cx);
         self.start_sse_loop(window, cx);
@@ -548,6 +352,12 @@ impl RedcodeDesktop {
                         app.harnesses = harnesses;
                         app.status_banner = None;
 
+                        if app.open_tabs.is_empty() {
+                            for s in app.sessions.iter().take(5) {
+                                app.open_tabs.push(s.id.clone());
+                            }
+                        }
+
                         let target = selected
                             .filter(|id| app.sessions.iter().any(|s| &s.id == id))
                             .or_else(|| app.sessions.first().map(|s| s.id.clone()));
@@ -558,7 +368,7 @@ impl RedcodeDesktop {
                     Ok(Err(err)) => {
                         app.connection = ConnectionState::Disconnected(err.to_string());
                         app.status_banner = Some(format!(
-                            "Could not reach {}. Start `redcode serve --service` or update the URL in Server.",
+                            "Could not reach {}. Click Start Daemon or check Settings.",
                             app.client.endpoint().url
                         ));
                     }
@@ -580,8 +390,14 @@ impl RedcodeDesktop {
     ) {
         if self.selected_session_id.as_deref() != Some(session_id.as_str()) {
             self.form_drafts.clear();
+            self.expanded_work.clear();
             self.active_session.terminals.clear();
-            self.thread_tab = ThreadTab::Timeline;
+        }
+        if !self.open_tabs.iter().any(|id| id == &session_id) {
+            self.open_tabs.push(session_id.clone());
+            if self.open_tabs.len() > 8 {
+                self.open_tabs.remove(0);
+            }
         }
         self.selected_session_id = Some(session_id.clone());
         self.active_session.loading = true;
@@ -655,15 +471,27 @@ impl RedcodeDesktop {
         }
     }
 
-    pub fn create_new_session(
+    pub fn active_directory(&self, cx: &App) -> String {
+        self.selected_session_id
+            .as_deref()
+            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
+            .map(|s| s.location.directory.clone())
+            .or_else(|| self.sessions.first().map(|s| s.location.directory.clone()))
+            .unwrap_or_else(|| self.new_session_dir_input.read(cx).value().trim().to_owned())
+    }
+
+    pub fn create_session_in(
         &mut self,
+        directory: Option<String>,
         agent: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let directory = self.new_session_dir_input.read(cx).value().trim().to_owned();
-        if directory.is_empty() {
-            self.status_banner = Some("Enter a directory path to create a session.".into());
+        let dir = directory
+            .filter(|d| !d.trim().is_empty())
+            .unwrap_or_else(|| self.active_directory(cx));
+        if dir.is_empty() {
+            self.status_banner = Some("Enter a directory path in Settings to create a session.".into());
             cx.notify();
             return;
         }
@@ -674,11 +502,9 @@ impl RedcodeDesktop {
         } else {
             None
         };
-        let task = self.runtime.spawn(async move {
-            client
-                .create_session(&directory, title.as_deref(), agent)
-                .await
-        });
+        let task = self
+            .runtime
+            .spawn(async move { client.create_session(&dir, title.as_deref(), agent).await });
 
         cx.spawn_in(window, async move |owner, cx| {
             let result = task.await;
@@ -775,7 +601,7 @@ impl RedcodeDesktop {
                         app.status_banner = Some(if interrupted {
                             "Interrupted active execution.".into()
                         } else {
-                            "Session was already idle.".into()
+                            "Session is idle.".into()
                         });
                         app.reload_active_session(session_id, window, cx);
                     }
@@ -1008,6 +834,160 @@ impl RedcodeDesktop {
         .detach();
     }
 
+    pub fn run_terminal_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = self.active_directory(cx);
+        if directory.is_empty() {
+            self.status_banner = Some("Select a session to run terminal commands.".into());
+            cx.notify();
+            return;
+        }
+        let command = self.terminal_cmd_input.read(cx).value().trim().to_owned();
+        if command.is_empty() {
+            return;
+        }
+        self.terminal_cmd_input
+            .update(cx, |field, cx| field.set_value("", window, cx));
+
+        let client = self.client.clone();
+        let generation = self.generation;
+        let dir = directory.clone();
+        let cmd_for_api = command.clone();
+        let spawn_task = self
+            .runtime
+            .spawn(async move { client.run_shell(&dir, &cmd_for_api).await });
+
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = spawn_task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(Ok(info)) => {
+                        let shell_id = info.id.clone();
+                        app.active_session.terminals.insert(
+                            0,
+                            TerminalEntry {
+                                id: info.id,
+                                command: info.command,
+                                status: info.status,
+                                exit_code: info.exit,
+                                output: String::new(),
+                                cursor: 0,
+                            },
+                        );
+                        app.poll_terminal_output(directory, shell_id, window, cx);
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("Failed to start shell command: {err}"));
+                    }
+                    Err(err) => {
+                        app.status_banner = Some(format!("Shell task stopped: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn poll_terminal_output(
+        &mut self,
+        directory: String,
+        shell_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let sid = shell_id.clone();
+        let dir = directory.clone();
+
+        let poller = self.runtime.spawn(async move {
+            let mut cursor: u64 = 0;
+            for _ in 0..240 {
+                let info = client.get_shell(&dir, &sid).await.ok();
+                let out = client.shell_output(&dir, &sid, cursor, 65536).await.ok();
+                if let Some(ref o) = out {
+                    cursor = o.cursor;
+                }
+                let done = info.as_ref().is_some_and(|i| i.status != "running")
+                    && out.as_ref().is_none_or(|o| o.cursor >= o.size);
+                if tx.send((info, out)).is_err() || done {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        });
+        let abort = AbortOnDrop(poller.abort_handle());
+
+        cx.spawn_in(window, async move |owner, cx| {
+            let _abort = abort;
+            while let Some((info, out)) = rx.recv().await {
+                let alive = owner.update_in(cx, |app, _, cx| {
+                    if app.generation != generation {
+                        return false;
+                    }
+                    if let Some(entry) = app
+                        .active_session
+                        .terminals
+                        .iter_mut()
+                        .find(|t| t.id == shell_id)
+                    {
+                        if let Some(i) = info {
+                            entry.status = i.status;
+                            entry.exit_code = i.exit;
+                        }
+                        if let Some(o) = out {
+                            if !o.output.is_empty() {
+                                entry.output.push_str(&o.output);
+                            }
+                            entry.cursor = o.cursor;
+                        }
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if !matches!(alive, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn kill_terminal(&mut self, shell_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = self.active_directory(cx);
+        if directory.is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        let sid = shell_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.kill_shell(&directory, &sid).await });
+
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(())) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if let Some(entry) = app
+                        .active_session
+                        .terminals
+                        .iter_mut()
+                        .find(|t| t.id == shell_id)
+                    {
+                        entry.status = "killed".into();
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn generate_worker_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.invite_id_input.read(cx).value().trim().to_owned();
         if id.is_empty() {
@@ -1039,7 +1019,7 @@ impl RedcodeDesktop {
                     Ok(Ok(invite)) => {
                         app.latest_invite = Some(invite);
                         app.status_banner = Some(
-                            "Reverse-tunnel invitation generated. Run the command on your K8s / NAT worker."
+                            "Reverse-tunnel invitation ready. Copy the command below for your K8s / NAT host."
                                 .into(),
                         );
                     }
@@ -1058,6 +1038,101 @@ impl RedcodeDesktop {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.status_banner = Some(format!("Copied {label} to clipboard."));
         cx.notify();
+    }
+
+    pub fn build_palette_actions(&self, cx: &mut Context<Self>) -> Vec<MenuAction> {
+        let entity = cx.entity().downgrade();
+        fn make(
+            entity: &WeakEntity<RedcodeDesktop>,
+            label: &str,
+            keywords: &[&str],
+            f: impl Fn(&mut RedcodeDesktop, &mut Window, &mut Context<RedcodeDesktop>) + 'static,
+        ) -> MenuAction {
+            let weak = entity.clone();
+            MenuAction::new(label.to_owned(), move |window, cx| {
+                let _ = weak.update(cx, |app, cx| f(app, window, cx));
+            })
+            .keywords(keywords.iter().copied())
+        }
+
+        let mut actions = vec![
+            make(&entity, "New Session", &["thread", "create", "chat"], |app, w, cx| {
+                app.create_session_in(None, None, w, cx);
+            }),
+            make(
+                &entity,
+                "New Autonomous PR Review",
+                &["review", "pr", "audit", "read-only"],
+                |app, w, cx| {
+                    app.create_session_in(None, Some("review"), w, cx);
+                },
+            ),
+            make(&entity, "Toggle Sidebar", &["left", "panel", "sessions"], |app, _, cx| {
+                app.sidebar_open = !app.sidebar_open;
+                cx.notify();
+            }),
+            make(&entity, "Toggle Inspector Panel", &["right", "review", "diff"], |app, _, cx| {
+                app.inspector_open = !app.inspector_open;
+                cx.notify();
+            }),
+            make(&entity, "Inspector: Changes (Diff)", &["diff", "git", "review"], |app, _, cx| {
+                app.page = Page::Threads;
+                app.inspector_open = true;
+                app.inspector_tab = InspectorTab::Changes;
+                cx.notify();
+            }),
+            make(&entity, "Inspector: Terminal", &["shell", "bash", "cmd"], |app, _, cx| {
+                app.page = Page::Threads;
+                app.inspector_open = true;
+                app.inspector_tab = InspectorTab::Terminal;
+                cx.notify();
+            }),
+            make(&entity, "Go to Server & Workers", &["workers", "k8s", "tunnel"], |app, _, cx| {
+                app.page = Page::Workers;
+                cx.notify();
+            }),
+            make(&entity, "Go to Agents & Harnesses", &["acp", "claude", "codex"], |app, _, cx| {
+                app.page = Page::Harnesses;
+                cx.notify();
+            }),
+            make(&entity, "Go to Settings", &["settings", "density", "motion", "theme"], |app, _, cx| {
+                app.page = Page::Connection;
+                cx.notify();
+            }),
+            make(&entity, "Toggle Light / Dark Theme", &["scheme", "dark", "light"], |app, _, cx| {
+                app.toggle_scheme(cx);
+            }),
+            make(&entity, "Refresh All", &["reload", "sync"], |app, w, cx| {
+                app.refresh_all(w, cx);
+            }),
+            make(
+                &entity,
+                "Start Local Daemon (:35555)",
+                &["daemon", "start", "serve"],
+                |app, w, cx| {
+                    app.start_local_daemon(w, cx);
+                },
+            ),
+            make(&entity, "Interrupt Active Session", &["stop", "cancel"], |app, w, cx| {
+                app.interrupt_active_session(w, cx);
+            }),
+        ];
+
+        for session in self.sessions.iter().take(12) {
+            let sid = session.id.clone();
+            let title = session_display_title(session);
+            let weak = entity.clone();
+            actions.push(
+                MenuAction::new(format!("Session: {title}"), move |window, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.select_session(sid.clone(), window, cx);
+                    });
+                })
+                .keywords([session.location.directory.as_str(), session.id.as_str()]),
+            );
+        }
+
+        actions
     }
 
     fn start_sse_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {

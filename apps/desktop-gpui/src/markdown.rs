@@ -1,12 +1,16 @@
-//! Lightweight streaming Markdown + `ReviewReport` block parser and GPUI renderer.
+//! Editorial Markdown + `ReviewReport` parser and GPUI renderer with inline **bold** and `code`.
 
 use redcode_client::{ReviewReport, ReviewSeverity, ReviewVerdict};
 use reddb_design_system_gpui::{
     Appearance, TextRole,
     app::Pill,
     base::{Badge, Card, CodeBlock, Eyebrow, Heading, Text, Tone},
-    gpui::{AnyElement, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px},
+    gpui::{
+        AnyElement, FontWeight, HighlightStyle, IntoElement as _, ParentElement as _, SharedString,
+        Styled as _, StyledText, div, px,
+    },
 };
+use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MarkdownBlock {
@@ -32,7 +36,6 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
             continue;
         }
 
-        // Fenced code block
         if let Some(rest) = trimmed.strip_prefix("```") {
             let lang = rest.trim();
             let language = if lang.is_empty() {
@@ -63,7 +66,6 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
             continue;
         }
 
-        // ATX Heading (# .. ###)
         if let Some(text) = trimmed.strip_prefix("### ") {
             blocks.push(MarkdownBlock::Heading {
                 level: 3,
@@ -89,7 +91,6 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
             continue;
         }
 
-        // Blockquote
         if trimmed.starts_with("> ") || trimmed == ">" {
             let mut quote_lines = Vec::new();
             while i < lines.len() {
@@ -108,7 +109,6 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
             continue;
         }
 
-        // Bullet or numbered list
         if is_list_item(trimmed).is_some() {
             let mut items = Vec::new();
             while i < lines.len() {
@@ -123,7 +123,6 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
             continue;
         }
 
-        // Paragraph until next blank line or block opener
         let mut para = Vec::new();
         while i < lines.len() {
             let t = lines[i].trim();
@@ -163,6 +162,73 @@ fn is_list_item(line: &str) -> Option<&str> {
     None
 }
 
+/// Parses inline `**bold**` and `` `code` `` runs into plain text + GPUI highlight ranges.
+fn render_inline_text(a: &Appearance, input: &str, muted: bool) -> AnyElement {
+    let p = a.palette();
+    let mut plain = String::with_capacity(input.len());
+    let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    let bytes = input.as_bytes();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if input[i..].starts_with("**")
+            && let Some(end_rel) = input[i + 2..].find("**")
+            && end_rel > 0
+        {
+            let content = &input[i + 2..i + 2 + end_rel];
+            let start = plain.len();
+            plain.push_str(content);
+            let end = plain.len();
+            highlights.push((
+                start..end,
+                HighlightStyle {
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    color: Some(p.ink.gpui()),
+                    ..Default::default()
+                },
+            ));
+            i += 2 + end_rel + 2;
+            continue;
+        }
+        if bytes[i] == b'`'
+            && let Some(end_rel) = input[i + 1..].find('`')
+            && end_rel > 0
+        {
+            let content = &input[i + 1..i + 1 + end_rel];
+            let start = plain.len();
+            plain.push_str(content);
+            let end = plain.len();
+            highlights.push((
+                start..end,
+                HighlightStyle {
+                    color: Some(p.ink.gpui()),
+                    background_color: Some(p.raised.gpui()),
+                    ..Default::default()
+                },
+            ));
+            i += 1 + end_rel + 1;
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap();
+        plain.push(ch);
+        i += ch.len_utf8();
+    }
+
+    let base_color = if muted {
+        p.muted.gpui()
+    } else {
+        p.ink.gpui()
+    };
+
+    div()
+        .w_full()
+        .text_size(px(13.5))
+        .line_height(px(22.))
+        .text_color(base_color)
+        .child(StyledText::new(plain).with_highlights(highlights))
+        .into_any_element()
+}
+
 fn severity_tone(sev: ReviewSeverity) -> Tone {
     match sev {
         ReviewSeverity::Critical | ReviewSeverity::High => Tone::Danger,
@@ -193,17 +259,21 @@ pub fn render_markdown_body(a: &Appearance, id_prefix: &str, text: &str) -> AnyE
     let s = a.spatial();
     let p = a.palette();
     let blocks = parse_markdown_blocks(text);
-    let mut col = div().w_full().flex().flex_col().gap(s.gap_sm());
+    let mut col = div().w_full().flex().flex_col().gap(px(10.));
 
     for (idx, block) in blocks.into_iter().enumerate() {
         match block {
             MarkdownBlock::Heading { level, text } => {
                 if level == 1 {
-                    col = col.child(Heading::new(a, text));
+                    col = col.child(div().pt(px(4.)).child(Heading::new(a, text)));
                 } else if level == 2 {
-                    col = col.child(Text::new(a, text).role(TextRole::Heading).medium(true));
+                    col = col.child(
+                        div()
+                            .pt(px(4.))
+                            .child(Text::new(a, text).role(TextRole::Heading).medium(true)),
+                    );
                 } else {
-                    col = col.child(Eyebrow::new(a, text));
+                    col = col.child(div().pt(px(2.)).child(Eyebrow::new(a, text)));
                 }
             }
             MarkdownBlock::Code { language, code } => {
@@ -221,16 +291,22 @@ pub fn render_markdown_body(a: &Appearance, id_prefix: &str, text: &str) -> AnyE
                 col = col.child(render_review_card(a, id_prefix, idx, report));
             }
             MarkdownBlock::BulletList(items) => {
-                let mut list = div().w_full().flex().flex_col().gap(px(3.));
+                let mut list = div().w_full().flex().flex_col().gap(px(5.));
                 for item in items {
                     list = list.child(
                         div()
                             .flex()
                             .flex_row()
                             .items_start()
-                            .gap(s.gap_sm())
-                            .child(Text::new(a, "•").role(TextRole::Body).muted(true))
-                            .child(div().flex_1().min_w_0().child(Text::new(a, item).role(TextRole::Body))),
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .pt(px(1.))
+                                    .text_size(px(13.))
+                                    .text_color(p.muted.gpui())
+                                    .child("•"),
+                            )
+                            .child(div().flex_1().min_w_0().child(render_inline_text(a, &item, false))),
                     );
                 }
                 col = col.child(list);
@@ -242,11 +318,11 @@ pub fn render_markdown_body(a: &Appearance, id_prefix: &str, text: &str) -> AnyE
                         .pl(s.inset_sm())
                         .border_l_2()
                         .border_color(p.border.gpui())
-                        .child(Text::new(a, text).role(TextRole::Body).muted(true)),
+                        .child(render_inline_text(a, &text, true)),
                 );
             }
             MarkdownBlock::Paragraph(text) => {
-                col = col.child(Text::new(a, text).role(TextRole::Body));
+                col = col.child(render_inline_text(a, &text, false));
             }
         }
     }
@@ -284,7 +360,7 @@ fn render_review_card(
                 )),
         );
 
-    for (f_idx, finding) in report.findings.into_iter().enumerate() {
+    for finding in report.findings {
         let loc = match finding.line {
             Some(line) => format!("{}:{line}", finding.file),
             None => finding.file,
@@ -320,11 +396,9 @@ fn render_review_card(
 
         if let Some(suggestion) = finding.suggestion {
             finding_col = finding_col.child(
-                Text::new(a, format!("Suggestion: {suggestion}"))
-                    .role(TextRole::Caption),
+                Text::new(a, format!("Suggestion: {suggestion}")).role(TextRole::Caption),
             );
         }
-        let _ = f_idx;
         card = card.child(finding_col);
     }
 
@@ -338,8 +412,8 @@ mod tests {
     #[test]
     fn parses_headings_lists_quotes_code_and_review_report() {
         let input = r#"## Summary
-- Checked worker tunnel
-- Verified tests
+- Checked **worker tunnel**
+- Verified `cargo test`
 
 > Watch out for reconnect jitter
 
