@@ -1592,6 +1592,36 @@ timelineChildTitle = "redcode_app::session::timeline::controller_projection::tim
 visibleTimelineMessages = "redcode_app::session::timeline::controller_projection::visible_timeline_messages"
 
 [[module]]
+ts = "packages/app/src/session/timeline/observe-element-offset.ts"
+status = "ported"
+rust = "session/timeline/observe_element_offset.rs"
+module = "redcode_app::session::timeline::observe_element_offset"
+ported_at = "2026-12-10T20:58:11Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/session/timeline/observe-element-offset.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/session/timeline/observe-element-offset.test.ts" = "2a2eea144969d1c241cf26f775b963c0a850f8b3"
+"packages/app/src/session/timeline/observe-element-offset.ts" = "80f3d5fb4dae2a9fb6e8f35544efe1a599ef6e46"
+
+[module.symbols]
+observeElementOffsetReconnectAware = "redcode_app::session::timeline::observe_element_offset::observe_element_offset_reconnect_aware"
+
+[[module]]
+ts = "packages/app/src/session/timeline/virtual-items.ts"
+status = "ported"
+rust = "session/timeline/virtual_items.rs"
+module = "redcode_app::session::timeline::virtual_items"
+ported_at = "2026-12-10T20:58:21Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/session/timeline/virtual-items.ts" = "358bf460150e1631875af875956da28edb40f7d1"
+
+[module.symbols]
+filterVirtualIndexes = "redcode_app::session::timeline::virtual_items::filter_virtual_indexes"
+
+[[module]]
 ts = "packages/app/src/session/title.ts"
 status = "ported"
 rust = "session/title.rs"
@@ -4819,6 +4849,21 @@ formatElapsed = "redcode_app::session_ui::components::clock::format_elapsed"
 now = "redcode_app::session_ui::components::clock::now"
 
 [[module]]
+ts = "packages/session-ui/src/components/line-comment-styles.ts"
+status = "ported"
+rust = "session_ui/components/line_comment_styles.rs"
+module = "redcode_app::session_ui::components::line_comment_styles"
+ported_at = "2026-12-10T20:58:04Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/components/line-comment-styles.ts" = "7e0a961a90d0f51236db421dbce1a36f3863947d"
+
+[module.symbols]
+installLineCommentStyles = "redcode_app::session_ui::components::line_comment_styles::install_line_comment_styles"
+lineCommentStyles = "session_ui::components::line_comment_styles::LINE_COMMENT_STYLES"
+
+[[module]]
 ts = "packages/session-ui/src/components/markdown-code-state.ts"
 status = "ported"
 rust = "session_ui/components/markdown_code_state.rs"
@@ -4914,6 +4959,42 @@ tests = ["packages/session-ui/src/components/markdown-session-links.test.ts"]
 [module.symbols]
 markSessionLinks = "redcode_app::session_ui::components::markdown_session_links::mark_session_links"
 setupSessionLinks = "redcode_app::session_ui::components::markdown_session_links::setup_session_links"
+
+[[module]]
+ts = "packages/session-ui/src/components/markdown-solid.tsx"
+status = "ported"
+rust = "session_ui/components/markdown_solid.rs"
+module = "redcode_app::session_ui::components::markdown_solid"
+ported_at = "2026-12-10T20:57:44Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/markdown-solid.test.tsx"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-solid.test.tsx" = "0711b79e7a8e906aefae167136239b7f6bf52bdc"
+"packages/session-ui/src/components/markdown-solid.tsx" = "a11b2e297737bb1b73f62e1996c94aee29e83850"
+
+[module.symbols]
+createMarkdownRenderer = "redcode_app::session_ui::components::markdown_solid::create_markdown_renderer"
+parseMarkdownNodes = "redcode_app::session_ui::components::markdown_solid::parse_markdown_nodes"
+
+[[module]]
+ts = "packages/session-ui/src/components/markdown-stream.ts"
+status = "ported"
+rust = "session_ui/components/markdown_stream.rs"
+module = "redcode_app::session_ui::components::markdown_stream"
+ported_at = "2026-12-10T20:57:35Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/markdown-stream.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/markdown-stream.test.ts" = "01dc14ac9c1dc9f12b104a0acb2f976aad0518c6"
+"packages/session-ui/src/components/markdown-stream.ts" = "8eba8d9030b6b0537ef8c9a03556eefecb433f1c"
+
+[module.symbols]
+Block = "redcode_app::session_ui::components::markdown_stream::Block"
+Projection = "redcode_app::session_ui::components::markdown_stream::Projection"
+project = "redcode_app::session_ui::components::markdown_stream::project"
+stream = "redcode_app::session_ui::components::markdown_stream::stream"
 
 [[module]]
 ts = "packages/session-ui/src/components/markdown-worker-machine.ts"
@@ -5248,6 +5329,37 @@ SubagentStatus = "redcode_app::session_ui::timeline::outputs::SubagentStatus"
 WebSource = "redcode_app::session_ui::timeline::outputs::WebSource"
 sessionOutputCounts = "redcode_app::session_ui::timeline::outputs::session_output_counts"
 sessionOutputs = "redcode_app::session_ui::timeline::outputs::session_outputs"
+
+[[module]]
+ts = "packages/session-ui/src/timeline/projection.ts"
+status = "ported"
+rust = "session_ui/timeline/projection.rs"
+module = "redcode_app::session_ui::timeline::projection"
+ported_at = "2026-12-10T20:57:23Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/timeline/projection.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/timeline/projection.test.ts" = "a3d1625f0375b103508ddf951aeebb0e599fbb6b"
+"packages/session-ui/src/timeline/projection.ts" = "25e9a3358f6ff44ae1dbd74d16bd788ca32736d5"
+
+[module.symbols]
+PartGroup = "session_ui::timeline::projection::PartGroup"
+PartRef = "session_ui::timeline::projection::PartRef"
+ReasoningMode = "redcode_app::session_ui::timeline::projection::ReasoningMode"
+Timeline = "session_ui::timeline::projection::timeline"
+TimelineProjectionInput = "redcode_app::session_ui::timeline::projection::TimelineProjectionInput"
+TimelineRow = "session_ui::timeline::projection::TimelineRow"
+TimelineRowMap = "session_ui::timeline::projection::TimelineRowMap"
+constructMessageRows = "redcode_app::session_ui::timeline::projection::construct_message_rows"
+constructSessionMessageRows = "redcode_app::session_ui::timeline::projection::construct_session_message_rows"
+contentEntries = "redcode_app::session_ui::timeline::projection::content_entries"
+createReactiveTimelineProjection = "redcode_app::session_ui::timeline::projection::create_reactive_timeline_projection"
+createTimelineProjection = "redcode_app::session_ui::timeline::projection::create_timeline_projection"
+reasoningHeading = "redcode_app::session_ui::timeline::projection::reasoning_heading"
+resolveContent = "redcode_app::session_ui::timeline::projection::resolve_content"
+reuseTimelineRows = "redcode_app::session_ui::timeline::projection::reuse_timeline_rows"
+unwrapErrorMessage = "redcode_app::session_ui::timeline::projection::unwrap_error_message"
 
 [[module]]
 ts = "packages/session-ui/src/timeline/timeline-row.ts"
