@@ -1,0 +1,19 @@
+[package]
+name = "redcode-desktop-gpui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "Native Rust / GPUI desktop client for Redcode powered by @reddb-io/design-system"
+
+[[bin]]
+name = "redcode-desktop"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+redcode-client = { path = "../../crates/redcode-client" }
+reddb-io-design-system-gpui = { path = "../../vendor/design-system-gpui/rust/reddb-io-design-system-gpui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }

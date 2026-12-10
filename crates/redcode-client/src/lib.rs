@@ -111,6 +111,41 @@ mod tests {
         .expect("decode ReviewReport");
         assert_eq!(report.verdict, ReviewVerdict::RequestChanges);
         assert_eq!(report.findings.len(), 1);
+
+        let messages: DataEnvelope<Vec<SessionMessage>> = serde_json::from_value(json!({
+            "data": [
+                { "id": "msg_1", "type": "user", "text": "Review PR #42" },
+                {
+                    "id": "msg_2",
+                    "type": "assistant",
+                    "agent": "review",
+                    "content": [
+                        { "type": "text", "text": "Checking diff..." },
+                        { "type": "tool", "id": "tc_1", "name": "git_diff", "state": { "status": "completed" } }
+                    ]
+                }
+            ]
+        }))
+        .expect("decode SessionMessage envelope");
+        assert_eq!(messages.data.len(), 2);
+        match &messages.data[1] {
+            SessionMessage::Assistant { content, .. } => {
+                assert_eq!(content[1].tool_status(), Some("completed"));
+            }
+            other => panic!("unexpected message: {other:?}"),
+        }
+
+        let perms: DataEnvelope<Vec<PermissionRequest>> = serde_json::from_value(json!({
+            "data": [{
+                "id": "per_1",
+                "sessionID": "ses_1",
+                "action": "bash",
+                "resources": ["cargo test"],
+                "message": "Run tests"
+            }]
+        }))
+        .expect("decode PermissionRequest envelope");
+        assert_eq!(perms.data[0].action, "bash");
     }
 
     #[test]

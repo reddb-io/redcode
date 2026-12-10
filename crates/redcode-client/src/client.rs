@@ -1,13 +1,16 @@
-//! Async HTTP client for communicating with a local or remote Redcode server.
+//! Async HTTP + SSE client for communicating with a local or remote Redcode server.
 
 use crate::models::{
-    HarnessSnapshot, ServerInfo, SessionInfo, WorkerInvitation, WorkerSnapshot,
+    DataEnvelope, FormInfo, HarnessSnapshot, PermissionReply, PermissionRequest, ServerInfo,
+    SessionInfo, SessionMessage, WorkerInvitation, WorkerSnapshot,
 };
 use crate::service::Endpoint;
+use crate::sse::{SseDecoder, SseEvent};
 use reqwest::{Client, Method, RequestBuilder};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use tokio::sync::mpsc;
 
 #[derive(Debug)]
 pub enum ClientError {
@@ -40,7 +43,7 @@ impl From<serde_json::Error> for ClientError {
     }
 }
 
-/// Typed client for Redcode's HTTP API (`redcode serve`).
+/// Typed client for Redcode's HTTP & SSE API (`redcode serve`).
 #[derive(Clone)]
 pub struct RedcodeClient {
     http: Client,
@@ -81,12 +84,25 @@ impl RedcodeClient {
         Ok(serde_json::from_str(&text)?)
     }
 
+    async fn send_empty(&self, req: RequestBuilder) -> Result<(), ClientError> {
+        let response = req.send().await?;
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            return Err(ClientError::Status { status, body });
+        }
+        Ok(())
+    }
+
     pub async fn server_info(&self) -> Result<ServerInfo, ClientError> {
         self.send_json(self.request(Method::GET, "/api/info")).await
     }
 
     pub async fn list_sessions(&self) -> Result<Vec<SessionInfo>, ClientError> {
-        self.send_json(self.request(Method::GET, "/api/session")).await
+        let envelope: DataEnvelope<Vec<SessionInfo>> = self
+            .send_json(self.request(Method::GET, "/api/session?limit=50&order=desc"))
+            .await?;
+        Ok(envelope.data)
     }
 
     pub async fn create_session(
@@ -103,26 +119,45 @@ impl RedcodeClient {
         if let Some(agent) = agent {
             payload.insert("agent".to_owned(), json!(agent));
         }
-        self.send_json(
-            self.request(Method::POST, "/api/session")
-                .json(&Value::Object(payload)),
-        )
-        .await
+        let envelope: DataEnvelope<SessionInfo> = self
+            .send_json(
+                self.request(Method::POST, "/api/session")
+                    .json(&Value::Object(payload)),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn list_messages(&self, session_id: &str) -> Result<Vec<SessionMessage>, ClientError> {
+        let path = format!("/api/session/{session_id}/message?limit=100");
+        let envelope: DataEnvelope<Vec<SessionMessage>> =
+            self.send_json(self.request(Method::GET, &path)).await?;
+        Ok(envelope.data)
     }
 
     pub async fn send_prompt(&self, session_id: &str, text: &str) -> Result<(), ClientError> {
         let path = format!("/api/session/{session_id}/prompt");
-        let response = self
-            .request(Method::POST, &path)
-            .json(&json!({ "text": text }))
-            .send()
-            .await?;
-        if !response.status().is_success() {
-            let status = response.status().as_u16();
-            let body = response.text().await.unwrap_or_default();
-            return Err(ClientError::Status { status, body });
-        }
-        Ok(())
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .json(&json!({ "text": text })),
+        )
+        .await
+    }
+
+    pub async fn interrupt_session(&self, session_id: &str) -> Result<bool, ClientError> {
+        let path = format!("/api/session/{session_id}/interrupt");
+        let body: Value = self.send_json(self.request(Method::POST, &path)).await?;
+        Ok(body
+            .get("interrupted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false))
+    }
+
+    pub async fn list_forms(&self, session_id: &str) -> Result<Vec<FormInfo>, ClientError> {
+        let path = format!("/api/session/{session_id}/form");
+        let envelope: DataEnvelope<Vec<FormInfo>> =
+            self.send_json(self.request(Method::GET, &path)).await?;
+        Ok(envelope.data)
     }
 
     pub async fn reply_form(
@@ -132,17 +167,35 @@ impl RedcodeClient {
         answer: &BTreeMap<String, Value>,
     ) -> Result<(), ClientError> {
         let path = format!("/api/session/{session_id}/form/{form_id}/reply");
-        let response = self
-            .request(Method::POST, &path)
-            .json(&json!({ "answer": answer }))
-            .send()
-            .await?;
-        if !response.status().is_success() {
-            let status = response.status().as_u16();
-            let body = response.text().await.unwrap_or_default();
-            return Err(ClientError::Status { status, body });
-        }
-        Ok(())
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .json(&json!({ "answer": answer })),
+        )
+        .await
+    }
+
+    pub async fn list_permissions(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<PermissionRequest>, ClientError> {
+        let path = format!("/api/session/{session_id}/permission");
+        let envelope: DataEnvelope<Vec<PermissionRequest>> =
+            self.send_json(self.request(Method::GET, &path)).await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn reply_permission(
+        &self,
+        session_id: &str,
+        request_id: &str,
+        decision: PermissionReply,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/permission/{request_id}/reply");
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .json(&json!({ "decision": decision })),
+        )
+        .await
     }
 
     pub async fn list_workers(&self) -> Result<WorkerSnapshot, ClientError> {
@@ -163,5 +216,32 @@ impl RedcodeClient {
 
     pub async fn list_harnesses(&self) -> Result<HarnessSnapshot, ClientError> {
         self.send_json(self.request(Method::GET, "/api/harness")).await
+    }
+
+    /// Streams live Server-Sent Events from `GET /api/event` into `sender` until closed or cancelled.
+    pub async fn stream_events(
+        &self,
+        sender: mpsc::UnboundedSender<SseEvent>,
+    ) -> Result<(), ClientError> {
+        let mut response = self
+            .request(Method::GET, "/api/event")
+            .header("accept", "text/event-stream")
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            return Err(ClientError::Status { status, body });
+        }
+        let mut decoder = SseDecoder::default();
+        while let Some(chunk) = response.chunk().await? {
+            let text = String::from_utf8_lossy(&chunk);
+            for event in decoder.feed(&text) {
+                if sender.send(event).is_err() {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
     }
 }

@@ -30,6 +30,99 @@ pub struct SessionInfo {
     pub parent_id: Option<String>,
 }
 
+/// Generic `{ "data": T }` wire envelope returned by Redcode HTTP endpoints.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataEnvelope<T> {
+    pub data: T,
+}
+
+/// Projected session message returned by `GET /api/session/:id/message`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum SessionMessage {
+    User {
+        id: String,
+        text: String,
+    },
+    Assistant {
+        id: String,
+        #[serde(default)]
+        agent: Option<String>,
+        #[serde(default)]
+        content: Vec<AssistantContent>,
+    },
+    System {
+        id: String,
+        text: String,
+        #[serde(default)]
+        description: Option<String>,
+    },
+    Synthetic {
+        id: String,
+        text: String,
+        #[serde(default)]
+        description: Option<String>,
+    },
+    Shell {
+        id: String,
+        command: String,
+        #[serde(default)]
+        status: Option<String>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum AssistantContent {
+    Text {
+        text: String,
+    },
+    Reasoning {
+        text: String,
+    },
+    Tool {
+        id: String,
+        name: String,
+        #[serde(default)]
+        state: Value,
+    },
+    #[serde(other)]
+    Other,
+}
+
+impl AssistantContent {
+    pub fn tool_status(&self) -> Option<&str> {
+        match self {
+            Self::Tool { state, .. } => state.get("status").and_then(Value::as_str),
+            _ => None,
+        }
+    }
+}
+
+/// Pending permission request returned by `GET /api/session/:id/permission`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRequest {
+    pub id: String,
+    #[serde(rename = "sessionID")]
+    pub session_id: String,
+    pub action: String,
+    #[serde(default)]
+    pub resources: Vec<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionReply {
+    Once,
+    Always,
+    Reject,
+}
+
 /// Supported external harness drivers (including generic ACP client runtimes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

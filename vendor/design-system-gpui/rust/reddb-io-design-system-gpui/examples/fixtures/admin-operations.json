@@ -1,0 +1,126 @@
+{
+  "asOf": "2026-11-30",
+  "parks": [
+    "East",
+    "West"
+  ],
+  "days": [
+    {
+      "date": "2026-11-25",
+      "parks": [
+        {
+          "park": "East",
+          "created": 6,
+          "retired": 1
+        },
+        {
+          "park": "West",
+          "created": 2,
+          "retired": 0
+        }
+      ]
+    },
+    {
+      "date": "2026-11-26",
+      "parks": [
+        {
+          "park": "East",
+          "created": 4,
+          "retired": 0
+        },
+        {
+          "park": "West",
+          "created": 5,
+          "retired": 2
+        }
+      ]
+    },
+    {
+      "date": "2026-11-27",
+      "parks": [
+        {
+          "park": "East",
+          "created": 5,
+          "retired": 2
+        },
+        {
+          "park": "West",
+          "created": 3,
+          "retired": 1
+        }
+      ]
+    },
+    {
+      "date": "2026-11-28",
+      "parks": [
+        {
+          "park": "East",
+          "created": 2,
+          "retired": 1
+        },
+        {
+          "park": "West",
+          "created": 4,
+          "retired": 0
+        }
+      ]
+    },
+    {
+      "date": "2026-11-29",
+      "parks": [
+        {
+          "park": "East",
+          "created": 7,
+          "retired": 0
+        },
+        {
+          "park": "West",
+          "created": 1,
+          "retired": 1
+        }
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "parks": [
+        {
+          "park": "East",
+          "created": 3,
+          "retired": 1
+        },
+        {
+          "park": "West",
+          "created": 6,
+          "retired": 0
+        }
+      ]
+    }
+  ],
+  "databases": [
+    {
+      "name": "billing",
+      "park": "East",
+      "status": "Ready"
+    },
+    {
+      "name": "events",
+      "park": "West",
+      "status": "Ready"
+    },
+    {
+      "name": "ledger",
+      "park": "East",
+      "status": "Paused"
+    },
+    {
+      "name": "search",
+      "park": "West",
+      "status": "Ready"
+    },
+    {
+      "name": "support",
+      "park": "East",
+      "status": "Ready"
+    }
+  ]
+}
