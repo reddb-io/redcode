@@ -1,13 +1,16 @@
 //! Pure UI state, endpoint discovery, timeline turn projection, and formatting helpers.
 
 use redcode_client::{
-    AssistantContent, Endpoint, FileDiffInfo, FormInfo, HarnessDriver, MessageTime, ModelInfo,
-    ModelRef, PermissionRequest, ServerInfo, SessionInfo, SessionMessage, TodoInfo, TokenUsage,
-    WorkerInvitation, WorkerSnapshot, discover_local_service,
+    ArtifactInfo, AssistantContent, CreatorComponentInfo, CreatorPluginInfo, DesignInfo, Endpoint,
+    FileDiffInfo, ForeignSessionInfo, ForeignSourceInfo, FormInfo, FsEntry, GoalState,
+    HarnessDriver, InboxItem, MessageTime, ModelInfo, ModelRef, MonitorInfo, PermissionRequest,
+    PtyInfo, RemoteAccessInfo, ServerInfo, SessionInfo, SessionMessage, TodoInfo, TokenUsage,
+    VcsInfo, WorkerInvitation, WorkerSnapshot, discover_local_service,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::mpsc;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Page {
@@ -25,13 +28,382 @@ pub enum SidebarMode {
     ByProject,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// All 18 built-in RedCode right-hand GUI extensions (`packages/gui-extensions/src/renderer.ts`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub enum InspectorTab {
     #[default]
-    Changes,
+    Review,
     Terminal,
-    Workers,
-    Harnesses,
+    File,
+    Context,
+    Details,
+    Execution,
+    Delivery,
+    Btw,
+    Debug,
+    Creator,
+    Design,
+    Browser,
+    Pairing,
+    Import,
+    Ssh,
+    Wsl,
+    Updater,
+    Office,
+}
+
+impl InspectorTab {
+    pub const ALL: [Self; 18] = [
+        Self::Review,
+        Self::Terminal,
+        Self::File,
+        Self::Context,
+        Self::Details,
+        Self::Execution,
+        Self::Delivery,
+        Self::Btw,
+        Self::Debug,
+        Self::Creator,
+        Self::Design,
+        Self::Browser,
+        Self::Pairing,
+        Self::Import,
+        Self::Ssh,
+        Self::Wsl,
+        Self::Updater,
+        Self::Office,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Review => "review",
+            Self::Terminal => "terminal",
+            Self::File => "file",
+            Self::Context => "context",
+            Self::Details => "details",
+            Self::Execution => "execution",
+            Self::Delivery => "delivery",
+            Self::Btw => "btw",
+            Self::Debug => "debug",
+            Self::Creator => "creator",
+            Self::Design => "design",
+            Self::Browser => "browser",
+            Self::Pairing => "pairing",
+            Self::Import => "import",
+            Self::Ssh => "ssh",
+            Self::Wsl => "wsl",
+            Self::Updater => "updater",
+            Self::Office => "microsoft-office",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Review => "Review",
+            Self::Terminal => "Terminal",
+            Self::File => "Files",
+            Self::Context => "Context",
+            Self::Details => "Details",
+            Self::Execution => "Execution",
+            Self::Delivery => "Delivery",
+            Self::Btw => "BTW",
+            Self::Debug => "Debug",
+            Self::Creator => "Creator",
+            Self::Design => "Design",
+            Self::Browser => "Browser",
+            Self::Pairing => "Pairing",
+            Self::Import => "Import",
+            Self::Ssh => "SSH",
+            Self::Wsl => "WSL",
+            Self::Updater => "Updater",
+            Self::Office => "Office",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Review => "Diff by file, line comments to composer, revert",
+            Self::Terminal => "Interactive WebSocket PTY & shell tabs",
+            Self::File => "Project file tree & viewer (/api/fs)",
+            Self::Context => "Token window breakdown & compaction",
+            Self::Details => "Session metadata, artifacts & export",
+            Self::Execution => "Execution graph, subagents & monitors",
+            Self::Delivery => "Git branch status, PR & worktree delivery",
+            Self::Btw => "Parallel side-question scratchpad (/btw)",
+            Self::Debug => "Live SSE event stream & JSON inspector",
+            Self::Creator => "Visual components & project plugins",
+            Self::Design => "Design sessions, revisions & browser preview",
+            Self::Browser => "Browser automation & inspection status",
+            Self::Pairing => "Remote access & pairing codes",
+            Self::Import => "Import Claude Code / Codex / Cursor sessions",
+            Self::Ssh => "Remote SSH tunnels & hosts",
+            Self::Wsl => "Windows WSL distros & path bridge",
+            Self::Updater => "Desktop update status & release channel",
+            Self::Office => "Office document preview & OS launcher",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "review" | "changes" => Some(Self::Review),
+            "terminal" => Some(Self::Terminal),
+            "file" | "files" => Some(Self::File),
+            "context" => Some(Self::Context),
+            "details" => Some(Self::Details),
+            "execution" => Some(Self::Execution),
+            "delivery" => Some(Self::Delivery),
+            "btw" => Some(Self::Btw),
+            "debug" => Some(Self::Debug),
+            "creator" => Some(Self::Creator),
+            "design" => Some(Self::Design),
+            "browser" => Some(Self::Browser),
+            "pairing" => Some(Self::Pairing),
+            "import" => Some(Self::Import),
+            "ssh" => Some(Self::Ssh),
+            "wsl" => Some(Self::Wsl),
+            "updater" => Some(Self::Updater),
+            "microsoft-office" | "office" => Some(Self::Office),
+            _ => None,
+        }
+    }
+}
+
+/// All 12 Central `Agents` views (`packages/app/src/shell/navigation/agents-menu-model.ts`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AgentsView {
+    #[default]
+    Sessions,
+    Tasks,
+    Automations,
+    Inbox,
+    Harness,
+    Usage,
+    ProjectEnvironments,
+    Environments,
+    Worktrees,
+    Servers,
+    Hosts,
+    Memory,
+}
+
+impl AgentsView {
+    pub const EXECUTION: [Self; 6] = [
+        Self::Sessions,
+        Self::Tasks,
+        Self::Automations,
+        Self::Inbox,
+        Self::Harness,
+        Self::Usage,
+    ];
+    pub const WORKSPACES: [Self; 3] = [
+        Self::ProjectEnvironments,
+        Self::Environments,
+        Self::Worktrees,
+    ];
+    pub const INFRASTRUCTURE: [Self; 3] = [Self::Servers, Self::Hosts, Self::Memory];
+    #[cfg(test)]
+    pub const ALL: [Self; 12] = [
+        Self::Sessions,
+        Self::Tasks,
+        Self::Automations,
+        Self::Inbox,
+        Self::Harness,
+        Self::Usage,
+        Self::ProjectEnvironments,
+        Self::Environments,
+        Self::Worktrees,
+        Self::Servers,
+        Self::Hosts,
+        Self::Memory,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Sessions => "sessions",
+            Self::Tasks => "tasks",
+            Self::Automations => "automations",
+            Self::Inbox => "inbox",
+            Self::Harness => "harness",
+            Self::Usage => "usage",
+            Self::ProjectEnvironments => "project-environments",
+            Self::Environments => "environments",
+            Self::Worktrees => "worktrees",
+            Self::Servers => "servers",
+            Self::Hosts => "hosts",
+            Self::Memory => "memory",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sessions => "Sessions Fleet",
+            Self::Tasks => "Tasks & Integration",
+            Self::Automations => "Automations",
+            Self::Inbox => "Unified Inbox",
+            Self::Harness => "Harnesses (ACP)",
+            Self::Usage => "Usage & Cost",
+            Self::ProjectEnvironments => "Project Envs",
+            Self::Environments => "Worker Envs",
+            Self::Worktrees => "Git Worktrees",
+            Self::Servers => "Workers & Batches",
+            Self::Hosts => "Host Resources",
+            Self::Memory => "Memory Captures",
+        }
+    }
+}
+
+/// All 16 Settings pages (`packages/app/src/settings/pages.ts`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SettingsSection {
+    #[default]
+    General,
+    Appearance,
+    Voice,
+    Notifications,
+    Shortcuts,
+    Projects,
+    Workspaces,
+    Providers,
+    Models,
+    Reporting,
+    AgentTools,
+    Extensions,
+    Servers,
+    Experimental,
+    GuiExtensions,
+    About,
+}
+
+impl SettingsSection {
+    pub const ALL: [Self; 16] = [
+        Self::General,
+        Self::Appearance,
+        Self::Voice,
+        Self::Notifications,
+        Self::Shortcuts,
+        Self::Projects,
+        Self::Workspaces,
+        Self::Providers,
+        Self::Models,
+        Self::Reporting,
+        Self::AgentTools,
+        Self::Extensions,
+        Self::Servers,
+        Self::Experimental,
+        Self::GuiExtensions,
+        Self::About,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Appearance => "appearance",
+            Self::Voice => "voice",
+            Self::Notifications => "notifications",
+            Self::Shortcuts => "shortcuts",
+            Self::Projects => "projects",
+            Self::Workspaces => "workspaces",
+            Self::Providers => "providers",
+            Self::Models => "models",
+            Self::Reporting => "reporting",
+            Self::AgentTools => "agent-tools",
+            Self::Extensions => "extensions",
+            Self::Servers => "servers",
+            Self::Experimental => "experimental",
+            Self::GuiExtensions => "gui-extensions",
+            Self::About => "about",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Appearance => "Appearance",
+            Self::Voice => "Voice",
+            Self::Notifications => "Notifications",
+            Self::Shortcuts => "Shortcuts",
+            Self::Projects => "Projects & LSP",
+            Self::Workspaces => "Workspaces",
+            Self::Providers => "Providers",
+            Self::Models => "Models",
+            Self::Reporting => "Usage Reporting",
+            Self::AgentTools => "Agent Tools & Rules",
+            Self::Extensions => "MCP & Extensions",
+            Self::Servers => "Servers & Pairing",
+            Self::Experimental => "Experimental",
+            Self::GuiExtensions => "GUI Extensions",
+            Self::About => "About",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ReviewComment {
+    pub file: String,
+    pub line: Option<u32>,
+    pub body: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SseDebugEntry {
+    pub seq: u64,
+    pub event_type: String,
+    pub preview: String,
+    pub raw_json: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BtwMessage {
+    pub prompt: String,
+    pub reply: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct PtyTabState {
+    pub info: PtyInfo,
+    pub output: String,
+    pub connected: bool,
+    pub stdin_tx: Option<mpsc::UnboundedSender<String>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContextBreakdown {
+    pub user_chars: usize,
+    pub assistant_chars: usize,
+    pub tool_chars: usize,
+    pub system_chars: usize,
+    pub total_messages: usize,
+}
+
+pub fn compute_context_breakdown(messages: &[SessionMessage]) -> ContextBreakdown {
+    let mut b = ContextBreakdown {
+        total_messages: messages.len(),
+        ..Default::default()
+    };
+    for msg in messages {
+        match msg {
+            SessionMessage::User { text, .. } => b.user_chars += text.len(),
+            SessionMessage::Assistant { content, .. } => {
+                for part in content {
+                    match part {
+                        AssistantContent::Text { text } | AssistantContent::Reasoning { text } => {
+                            b.assistant_chars += text.len();
+                        }
+                        AssistantContent::Tool { state, name, .. } => {
+                            b.tool_chars += name.len() + state.to_string().len();
+                        }
+                        AssistantContent::Other => {}
+                    }
+                }
+            }
+            SessionMessage::Shell { command, .. } => b.tool_chars += command.len(),
+            SessionMessage::System { text, .. } | SessionMessage::Synthetic { text, .. } => {
+                b.system_chars += text.len();
+            }
+            SessionMessage::Other => {}
+        }
+    }
+    b
 }
 
 #[derive(Clone, Debug)]
@@ -55,10 +427,34 @@ pub enum ConnectionState {
 #[derive(Clone, Debug, Default)]
 pub struct ActiveSessionData {
     pub messages: Vec<SessionMessage>,
+    pub context_messages: Vec<SessionMessage>,
     pub forms: Vec<FormInfo>,
     pub permissions: Vec<PermissionRequest>,
     pub diffs: Vec<FileDiffInfo>,
+    pub selected_diff_file: Option<String>,
+    pub review_comments: Vec<ReviewComment>,
     pub todos: Vec<TodoInfo>,
+    pub inbox: Vec<InboxItem>,
+    pub goal: Option<GoalState>,
+    pub artifacts: Vec<ArtifactInfo>,
+    pub monitors: Vec<MonitorInfo>,
+    pub execution_graph: Option<Value>,
+    pub vcs: Option<VcsInfo>,
+    pub creator_components: Vec<CreatorComponentInfo>,
+    pub creator_plugins: Vec<CreatorPluginInfo>,
+    pub designs: Vec<DesignInfo>,
+    pub foreign_sources: Vec<ForeignSourceInfo>,
+    pub foreign_sessions: Vec<ForeignSessionInfo>,
+    pub remote_access: Option<RemoteAccessInfo>,
+    pub latest_pairing_code: Option<String>,
+    pub fs_path: String,
+    pub fs_entries: Vec<FsEntry>,
+    pub fs_selected_file: Option<String>,
+    pub fs_file_content: Option<String>,
+    pub btw_history: Vec<BtwMessage>,
+    pub btw_loading: bool,
+    pub ptys: Vec<PtyTabState>,
+    pub active_pty_id: Option<String>,
     pub terminals: Vec<TerminalEntry>,
     pub loading: bool,
     pub sending: bool,

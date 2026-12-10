@@ -1,9 +1,14 @@
 //! Async HTTP + SSE client for communicating with a local or remote Redcode server.
 
 use crate::models::{
-    ActiveSessionInfo, AgentInfo, DataEnvelope, FileDiffInfo, FormInfo, HarnessSnapshot, ModelInfo,
-    ModelRef, PermissionReply, PermissionRequest, ServerInfo, SessionInfo, SessionMessage,
-    ShellInfo, ShellOutput, TodoInfo, WorkerInvitation, WorkerSnapshot,
+    ActiveSessionInfo, AgentInfo, ArtifactInfo, AutomationInfo, CommandInfo, CreatorComponentInfo,
+    CreatorPluginInfo, CredentialInfo, DataEnvelope, DesignInfo, FileDiffInfo, ForeignSessionInfo,
+    ForeignSourceInfo, FormInfo, FsEntry, GoalState, HarnessSnapshot, InboxItem, McpServerInfo,
+    McpToolInfo, MemoryCaptureInfo, ModelInfo, ModelRef, MonitorInfo, PermissionReply,
+    PermissionRequest, ProjectInfo, PromptAttachment, PromptDelivery, ProviderInfo,
+    PtyConnectToken, PtyInfo, RemoteAccessInfo, SavedPermissionInfo, ServerInfo, SessionInfo,
+    SessionMessage, ShellInfo, ShellOutput, SkillInfo, TodoInfo, VcsInfo, WorkerInvitation,
+    WorkerSnapshot, WorktreeInfo,
 };
 use crate::service::Endpoint;
 use crate::sse::{SseDecoder, SseEvent};
@@ -262,10 +267,761 @@ impl RedcodeClient {
     }
 
     pub async fn send_prompt(&self, session_id: &str, text: &str) -> Result<(), ClientError> {
+        self.send_prompt_with_options(session_id, text, None, &[])
+            .await
+    }
+
+    pub async fn send_prompt_with_options(
+        &self,
+        session_id: &str,
+        text: &str,
+        delivery: Option<PromptDelivery>,
+        attachments: &[PromptAttachment],
+    ) -> Result<(), ClientError> {
         let path = format!("/api/session/{session_id}/prompt");
+        let mut payload = serde_json::Map::new();
+        payload.insert("text".to_owned(), json!(text));
+        if let Some(d) = delivery {
+            payload.insert("delivery".to_owned(), json!(d));
+        }
+        if !attachments.is_empty() {
+            let files: Vec<Value> = attachments
+                .iter()
+                .map(|a| {
+                    json!({
+                        "url": format!("file://{}", a.path.replace('\\', "/")),
+                        "filename": a.name,
+                        "mime": a.mime.clone().unwrap_or_else(|| "application/octet-stream".into()),
+                    })
+                })
+                .collect();
+            payload.insert("files".to_owned(), Value::Array(files));
+        }
         self.send_empty(
             self.request(Method::POST, &path)
-                .json(&json!({ "text": text })),
+                .json(&Value::Object(payload)),
+        )
+        .await
+    }
+
+    // ---------- M2: Commands, Skills, Inbox, Goal ----------
+
+    pub async fn list_commands(&self, directory: &str) -> Result<Vec<CommandInfo>, ClientError> {
+        let envelope: DataEnvelope<Vec<CommandInfo>> = self
+            .send_json(
+                self.request(Method::GET, "/api/command")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn run_command_in_session(
+        &self,
+        session_id: &str,
+        name: &str,
+        arguments: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/command");
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .json(&json!({ "name": name, "arguments": arguments })),
+        )
+        .await
+    }
+
+    pub async fn list_skills(&self, directory: &str) -> Result<Vec<SkillInfo>, ClientError> {
+        let envelope: DataEnvelope<Vec<SkillInfo>> = self
+            .send_json(
+                self.request(Method::GET, "/api/skill")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn list_inbox(&self, session_id: &str) -> Result<Vec<InboxItem>, ClientError> {
+        let path = format!("/api/session/{session_id}/inbox");
+        let envelope: DataEnvelope<Vec<InboxItem>> =
+            self.send_json(self.request(Method::GET, &path)).await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn cancel_inbox_item(
+        &self,
+        session_id: &str,
+        inbox_id: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/inbox/{inbox_id}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn update_inbox_delivery(
+        &self,
+        session_id: &str,
+        inbox_id: &str,
+        delivery: PromptDelivery,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/inbox/{inbox_id}");
+        self.send_empty(
+            self.request(Method::PATCH, &path)
+                .json(&json!({ "delivery": delivery })),
+        )
+        .await
+    }
+
+    pub async fn get_goal(&self, session_id: &str) -> Result<GoalState, ClientError> {
+        let path = format!("/api/experimental/session/{session_id}/goal");
+        let body: Value = self.send_json(self.request(Method::GET, &path)).await?;
+        let target = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(target).unwrap_or(GoalState {
+            active: false,
+            status: None,
+            goal: None,
+            summary: None,
+            iteration: None,
+            max_iterations: None,
+        }))
+    }
+
+    pub async fn start_goal(
+        &self,
+        session_id: &str,
+        goal: &str,
+        max_iterations: Option<u32>,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/experimental/session/{session_id}/goal");
+        let mut payload = serde_json::Map::new();
+        payload.insert("goal".to_owned(), json!(goal));
+        if let Some(max) = max_iterations {
+            payload.insert("maxIterations".to_owned(), json!(max));
+        }
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .json(&Value::Object(payload)),
+        )
+        .await
+    }
+
+    pub async fn control_goal(&self, session_id: &str, action: &str) -> Result<(), ClientError> {
+        let path = format!("/api/experimental/session/{session_id}/goal/control");
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .json(&json!({ "action": action })),
+        )
+        .await
+    }
+
+    // ---------- M3: PTY WebSocket, FS Explorer, Context, Artifacts, Revert ----------
+
+    pub async fn list_ptys(&self, directory: &str) -> Result<Vec<PtyInfo>, ClientError> {
+        let envelope: DataEnvelope<Vec<PtyInfo>> = self
+            .send_json(
+                self.request(Method::GET, "/api/pty")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn create_pty(
+        &self,
+        directory: &str,
+        title: Option<&str>,
+    ) -> Result<PtyInfo, ClientError> {
+        let mut payload = serde_json::Map::new();
+        if let Some(t) = title {
+            payload.insert("title".to_owned(), json!(t));
+        }
+        let envelope: DataEnvelope<PtyInfo> = self
+            .send_json(
+                self.request(Method::POST, "/api/pty")
+                    .query(&[("directory", directory)])
+                    .json(&Value::Object(payload)),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn create_pty_connect_token(
+        &self,
+        directory: &str,
+        pty_id: &str,
+    ) -> Result<PtyConnectToken, ClientError> {
+        let path = format!("/api/pty/{pty_id}/connect-token");
+        let envelope: DataEnvelope<PtyConnectToken> = self
+            .send_json(
+                self.request(Method::POST, &path)
+                    .query(&[("directory", directory)])
+                    .header("x-opencode-ticket", "1"),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn remove_pty(&self, directory: &str, pty_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/pty/{pty_id}");
+        self.send_empty(
+            self.request(Method::DELETE, &path)
+                .query(&[("directory", directory)]),
+        )
+        .await
+    }
+
+    pub async fn fs_list(
+        &self,
+        directory: &str,
+        subpath: Option<&str>,
+    ) -> Result<Vec<FsEntry>, ClientError> {
+        let mut req = self
+            .request(Method::GET, "/api/fs/list")
+            .query(&[("directory", directory)]);
+        if let Some(p) = subpath.filter(|s| !s.is_empty()) {
+            req = req.query(&[("path", p)]);
+        }
+        let envelope: DataEnvelope<Vec<FsEntry>> = self.send_json(req).await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn fs_find(
+        &self,
+        directory: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<FsEntry>, ClientError> {
+        let envelope: DataEnvelope<Vec<FsEntry>> = self
+            .send_json(self.request(Method::GET, "/api/fs/find").query(&[
+                ("directory", directory),
+                ("query", query),
+                ("limit", &limit.to_string()),
+            ]))
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn fs_read_text(&self, directory: &str, rel_path: &str) -> Result<String, ClientError> {
+        let clean = rel_path.trim_start_matches(['/', '\\']).replace('\\', "/");
+        let path = format!("/api/fs/read/{clean}");
+        let resp = self
+            .request(Method::GET, &path)
+            .query(&[("directory", directory)])
+            .send()
+            .await?;
+        let status = resp.status();
+        let bytes = resp.bytes().await?;
+        if !status.is_success() {
+            return Err(ClientError::Status {
+                status: status.as_u16(),
+                body: String::from_utf8_lossy(&bytes).into_owned(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    pub async fn list_context_messages(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<SessionMessage>, ClientError> {
+        let path = format!("/api/session/{session_id}/context");
+        let envelope: DataEnvelope<Vec<SessionMessage>> =
+            self.send_json(self.request(Method::GET, &path)).await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn list_artifacts(&self, session_id: &str) -> Result<Vec<ArtifactInfo>, ClientError> {
+        let path = format!("/api/session/{session_id}/artifact");
+        let envelope: DataEnvelope<Vec<ArtifactInfo>> =
+            self.send_json(self.request(Method::GET, &path)).await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn share_session(&self, session_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/share");
+        self.send_json(self.request(Method::POST, &path)).await
+    }
+
+    pub async fn export_session(&self, session_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/experimental/session/{session_id}/export");
+        self.send_json(self.request(Method::GET, &path)).await
+    }
+
+    pub async fn compact_session(&self, session_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/compact");
+        self.send_empty(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    // ---------- M4: Execution Graph, Monitors, VCS, BTW, Creator, Design, Import, Pairing ----------
+
+    pub async fn execution_graph(&self, session_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/execution-graph");
+        self.send_json(self.request(Method::GET, &path)).await
+    }
+
+    pub async fn list_monitors(&self, session_id: &str) -> Result<Vec<MonitorInfo>, ClientError> {
+        let path = format!("/api/session/{session_id}/monitor");
+        let envelope: DataEnvelope<Vec<MonitorInfo>> =
+            self.send_json(self.request(Method::GET, &path)).await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn cancel_monitor(
+        &self,
+        session_id: &str,
+        monitor_id: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/monitor/{monitor_id}/cancel");
+        self.send_empty(self.request(Method::POST, &path)).await
+    }
+
+    pub async fn vcs_status(&self, directory: &str) -> Result<VcsInfo, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/vcs")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        let target = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(target).unwrap_or(VcsInfo {
+            branch: None,
+            remote: None,
+            dirty: None,
+            ahead: None,
+            behind: None,
+        }))
+    }
+
+    pub async fn generate_btw(
+        &self,
+        session_id: &str,
+        prompt: &str,
+    ) -> Result<String, ClientError> {
+        let path = format!("/api/session/{session_id}/generate");
+        let body: Value = self
+            .send_json(
+                self.request(Method::POST, &path)
+                    .json(&json!({ "prompt": prompt })),
+            )
+            .await?;
+        let text = body
+            .get("data")
+            .and_then(|d| d.get("text").or(Some(d)))
+            .and_then(Value::as_str)
+            .or_else(|| body.get("text").and_then(Value::as_str))
+            .map(str::to_owned)
+            .unwrap_or_else(|| serde_json::to_string_pretty(&body).unwrap_or_default());
+        Ok(text)
+    }
+
+    pub async fn list_creator_components(
+        &self,
+        directory: &str,
+    ) -> Result<Vec<CreatorComponentInfo>, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/creator/component")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn list_creator_plugins(
+        &self,
+        directory: &str,
+    ) -> Result<Vec<CreatorPluginInfo>, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/creator/plugin")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn list_designs(&self, session_id: &str) -> Result<Vec<DesignInfo>, ClientError> {
+        let path = format!("/api/experimental/session/{session_id}/design");
+        let body: Value = self.send_json(self.request(Method::GET, &path)).await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn list_foreign_sources(&self) -> Result<Vec<ForeignSourceInfo>, ClientError> {
+        let body: Value = self
+            .send_json(self.request(Method::GET, "/api/experimental/session/import/sources"))
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn list_foreign_sessions(&self) -> Result<Vec<ForeignSessionInfo>, ClientError> {
+        let body: Value = self
+            .send_json(self.request(Method::GET, "/api/experimental/session/import/sessions"))
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn import_foreign_session(
+        &self,
+        source: &str,
+        foreign_id: &str,
+        directory: &str,
+    ) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/experimental/session/import/foreign")
+                .json(&json!({ "source": source, "id": foreign_id, "directory": directory })),
+        )
+        .await
+    }
+
+    pub async fn remote_access_status(&self) -> Result<RemoteAccessInfo, ClientError> {
+        let body: Value = self
+            .send_json(self.request(Method::GET, "/api/remote-access"))
+            .await?;
+        let target = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(target).unwrap_or(RemoteAccessInfo {
+            enabled: false,
+            url: None,
+            mode: None,
+            active_codes: Vec::new(),
+        }))
+    }
+
+    pub async fn create_pairing_code(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::POST, "/api/pair").json(&json!({})))
+            .await
+    }
+
+    // ---------- M6: Agents Central (Automations, Inbox, Harness ops, Usage, Worktrees, Envs, Resources, Memory) ----------
+
+    pub async fn list_automations(&self) -> Result<Vec<AutomationInfo>, ClientError> {
+        let body: Value = self
+            .send_json(self.request(Method::GET, "/api/automations"))
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn create_automation(
+        &self,
+        session_id: &str,
+        name: &str,
+        schedule: &str,
+        prompt: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/automation");
+        self.send_json(self.request(Method::POST, &path).json(&json!({
+            "name": name,
+            "schedule": schedule,
+            "prompt": prompt
+        })))
+        .await
+    }
+
+    pub async fn run_automation(
+        &self,
+        session_id: &str,
+        automation_id: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/automation/{automation_id}/run");
+        self.send_empty(self.request(Method::POST, &path)).await
+    }
+
+    pub async fn list_global_attention(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/attention"))
+            .await
+    }
+
+    pub async fn list_all_forms(&self) -> Result<Vec<FormInfo>, ClientError> {
+        let body: Value = self
+            .send_json(self.request(Method::GET, "/api/form"))
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn list_all_permissions(
+        &self,
+        directory: &str,
+    ) -> Result<Vec<PermissionRequest>, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/permission/request")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn probe_harness(&self, provider_instance_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/harness/{provider_instance_id}/probe");
+        self.send_json(self.request(Method::POST, &path)).await
+    }
+
+    pub async fn login_harness(&self, provider_instance_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/harness/{provider_instance_id}/login");
+        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    pub async fn interrupt_harness_run(&self, run_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/harness/runs/{run_id}/interrupt");
+        self.send_empty(self.request(Method::POST, &path)).await
+    }
+
+    pub async fn close_harness_run(&self, run_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/harness/runs/{run_id}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn session_stats(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/experimental/session/stats"))
+            .await
+    }
+
+    pub async fn list_worktrees(&self, directory: &str) -> Result<Vec<WorktreeInfo>, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/worktree")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn create_worktree(
+        &self,
+        directory: &str,
+        name: Option<&str>,
+    ) -> Result<Value, ClientError> {
+        let payload = match name.filter(|s| !s.trim().is_empty()) {
+            Some(n) => json!({ "name": n }),
+            None => json!({}),
+        };
+        self.send_json(
+            self.request(Method::POST, "/api/worktree")
+                .query(&[("directory", directory)])
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn list_project_environments(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/project-environments"))
+            .await
+    }
+
+    pub async fn list_worker_environments(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/worker-environments"))
+            .await
+    }
+
+    pub async fn remove_worker(&self, worker_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/workers/{worker_id}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn probe_worker(&self, worker_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/workers/{worker_id}/probe");
+        self.send_json(self.request(Method::POST, &path)).await
+    }
+
+    pub async fn host_resources(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/resources"))
+            .await
+    }
+
+    pub async fn memory_snapshot(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/memory"))
+            .await
+    }
+
+    pub async fn list_memory_captures(&self) -> Result<Vec<MemoryCaptureInfo>, ClientError> {
+        let body: Value = self
+            .send_json(self.request(Method::GET, "/api/memory/captures"))
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn start_memory_capture(&self) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/memory/captures")
+                .json(&json!({})),
+        )
+        .await
+    }
+
+    pub async fn todo_graph(&self, session_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/todo/graph");
+        self.send_json(self.request(Method::GET, &path)).await
+    }
+
+    // ---------- M7: Settings (Providers, MCP, Projects, Saved Permissions, Agent Tools, Usage Reporter, Config, System, Credentials, WebSearch) ----------
+
+    pub async fn list_providers(&self, directory: &str) -> Result<Vec<ProviderInfo>, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/provider")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn list_integrations(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/integration"))
+            .await
+    }
+
+    pub async fn connect_integration_key(
+        &self,
+        integration_id: &str,
+        api_key: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/integration/{integration_id}/connect/key");
+        self.send_json(
+            self.request(Method::POST, &path)
+                .json(&json!({ "key": api_key })),
+        )
+        .await
+    }
+
+    pub async fn list_mcp_servers(
+        &self,
+        directory: &str,
+    ) -> Result<Vec<McpServerInfo>, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/mcp")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn list_mcp_tools(&self, directory: &str) -> Result<Vec<McpToolInfo>, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/mcp/tool")
+                    .query(&[("directory", directory)]),
+            )
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn mcp_connect(&self, directory: &str, server: &str) -> Result<(), ClientError> {
+        let path = format!("/api/experimental/mcp/{server}/connect");
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .query(&[("directory", directory)]),
+        )
+        .await
+    }
+
+    pub async fn mcp_disconnect(&self, directory: &str, server: &str) -> Result<(), ClientError> {
+        let path = format!("/api/experimental/mcp/{server}/disconnect");
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .query(&[("directory", directory)]),
+        )
+        .await
+    }
+
+    pub async fn mcp_remove(&self, directory: &str, server: &str) -> Result<(), ClientError> {
+        let path = format!("/api/experimental/mcp/{server}");
+        self.send_empty(
+            self.request(Method::DELETE, &path)
+                .query(&[("directory", directory)]),
+        )
+        .await
+    }
+
+    pub async fn mcp_restart_all(&self, directory: &str) -> Result<(), ClientError> {
+        self.send_empty(
+            self.request(Method::POST, "/api/experimental/mcp/restart")
+                .query(&[("directory", directory)]),
+        )
+        .await
+    }
+
+    pub async fn list_projects(&self) -> Result<Vec<ProjectInfo>, ClientError> {
+        let body: Value = self
+            .send_json(self.request(Method::GET, "/api/project"))
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn list_lsp_status(&self, directory: &str) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::GET, "/api/lsp")
+                .query(&[("directory", directory)]),
+        )
+        .await
+    }
+
+    pub async fn list_saved_permissions(&self) -> Result<Vec<SavedPermissionInfo>, ClientError> {
+        let body: Value = self
+            .send_json(self.request(Method::GET, "/api/permission/saved"))
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn remove_saved_permission(&self, id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/permission/saved/{id}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn list_agent_tools(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/agent-tools"))
+            .await
+    }
+
+    pub async fn list_credentials(&self) -> Result<Vec<CredentialInfo>, ClientError> {
+        let body: Value = self
+            .send_json(self.request(Method::GET, "/api/credential"))
+            .await?;
+        let arr = body.get("data").cloned().unwrap_or(body);
+        Ok(serde_json::from_value(arr).unwrap_or_default())
+    }
+
+    pub async fn usage_reporter_snapshot(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/usage-reporter"))
+            .await
+    }
+
+    pub async fn flush_usage_reporter(&self) -> Result<(), ClientError> {
+        self.send_empty(self.request(Method::POST, "/api/usage-reporter/flush"))
+            .await
+    }
+
+    pub async fn get_config(&self, directory: &str) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::GET, "/api/config")
+                .query(&[("directory", directory)]),
+        )
+        .await
+    }
+
+    pub async fn system_info(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/system"))
+            .await
+    }
+
+    pub async fn websearch_query(&self, query: &str) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/websearch")
+                .json(&json!({ "query": query })),
         )
         .await
     }

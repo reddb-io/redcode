@@ -3,7 +3,17 @@
 use crate::state::InspectorTab;
 use reddb_design_system_gpui::{Density, MotionLevel, Scheme};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedServer {
+    pub id: String,
+    pub label: String,
+    pub url: String,
+    #[serde(default)]
+    pub password: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -16,10 +26,19 @@ pub struct DesktopPrefs {
     pub inspector_open: bool,
     pub inspector_width: f32,
     pub inspector_tab: String,
+    pub open_inspector_tabs: Vec<String>,
     pub open_tabs: Vec<String>,
     pub selected_session_id: Option<String>,
     pub auto_approve: bool,
     pub show_system_notices: bool,
+    pub send_on_enter: bool,
+    pub notifications_enabled: bool,
+    pub sound_enabled: bool,
+    pub voice_enabled: bool,
+    pub timeline_detail: String,
+    pub disabled_extensions: Vec<String>,
+    pub saved_servers: Vec<SavedServer>,
+    pub custom_shortcuts: BTreeMap<String, String>,
 }
 
 impl Default for DesktopPrefs {
@@ -31,12 +50,27 @@ impl Default for DesktopPrefs {
             sidebar_open: true,
             sidebar_width: 260.0,
             inspector_open: true,
-            inspector_width: 420.0,
-            inspector_tab: "changes".into(),
+            inspector_width: 440.0,
+            inspector_tab: "review".into(),
+            open_inspector_tabs: vec![
+                "review".into(),
+                "terminal".into(),
+                "file".into(),
+                "context".into(),
+                "execution".into(),
+            ],
             open_tabs: Vec::new(),
             selected_session_id: None,
             auto_approve: false,
             show_system_notices: false,
+            send_on_enter: false,
+            notifications_enabled: true,
+            sound_enabled: false,
+            voice_enabled: false,
+            timeline_detail: "balanced".into(),
+            disabled_extensions: Vec::new(),
+            saved_servers: Vec::new(),
+            custom_shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -68,12 +102,11 @@ impl DesktopPrefs {
     }
 
     pub fn parsed_inspector_tab(&self) -> InspectorTab {
-        match self.inspector_tab.as_str() {
-            "terminal" => InspectorTab::Terminal,
-            "workers" => InspectorTab::Workers,
-            "harnesses" => InspectorTab::Harnesses,
-            _ => InspectorTab::Changes,
-        }
+        InspectorTab::from_id(&self.inspector_tab).unwrap_or(InspectorTab::Review)
+    }
+
+    pub fn set_inspector_tab(&mut self, tab: InspectorTab) {
+        self.inspector_tab = tab.id().to_owned();
     }
 
     pub fn set_scheme(&mut self, scheme: Scheme) {
@@ -98,15 +131,6 @@ impl DesktopPrefs {
             MotionLevel::Tactile => "tactile".into(),
             MotionLevel::Expressive => "expressive".into(),
             MotionLevel::Playful => "playful".into(),
-        };
-    }
-
-    pub fn set_inspector_tab(&mut self, tab: InspectorTab) {
-        self.inspector_tab = match tab {
-            InspectorTab::Changes => "changes".into(),
-            InspectorTab::Terminal => "terminal".into(),
-            InspectorTab::Workers => "workers".into(),
-            InspectorTab::Harnesses => "harnesses".into(),
         };
     }
 }

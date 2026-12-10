@@ -1,16 +1,27 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod agents_hub;
 mod app;
+mod app_actions;
+mod composer;
 mod daemon;
 mod diff;
+mod docks;
 mod forms;
 mod markdown;
 mod persistence;
+mod settings;
 mod state;
+#[cfg(test)]
+mod tests_headless;
 mod view;
+mod workbench;
 
 use anyhow::Result;
-use app::{InterruptSession, RedcodeDesktop, RefreshAll, ReopenClosedTab, SendPrompt};
+use app::{
+    InterruptSession, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop, RefreshAll,
+    ReopenClosedTab, SendPrompt, ToggleThreadSearch,
+};
 use persistence::load_prefs;
 use reddb_design_system_gpui::app::OpenCommandPalette;
 use reddb_design_system_gpui::gpui::component::TitleBar;
@@ -57,6 +68,10 @@ fn main() -> Result<()> {
             KeyBinding::new("cmd-k", OpenCommandPalette, None),
             KeyBinding::new("ctrl-shift-t", ReopenClosedTab, None),
             KeyBinding::new("cmd-shift-t", ReopenClosedTab, None),
+            KeyBinding::new("ctrl-f", ToggleThreadSearch, None),
+            KeyBinding::new("cmd-f", ToggleThreadSearch, None),
+            KeyBinding::new("alt-up", PromptHistoryPrev, None),
+            KeyBinding::new("alt-down", PromptHistoryNext, None),
             KeyBinding::new("escape", InterruptSession, None),
         ]);
 

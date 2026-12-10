@@ -1,16 +1,21 @@
 //! Interactive GPUI root view state, persistent workspace preferences, and async daemon bridge.
 
+use crate::composer::PromptHistory;
 use crate::daemon::start_and_wait_local_daemon;
 use crate::forms::FormDraft;
-use crate::persistence::{DesktopPrefs, save_prefs};
+use crate::persistence::{DesktopPrefs, SavedServer, save_prefs};
 use crate::state::{
-    ActiveSessionData, ConnectionState, InspectorTab, Page, SidebarMode, TerminalEntry,
-    apply_sse_event, session_display_title,
+    ActiveSessionData, AgentsView, ConnectionState, InspectorTab, Page, SettingsSection,
+    SidebarMode, SseDebugEntry, TerminalEntry, apply_sse_event, session_display_title,
 };
 use redcode_client::{
-    AgentInfo, Endpoint, HarnessSnapshot, ModelInfo, ModelRef, PermissionReply, RedcodeClient,
-    SessionInfo, SessionMessage, WorkerInvitation, WorkerSnapshot,
+    AgentInfo, AutomationInfo, CommandInfo, CredentialInfo, Endpoint, FormInfo, FsEntry,
+    HarnessSnapshot, McpServerInfo, McpToolInfo, MemoryCaptureInfo, ModelInfo, ModelRef,
+    PermissionReply, PermissionRequest, ProjectInfo, PromptAttachment, PromptDelivery,
+    ProviderInfo, RedcodeClient, SavedPermissionInfo, SessionInfo, SessionMessage, SkillInfo,
+    WorkerInvitation, WorkerSnapshot, WorktreeInfo,
 };
+use serde_json::Value;
 use reddb_design_system_gpui::app::{ApplicationWorkspace, SidebarRail, Toolbar};
 use reddb_design_system_gpui::base::MenuAction;
 use reddb_design_system_gpui::gpui::{
@@ -27,7 +32,15 @@ use tokio::sync::mpsc;
 
 actions!(
     redcode_desktop,
-    [SendPrompt, RefreshAll, InterruptSession, ReopenClosedTab]
+    [
+        SendPrompt,
+        RefreshAll,
+        InterruptSession,
+        ReopenClosedTab,
+        PromptHistoryPrev,
+        PromptHistoryNext,
+        ToggleThreadSearch
+    ]
 );
 
 pub struct AbortOnDrop(pub tokio::task::AbortHandle);
@@ -53,6 +66,9 @@ pub struct RedcodeDesktop {
     pub inspector_open: bool,
     pub inspector_width: Pixels,
     pub inspector_tab: InspectorTab,
+    pub open_inspector_tabs: Vec<InspectorTab>,
+    pub agents_view: AgentsView,
+    pub settings_section: SettingsSection,
     pub open_tabs: Vec<String>,
     pub closed_tabs: Vec<String>,
     pub nav_history: Vec<String>,
@@ -64,17 +80,35 @@ pub struct RedcodeDesktop {
     pub attention_sessions: BTreeSet<String>,
     pub auto_approve: bool,
     pub show_system_notices: bool,
+    pub send_on_enter: bool,
+    pub notifications_enabled: bool,
+    pub sound_enabled: bool,
+    pub voice_enabled: bool,
+    pub timeline_detail: String,
+    pub disabled_extensions: BTreeSet<String>,
+    pub saved_servers: Vec<SavedServer>,
+    pub custom_shortcuts: BTreeMap<String, String>,
     pub todos_expanded: bool,
+    pub goal_dialog_open: bool,
+    pub thread_search_open: bool,
+    pub delivery_mode: PromptDelivery,
+    pub composer_attachments: Vec<PromptAttachment>,
+    pub prompt_history: PromptHistory,
     pub timeline_scroll: ScrollHandle,
     pub timeline_pinned_bottom: bool,
     pub palette_open: bool,
     pub starting_daemon: bool,
     pub connection: ConnectionState,
     pub sse_connected: bool,
+    pub sse_seq: u64,
+    pub sse_debug_log: Vec<SseDebugEntry>,
     pub status_banner: Option<String>,
     pub sessions: Vec<SessionInfo>,
     pub agents: Vec<AgentInfo>,
     pub models: Vec<ModelInfo>,
+    pub commands: Vec<CommandInfo>,
+    pub skills: Vec<SkillInfo>,
+    pub project_files: Vec<FsEntry>,
     pub catalog_directory: Option<String>,
     pub selected_session_id: Option<String>,
     pub renaming_session_id: Option<String>,
@@ -83,16 +117,58 @@ pub struct RedcodeDesktop {
     pub workers: Option<WorkerSnapshot>,
     pub harnesses: Option<HarnessSnapshot>,
     pub latest_invite: Option<WorkerInvitation>,
+    // M6 & M7 daemon data caches
+    pub automations: Vec<AutomationInfo>,
+    pub global_forms: Vec<FormInfo>,
+    pub global_permissions: Vec<PermissionRequest>,
+    pub session_stats: Option<Value>,
+    pub project_envs: Option<Value>,
+    pub worker_envs: Option<Value>,
+    pub worktrees: Vec<WorktreeInfo>,
+    pub host_resources: Option<Value>,
+    pub memory_snapshot: Option<Value>,
+    pub memory_captures: Vec<MemoryCaptureInfo>,
+    pub task_graph: Option<Value>,
+    pub providers: Vec<ProviderInfo>,
+    pub integrations: Option<Value>,
+    pub mcp_servers: Vec<McpServerInfo>,
+    pub mcp_tools: Vec<McpToolInfo>,
+    pub projects: Vec<ProjectInfo>,
+    pub lsp_status: Option<Value>,
+    pub saved_permissions: Vec<SavedPermissionInfo>,
+    pub agent_tools_snapshot: Option<Value>,
+    pub credentials: Vec<CredentialInfo>,
+    pub usage_reporter: Option<Value>,
+    pub server_config: Option<Value>,
+    pub system_info: Option<Value>,
+    pub websearch_result: Option<Value>,
+    // Inputs
     pub composer_input: Entity<TextareaState>,
+    pub _composer_observer: Subscription,
     pub rename_input: Entity<InputState>,
     pub session_filter_input: Entity<InputState>,
     pub _filter_observer: Subscription,
+    pub thread_search_input: Entity<InputState>,
+    pub _thread_search_observer: Subscription,
+    pub settings_search_input: Entity<InputState>,
+    pub _settings_search_observer: Subscription,
+    pub goal_input: Entity<InputState>,
+    pub review_comment_input: Entity<InputState>,
+    pub pty_input: Entity<InputState>,
+    pub btw_input: Entity<InputState>,
+    pub websearch_input: Entity<InputState>,
     pub terminal_cmd_input: Entity<InputState>,
     pub new_session_dir_input: Entity<InputState>,
     pub server_url_input: Entity<InputState>,
+    pub server_label_input: Entity<InputState>,
     pub server_password_input: Entity<InputState>,
     pub invite_id_input: Entity<InputState>,
     pub invite_tags_input: Entity<InputState>,
+    pub automation_name_input: Entity<InputState>,
+    pub automation_schedule_input: Entity<InputState>,
+    pub automation_prompt_input: Entity<InputState>,
+    pub worktree_name_input: Entity<InputState>,
+    pub provider_key_input: Entity<InputState>,
     pub generation: u64,
     pub sse_task: Option<Task<()>>,
 }
@@ -119,11 +195,33 @@ impl RedcodeDesktop {
                 .soft_wrap(true)
                 .placeholder("Ask anything, / for commands, @ for context…")
         });
+        let _composer_observer = cx.observe(&composer_input, |_, _, cx| cx.notify());
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Session title"));
         let session_filter_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Filter sessions")
         });
         let _filter_observer = cx.observe(&session_filter_input, |_, _, cx| cx.notify());
+        let thread_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search in conversation…"));
+        let _thread_search_observer = cx.observe(&thread_search_input, |_, _, cx| cx.notify());
+        let settings_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search settings…"));
+        let _settings_search_observer =
+            cx.observe(&settings_search_input, |_, _, cx| cx.notify());
+        let goal_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Describe the autonomous /goal objective…")
+        });
+        let review_comment_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Add a review note for the selected file…")
+        });
+        let pty_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Send input to interactive PTY (Enter)…")
+        });
+        let btw_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Ask a quick side question without derailing…")
+        });
+        let websearch_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search the web via daemon…"));
         let terminal_cmd_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Run shell command (e.g. git status, cargo test)")
@@ -137,6 +235,11 @@ impl RedcodeDesktop {
             InputState::new(window, cx)
                 .default_value(initial_url)
                 .placeholder("http://127.0.0.1:35555")
+        });
+        let server_label_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("Home Server")
+                .placeholder("Server label (e.g. Home K8s)")
         });
         let server_password_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -154,6 +257,43 @@ impl RedcodeDesktop {
                 .default_value("k8s,arm64")
                 .placeholder("Comma-separated tags (e.g. k8s,arm64)")
         });
+        let automation_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Automation name (e.g. PR Reviewer)")
+        });
+        let automation_schedule_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("*/15 * * * *")
+                .placeholder("Cron schedule (e.g. */15 * * * *)")
+        });
+        let automation_prompt_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Prompt to execute on schedule…")
+        });
+        let worktree_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("New worktree branch/name"));
+        let provider_key_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("Provider API key")
+        });
+
+        let open_inspector_tabs: Vec<InspectorTab> = {
+            let parsed: Vec<InspectorTab> = prefs
+                .open_inspector_tabs
+                .iter()
+                .filter_map(|id| InspectorTab::from_id(id))
+                .collect();
+            if parsed.is_empty() {
+                vec![
+                    InspectorTab::Review,
+                    InspectorTab::Terminal,
+                    InspectorTab::File,
+                    InspectorTab::Context,
+                    InspectorTab::Execution,
+                ]
+            } else {
+                parsed
+            }
+        };
 
         let workspace = ApplicationWorkspace::new("redcode-workspace", "Redcode", "Sessions", cx);
         let rail = SidebarRail::new("redcode-rail", "Primary navigation", px(60.));
@@ -174,6 +314,9 @@ impl RedcodeDesktop {
             inspector_open: prefs.inspector_open,
             inspector_width: px(prefs.inspector_width.clamp(300.0, 720.0)),
             inspector_tab: prefs.parsed_inspector_tab(),
+            open_inspector_tabs,
+            agents_view: AgentsView::Sessions,
+            settings_section: SettingsSection::General,
             open_tabs: prefs.open_tabs,
             closed_tabs: Vec::new(),
             nav_history: Vec::new(),
@@ -185,17 +328,35 @@ impl RedcodeDesktop {
             attention_sessions: BTreeSet::new(),
             auto_approve: prefs.auto_approve,
             show_system_notices: prefs.show_system_notices,
+            send_on_enter: prefs.send_on_enter,
+            notifications_enabled: prefs.notifications_enabled,
+            sound_enabled: prefs.sound_enabled,
+            voice_enabled: prefs.voice_enabled,
+            timeline_detail: prefs.timeline_detail,
+            disabled_extensions: prefs.disabled_extensions.into_iter().collect(),
+            saved_servers: prefs.saved_servers,
+            custom_shortcuts: prefs.custom_shortcuts,
             todos_expanded: false,
+            goal_dialog_open: false,
+            thread_search_open: false,
+            delivery_mode: PromptDelivery::Queue,
+            composer_attachments: Vec::new(),
+            prompt_history: PromptHistory::default(),
             timeline_scroll: ScrollHandle::new(),
             timeline_pinned_bottom: true,
             palette_open: false,
             starting_daemon: false,
             connection: ConnectionState::Connecting,
             sse_connected: false,
+            sse_seq: 0,
+            sse_debug_log: Vec::new(),
             status_banner: None,
             sessions: Vec::new(),
             agents: Vec::new(),
             models: Vec::new(),
+            commands: Vec::new(),
+            skills: Vec::new(),
+            project_files: Vec::new(),
             catalog_directory: None,
             selected_session_id: prefs.selected_session_id,
             renaming_session_id: None,
@@ -204,16 +365,56 @@ impl RedcodeDesktop {
             workers: None,
             harnesses: None,
             latest_invite: None,
+            automations: Vec::new(),
+            global_forms: Vec::new(),
+            global_permissions: Vec::new(),
+            session_stats: None,
+            project_envs: None,
+            worker_envs: None,
+            worktrees: Vec::new(),
+            host_resources: None,
+            memory_snapshot: None,
+            memory_captures: Vec::new(),
+            task_graph: None,
+            providers: Vec::new(),
+            integrations: None,
+            mcp_servers: Vec::new(),
+            mcp_tools: Vec::new(),
+            projects: Vec::new(),
+            lsp_status: None,
+            saved_permissions: Vec::new(),
+            agent_tools_snapshot: None,
+            credentials: Vec::new(),
+            usage_reporter: None,
+            server_config: None,
+            system_info: None,
+            websearch_result: None,
             composer_input,
+            _composer_observer,
             rename_input,
             session_filter_input,
             _filter_observer,
+            thread_search_input,
+            _thread_search_observer,
+            settings_search_input,
+            _settings_search_observer,
+            goal_input,
+            review_comment_input,
+            pty_input,
+            btw_input,
+            websearch_input,
             terminal_cmd_input,
             new_session_dir_input,
             server_url_input,
+            server_label_input,
             server_password_input,
             invite_id_input,
             invite_tags_input,
+            automation_name_input,
+            automation_schedule_input,
+            automation_prompt_input,
+            worktree_name_input,
+            provider_key_input,
             generation: 0,
             sse_task: None,
         };
@@ -228,10 +429,23 @@ impl RedcodeDesktop {
             sidebar_width: self.sidebar_width.as_f32(),
             inspector_open: self.inspector_open,
             inspector_width: self.inspector_width.as_f32(),
+            open_inspector_tabs: self
+                .open_inspector_tabs
+                .iter()
+                .map(|t| t.id().to_owned())
+                .collect(),
             open_tabs: self.open_tabs.clone(),
             selected_session_id: self.selected_session_id.clone(),
             auto_approve: self.auto_approve,
             show_system_notices: self.show_system_notices,
+            send_on_enter: self.send_on_enter,
+            notifications_enabled: self.notifications_enabled,
+            sound_enabled: self.sound_enabled,
+            voice_enabled: self.voice_enabled,
+            timeline_detail: self.timeline_detail.clone(),
+            disabled_extensions: self.disabled_extensions.iter().cloned().collect(),
+            saved_servers: self.saved_servers.clone(),
+            custom_shortcuts: self.custom_shortcuts.clone(),
             ..Default::default()
         };
         prefs.set_scheme(self.skin.scheme());
@@ -361,24 +575,6 @@ impl RedcodeDesktop {
 
     pub fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector_open = !self.inspector_open;
-        self.persist_prefs();
-        cx.notify();
-    }
-
-    pub fn set_inspector_tab(&mut self, tab: InspectorTab, cx: &mut Context<Self>) {
-        self.inspector_tab = tab;
-        self.inspector_open = true;
-        self.persist_prefs();
-        cx.notify();
-    }
-
-    pub fn open_inspector(&mut self, tab: InspectorTab, cx: &mut Context<Self>) {
-        if self.inspector_open && self.inspector_tab == tab {
-            self.inspector_open = false;
-        } else {
-            self.inspector_open = true;
-            self.inspector_tab = tab;
-        }
         self.persist_prefs();
         cx.notify();
     }
@@ -537,7 +733,12 @@ impl RedcodeDesktop {
         .detach();
     }
 
-    fn switch_endpoint(&mut self, endpoint: Endpoint, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn switch_endpoint(
+        &mut self,
+        endpoint: Endpoint,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.generation += 1;
         self.client = RedcodeClient::new(endpoint);
         self.connection = ConnectionState::Connecting;
@@ -691,7 +892,17 @@ impl RedcodeDesktop {
             let permissions = client.list_permissions(&sid).await.unwrap_or_default();
             let diffs = client.list_session_diffs(&sid).await.unwrap_or_default();
             let todos = client.list_todos(&sid).await.unwrap_or_default();
-            Ok::<_, redcode_client::ClientError>((messages, forms, permissions, diffs, todos))
+            let inbox = client.list_inbox(&sid).await.unwrap_or_default();
+            let goal = client.get_goal(&sid).await.ok();
+            Ok::<_, redcode_client::ClientError>((
+                messages,
+                forms,
+                permissions,
+                diffs,
+                todos,
+                inbox,
+                goal,
+            ))
         });
 
         cx.spawn_in(window, async move |owner, cx| {
@@ -704,7 +915,7 @@ impl RedcodeDesktop {
                 }
                 app.active_session.loading = false;
                 match result {
-                    Ok(Ok((messages, forms, permissions, diffs, todos))) => {
+                    Ok(Ok((messages, forms, permissions, diffs, todos, inbox, goal))) => {
                         app.sync_form_drafts(&forms, window, cx);
                         if forms.is_empty() && permissions.is_empty() {
                             app.attention_sessions.remove(&session_id);
@@ -716,6 +927,8 @@ impl RedcodeDesktop {
                         app.active_session.permissions = permissions;
                         app.active_session.diffs = diffs;
                         app.active_session.todos = todos;
+                        app.active_session.inbox = inbox;
+                        app.active_session.goal = goal;
                         if app.auto_approve {
                             app.sweep_pending_permissions(window, cx);
                         }
@@ -754,16 +967,22 @@ impl RedcodeDesktop {
         let task = self.runtime.spawn(async move {
             let agents = client.list_agents(&dir).await.unwrap_or_default();
             let models = client.list_models(&dir).await.unwrap_or_default();
-            (agents, models)
+            let commands = client.list_commands(&dir).await.unwrap_or_default();
+            let skills = client.list_skills(&dir).await.unwrap_or_default();
+            let files = client.fs_find(&dir, "", 80).await.unwrap_or_default();
+            (agents, models, commands, skills, files)
         });
         cx.spawn_in(window, async move |owner, cx| {
-            if let Ok((agents, models)) = task.await {
+            if let Ok((agents, models, commands, skills, files)) = task.await {
                 let _ = owner.update_in(cx, |app, _, cx| {
                     if app.generation != generation {
                         return;
                     }
                     app.agents = agents;
                     app.models = models;
+                    app.commands = commands;
+                    app.skills = skills;
+                    app.project_files = files;
                     cx.notify();
                 });
             }
@@ -1126,23 +1345,101 @@ impl RedcodeDesktop {
         if text.is_empty() || self.active_session.sending {
             return;
         }
+        self.prompt_history.push(text.clone());
+
+        // Handle built-in and daemon slash commands (`/goal`, `/compact`, `/fork`, `/review`, `/<cmd>`).
+        if let Some((cmd_name, cmd_args)) = crate::composer::parse_slash_submission(&text) {
+            self.composer_input
+                .update(cx, |field, cx| field.set_value("", window, cx));
+            match cmd_name.as_str() {
+                "goal" => {
+                    self.goal_dialog_open = true;
+                    if !cmd_args.is_empty() {
+                        self.goal_input
+                            .update(cx, |f, cx| f.set_value(cmd_args, window, cx));
+                    }
+                    self.reload_session_goal(session_id, window, cx);
+                    cx.notify();
+                    return;
+                }
+                "compact" => {
+                    self.compact_active_session(window, cx);
+                    return;
+                }
+                "fork" => {
+                    self.fork_active_session(window, cx);
+                    return;
+                }
+                "review" if cmd_args.is_empty() => {
+                    self.create_session_in(None, Some("review"), window, cx);
+                    return;
+                }
+                _ => {
+                    let client = self.client.clone();
+                    let generation = self.generation;
+                    let sid = session_id.clone();
+                    let task = self.runtime.spawn(async move {
+                        client.run_command_in_session(&sid, &cmd_name, &cmd_args).await
+                    });
+                    cx.spawn_in(window, async move |owner, cx| {
+                        let res = task.await;
+                        let _ = owner.update_in(cx, |app, w, cx| {
+                            if app.generation != generation {
+                                return;
+                            }
+                            match res {
+                                Ok(Ok(())) => {
+                                    app.status_banner = Some("Slash command executed.".into());
+                                    if !app.sse_connected {
+                                        app.reload_active_session(session_id, w, cx);
+                                    }
+                                }
+                                Ok(Err(e)) => {
+                                    app.status_banner = Some(format!("Command failed: {e}"));
+                                }
+                                Err(e) => {
+                                    app.status_banner = Some(format!("Command interrupted: {e}"));
+                                }
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+
+        let is_running = self.active_sessions.contains(&session_id);
+        let delivery = if is_running {
+            Some(self.delivery_mode)
+        } else {
+            None
+        };
+        let attachments = std::mem::take(&mut self.composer_attachments);
+
         self.active_session.sending = true;
         self.composer_input
             .update(cx, |field, cx| field.set_value("", window, cx));
-        self.active_session.messages.push(SessionMessage::User {
-            id: format!("local-{}", self.active_session.messages.len()),
-            text: text.clone(),
-        });
-        self.timeline_pinned_bottom = true;
-        self.timeline_scroll.scroll_to_bottom();
+        if !is_running {
+            self.active_session.messages.push(SessionMessage::User {
+                id: format!("local-{}", self.active_session.messages.len()),
+                text: text.clone(),
+            });
+            self.timeline_pinned_bottom = true;
+            self.timeline_scroll.scroll_to_bottom();
+        }
         cx.notify();
 
         let client = self.client.clone();
         let generation = self.generation;
         let sid = session_id.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.send_prompt(&sid, &text).await });
+        let task = self.runtime.spawn(async move {
+            client
+                .send_prompt_with_options(&sid, &text, delivery, &attachments)
+                .await
+        });
 
         cx.spawn_in(window, async move |owner, cx| {
             let result = task.await;
@@ -1154,7 +1451,9 @@ impl RedcodeDesktop {
                 match result {
                     Ok(Ok(())) => {
                         app.status_banner = None;
-                        if !app.sse_connected {
+                        if is_running {
+                            app.reload_session_inbox(session_id.clone(), window, cx);
+                        } else if !app.sse_connected {
                             app.reload_active_session(session_id, window, cx);
                         }
                     }
@@ -1199,44 +1498,6 @@ impl RedcodeDesktop {
                     }
                     Ok(Err(err)) => {
                         app.status_banner = Some(format!("Interrupt failed: {err}"));
-                    }
-                    Err(_) => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn reply_permission(
-        &mut self,
-        request_id: String,
-        decision: PermissionReply,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(session_id) = self.selected_session_id.clone() else {
-            return;
-        };
-        let client = self.client.clone();
-        let generation = self.generation;
-        let sid = session_id.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.reply_permission(&sid, &request_id, decision).await });
-
-        cx.spawn_in(window, async move |owner, cx| {
-            let result = task.await;
-            let _ = owner.update_in(cx, |app, window, cx| {
-                if app.generation != generation {
-                    return;
-                }
-                match result {
-                    Ok(Ok(())) => {
-                        app.reload_active_session(session_id, window, cx);
-                    }
-                    Ok(Err(err)) => {
-                        app.status_banner = Some(format!("Permission reply failed: {err}"));
                     }
                     Err(_) => {}
                 }
@@ -1695,18 +1956,45 @@ impl RedcodeDesktop {
                 &entity,
                 "Inspector: Review (Diff)",
                 &["diff", "git", "review"],
-                |app, _, cx| {
+                |app, w, cx| {
                     app.page = Page::Threads;
-                    app.set_inspector_tab(InspectorTab::Changes, cx);
+                    app.open_inspector_ext(InspectorTab::Review, w, cx);
                 },
             ),
             make(
                 &entity,
-                "Inspector: Terminal",
-                &["shell", "bash", "cmd"],
-                |app, _, cx| {
+                "Inspector: Terminal (PTY)",
+                &["shell", "bash", "cmd", "pty"],
+                |app, w, cx| {
                     app.page = Page::Threads;
-                    app.set_inspector_tab(InspectorTab::Terminal, cx);
+                    app.open_inspector_ext(InspectorTab::Terminal, w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "Inspector: File Explorer",
+                &["files", "tree", "fs"],
+                |app, w, cx| {
+                    app.page = Page::Threads;
+                    app.open_inspector_ext(InspectorTab::File, w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "Open /goal Autonomous Dialog",
+                &["goal", "autonomous", "loop"],
+                |app, _, cx| {
+                    app.goal_dialog_open = !app.goal_dialog_open;
+                    cx.notify();
+                },
+            ),
+            make(
+                &entity,
+                "Search in Conversation (Ctrl+F)",
+                &["find", "search", "thread"],
+                |app, _, cx| {
+                    app.thread_search_open = !app.thread_search_open;
+                    cx.notify();
                 },
             ),
             make(
@@ -1831,6 +2119,7 @@ impl RedcodeDesktop {
                         app.sse_connected = true;
                         cx.notify();
                     }
+                    app.record_sse_debug(&data);
                     let selected_id = app.selected_session_id.clone();
                     let fx = apply_sse_event(
                         &data,

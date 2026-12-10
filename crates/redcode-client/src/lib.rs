@@ -3,11 +3,13 @@
 
 pub mod client;
 pub mod models;
+pub mod pty;
 pub mod service;
 pub mod sse;
 
 pub use client::{ClientError, RedcodeClient};
 pub use models::*;
+pub use pty::{build_pty_ws_url, run_pty_websocket, strip_ansi_escapes};
 pub use service::{Endpoint, ServiceRegistration, discover_local_service, read_service_file};
 pub use sse::{SseDecoder, SseEvent};
 
@@ -287,5 +289,14 @@ mod tests {
         }))
         .expect("decode TodoInfo");
         assert_eq!(todos.data[0].display_label(), "Wire SSE streaming");
+    }
+
+    #[test]
+    fn builds_pty_websocket_url_and_strips_ansi() {
+        let ep = Endpoint::new("http://127.0.0.1:35555", None);
+        let ws = build_pty_ws_url(&ep, "pty_1", "tok_abc", r"C:\Users\filip\repo");
+        assert!(ws.starts_with("ws://127.0.0.1:35555/api/pty/pty_1/connect?"));
+        assert!(ws.contains("ticket=tok_abc"));
+        assert_eq!(strip_ansi_escapes("\x1b[32mOK\x1b[0m\r\nDone"), "OK\nDone");
     }
 }
