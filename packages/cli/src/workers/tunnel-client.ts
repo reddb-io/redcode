@@ -5,10 +5,19 @@ import {
   WORKER_TUNNEL_PATH,
   WORKER_TUNNEL_TOKEN_HEADER,
 } from "@opencode/protocol/groups/workers"
+import { randomUUID } from "node:crypto"
+import { mkdir, rename, rm } from "node:fs/promises"
+import path from "node:path"
 
 export type TunnelWelcome = {
   workerId: string
   token?: string
+}
+
+export type SavedTunnelCredentials = {
+  coordinator: string
+  workerId: string
+  token: string
 }
 
 export type WorkerTunnelClientOptions = {
@@ -32,6 +41,62 @@ type TunnelRequest = {
   path: string
   headers?: Record<string, string>
   bodyBase64?: string
+}
+
+export async function readTunnelTokenFile(file: string): Promise<SavedTunnelCredentials | undefined> {
+  const target = Bun.file(file)
+  if (!(await target.exists())) return undefined
+  const parsed = (await target.json().catch(() => undefined)) as Record<string, unknown> | undefined
+  if (
+    !parsed ||
+    typeof parsed.coordinator !== "string" ||
+    !parsed.coordinator ||
+    typeof parsed.workerId !== "string" ||
+    !parsed.workerId ||
+    typeof parsed.token !== "string" ||
+    !parsed.token
+  )
+    return undefined
+  return { coordinator: parsed.coordinator, workerId: parsed.workerId, token: parsed.token }
+}
+
+export async function writeTunnelTokenFile(file: string, credentials: SavedTunnelCredentials) {
+  const resolved = path.resolve(file)
+  await mkdir(path.dirname(resolved), { recursive: true, mode: 0o700 })
+  const temporary = `${resolved}.${randomUUID()}.tmp`
+  await Bun.write(temporary, JSON.stringify(credentials, null, 2) + "\n", { mode: 0o600 })
+  await rename(temporary, resolved).catch(async (error: unknown) => {
+    await rm(temporary, { force: true })
+    throw error
+  })
+}
+
+export function startTunnelHealthServer(
+  port: number,
+  state: () => { connected: boolean; workerId?: string },
+) {
+  const server = Bun.serve({
+    hostname: "0.0.0.0",
+    port,
+    fetch(request) {
+      const pathname = new URL(request.url).pathname
+      const current = state()
+      if (pathname === "/healthz") {
+        return Response.json({ ok: true, connected: current.connected, workerId: current.workerId ?? null })
+      }
+      if (pathname === "/readyz") {
+        return Response.json(
+          { ok: current.connected, connected: current.connected, workerId: current.workerId ?? null },
+          { status: current.connected ? 200 : 503 },
+        )
+      }
+      return new Response("Not Found", { status: 404 })
+    },
+  })
+  return {
+    port: server.port,
+    stop: () => server.stop(true),
+  }
 }
 
 function toWebSocketUrl(coordinator: string) {

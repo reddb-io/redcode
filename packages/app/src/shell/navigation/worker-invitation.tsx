@@ -22,6 +22,8 @@ export function WorkerInvitation(props: { server: ServerConnection.Any }) {
     id: "",
     tags: "",
     address: undefined as string | undefined,
+    mode: "direct" as "direct" | "tunnel",
+    directory: "/workspace",
     busy: false,
     error: "",
     copied: false,
@@ -65,7 +67,10 @@ export function WorkerInvitation(props: { server: ServerConnection.Any }) {
   }))
   const enrolled = () => workers.data?.workers.some((item) => item.worker.id === state.invitation?.id)
   const link = () => (state.invitation ? `${reachable(address())}/auth/worker#${state.invitation.code}` : "")
-  const command = () => `redcode workers join '${link()}'`
+  const command = () =>
+    state.mode === "tunnel"
+      ? `redcode workers connect --standalone '${link()}' --directory '${state.directory.trim() || "/workspace"}' --token-file /var/lib/redcode/worker-token.json --health-port 8081`
+      : `redcode workers join '${link()}'`
   const action = async (run: () => Promise<unknown>) => {
     if (state.busy) return
     setState({ busy: true, error: "", copied: false })
@@ -159,6 +164,34 @@ export function WorkerInvitation(props: { server: ServerConnection.Any }) {
                     time: new Date(invitation().expiresAt).toLocaleTimeString(),
                   })}
                 </p>
+                <div class="flex flex-wrap gap-2" role="group" aria-label="Worker connection mode">
+                  <Button
+                    variant={state.mode === "direct" ? "submit" : "outline"}
+                    size="small"
+                    disabled={state.busy}
+                    onClick={() => setState({ mode: "direct", copied: false })}
+                  >
+                    Direct (LAN / VPN)
+                  </Button>
+                  <Button
+                    variant={state.mode === "tunnel" ? "submit" : "outline"}
+                    size="small"
+                    disabled={state.busy}
+                    onClick={() => setState({ mode: "tunnel", copied: false })}
+                  >
+                    Reverse Tunnel (K8s / NAT)
+                  </Button>
+                </div>
+                <Show when={state.mode === "tunnel"}>
+                  <label class="flex flex-col gap-1">
+                    Container / worker directory
+                    <input
+                      class={input({ size: "sm" })}
+                      value={state.directory}
+                      onInput={(event) => setState({ directory: event.currentTarget.value, copied: false })}
+                    />
+                  </label>
+                </Show>
                 <pre class="select-text whitespace-pre-wrap break-all rounded-md border border-muted p-3 text-mono">
                   {command()}
                 </pre>
@@ -170,7 +203,11 @@ export function WorkerInvitation(props: { server: ServerConnection.Any }) {
                     {language.t("workerInvitation.copyLink")}
                   </Button>
                 </div>
-                <p class="text-ink-muted">{language.t("workerInvitation.workerSetup")}</p>
+                <p class="text-ink-muted">
+                  {state.mode === "tunnel"
+                    ? "Outbound WebSocket tunnel: no inbound ports needed on the worker or K8s Pod. The scoped token persists in --token-file for automatic reconnects."
+                    : language.t("workerInvitation.workerSetup")}
+                </p>
               </Show>
               <Show when={workers.isError && !expired()}>
                 <p role="status">{language.t("workerInvitation.syncFailed")}</p>

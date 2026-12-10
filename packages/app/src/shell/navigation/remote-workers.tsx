@@ -10,6 +10,7 @@ import { emptyState } from "@reddb-io/design-system/contracts/empty-state"
 import { multiColumnLayout } from "@reddb-io/design-system/contracts/multi-column-layout"
 import { SearchSelect } from "@/runtime/react/search-select"
 import { Tabs } from "@opencode/ui/tabs"
+import { useDialog } from "@opencode/ui/context/dialog"
 import { Key } from "@solid-primitives/keyed"
 import { useQuery } from "@tanstack/solid-query"
 import { createEffect, createMemo, For, onCleanup, Show, type JSX } from "solid-js"
@@ -23,6 +24,7 @@ import { useNavigation } from "./controller"
 import { AgentChangeReview } from "./agent-change-review"
 import { WorkerTaskInspector } from "./worker-task-inspector"
 import { WorkerBatchOverview } from "./worker-batch-overview"
+import { WorkerInvitation } from "./worker-invitation"
 
 const TASK_STATES = [
   "queued",
@@ -38,6 +40,7 @@ const TASK_STATES = [
 export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: JSX.Element }) {
   const language = useLanguage()
   const navigation = useNavigation()
+  const dialog = useDialog()
   let reviewOpener: HTMLButtonElement | undefined
   let inspectorOpener: HTMLButtonElement | undefined
   let taskSearch: HTMLInputElement | undefined
@@ -87,15 +90,21 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
     if (state.view || !query.data) return
     setState("view", query.data.batches.length ? "tasks" : query.data.workers.length ? "compose" : "workers")
   })
-  const active = () =>
-    query.data?.batches.some((batch) =>
-      batch.manifest.tasks.some(
+  const workerBusy = (id: string) =>
+    query.data?.batches.some((batch) => {
+      const batchActive = batch.manifest.tasks.some(
         (task) =>
           !["succeeded", "failed", "interrupted"].includes(
             batch.report?.tasks.find((entry) => entry.id === task.id)?.state ?? "",
           ),
-      ),
-    )
+      )
+      if (!batchActive) return false
+      return (
+        batch.report?.tasks.some(
+          (entry) => entry.worker === id && !["succeeded", "failed", "interrupted"].includes(entry.state),
+        ) || batch.manifest.tasks.some((task) => task.worker === id)
+      )
+    }) ?? false
   const selectedTask = createMemo(() => {
     const batch = query.data?.batches.find((item) => item.id === state.inspector.batch)
     const task = batch?.manifest.tasks.find((item) => item.id === state.inspector.task)
@@ -576,22 +585,31 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
         <Tabs.Content value="workers" forceMount hidden={state.view !== "workers"} class="!overflow-visible py-5">
           <div class="flex flex-col gap-4">
             <header class="flex flex-wrap items-center justify-between gap-3">
-              <h4 class="font-medium">{language.t("remoteWorkers.workers.heading")}</h4>{" "}
-              <button
-                class={secondary}
-                disabled={state.busy || active() || !query.data?.available}
-                ref={addButton}
-                onClick={() => {
-                  if (state.adding) return closeAdd()
-                  setState("adding", true)
-                  queueMicrotask(() => {
-                    addForm?.focus({ preventScroll: true })
-                    addForm?.scrollIntoView({ block: "nearest" })
-                  })
-                }}
-              >
-                {language.t("remoteWorkers.add")}
-              </button>
+              <h4 class="font-medium">{language.t("remoteWorkers.workers.heading")}</h4>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  class={secondary}
+                  disabled={state.busy || !query.data?.available}
+                  onClick={() => dialog.show(() => <WorkerInvitation server={props.server} />)}
+                >
+                  Invite / Tunnel (K8s)
+                </button>
+                <button
+                  class={secondary}
+                  disabled={state.busy || !query.data?.available}
+                  ref={addButton}
+                  onClick={() => {
+                    if (state.adding) return closeAdd()
+                    setState("adding", true)
+                    queueMicrotask(() => {
+                      addForm?.focus({ preventScroll: true })
+                      addForm?.scrollIntoView({ block: "nearest" })
+                    })
+                  }}
+                >
+                  {language.t("remoteWorkers.add")}
+                </button>
+              </div>
             </header>
             <Show when={state.adding}>
               <form
@@ -720,8 +738,15 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
                 <article class={appearance.root()}>
                   <div class={`${appearance.body()} flex flex-wrap items-center justify-between gap-3`}>
                     <div>
-                      <h4 class="font-medium">
-                        {status().worker.id} · {language.t(`remoteWorkers.connection.${status().connection}`)}
+                      <h4 class="flex flex-wrap items-center gap-2 font-medium">
+                        <span>
+                          {status().worker.id} · {language.t(`remoteWorkers.connection.${status().connection}`)}
+                        </span>
+                        <Show when={status().worker.kind === "tunnel"}>
+                          <span class="rounded border border-muted px-1.5 py-0.5 text-caption font-normal text-ink-muted">
+                            Reverse tunnel
+                          </span>
+                        </Show>
                       </h4>
                       <p class="break-all text-ink-muted">{workerAddress(status().worker)}</p>
                       <p class="break-all">{status().worker.directories.join(" · ")}</p>
@@ -741,7 +766,7 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
                       </button>
                       <button
                         class={button({ variant: "ghost", tone: "danger", size: "sm" })}
-                        disabled={state.busy || active()}
+                        disabled={state.busy || workerBusy(status().worker.id)}
                         onClick={() => setState("removing", status().worker.id)}
                       >
                         {language.t("remoteWorkers.remove")}
@@ -810,7 +835,7 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
                     class={textarea()}
                     rows={3}
                     required={!state.drafts.length}
-                    disabled={state.busy || active()}
+                    disabled={state.busy}
                     value={state.prompt}
                     onInput={(event) => setState("prompt", event.currentTarget.value)}
                   />
@@ -820,7 +845,7 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
                   <SearchSelect
                     label={language.t("remoteWorkers.target")}
                     value={state.target}
-                    disabled={state.busy || active()}
+                    disabled={state.busy}
                     onChange={(value) => setState("target", value)}
                     options={[
                       { value: "", label: language.t("remoteWorkers.any") },
@@ -836,14 +861,11 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
                     ]}
                   />
                 </label>
-                <Show when={active()}>
-                  <p class="text-ink-muted">{language.t("remoteWorkers.active")}</p>
-                </Show>
                 <label>
                   {language.t("remoteWorkers.taskTags")}
                   <input
                     class={input()}
-                    disabled={state.busy || active()}
+                    disabled={state.busy}
                     value={state.taskTags}
                     onInput={(event) => setState("taskTags", event.currentTarget.value)}
                   />
@@ -852,13 +874,13 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
                   type="button"
                   class={secondary}
                   aria-pressed={state.requirements}
-                  disabled={state.busy || active()}
+                  disabled={state.busy}
                   onClick={() => setState("requirements", !state.requirements)}
                 >
                   {language.t("remoteWorkers.resources.toggle")}
                 </button>
                 <Show when={state.requirements}>
-                  <fieldset class="grid gap-3 sm:grid-cols-3" disabled={state.busy || active()}>
+                  <fieldset class="grid gap-3 sm:grid-cols-3" disabled={state.busy}>
                     <legend class="mb-2">{language.t("remoteWorkers.resources.title")}</legend>
                     <label>
                       {language.t("remoteWorkers.resources.cpu")}
@@ -918,7 +940,7 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
                             <button
                               type="button"
                               class={secondary}
-                              disabled={state.busy || active()}
+                              disabled={state.busy}
                               aria-label={language.t("remoteWorkers.removeDraft", { prompt: task.prompt })}
                               onClick={() =>
                                 setState(
@@ -996,7 +1018,6 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
                   class={secondary}
                   disabled={
                     state.busy ||
-                    active() ||
                     !query.data?.workers.length ||
                     !state.prompt.trim() ||
                     missingWorker(state.target)
@@ -1012,7 +1033,7 @@ export function RemoteWorkers(props: { server: ServerConnection.Any; overview?: 
                 <button
                   type="submit"
                   class={button({ variant: "primary", size: "sm" })}
-                  disabled={state.busy || active() || unavailable() || (!state.prompt.trim() && !state.drafts.length)}
+                  disabled={state.busy || unavailable() || (!state.prompt.trim() && !state.drafts.length)}
                 >
                   {language.t("remoteWorkers.dispatch")}
                 </button>

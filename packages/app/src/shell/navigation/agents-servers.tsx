@@ -95,6 +95,11 @@ export default function AgentServers(props: { server: ServerConnection.Any }) {
                                 {language.t("infrastructure.localWorker")}
                               </span>
                             </Show>
+                            <Show when={worker.worker.kind === "tunnel"}>
+                              <span class="basis-full text-caption text-ink-muted">
+                                Reverse tunnel · {worker.worker.tags.join(", ") || "NAT / K8s"}
+                              </span>
+                            </Show>
                           </li>
                         )}
                       </For>

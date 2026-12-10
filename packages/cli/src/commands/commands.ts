@@ -489,9 +489,21 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
               Flag.optional,
               Flag.withDescription("Scoped worker reconnect token (or set REDCODE_WORKER_TOKEN)"),
             ),
+            tokenFile: Flag.string("token-file").pipe(
+              Flag.optional,
+              Flag.withDescription("Path to persist/load scoped tunnel reconnect credentials (ideal for K8s PVCs)"),
+            ),
             directory: Flag.string("directory").pipe(
               Flag.optional,
               Flag.withDescription("Absolute checkout directory to expose on initial invitation enrollment"),
+            ),
+            standalone: Flag.boolean("standalone").pipe(
+              Flag.withDescription("Start an isolated loopback Redcode server inside this process (ideal for K8s Pods)"),
+            ),
+            healthPort: Flag.integer("health-port").pipe(
+              Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
+              Flag.optional,
+              Flag.withDescription("Expose /healthz and /readyz HTTP probes on this port for Kubernetes"),
             ),
           },
         }),
