@@ -1,3 +1,4 @@
+pub mod apply_patch_file;
 pub mod clock;
 pub mod markdown_code_state;
 pub mod markdown_image;
@@ -9,3 +10,4 @@ pub mod markdown_stream;
 pub mod markdown_worker_machine;
 pub mod markdown_worker_protocol;
 pub mod message_file;
+pub mod session_diff;

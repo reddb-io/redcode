@@ -42,6 +42,24 @@ parseCommentNote = "redcode_app::composer::comment_note::parse_comment_note"
 readPromptPresentation = "redcode_app::composer::comment_note::read_prompt_presentation"
 
 [[module]]
+ts = "packages/app/src/composer/editor/actions.ts"
+status = "ported"
+rust = "composer/editor/actions.rs"
+module = "redcode_app::composer::editor::actions"
+ported_at = "2026-12-10T19:51:33Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/editor/actions.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/editor/actions.test.ts" = "e9a326d909d26359e5ffee06afa6c31e3328410e"
+"packages/app/src/composer/editor/actions.ts" = "a133ba7a5199169a7722c8ea711e617068327dfd"
+
+[module.symbols]
+ComposerStateStore = "redcode_app::composer::editor::actions::ComposerStateStore"
+ComposerStateStoreInput = "redcode_app::composer::editor::actions::ComposerStateStoreInput"
+createComposerEditorActions = "redcode_app::composer::editor::actions::create_composer_editor_actions"
+
+[[module]]
 ts = "packages/app/src/composer/editor/dom.ts"
 status = "ported"
 rust = "composer/editor/dom.rs"
@@ -1468,6 +1486,55 @@ activeProviderAccount = "redcode_app::settings::providers::accounts::active_prov
 providerAccounts = "redcode_app::settings::providers::accounts::provider_accounts"
 
 [[module]]
+ts = "packages/app/src/settings/route.ts"
+status = "ported"
+rust = "settings/route.rs"
+module = "redcode_app::settings::route"
+ported_at = "2026-12-10T19:51:24Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/settings/route.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/settings/route.test.ts" = "89a9e42d7953cc97709aa95acbc71315dfb620fd"
+"packages/app/src/settings/route.ts" = "4fdac568a1190e14c8ab45d48b331f3d923f8830"
+
+[module.symbols]
+SettingsExtensionTab = "redcode_app::settings::route::SettingsExtensionTab"
+SettingsHostView = "redcode_app::settings::route::SettingsHostView"
+SettingsProjectTab = "redcode_app::settings::route::SettingsProjectTab"
+SettingsRootTab = "redcode_app::settings::route::SettingsRootTab"
+SettingsServerTab = "redcode_app::settings::route::SettingsServerTab"
+SettingsTransientView = "redcode_app::settings::route::SettingsTransientView"
+SettingsView = "redcode_app::settings::route::SettingsView"
+isExtensionTab = "redcode_app::settings::route::is_extension_tab"
+isProjectTab = "redcode_app::settings::route::is_project_tab"
+isRootTab = "redcode_app::settings::route::is_root_tab"
+isServerTab = "redcode_app::settings::route::is_server_tab"
+parseSettingsView = "redcode_app::settings::route::parse_settings_view"
+settingsViewRedirect = "redcode_app::settings::route::settings_view_redirect"
+settingsViewUrl = "redcode_app::settings::route::settings_view_url"
+
+[[module]]
+ts = "packages/app/src/settings/servers/inventory.ts"
+status = "ported"
+rust = "settings/servers/inventory.rs"
+module = "redcode_app::settings::servers::inventory"
+ported_at = "2026-12-10T19:53:37Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/settings/servers/inventory.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/settings/servers/inventory.test.ts" = "5d3712162cb6f71bb3082ae617c01e5f51266852"
+"packages/app/src/settings/servers/inventory.ts" = "640b1869c88a50312506ecab66b8364fe5278b37"
+
+[module.symbols]
+SettingsServer = "redcode_app::settings::servers::inventory::SettingsServer"
+settingsProjects = "redcode_app::settings::servers::inventory::settings_projects"
+settingsServers = "redcode_app::settings::servers::inventory::settings_servers"
+useSettingsServers = "settings::servers::inventory::settings_servers"
+useSettingsServersLoaded = "settings::servers::inventory::settings_servers_loaded"
+
+[[module]]
 ts = "packages/app/src/settings/workspaces/project-lsp.ts"
 status = "ported"
 rust = "settings/workspaces/project_lsp.rs"
@@ -1833,6 +1900,22 @@ tests = ["packages/app/src/shell/titlebar/tab-title.test.ts"]
 
 [module.symbols]
 sessionTabTitle = "redcode_app::shell::titlebar::tab_title::session_tab_title"
+
+[[module]]
+ts = "packages/app/src/workspaces/create.ts"
+status = "ported"
+rust = "workspaces/create.rs"
+module = "redcode_app::workspaces::create"
+ported_at = "2026-12-10T19:52:27Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/workspaces/create.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/workspaces/create.test.ts" = "25fddbf051e4abc7a8b7a849fb51d09ef4c32cc6"
+"packages/app/src/workspaces/create.ts" = "8f7e6cdc55be37904e6de758aa93d03cf356132d"
+
+[module.symbols]
+createWorktree = "redcode_app::workspaces::create::create_worktree"
 
 [[module]]
 ts = "packages/app/src/workspaces/files/artifact.ts"
@@ -2392,6 +2475,22 @@ reviewDiffNeedsLoad = "redcode_app::gui_extensions::review::kinds::review_diff_n
 reviewRootDirectory = "redcode_app::gui_extensions::review::kinds::review_root_directory"
 scopeReviewFiles = "redcode_app::gui_extensions::review::kinds::scope_review_files"
 sortReviewPaths = "redcode_app::gui_extensions::review::kinds::sort_review_paths"
+
+[[module]]
+ts = "packages/gui-extensions/src/terminal/persistent-connection.ts"
+status = "ported"
+rust = "gui_extensions/terminal/persistent_connection.rs"
+module = "redcode_app::gui_extensions::terminal::persistent_connection"
+ported_at = "2026-12-10T19:51:44Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/terminal/persistent-connection.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/terminal/persistent-connection.test.ts" = "82ebb49e863be9063814ef8af31f1b2c4b40829c"
+"packages/gui-extensions/src/terminal/persistent-connection.ts" = "0663a69007560fdc3a2322d8952d8522657b5be6"
+
+[module.symbols]
+persistentConnection = "redcode_app::gui_extensions::terminal::persistent_connection::persistent_connection"
 
 [[module]]
 ts = "packages/gui-extensions/src/terminal/state.ts"
@@ -4307,6 +4406,27 @@ StrategyID = "redcode_app::schema::worktree::StrategyID"
 adopt = "redcode_app::schema::worktree::adopt"
 
 [[module]]
+ts = "packages/session-ui/src/components/apply-patch-file.ts"
+status = "ported"
+rust = "session_ui/components/apply_patch_file.rs"
+module = "redcode_app::session_ui::components::apply_patch_file"
+ported_at = "2026-12-10T19:52:58Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/apply-patch-file.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/apply-patch-file.test.ts" = "42a7fb8893be5158282e8f02e30100b1ccd4be2c"
+"packages/session-ui/src/components/apply-patch-file.ts" = "d8dc7f20139b7686060029276e2f53dc0818732f"
+
+[module.symbols]
+ApplyPatchFile = "redcode_app::session_ui::components::apply_patch_file::ApplyPatchFile"
+ApplyPatchFileGroup = "redcode_app::session_ui::components::apply_patch_file::ApplyPatchFileGroup"
+changedFileDiff = "redcode_app::session_ui::components::apply_patch_file::changed_file_diff"
+patchFile = "redcode_app::session_ui::components::apply_patch_file::patch_file"
+patchFileGroups = "redcode_app::session_ui::components::apply_patch_file::patch_file_groups"
+patchFiles = "redcode_app::session_ui::components::apply_patch_file::patch_files"
+
+[[module]]
 ts = "packages/session-ui/src/components/clock.ts"
 status = "ported"
 rust = "session_ui/components/clock.rs"
@@ -4493,6 +4613,43 @@ MIN_IMAGE_PLACEHOLDER_PX = "redcode_app::session_ui::components::message_file::M
 attached = "redcode_app::session_ui::components::message_file::attached"
 imageAttachmentPlaceholderStyle = "redcode_app::session_ui::components::message_file::image_attachment_placeholder_style"
 typeLabel = "redcode_app::session_ui::components::message_file::type_label"
+
+[[module]]
+ts = "packages/session-ui/src/components/session-diff.ts"
+status = "ported"
+rust = "session_ui/components/session_diff.rs"
+module = "redcode_app::session_ui::components::session_diff"
+ported_at = "2026-12-10T19:52:38Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/session-ui/src/components/session-diff.test.ts"]
+
+[module.ts_blobs]
+"packages/session-ui/src/components/session-diff.test.ts" = "6755063532570cdc76d78ab214f586824e62cffb"
+"packages/session-ui/src/components/session-diff.ts" = "abd0ba4d32acfd55644d2392ae20acb809900a91"
+
+[module.symbols]
+DiffSource = "redcode_app::session_ui::components::session_diff::DiffSource"
+ViewDiff = "redcode_app::session_ui::components::session_diff::ViewDiff"
+completePatchContents = "redcode_app::session_ui::components::session_diff::complete_patch_contents"
+normalize = "redcode_app::session_ui::components::session_diff::normalize"
+resolveFileDiff = "redcode_app::session_ui::components::session_diff::resolve_file_diff"
+text = "redcode_app::session_ui::components::session_diff::text"
+
+[[module]]
+ts = "packages/session-ui/src/file-presentation.ts"
+status = "ported"
+rust = "session_ui/file_presentation.rs"
+module = "redcode_app::session_ui::file_presentation"
+ported_at = "2026-12-10T19:45:00Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/session-ui/src/file-presentation.ts" = "3acde146e465f6a5222628f01ead0ce32a80bbe8"
+
+[module.symbols]
+FilePartSource = "redcode_app::session_ui::file_presentation::FilePartSource"
+PresentationFileContent = "redcode_app::session_ui::file_presentation::PresentationFileContent"
+PresentationFileDiff = "redcode_app::session_ui::file_presentation::PresentationFileDiff"
 
 [[module]]
 ts = "packages/session-ui/src/message/attachment-media-machine.ts"
@@ -4844,6 +5001,50 @@ ProjectAvatarVariant = "redcode_app::ui::data_display::project_avatar::data::Pro
 displayName = "redcode_app::ui::data_display::project_avatar::data::display_name"
 getProjectAvatarSource = "redcode_app::ui::data_display::project_avatar::data::get_project_avatar_source"
 getProjectAvatarVariant = "redcode_app::ui::data_display::project_avatar::data::get_project_avatar_variant"
+
+[[module]]
+ts = "packages/ui/src/feedback/toast/description.ts"
+status = "ported"
+rust = "ui/feedback/toast/description.rs"
+module = "redcode_app::ui::feedback::toast::description"
+ported_at = "2026-12-10T19:53:28Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/ui/src/feedback/toast/description.test.ts"]
+
+[module.ts_blobs]
+"packages/ui/src/feedback/toast/description.test.ts" = "c25d1d184ff700f067e46ea4f23fbd704cf1e5ad"
+"packages/ui/src/feedback/toast/description.ts" = "894bab67b11035930e1adef235f853e3fd36c9b2"
+
+[module.symbols]
+boundToastDescription = "redcode_app::ui::feedback::toast::description::bound_toast_description"
+toastDescriptionLimit = "ui::feedback::toast::description::TOAST_DESCRIPTION_LIMIT"
+
+[[module]]
+ts = "packages/ui/src/typography/text-shimmer/machine.ts"
+status = "ported"
+rust = "ui/typography/text_shimmer/machine.rs"
+module = "redcode_app::ui::typography::text_shimmer::machine"
+ported_at = "2026-12-10T19:52:05Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/ui/src/typography/text-shimmer/machine.test.ts"]
+
+[module.ts_blobs]
+"packages/ui/src/typography/text-shimmer/machine.test.ts" = "96a7a8ee56f1289c261807bf8377e2473f26cc90"
+"packages/ui/src/typography/text-shimmer/machine.ts" = "8bd947d5f919bbfeb0000b67b568afd18231c95a"
+
+[module.symbols]
+DISPOSED_TEXT_SHIMMER_EVENT = "redcode_app::ui::typography::text_shimmer::machine::DISPOSED_TEXT_SHIMMER_EVENT"
+DISPOSED_TEXT_SHIMMER_STATE = "redcode_app::ui::typography::text_shimmer::machine::DISPOSED_TEXT_SHIMMER_STATE"
+INITIAL_ACTIVE_TEXT_SHIMMER_STATE = "redcode_app::ui::typography::text_shimmer::machine::INITIAL_ACTIVE_TEXT_SHIMMER_STATE"
+INITIAL_INACTIVE_TEXT_SHIMMER_STATE = "redcode_app::ui::typography::text_shimmer::machine::INITIAL_INACTIVE_TEXT_SHIMMER_STATE"
+TEXT_SHIMMER_SWAP_MS = "redcode_app::ui::typography::text_shimmer::machine::TEXT_SHIMMER_SWAP_MS"
+TextShimmerEvent = "redcode_app::ui::typography::text_shimmer::machine::TextShimmerEvent"
+TextShimmerState = "redcode_app::ui::typography::text_shimmer::machine::TextShimmerState"
+createTextShimmerState = "redcode_app::ui::typography::text_shimmer::machine::create_text_shimmer_state"
+selectTextShimmerActive = "redcode_app::ui::typography::text_shimmer::machine::select_text_shimmer_active"
+selectTextShimmerRunning = "redcode_app::ui::typography::text_shimmer::machine::select_text_shimmer_running"
+syncTextShimmerEvent = "redcode_app::ui::typography::text_shimmer::machine::sync_text_shimmer_event"
+transitionTextShimmer = "redcode_app::ui::typography::text_shimmer::machine::transition_text_shimmer"
 
 [[module]]
 ts = "packages/util/src/agent-waits.ts"
