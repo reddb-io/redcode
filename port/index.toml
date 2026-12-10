@@ -454,6 +454,22 @@ getConfiguredAgentVariant = "redcode_app::providers::models::variant::get_config
 resolveModelVariant = "redcode_app::providers::models::variant::resolve_model_variant"
 
 [[module]]
+ts = "packages/app/src/runtime/extension/ipc.ts"
+status = "ported"
+rust = "runtime/extension/ipc.rs"
+module = "redcode_app::runtime::extension::ipc"
+ported_at = "2026-12-10T19:19:53Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/extension/ipc.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/extension/ipc.test.ts" = "0f77fc58fb2ffc8dc69eb794ba3b257e11017c1c"
+"packages/app/src/runtime/extension/ipc.ts" = "915f27d42cacac1491fca30aef42d1572440c290"
+
+[module.symbols]
+createIpcClients = "redcode_app::runtime::extension::ipc::create_ipc_clients"
+
+[[module]]
 ts = "packages/app/src/runtime/extension/tab-strip-scroll.ts"
 status = "ported"
 rust = "runtime/extension/tab_strip_scroll.rs"
@@ -1627,6 +1643,23 @@ rootSession = "redcode_app::shell::routes::session::root_session"
 sessionHref = "redcode_app::shell::routes::session::session_href"
 
 [[module]]
+ts = "packages/app/src/shell/state/scroll.ts"
+status = "ported"
+rust = "shell/state/scroll.rs"
+module = "redcode_app::shell::state::scroll"
+ported_at = "2026-12-10T19:19:05Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/shell/state/scroll.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/shell/state/scroll.test.ts" = "6c07e608224cc313b66a365bfb77317f0f7a95d3"
+"packages/app/src/shell/state/scroll.ts" = "110d8da6544da369721a2858d21e5f4b47bc2538"
+
+[module.symbols]
+SessionScroll = "redcode_app::shell::state::scroll::SessionScroll"
+createScrollPersistence = "redcode_app::shell::state::scroll::create_scroll_persistence"
+
+[[module]]
 ts = "packages/app/src/shell/state/session-tabs.ts"
 status = "ported"
 rust = "shell/state/session_tabs.rs"
@@ -1819,6 +1852,26 @@ MAX_MEDIA_BYTES = "redcode_app::workspaces::files::artifact::MAX_MEDIA_BYTES"
 fileContentFromBytes = "redcode_app::workspaces::files::artifact::file_content_from_bytes"
 
 [[module]]
+ts = "packages/app/src/workspaces/files/path.ts"
+status = "ported"
+rust = "workspaces/files/path.rs"
+module = "redcode_app::workspaces::files::path"
+ported_at = "2026-12-10T19:19:13Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/workspaces/files/path.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/workspaces/files/path.test.ts" = "d4b6bd17bceb7af93035765ca7f81cc38bbb858d"
+"packages/app/src/workspaces/files/path.ts" = "25742622dd4afb5e4d7c3e905de751f39a8bb20f"
+
+[module.symbols]
+createPathHelpers = "redcode_app::workspaces::files::path::create_path_helpers"
+decodeFilePath = "redcode_app::workspaces::files::path::decode_file_path"
+stripFileProtocol = "redcode_app::workspaces::files::path::strip_file_protocol"
+stripQueryAndHash = "redcode_app::workspaces::files::path::strip_query_and_hash"
+unquoteGitPath = "redcode_app::workspaces::files::path::unquote_git_path"
+
+[[module]]
 ts = "packages/app/src/workspaces/files/types.ts"
 status = "ported"
 rust = "workspaces/files/types.rs"
@@ -1934,6 +1987,25 @@ connection = "redcode_app::gui_extensions::browser::address::connection"
 loopback = "redcode_app::gui_extensions::browser::address::loopback"
 resolveAddress = "redcode_app::gui_extensions::browser::address::resolve_address"
 searches = "redcode_app::gui_extensions::browser::address::searches"
+
+[[module]]
+ts = "packages/gui-extensions/src/browser/comment.ts"
+status = "ported"
+rust = "gui_extensions/browser/comment.rs"
+module = "redcode_app::gui_extensions::browser::comment"
+ported_at = "2026-12-10T19:19:21Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/browser/comment.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/browser/comment.test.ts" = "7c053bd8dd864812ef9068c8ee19f1d4507988d8"
+"packages/gui-extensions/src/browser/comment.ts" = "a6ab363e142cf448af7fd49e3475d22fbc614b1e"
+
+[module.symbols]
+ElementComment = "redcode_app::gui_extensions::browser::comment::ElementComment"
+commentNote = "redcode_app::gui_extensions::browser::comment::comment_note"
+pageNote = "redcode_app::gui_extensions::browser::comment::page_note"
+readHref = "redcode_app::gui_extensions::browser::comment::read_href"
 
 [[module]]
 ts = "packages/gui-extensions/src/browser/history.ts"
@@ -2118,6 +2190,27 @@ resolveOpenInAppPath = "redcode_app::gui_extensions::file::path::resolve_open_in
 workspaceFileUrl = "redcode_app::gui_extensions::file::path::workspace_file_url"
 
 [[module]]
+ts = "packages/gui-extensions/src/file/resolve-link.ts"
+status = "ported"
+rust = "gui_extensions/file/resolve_link.rs"
+module = "redcode_app::gui_extensions::file::resolve_link"
+ported_at = "2026-12-10T19:19:29Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/file/resolve-link.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/file/resolve-link.test.ts" = "ac44b449ce998381d3860c41fd66a2ef6b1bff25"
+"packages/gui-extensions/src/file/resolve-link.ts" = "33f5900b98aabfd930222d27202d881fa3d4cc83"
+
+[module.symbols]
+FileLinkTarget = "redcode_app::gui_extensions::file::resolve_link::FileLinkTarget"
+ParsedFileLink = "redcode_app::gui_extensions::file::resolve_link::ParsedFileLink"
+checkFileLinkExists = "redcode_app::gui_extensions::file::resolve_link::check_file_link_exists"
+findFileLink = "redcode_app::gui_extensions::file::resolve_link::find_file_link"
+isAbsoluteLink = "redcode_app::gui_extensions::file::resolve_link::is_absolute_link"
+parseFileLink = "redcode_app::gui_extensions::file::resolve_link::parse_file_link"
+
+[[module]]
 ts = "packages/gui-extensions/src/file/tree-model.ts"
 status = "ported"
 rust = "gui_extensions/file/tree_model.rs"
@@ -2255,6 +2348,50 @@ PairingRoute = "redcode_app::gui_extensions::pairing::routes::PairingRoute"
 RouteKind = "redcode_app::gui_extensions::pairing::routes::RouteKind"
 customAddress = "redcode_app::gui_extensions::pairing::routes::custom_address"
 pairingRoutes = "redcode_app::gui_extensions::pairing::routes::pairing_routes"
+
+[[module]]
+ts = "packages/gui-extensions/src/review/contributions.ts"
+status = "ported"
+rust = "gui_extensions/review/contributions.rs"
+module = "redcode_app::gui_extensions::review::contributions"
+ported_at = "2026-12-10T19:19:37Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/review/contributions.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/review/contributions.test.ts" = "f6f7b4dd183fae8e0f07f54e411b6632703b2e3e"
+"packages/gui-extensions/src/review/contributions.ts" = "9c78ac3068f2758e08994acffdcbe9cd11ed121c"
+
+[module.symbols]
+applyReviewLenses = "redcode_app::gui_extensions::review::contributions::apply_review_lenses"
+boundReviewAnnotations = "redcode_app::gui_extensions::review::contributions::bound_review_annotations"
+loadReviewAnnotations = "redcode_app::gui_extensions::review::contributions::load_review_annotations"
+
+[[module]]
+ts = "packages/gui-extensions/src/review/kinds.ts"
+status = "ported"
+rust = "gui_extensions/review/kinds.rs"
+module = "redcode_app::gui_extensions::review::kinds"
+ported_at = "2026-12-10T19:19:45Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/review/kinds.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/review/kinds.test.ts" = "42fbe71002d3a025f178ab1eee0702ac72322c61"
+"packages/gui-extensions/src/review/kinds.ts" = "edd715fab3a0d53bf92b174a6e535dce94cb36f2"
+
+[module.symbols]
+RenderDiff = "redcode_app::gui_extensions::review::kinds::RenderDiff"
+applyFileListKeyDown = "redcode_app::gui_extensions::review::kinds::apply_file_list_key_down"
+filterRenderableDiff = "redcode_app::gui_extensions::review::kinds::filter_renderable_diff"
+filterReviewFiles = "redcode_app::gui_extensions::review::kinds::filter_review_files"
+normalizePath = "redcode_app::gui_extensions::review::kinds::normalize_path"
+reviewDiffDirectory = "redcode_app::gui_extensions::review::kinds::review_diff_directory"
+reviewDiffKinds = "redcode_app::gui_extensions::review::kinds::review_diff_kinds"
+reviewDiffNeedsLoad = "redcode_app::gui_extensions::review::kinds::review_diff_needs_load"
+reviewRootDirectory = "redcode_app::gui_extensions::review::kinds::review_root_directory"
+scopeReviewFiles = "redcode_app::gui_extensions::review::kinds::scope_review_files"
+sortReviewPaths = "redcode_app::gui_extensions::review::kinds::sort_review_paths"
 
 [[module]]
 ts = "packages/gui-extensions/src/terminal/state.ts"

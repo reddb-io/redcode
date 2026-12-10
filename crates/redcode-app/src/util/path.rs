@@ -213,7 +213,7 @@ fn parse_line_hash_body(body: &str) -> Option<(u64, u64)> {
     if i == first_start {
         return None;
     }
-    let first: u64 = body[first_start..i].parse().ok()?;
+    let first: u64 = body[first_start..i].parse().unwrap_or(u64::MAX);
     if i < bytes.len() && matches!(bytes[i], b'C' | b'c') {
         i += 1;
         let col_start = i;
@@ -241,7 +241,7 @@ fn parse_line_hash_body(body: &str) -> Option<(u64, u64)> {
     if i == second_start {
         return None;
     }
-    let second: u64 = body[second_start..i].parse().ok()?;
+    let second: u64 = body[second_start..i].parse().unwrap_or(u64::MAX);
     if i < bytes.len() && matches!(bytes[i], b'C' | b'c') {
         i += 1;
         let col_start = i;
@@ -279,9 +279,7 @@ fn parse_colon_suffix(input: &str) -> Option<(&str, u64, u64)> {
         if i == 0 {
             continue;
         }
-        let Ok(first) = rest[..i].parse::<u64>() else {
-            continue;
-        };
+        let first: u64 = rest[..i].parse().unwrap_or(u64::MAX);
         if i < b.len() && b[i] == b':' {
             i += 1;
             let col_start = i;
@@ -306,9 +304,7 @@ fn parse_colon_suffix(input: &str) -> Option<(&str, u64, u64)> {
         if i == second_start {
             continue;
         }
-        let Ok(second) = rest[second_start..i].parse::<u64>() else {
-            continue;
-        };
+        let second: u64 = rest[second_start..i].parse().unwrap_or(u64::MAX);
         if i < b.len() && b[i] == b':' {
             i += 1;
             let col_start = i;
