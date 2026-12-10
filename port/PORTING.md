@@ -13,3 +13,4 @@ This crate is a 1:1 `rustify`-tracked port of `packages/app/src` (`@opencode/app
    - `cargo test -p redcode-app --offline`
    - `cargo clippy --workspace --offline --all-targets -- -D warnings`
    - `rustify done <files> --test <tests>` and `rustify check`
+8. **English-Only (No Translations / Non-English Locales):** RedCode Rust/GPUI ships strictly in English (`en`). All non-English locale files (`**/i18n/{am,ar,...,zht}.ts`) are excluded in `rustify.toml`; do not port translation loaders or non-English dictionaries — resolve UI copy directly from English (`en`) strings.

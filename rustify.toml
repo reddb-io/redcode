@@ -17,6 +17,8 @@ exclude = [
   "packages/app/src/vite.icons.ts",
   "packages/app/src/index.css",
   "packages/app/happydom.ts",
+  # English-only port: exclude all non-English locale dictionaries (`en.ts` stays in scope).
+  "**/i18n/{am,ar,az,bg,bn,br,bs,ca,cs,da,de,dv,dz,el,es,et,fa,fi,fo,fr,he,hi,hr,hu,hy,id,is,it,ja,ka,km,ko,lo,lt,lv,mk,mn,ms,my,ne,nl,no,pa,pl,ro,ru,si,sk,sl,sq,sr,sv,tg,th,tk,tr,uk,ur,uz,vi,zh,zht}.ts",
 ]
 
 extensions = ["ts", "tsx"]
