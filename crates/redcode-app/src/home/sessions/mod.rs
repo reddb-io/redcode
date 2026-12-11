@@ -21,7 +21,7 @@ pub const HOME_SESSION_LIMIT: usize = 64;
 /// recent-window search bucket.
 pub const HOME_SESSION_INDEX_LIMIT: usize = HOME_SESSION_LIMIT + SESSION_RECENT_LIMIT;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArchivedFilter {
     Exclude,
     Only,

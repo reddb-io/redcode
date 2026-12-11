@@ -103,7 +103,7 @@ impl IpcClientHandle {
         }
     }
 
-    pub fn on<F>(&self, name: &str, listener: F) -> impl FnOnce()
+    pub fn on<F>(&self, name: &str, listener: F) -> impl FnOnce() + Send + 'static
     where
         F: Fn(Value) + Send + Sync + 'static,
     {

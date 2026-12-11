@@ -1,5 +1,6 @@
 ﻿pub mod attachment;
 pub mod embeds;
+pub mod host;
 pub mod host_apis;
 pub mod ipc;
 pub mod servers;

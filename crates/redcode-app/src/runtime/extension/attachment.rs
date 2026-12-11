@@ -43,8 +43,18 @@ pub fn with_extension_attachment<R>(
     body()
 }
 
-/// Reads the ambient [`ExtensionAttachment`] installed by [`with_extension_attachment`],
-/// failing with `"Extension attachment is unavailable"` when none is active.
+/// Runs `body` using the attachment stored in `provider` (or none if absent) as the ambient
+/// context, mirroring `<ExtensionAttachmentProvider value={...}>`.
+pub fn provide_extension_attachment<R>(
+    provider: &ExtensionAttachmentProvider,
+    body: impl FnOnce() -> R,
+) -> R {
+    with_extension_attachment(use_extension_attachment(provider).ok(), body)
+}
+
+/// Reads the ambient [`ExtensionAttachment`] installed by [`with_extension_attachment`] or
+/// [`provide_extension_attachment`], failing with `"Extension attachment is unavailable"` when
+/// none is active.
 pub fn current_extension_attachment() -> Result<ExtensionAttachment> {
     CURRENT_ATTACHMENT.with(|slot| match slot.borrow().as_ref() {
         Some(value) => Ok(value.clone()),
@@ -65,6 +75,7 @@ mod tests {
     use super::*;
     use crate::gui_extensions::sdk::MountedSession;
     use crate::runtime::extension::host_apis::{create_extension_attachment, create_host_apis};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
 
     #[test]
     fn provider_returns_attachment_when_present_and_errors_when_absent() {
@@ -84,6 +95,27 @@ mod tests {
             resolved.current().map(|s| s.key),
             Some("session-1".to_owned())
         );
+
+        provide_extension_attachment(&provider, || {
+            assert_eq!(
+                current_extension_attachment()
+                    .unwrap()
+                    .current()
+                    .map(|s| s.key),
+                Some("session-1".to_owned())
+            );
+        });
+        assert!(current_extension_attachment().is_err());
+
+        provide_extension_attachment(&missing, || {
+            assert_eq!(
+                current_extension_attachment()
+                    .err()
+                    .expect("empty provider must fail")
+                    .to_string(),
+                "Extension attachment is unavailable"
+            );
+        });
     }
 
     #[test]
@@ -138,6 +170,21 @@ mod tests {
                 assert!(current_extension_attachment().is_err());
             });
             assert!(current_extension_attachment().is_ok());
+
+            // Unwinding inside a nested scope still restores the outer attachment.
+            let panicked = catch_unwind(AssertUnwindSafe(|| {
+                with_extension_attachment(None, || {
+                    panic!("simulated unwind");
+                });
+            }));
+            assert!(panicked.is_err());
+            assert_eq!(
+                current_extension_attachment()
+                    .unwrap()
+                    .current()
+                    .map(|s| s.key),
+                Some("outer".to_owned())
+            );
         });
 
         assert!(current_extension_attachment().is_err());

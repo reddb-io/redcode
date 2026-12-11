@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const DIALOG_EXIT_DURATION_MS: u64 = 100;
 
-pub type DialogCallback = Box<dyn FnOnce()>;
+pub type DialogCallback = Box<dyn FnOnce() + Send>;
 
 pub struct DialogLayerState {
     pub id: String,

@@ -7,3 +7,4 @@ pub mod configured;
 pub mod models;
 pub mod manage;
 pub mod selection;
+pub mod tooltip_text;
