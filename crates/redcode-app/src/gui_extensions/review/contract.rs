@@ -9,3 +9,7 @@ pub enum ChangeKind {
     Del,
     Mix,
 }
+
+/// Types-first placeholder for `Changes` contract from `packages/gui-extensions/src/review/contract.ts`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes;

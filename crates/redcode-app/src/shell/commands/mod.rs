@@ -6,3 +6,4 @@ pub mod menu_dismiss;
 pub mod search_keydown;
 pub mod search;
 pub mod session_entries;
+pub mod palette;

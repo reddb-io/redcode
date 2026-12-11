@@ -19,3 +19,4 @@ pub mod suggestions;
 pub mod types;
 pub mod voice;
 pub mod persistence;
+pub mod commands;

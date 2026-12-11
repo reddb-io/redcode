@@ -1,4 +1,4 @@
-//! Types-first declarations from `packages/gui-extensions/src/sdk/index.ts`.
+﻿//! Types-first declarations from `packages/gui-extensions/src/sdk/index.ts`.
 
 pub mod bridge;
 pub mod core;
@@ -136,3 +136,12 @@ pub type ServerEntry = crate::runtime::server::registry::ServerExtension;
 /// Types-first re-exports matching `packages/gui-extensions/src/sdk/index.ts`.
 pub use crate::runtime::extension::embeds::{EmbedProps, Embeds};
 pub use crate::runtime::server::types::FileContent;
+pub mod context;
+pub mod host_apis;
+pub mod registries;
+pub mod solid;
+
+pub use context::{Context, Setup, SetupContext};
+pub use host_apis::{DialogHandle, OpenOptions};
+pub use registries::ServerState;
+pub use solid::{bind_extension, on_idle, use_drawer, use_extension, use_panel};

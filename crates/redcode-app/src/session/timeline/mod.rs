@@ -6,3 +6,5 @@ pub mod search_controller;
 pub mod virtual_items;
 pub mod controller;
 pub mod interaction;
+pub mod cache;
+pub mod restricted_notice;

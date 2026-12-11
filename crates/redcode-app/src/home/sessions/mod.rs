@@ -1,4 +1,4 @@
-//! 1:1 port of `packages/app/src/home/sessions/index.ts`.
+﻿//! 1:1 port of `packages/app/src/home/sessions/index.ts`.
 
 pub mod archive;
 pub mod open;
@@ -474,3 +474,4 @@ mod tests {
         assert_eq!(view(&index, &[], &empty, now), view(&hot, &[], &empty, now));
     }
 }
+pub mod command_palette;

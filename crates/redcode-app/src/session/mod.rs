@@ -20,3 +20,4 @@ pub mod session_resolution;
 pub mod revert;
 pub mod screen_layout;
 pub mod search;
+pub mod handoff;
