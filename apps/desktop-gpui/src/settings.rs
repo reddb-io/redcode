@@ -1628,7 +1628,8 @@ impl RedcodeDesktop {
                 PageHeading::new(a, "GUI Extensions (18 Built-in)")
                     .eyebrow("SETTINGS")
                     .description("Enable, disable, or jump straight to any right-workbench extension."),
-            );
+            )
+            .child(self.render_gui_extensions_webview_card(a, cx));
 
         for &ext in &InspectorTab::ALL {
             let enabled = !self.disabled_extensions.contains(ext.id());

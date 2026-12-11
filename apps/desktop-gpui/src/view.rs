@@ -11,19 +11,21 @@ use crate::composer::{
     ComposerMode, ComposerPopup, agent_mode_description, agent_series_role, detect_composer_popup,
     filter_mentions, filter_slash_commands, primary_writing_modes,
 };
+use crate::composer_media::{
+    render_composer_attachment_chips, render_drop_zone_banner, render_voice_capture_control,
+};
 use crate::engine::format_elapsed_ms;
 use crate::icons::{
     GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown, ghost_chip_dropdown_with_suffix,
     ghost_icon_dropdown, icon_button, icon_button_with_count,
 };
-use crate::markdown::render_markdown_body;
-use crate::timeline_tools::render_specialized_tool_step;
 use crate::state::{
-    AgentsView, ConnectionState, InspectorTab, Page, SettingsSection, SidebarMode, TimelineEntry,
+    AgentsView, ConnectionState, InspectorTab, Page, SettingsSection, SidebarMode,
     compute_context_percent, directory_basename, format_relative_age, group_sessions_by_project,
-    monogram, online_worker_count, project_timeline, session_display_title, summarize_todos,
-    truncate_chars,
+    monogram, online_worker_count, session_display_title, summarize_todos, truncate_chars,
 };
+use crate::timeline_projection::{CanonicalTimelineEntry, project_canonical_timeline};
+use crate::timeline_view::{canonical_entry_matches, render_canonical_timeline_entry};
 use redcode_client::{ModelRef, PromptDelivery, SessionMessage};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, Scheme, TextRole,
@@ -1690,14 +1692,36 @@ impl RedcodeDesktop {
         } else {
             String::new()
         };
-        let projected = project_timeline(&self.active_session.messages, self.show_system_notices);
-        let filtered_entries: Vec<TimelineEntry> = if search_needle.is_empty() {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let queued_compaction_ids: Vec<String> = self
+            .active_session
+            .inbox
+            .iter()
+            .filter(|item| {
+                item.kind
+                    .as_deref()
+                    .is_some_and(|k| k.eq_ignore_ascii_case("compaction"))
+            })
+            .map(|item| item.id.clone())
+            .collect();
+        let projected = project_canonical_timeline(
+            &self.active_session.messages,
+            &self.timeline_detail,
+            self.show_system_notices,
+            is_running,
+            &queued_compaction_ids,
+            now_ms,
+        );
+        let filtered_entries: Vec<CanonicalTimelineEntry> = if search_needle.is_empty() {
             projected.entries
         } else {
             projected
                 .entries
                 .into_iter()
-                .filter(|entry| timeline_entry_matches(entry, &search_needle))
+                .filter(|entry| canonical_entry_matches(entry, &search_needle))
                 .collect()
         };
         let total_matches = if search_needle.is_empty() {
@@ -2185,214 +2209,16 @@ impl RedcodeDesktop {
         } else {
             for (entry_idx, entry) in filtered_entries.into_iter().enumerate() {
                 let is_active_match = !search_needle.is_empty() && entry_idx == current_match_idx;
-                match entry {
-                    TimelineEntry::User { id, text } => {
-                        let sid_rev = session.id.clone();
-                        let mid_rev = id.clone();
-                        let txt_rev = text.clone();
-                        let txt_copy = text.clone();
-                        column = column.child(
-                            div()
-                                .w_full()
-                                .py(px(4.))
-                                .when(is_active_match, |row| {
-                                    row.border_l_2()
-                                        .border_color(p.primary.gpui())
-                                        .pl(px(8.))
-                                })
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .flex()
-                                        .items_start()
-                                        .gap(s.gap_sm())
-                                        .child(Text::new(a, "›").role(TextRole::Body).muted(true))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .child(Text::new(a, text).role(TextRole::Body)),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .pl(px(16.))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(4.))
-                                        .when(session.parent_id.is_none(), |row| {
-                                            row.child(icon_button(
-                                                a,
-                                                SharedString::from(format!("usr-rev-{id}")),
-                                                RcIcon::Undo,
-                                                "Revert / Edit from here",
-                                                false,
-                                                false,
-                                                cx.listener(move |app, _, window, cx| {
-                                                    app.revert_to_message(
-                                                        sid_rev.clone(),
-                                                        mid_rev.clone(),
-                                                        txt_rev.clone(),
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }),
-                                            ))
-                                        })
-                                        .child(icon_button(
-                                            a,
-                                            SharedString::from(format!("usr-fork-{id}")),
-                                            RcIcon::BranchOut,
-                                            "Fork session from here",
-                                            false,
-                                            false,
-                                            cx.listener(|app, _, window, cx| {
-                                                app.fork_active_session(window, cx);
-                                            }),
-                                        ))
-                                        .child(icon_button(
-                                            a,
-                                            SharedString::from(format!("usr-copy-{id}")),
-                                            RcIcon::Copy,
-                                            "Copy prompt",
-                                            false,
-                                            false,
-                                            cx.listener(move |app, _, _, cx| {
-                                                app.copy_text(txt_copy.clone(), "Prompt", cx);
-                                            }),
-                                        )),
-                                ),
-                        );
-                    }
-                    TimelineEntry::WorkSummary {
-                        id,
-                        summary,
-                        failed_count,
-                        steps,
-                    } => {
-                        let search_matched_work = !search_needle.is_empty()
-                            && work_summary_matches(&summary, &steps, &search_needle);
-                        let expanded = self.expanded_work.contains(&id) || search_matched_work;
-                        let toggle_id = id.clone();
-                        let mut work_col = div()
-                            .w_full()
-                            .when(is_active_match, |row| {
-                                row.border_l_2()
-                                    .border_color(p.primary.gpui())
-                                    .pl(px(8.))
-                            })
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(
-                            div().flex().items_center().child(
-                                KitButton::new(SharedString::from(format!("work-{id}")))
-                                    .ghost()
-                                    .compact()
-                                    .with_size(Size::XSmall)
-                                    .h(px(24.))
-                                    .px(px(4.))
-                                    .rounded(a.radius())
-                                    .aria_expanded(expanded)
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.toggle_work_expanded(toggle_id.clone(), cx);
-                                    }))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(6.))
-                                            .child(
-                                                Text::new(a, summary)
-                                                    .role(TextRole::Caption)
-                                                    .medium(true)
-                                                    .muted(failed_count == 0),
-                                            )
-                                            .child(
-                                                Text::new(a, if expanded { "⌃" } else { "⌄" })
-                                                    .role(TextRole::Caption)
-                                                    .muted(true),
-                                            ),
-                                    ),
-                            ),
-                        );
-
-                        if expanded {
-                            let mut step_list = div()
-                                .w_full()
-                                .pl(s.inset_sm())
-                                .border_l_1()
-                                .border_color(p.border.gpui())
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.));
-                            for (s_idx, step) in steps.iter().enumerate() {
-                                step_list = step_list.child(render_specialized_tool_step(
-                                    self, a, s_idx, step, cx,
-                                ));
-                            }
-                            work_col = work_col.child(step_list);
-                        }
-                        column = column.child(work_col);
-                    }
-                    TimelineEntry::AssistantReply { id, text, footer } => {
-                        let copy_reply = text.clone();
-                        column = column.child(
-                            div()
-                                .w_full()
-                                .when(is_active_match, |row| {
-                                    row.border_l_2()
-                                        .border_color(p.primary.gpui())
-                                        .pl(px(8.))
-                                })
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.))
-                                .child(render_markdown_body(a, &id, &text))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .child(icon_button(
-                                            a,
-                                            SharedString::from(format!("ast-copy-{id}")),
-                                            RcIcon::Copy,
-                                            "Copy response",
-                                            false,
-                                            false,
-                                            cx.listener(move |app, _, _, cx| {
-                                                app.copy_text(
-                                                    copy_reply.clone(),
-                                                    "Assistant response",
-                                                    cx,
-                                                );
-                                            }),
-                                        ))
-                                        .child(
-                                            Text::new(a, footer)
-                                                .role(TextRole::Caption)
-                                                .muted(true),
-                                        ),
-                                ),
-                        );
-                    }
-                    TimelineEntry::SystemNote { text } => {
-                        column = column.child(
-                            div()
-                                .w_full()
-                                .when(is_active_match, |row| {
-                                    row.border_l_2()
-                                        .border_color(p.primary.gpui())
-                                        .pl(px(8.))
-                                })
-                                .child(Text::new(a, text).role(TextRole::Caption).muted(true)),
-                        );
-                    }
-                }
+                column = column.child(render_canonical_timeline_entry(
+                    self,
+                    session,
+                    a,
+                    entry,
+                    &search_needle,
+                    is_active_match,
+                    now_ms,
+                    cx,
+                ));
             }
         }
 
@@ -2717,78 +2543,38 @@ impl RedcodeDesktop {
                             ),
                         )
                     })
-                    .child(
+                    .child({
+                        let drop_border = p.primary.gpui();
                         div()
+                            .id("composer-drop-zone")
                             .w_full()
                             .rounded(px(18.))
                             .bg(p.sunken.gpui())
                             .border_1()
                             .border_color(composer_border)
+                            .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                                style.border_color(drop_border).border_2()
+                            })
+                            .on_drop(cx.listener(|app, paths: &ExternalPaths, window, cx| {
+                                app.handle_dropped_paths(paths.paths().to_vec(), window, cx);
+                            }))
                             .px(px(14.))
                             .pt(px(11.))
                             .pb(px(8.))
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            // Attachments, Inline @Mentions & Comment Chips strip (normal mode only)
-                            .when(
-                                !is_shell_mode
-                                    && (!self.composer_comments.is_empty()
-                                        || !self.composer_attachments.is_empty()
-                                        || !draft_mentions.is_empty()),
-                                |box_div| {
-                                    let mut chips = div().flex().flex_wrap().gap(px(4.));
-                                    for (idx, tok) in draft_mentions.iter().enumerate() {
-                                        let tok_rm = tok.clone();
-                                        chips = chips.child(
-                                            Button::new(
-                                                a,
-                                                SharedString::from(format!("mention-chip-{idx}")),
-                                                format!("@{} ×", truncate_chars(tok, 36)),
-                                            )
-                                            .variant(ButtonVariant::Secondary)
-                                            .size(ControlSize::Sm)
-                                            .on_click(cx.listener(move |app, _, window, cx| {
-                                                app.remove_draft_mention(
-                                                    tok_rm.clone(),
-                                                    window,
-                                                    cx,
-                                                );
-                                            })),
-                                        );
-                                    }
-                                    for (idx, chip) in self.composer_comments.iter().enumerate() {
-                                        let cid = chip.id.clone();
-                                        chips = chips.child(
-                                            Button::new(
-                                                a,
-                                                SharedString::from(format!("cmt-chip-{idx}")),
-                                                format!("💬 {} ×", truncate_chars(&chip.label, 28)),
-                                            )
-                                            .variant(ButtonVariant::Secondary)
-                                            .size(ControlSize::Sm)
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.remove_composer_comment(&cid, cx);
-                                            })),
-                                        );
-                                    }
-                                    for (idx, att) in self.composer_attachments.iter().enumerate() {
-                                        let p_rm = att.path.clone();
-                                        chips = chips.child(
-                                            Button::new(
-                                                a,
-                                                SharedString::from(format!("att-rm-{idx}")),
-                                                format!("📎 {} ×", att.name),
-                                            )
-                                            .variant(ButtonVariant::Secondary)
-                                            .size(ControlSize::Sm)
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.remove_composer_attachment(&p_rm, cx);
-                                            })),
-                                        );
-                                    }
-                                    box_div.child(chips)
+                            .when(self.composer_drag_over, |box_div| {
+                                box_div.child(render_drop_zone_banner(a))
+                            })
+                            // Attachments (with image thumbnails & upload progress), Inline @Mentions & Comment Chips
+                            .when_some(
+                                if is_shell_mode {
+                                    None
+                                } else {
+                                    render_composer_attachment_chips(self, a, &draft_mentions, cx)
                                 },
+                                |box_div, chips| box_div.child(chips),
                             )
                             .when(self.editing_queue_item_id.is_some(), |box_div| {
                                 box_div.child(
@@ -3040,33 +2826,9 @@ impl RedcodeDesktop {
                                                                 ),
                                                         ),
                                                 )
-                                                .child(
-                                                    KitButton::new("composer-voice-btn")
-                                                        .ghost()
-                                                        .compact()
-                                                        .with_size(Size::XSmall)
-                                                        .selected(self.voice_enabled)
-                                                        .toggled(self.voice_enabled)
-                                                        .size(px(24.))
-                                                        .p_0()
-                                                        .rounded(a.radius())
-                                                        .text_color(if self.voice_enabled {
-                                                            p.ink.gpui()
-                                                        } else {
-                                                            p.muted.gpui()
-                                                        })
-                                                        .when(self.voice_enabled, |btn| {
-                                                            btn.bg(p.selected.gpui())
-                                                        })
-                                                        .accessibility_label("Toggle voice input")
-                                                        .tooltip("Toggle voice input")
-                                                        .on_click(cx.listener(|app, _, _, cx| {
-                                                            app.voice_enabled = !app.voice_enabled;
-                                                            app.persist_prefs();
-                                                            cx.notify();
-                                                        }))
-                                                        .child(RcIcon::Microphone.render(px(14.))),
-                                                )
+                                                .child(render_voice_capture_control(
+                                                    self, a, now_ms, cx,
+                                                ))
                                             })
                                             .child({
                                                 let has_draft = !draft_now.trim().is_empty()
@@ -3129,8 +2891,8 @@ impl RedcodeDesktop {
                                                 }
                                             }),
                                     ),
-                            ),
-                    ),
+                            )
+                    }),
             );
 
         div()
@@ -3626,28 +3388,6 @@ impl RedcodeDesktop {
                     }),
             )
             .into_any_element()
-    }
-}
-
-fn work_summary_matches(summary: &str, steps: &[crate::state::ToolStep], needle: &str) -> bool {
-    summary.to_lowercase().contains(needle)
-        || steps.iter().any(|step| {
-            step.name.to_lowercase().contains(needle)
-                || step
-                    .detail
-                    .as_deref()
-                    .is_some_and(|d| d.to_lowercase().contains(needle))
-        })
-}
-
-fn timeline_entry_matches(entry: &TimelineEntry, needle: &str) -> bool {
-    match entry {
-        TimelineEntry::User { text, .. }
-        | TimelineEntry::AssistantReply { text, .. }
-        | TimelineEntry::SystemNote { text } => text.to_lowercase().contains(needle),
-        TimelineEntry::WorkSummary { summary, steps, .. } => {
-            work_summary_matches(summary, steps, needle)
-        }
     }
 }
 

@@ -122,6 +122,9 @@ fn open_headless_desktop() -> (
                             text: "All **M0–M8** modules compiled cleanly with `0` warnings.".into(),
                         },
                     ],
+                    error: None,
+                    retry: None,
+                    snapshot: None,
                 },
             ];
             desktop.active_session.diffs = vec![FileDiffInfo {

@@ -2,10 +2,10 @@
 //! HTTPS Remote Access Tunnel (`opentunnel.xyz`), Project Settings, Agent Tools Install/Probe,
 //! Agents Hub Worktree Integration + Harness Run Launcher, and Native WSL/SSH/Updater Bridges.
 
-use crate::app::RedcodeDesktop;
+use crate::app::{AbortOnDrop, RedcodeDesktop};
 use crate::composer::ReasoningMode;
 use crate::icons::RcIcon;
-use crate::state::{ConnectionState, directory_basename};
+use crate::state::{ConnectionState, InspectorTab, Page, SettingsSection, directory_basename};
 use redcode_app::composer::reasoning::options::{REASONING_CHOICES, reasoning_choice_key};
 use redcode_app::gui_extensions::pairing::routes::{PairingRoute, RouteKind, pairing_routes};
 use redcode_app::gui_extensions::ssh::target::{ConnectionTargetInput, connection_target};
@@ -17,10 +17,14 @@ use redcode_app::util::redact::{contains_secret, redact, redact_deep, redact_url
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
     app::{PropertyPanel, SettingsRow},
-    base::{Badge, Button, ButtonVariant, Card, CodeBlock, Eyebrow, Heading, Switch, Text, Tone},
+    base::{
+        Badge, Button, ButtonVariant, Card, CodeBlock, Eyebrow, Heading, StatusIndicator, Switch,
+        Text, Tone,
+    },
     gpui::{prelude::FluentBuilder as _, *},
 };
 use serde_json::{Value, json};
+use std::time::Duration;
 
 /// Redacts recognized secrets, tokens, and URL credentials from diagnostic/error strings.
 fn redact_diagnostic_text(text: &str) -> String {
@@ -213,6 +217,150 @@ fn build_ssh_bridge_preview(host: &str, user: &str, port: &str) -> String {
     redact_diagnostic_text(&cmd)
 }
 
+fn first_non_empty_str<'a>(val: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    for key in keys {
+        if let Some(s) = val
+            .get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(s);
+        }
+    }
+    if let Some(data) = val.get("data") {
+        for key in keys {
+            if let Some(s) = data
+                .get(*key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+/// Extracts an OAuth / CLI auth attempt identifier from top-level or nested `data` fields.
+pub fn extract_auth_attempt_id(val: &Value) -> Option<String> {
+    first_non_empty_str(val, &["attemptID", "attemptId", "id"]).map(str::to_owned)
+}
+
+/// Extracts the lowercased status/state of an auth attempt (defaulting to `"pending"`).
+pub fn extract_auth_status(val: &Value) -> String {
+    first_non_empty_str(val, &["status", "state"])
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| "pending".to_owned())
+}
+
+/// Returns `true` when an auth attempt status represents a terminal state.
+pub fn is_terminal_auth_status(status: &str) -> bool {
+    matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "completed"
+            | "complete"
+            | "succeeded"
+            | "success"
+            | "connected"
+            | "failed"
+            | "error"
+            | "cancelled"
+            | "canceled"
+            | "expired"
+    )
+}
+
+/// Returns `true` when an auth attempt status indicates successful completion.
+pub fn is_success_auth_status(status: &str) -> bool {
+    matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "completed" | "complete" | "succeeded" | "success" | "connected"
+    )
+}
+
+/// Extracts and redacts textual output, stdout/stderr, message, or error text from an auth payload.
+pub fn extract_auth_output(val: &Value) -> Option<String> {
+    fn extract_from_obj(obj: &Value) -> Option<String> {
+        if let Some(out) = obj
+            .get("output")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(out.to_owned());
+        }
+        let stdout = obj
+            .get("stdout")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let stderr = obj
+            .get("stderr")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match (stdout, stderr) {
+            (Some(o), Some(e)) => return Some(format!("{o}\n{e}")),
+            (Some(o), None) => return Some(o.to_owned()),
+            (None, Some(e)) => return Some(e.to_owned()),
+            (None, None) => {}
+        }
+        if let Some(msg) = obj
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(msg.to_owned());
+        }
+        if let Some(err) = obj.get("error").and_then(|e| {
+            e.as_str()
+                .or_else(|| e.get("message").and_then(Value::as_str))
+        }) {
+            let trimmed = err.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+        None
+    }
+
+    extract_from_obj(val)
+        .or_else(|| val.get("data").and_then(extract_from_obj))
+        .map(|text| redact_diagnostic_text(&text))
+}
+
+/// Returns `true` when an active OAuth attempt requires or accepts a manual authorization code.
+pub fn auth_needs_manual_code(val: &Value) -> bool {
+    let status = extract_auth_status(val);
+    if is_terminal_auth_status(&status) {
+        return false;
+    }
+    if let Some(method) = first_non_empty_str(val, &["method", "mode", "kind"])
+        && matches!(
+            method.to_ascii_lowercase().as_str(),
+            "code" | "manual" | "pkce"
+        )
+    {
+        return true;
+    }
+    let flag_true = |key: &str| {
+        val.get(key).and_then(Value::as_bool) == Some(true)
+            || val
+                .get("data")
+                .and_then(|d| d.get(key))
+                .and_then(Value::as_bool)
+                == Some(true)
+    };
+    if flag_true("needsCode") || flag_true("codeRequired") {
+        return true;
+    }
+    let has_url = first_non_empty_str(val, &["authorizationUrl", "url"]).is_some();
+    has_url && status == "pending"
+}
+
 impl RedcodeDesktop {
     // ---------- Wave 4: 5-Flow Provider Auth & Multi-Account Manager ----------
     pub fn render_provider_auth_deep(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
@@ -281,32 +429,81 @@ impl RedcodeDesktop {
 
         if let Some(ref attempt) = self.active_auth_attempt {
             let (pretty, had_secret) = redact_json_preview(attempt, 1500);
-            let auth_url = attempt
-                .get("url")
-                .or_else(|| attempt.get("authorizationUrl"))
-                .or_else(|| attempt.get("data").and_then(|d| d.get("url")))
-                .and_then(Value::as_str)
+            let status = extract_auth_status(attempt);
+            let terminal = is_terminal_auth_status(&status);
+            let succeeded = is_success_auth_status(&status);
+            let is_command_flow = self
+                .auth_attempt_meta
+                .as_ref()
+                .is_some_and(|(_, _, is_cmd)| *is_cmd);
+            let is_polling = self.auth_poll_task.is_some();
+            let needs_manual_code = auth_needs_manual_code(attempt);
+            let auth_output = extract_auth_output(attempt);
+            let auth_url = first_non_empty_str(attempt, &["url", "authorizationUrl"])
                 .map(str::to_owned);
-            let user_code = attempt
-                .get("userCode")
-                .or_else(|| attempt.get("code"))
-                .or_else(|| attempt.get("data").and_then(|d| d.get("userCode")))
-                .and_then(Value::as_str)
+            let user_code = first_non_empty_str(attempt, &["userCode", "code"])
                 .map(str::to_owned);
+
+            let (status_label, status_tone) = if succeeded {
+                ("Connected".to_owned(), Tone::Success)
+            } else if matches!(status.as_str(), "cancelled" | "canceled" | "expired") {
+                (format!("Ended ({status})"), Tone::Warning)
+            } else if terminal {
+                ("Failed".to_owned(), Tone::Danger)
+            } else if is_polling && is_command_flow {
+                ("Polling CLI login…".to_owned(), Tone::Info)
+            } else if is_polling {
+                ("Polling OAuth sign-in…".to_owned(), Tone::Info)
+            } else {
+                (format!("Waiting ({status})"), Tone::Warning)
+            };
 
             card = card
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
-                        .gap(px(6.))
-                        .child(Eyebrow::new(a, "Active Auth Attempt"))
-                        .when(had_secret, |row| {
-                            row.child(
-                                Badge::new(a, "auth-attempt-redacted", "Secrets redacted")
-                                    .tone(Tone::Warning),
-                            )
-                        }),
+                        .justify_between()
+                        .gap(s.gap_sm())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(Eyebrow::new(a, "Active Auth Attempt"))
+                                .child(StatusIndicator::new(a, status_label).tone(status_tone))
+                                .when(had_secret, |row| {
+                                    row.child(
+                                        Badge::new(a, "auth-attempt-redacted", "Secrets redacted")
+                                            .tone(Tone::Warning),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(
+                                    Button::new(a, "btn-poll-auth-status", "Poll Status")
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .disabled(self.auth_attempt_meta.is_none())
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.poll_auth_attempt_once(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new(a, "btn-cancel-auth-attempt", "Cancel")
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.cancel_auth_attempt(window, cx);
+                                        })),
+                                ),
+                        ),
                 )
                 .when_some(user_code, |c, code| {
                     let cp = code.clone();
@@ -338,6 +535,37 @@ impl RedcodeDesktop {
                                 cx.open_url(&url);
                             }),
                     )
+                })
+                .when(!terminal && !is_command_flow, |c| {
+                    let hint = if needs_manual_code {
+                        "Paste the authorization code or callback token returned by the provider."
+                    } else {
+                        "If automatic browser callback does not finish, paste the authorization code below."
+                    };
+                    c.child(Text::new(a, hint).role(TextRole::Caption).muted(true))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(s.gap_sm())
+                                .child(div().flex_1().min_w_0().child(a.field(
+                                    "oauth-manual-code",
+                                    &self.oauth_code_input,
+                                    "Paste authorization code or callback token…",
+                                )))
+                                .child(
+                                    Button::new(a, "btn-submit-oauth-code", "Submit Code")
+                                        .variant(ButtonVariant::Primary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.complete_oauth_attempt(window, cx);
+                                        })),
+                                ),
+                        )
+                })
+                .when_some(auth_output, |c, output| {
+                    c.child(Eyebrow::new(a, "Auth Output"))
+                        .child(CodeBlock::new(a, "auth-attempt-output", output))
                 })
                 .child(CodeBlock::new(a, "auth-attempt-json", pretty));
         }
@@ -474,32 +702,42 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.auth_poll_task = None;
+        self.auth_attempt_meta = None;
         let client = self.client.clone();
         let generation = self.generation;
+        let integration_id_for_poll = integration_id.clone();
         let task = self
             .runtime
             .spawn(async move { client.oauth_connect(&integration_id, json!({})).await });
         cx.spawn_in(window, async move |owner, cx| {
             let res = task.await;
-            let _ = owner.update_in(cx, |app, _, cx| {
+            let _ = owner.update_in(cx, |app, window, cx| {
                 if app.generation != generation {
                     return;
                 }
                 match res {
                     Ok(Ok(val)) => {
-                        if let Some(url) = val
-                            .get("url")
-                            .or_else(|| val.get("data").and_then(|d| d.get("url")))
-                            .and_then(Value::as_str)
-                        {
+                        if let Some(url) = first_non_empty_str(&val, &["url", "authorizationUrl"]) {
                             cx.open_url(url);
                         }
+                        let attempt_id = extract_auth_attempt_id(&val);
                         app.active_auth_attempt = Some(val);
-                        app.status_banner = Some("Started OAuth / Device flow.".into());
+                        if let Some(aid) = attempt_id {
+                            app.auth_attempt_meta = Some((integration_id_for_poll, aid, false));
+                            app.status_banner = Some(
+                                "Started OAuth / Device flow. Polling for completion…".into(),
+                            );
+                            app.start_auth_attempt_polling(window, cx);
+                        } else {
+                            app.status_banner = Some("Started OAuth / Device flow.".into());
+                        }
                     }
                     Ok(Err(e)) => {
-                        app.status_banner =
-                            Some(format!("OAuth failed: {}", redact_diagnostic_text(&e.to_string())));
+                        app.status_banner = Some(format!(
+                            "OAuth failed: {}",
+                            redact_diagnostic_text(&e.to_string())
+                        ));
                     }
                     Err(e) => {
                         app.status_banner = Some(format!(
@@ -520,21 +758,32 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.auth_poll_task = None;
+        self.auth_attempt_meta = None;
         let client = self.client.clone();
         let generation = self.generation;
+        let integration_id_for_poll = integration_id.clone();
         let task = self
             .runtime
             .spawn(async move { client.command_auth_connect(&integration_id, json!({})).await });
         cx.spawn_in(window, async move |owner, cx| {
             let res = task.await;
-            let _ = owner.update_in(cx, |app, _, cx| {
+            let _ = owner.update_in(cx, |app, window, cx| {
                 if app.generation != generation {
                     return;
                 }
                 match res {
                     Ok(Ok(val)) => {
+                        let attempt_id = extract_auth_attempt_id(&val);
                         app.active_auth_attempt = Some(val);
-                        app.status_banner = Some("Started CLI login flow.".into());
+                        if let Some(aid) = attempt_id {
+                            app.auth_attempt_meta = Some((integration_id_for_poll, aid, true));
+                            app.status_banner =
+                                Some("Started CLI login flow. Polling status…".into());
+                            app.start_auth_attempt_polling(window, cx);
+                        } else {
+                            app.status_banner = Some("Started CLI login flow.".into());
+                        }
                     }
                     Ok(Err(e)) => {
                         app.status_banner = Some(format!(
@@ -553,6 +802,307 @@ impl RedcodeDesktop {
             });
         })
         .detach();
+    }
+
+    pub fn start_auth_attempt_polling(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.auth_poll_task = None;
+        let Some((integration_id, attempt_id, is_command_flow)) = self.auth_attempt_meta.clone()
+        else {
+            return;
+        };
+        let client = self.client.clone();
+        let generation = self.generation;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<Value, String>>();
+        let attempt_id_task = attempt_id.clone();
+
+        let poller = self.runtime.spawn(async move {
+            let mut consecutive_errors: u8 = 0;
+            for _ in 0..120 {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                let res = if is_command_flow {
+                    client
+                        .command_auth_status(&integration_id, &attempt_id_task)
+                        .await
+                } else {
+                    client.oauth_status(&integration_id, &attempt_id_task).await
+                };
+                match res {
+                    Ok(val) => {
+                        consecutive_errors = 0;
+                        let terminal = is_terminal_auth_status(&extract_auth_status(&val));
+                        if tx.send(Ok(val)).is_err() || terminal {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        consecutive_errors = consecutive_errors.saturating_add(1);
+                        let msg = redact_diagnostic_text(&err.to_string());
+                        if tx.send(Err(msg)).is_err() || consecutive_errors >= 3 {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        self.auth_poll_task = Some(AbortOnDrop(poller.abort_handle()));
+
+        cx.spawn_in(window, async move |owner, cx| {
+            let mut consecutive_errors: u8 = 0;
+            let mut saw_terminal = false;
+            while let Some(update) = rx.recv().await {
+                let keep_going = owner.update_in(cx, |app, window, cx| {
+                    if app.generation != generation {
+                        return false;
+                    }
+                    if app
+                        .auth_attempt_meta
+                        .as_ref()
+                        .map(|(_, id, _)| id.as_str())
+                        != Some(attempt_id.as_str())
+                    {
+                        return false;
+                    }
+                    match update {
+                        Ok(val) => {
+                            consecutive_errors = 0;
+                            let status = extract_auth_status(&val);
+                            let terminal = is_terminal_auth_status(&status);
+                            app.active_auth_attempt = Some(val);
+                            if terminal {
+                                saw_terminal = true;
+                                app.auth_poll_task = None;
+                                if is_success_auth_status(&status) {
+                                    app.status_banner = Some(if is_command_flow {
+                                        "CLI login succeeded!".into()
+                                    } else {
+                                        "Provider connected via OAuth!".into()
+                                    });
+                                    app.load_settings_section_data(
+                                        SettingsSection::Providers,
+                                        window,
+                                        cx,
+                                    );
+                                    app.load_settings_section_data(
+                                        SettingsSection::AgentTools,
+                                        window,
+                                        cx,
+                                    );
+                                } else {
+                                    app.status_banner =
+                                        Some(format!("Auth flow ended: {status}"));
+                                }
+                                cx.notify();
+                                false
+                            } else {
+                                cx.notify();
+                                true
+                            }
+                        }
+                        Err(err_msg) => {
+                            consecutive_errors = consecutive_errors.saturating_add(1);
+                            if consecutive_errors >= 3 {
+                                app.auth_poll_task = None;
+                                app.status_banner =
+                                    Some(format!("Auth status polling stopped: {err_msg}"));
+                                cx.notify();
+                                false
+                            } else {
+                                app.status_banner = Some(format!(
+                                    "Auth poll warning ({consecutive_errors}/3): {err_msg}"
+                                ));
+                                cx.notify();
+                                true
+                            }
+                        }
+                    }
+                });
+                if !matches!(keep_going, Ok(true)) {
+                    break;
+                }
+            }
+
+            if !saw_terminal && consecutive_errors < 3 {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation
+                        && app.auth_poll_task.is_some()
+                        && app
+                            .auth_attempt_meta
+                            .as_ref()
+                            .map(|(_, id, _)| id.as_str())
+                            == Some(attempt_id.as_str())
+                    {
+                        app.auth_poll_task = None;
+                        app.status_banner = Some(
+                            "Auth polling timed out. Click Poll Status to check again.".into(),
+                        );
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn poll_auth_attempt_once(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((integration_id, attempt_id, is_command_flow)) = self.auth_attempt_meta.clone()
+        else {
+            self.status_banner = Some("No active auth attempt to poll.".into());
+            cx.notify();
+            return;
+        };
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self.runtime.spawn(async move {
+            if is_command_flow {
+                client
+                    .command_auth_status(&integration_id, &attempt_id)
+                    .await
+            } else {
+                client.oauth_status(&integration_id, &attempt_id).await
+            }
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(val)) => {
+                        let status = extract_auth_status(&val);
+                        app.active_auth_attempt = Some(val);
+                        if is_terminal_auth_status(&status) {
+                            app.auth_poll_task = None;
+                            if is_success_auth_status(&status) {
+                                app.status_banner = Some(if is_command_flow {
+                                    "CLI login succeeded!".into()
+                                } else {
+                                    "Provider connected via OAuth!".into()
+                                });
+                                app.load_settings_section_data(
+                                    SettingsSection::Providers,
+                                    window,
+                                    cx,
+                                );
+                                app.load_settings_section_data(
+                                    SettingsSection::AgentTools,
+                                    window,
+                                    cx,
+                                );
+                            } else {
+                                app.status_banner = Some(format!("Auth flow ended: {status}"));
+                            }
+                        } else {
+                            app.status_banner = Some(format!("Auth status: {status}"));
+                        }
+                    }
+                    Ok(Err(e)) => {
+                        app.status_banner = Some(format!(
+                            "Auth status check failed: {}",
+                            redact_diagnostic_text(&e.to_string())
+                        ));
+                    }
+                    Err(e) => {
+                        app.status_banner = Some(format!(
+                            "Auth status task error: {}",
+                            redact_diagnostic_text(&e.to_string())
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn complete_oauth_attempt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let code = self.oauth_code_input.read(cx).value().trim().to_owned();
+        if code.is_empty() {
+            self.status_banner = Some("Paste an authorization code or callback token first.".into());
+            cx.notify();
+            return;
+        }
+        let Some((integration_id, attempt_id, is_command_flow)) = self.auth_attempt_meta.clone()
+        else {
+            self.status_banner = Some("No active OAuth attempt to complete.".into());
+            cx.notify();
+            return;
+        };
+        if is_command_flow {
+            self.status_banner =
+                Some("CLI login attempts do not accept manual OAuth codes.".into());
+            cx.notify();
+            return;
+        }
+
+        self.oauth_code_input
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.auth_poll_task = None;
+        self.status_banner = Some("Submitting OAuth authorization code…".into());
+        cx.notify();
+
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self.runtime.spawn(async move {
+            client
+                .oauth_complete(&integration_id, &attempt_id, &code)
+                .await
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(val)) => {
+                        let status = extract_auth_status(&val);
+                        app.active_auth_attempt = Some(val);
+                        app.auth_poll_task = None;
+                        if is_terminal_auth_status(&status) && !is_success_auth_status(&status) {
+                            app.status_banner = Some(format!("OAuth flow ended: {status}"));
+                        } else {
+                            app.status_banner = Some("Provider connected via OAuth!".into());
+                            app.load_settings_section_data(SettingsSection::Providers, window, cx);
+                            app.load_settings_section_data(SettingsSection::AgentTools, window, cx);
+                        }
+                    }
+                    Ok(Err(e)) => {
+                        app.status_banner = Some(format!(
+                            "OAuth completion failed: {}",
+                            redact_diagnostic_text(&e.to_string())
+                        ));
+                    }
+                    Err(e) => {
+                        app.status_banner = Some(format!(
+                            "OAuth completion error: {}",
+                            redact_diagnostic_text(&e.to_string())
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn cancel_auth_attempt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.auth_poll_task = None;
+        let meta = self.auth_attempt_meta.take();
+        self.active_auth_attempt = None;
+        self.oauth_code_input
+            .update(cx, |field, cx| field.set_value("", window, cx));
+
+        if let Some((integration_id, attempt_id, false)) = meta {
+            let client = self.client.clone();
+            self.runtime.spawn(async move {
+                let _ = client.oauth_cancel(&integration_id, &attempt_id).await;
+            });
+            self.status_banner = Some("Cancelled OAuth sign-in attempt.".into());
+        } else {
+            self.status_banner = Some("Cancelled auth attempt.".into());
+        }
+        cx.notify();
     }
 
     // ---------- Wave 4: S1/S2 Dual-Reasoning Config & Probe in Settings -> Models ----------
@@ -1153,6 +1703,138 @@ impl RedcodeDesktop {
             )
             .into_any_element()
     }
+
+    // ---------- Milestone 4: Rich Canvas Panels & WebView2 Strategy Card ----------
+    pub fn render_gui_extensions_webview_card(
+        &self,
+        a: &Appearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = a.spatial();
+        let endpoint_url = self.client.endpoint().url.clone();
+        let safe_endpoint = redact_url(&endpoint_url);
+        let web_url_open = endpoint_url;
+
+        let rich_panels: &[(InspectorTab, &str, &str, &str)] = &[
+            (
+                InspectorTab::Browser,
+                "Browser",
+                "Native GPUI automation status, sessions & CDP diagnostics · OS browser handoff for live DOM viewport.",
+                "Native + Browser",
+            ),
+            (
+                InspectorTab::Design,
+                "Design",
+                "Native GPUI design sessions, revisions & approve/reopen controls · OS browser handoff for canvas preview.",
+                "Native + Browser",
+            ),
+            (
+                InspectorTab::Creator,
+                "Creator",
+                "Native GPUI component controls, plugin candidates & toggles · full visual editor in daemon web surface.",
+                "Native + Browser",
+            ),
+            (
+                InspectorTab::Office,
+                "Office",
+                "Native GPUI document metadata preview & native OS launcher handoff for DOCX, XLSX, and PPTX files.",
+                "Native + OS Launch",
+            ),
+        ];
+
+        let mut card = Card::new(a)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(s.gap_sm())
+                    .child(Heading::new(a, "Rich Canvas Panels & WebView2 Strategy").level(4))
+                    .child(
+                        StatusIndicator::new(
+                            a,
+                            "External browser handoff active · Embedded WebView2 host optional",
+                        )
+                        .tone(Tone::Info),
+                    ),
+            )
+            .child(
+                Text::new(
+                    a,
+                    "HTML and canvas-heavy extensions provide native GPUI inspection and control panels with one-click handoff to the daemon web surface.",
+                )
+                .role(TextRole::Caption)
+                .muted(true),
+            )
+            .child(
+                PropertyPanel::new(a)
+                    .title("Web Surface Host Status")
+                    .property(
+                        "WebView2 Strategy",
+                        "External browser handoff active · Embedded WebView2 host optional",
+                    )
+                    .property(
+                        "Daemon Web Surface",
+                        if safe_endpoint.is_empty() {
+                            "No daemon endpoint configured".into()
+                        } else {
+                            safe_endpoint
+                        },
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(s.gap_sm())
+                    .child(
+                        Button::new(a, "btn-webview-open-daemon", "Open Daemon Web Surface")
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .disabled(web_url_open.is_empty())
+                            .on_click(move |_, _, cx| {
+                                cx.open_url(&web_url_open);
+                            }),
+                    ),
+            );
+
+        for &(tab, label, coverage, mode_badge) in rich_panels {
+            card = card.child(
+                SettingsRow::new(a, label)
+                    .description(coverage)
+                    .control(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(
+                                Badge::new(
+                                    a,
+                                    SharedString::from(format!("webview-mode-{}", tab.id())),
+                                    mode_badge,
+                                )
+                                .tone(Tone::Success),
+                            )
+                            .child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("webview-open-{}", tab.id())),
+                                    format!("Open {label}"),
+                                )
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.page = Page::Threads;
+                                    app.open_inspector_ext(tab, window, cx);
+                                })),
+                            ),
+                    ),
+            );
+        }
+
+        card.into_any_element()
+    }
 }
 
 #[cfg(test)]
@@ -1247,5 +1929,95 @@ mod tests {
             resolve_pairing_qr_target(None, None, &[], "http://127.0.0.1:35555")
                 .expect("endpoint preview");
         assert_eq!(fallback, "http://127.0.0.1:35555");
+    }
+
+    #[::core::prelude::v1::test]
+    fn extracts_auth_attempt_id_from_top_level_and_nested_data() {
+        assert_eq!(
+            extract_auth_attempt_id(&json!({ "attemptID": "att_1" })).as_deref(),
+            Some("att_1")
+        );
+        assert_eq!(
+            extract_auth_attempt_id(&json!({ "attemptId": "att_2" })).as_deref(),
+            Some("att_2")
+        );
+        assert_eq!(
+            extract_auth_attempt_id(&json!({ "id": "att_3" })).as_deref(),
+            Some("att_3")
+        );
+        assert_eq!(
+            extract_auth_attempt_id(&json!({ "attemptID": "", "data": { "attemptId": "att_4" } }))
+                .as_deref(),
+            Some("att_4")
+        );
+        assert_eq!(
+            extract_auth_attempt_id(&json!({ "data": { "id": "att_5" } })).as_deref(),
+            Some("att_5")
+        );
+        assert_eq!(extract_auth_attempt_id(&json!({ "status": "pending" })), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn classifies_auth_status_terminal_and_success_states() {
+        assert_eq!(extract_auth_status(&json!({})), "pending");
+        assert_eq!(
+            extract_auth_status(&json!({ "state": "Running" })),
+            "running"
+        );
+        assert_eq!(
+            extract_auth_status(&json!({ "data": { "status": "COMPLETED" } })),
+            "completed"
+        );
+
+        for ok in ["completed", "complete", "succeeded", "success", "connected"] {
+            assert!(is_terminal_auth_status(ok), "expected terminal: {ok}");
+            assert!(is_success_auth_status(ok), "expected success: {ok}");
+        }
+        for bad in ["failed", "error", "cancelled", "canceled", "expired"] {
+            assert!(is_terminal_auth_status(bad), "expected terminal: {bad}");
+            assert!(!is_success_auth_status(bad), "expected non-success: {bad}");
+        }
+        assert!(!is_terminal_auth_status("pending"));
+        assert!(!is_success_auth_status("pending"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn extracts_and_redacts_auth_output_fields() {
+        let cli_payload = json!({
+            "stdout": "Authenticated as user@example.com",
+            "stderr": "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.secret_sig_part"
+        });
+        let redacted = extract_auth_output(&cli_payload).expect("cli output");
+        assert!(redacted.contains("Authenticated as user@example.com"));
+        assert!(!redacted.contains("secret_sig_part"));
+
+        let nested = json!({
+            "data": {
+                "error": "Failed at https://user:topsecret@auth.example.com/callback"
+            }
+        });
+        let err_out = extract_auth_output(&nested).expect("nested error");
+        assert!(!err_out.contains("topsecret"));
+        assert_eq!(extract_auth_output(&json!({ "status": "pending" })), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn detects_when_oauth_attempt_needs_manual_code() {
+        assert!(auth_needs_manual_code(&json!({ "method": "pkce" })));
+        assert!(auth_needs_manual_code(&json!({ "data": { "mode": "code" } })));
+        assert!(auth_needs_manual_code(&json!({ "kind": "manual" })));
+        assert!(auth_needs_manual_code(&json!({ "needsCode": true })));
+        assert!(auth_needs_manual_code(
+            &json!({ "data": { "codeRequired": true } })
+        ));
+        assert!(auth_needs_manual_code(&json!({
+            "authorizationUrl": "https://auth.example.com/authorize",
+            "status": "pending"
+        })));
+        assert!(!auth_needs_manual_code(&json!({
+            "authorizationUrl": "https://auth.example.com/authorize",
+            "status": "completed"
+        })));
+        assert!(!auth_needs_manual_code(&json!({ "status": "running" })));
     }
 }

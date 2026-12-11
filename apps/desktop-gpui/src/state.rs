@@ -385,10 +385,21 @@ pub fn compute_context_breakdown(messages: &[SessionMessage]) -> ContextBreakdow
                 }
             }
             SessionMessage::Shell { command, .. } => b.tool_chars += command.len(),
-            SessionMessage::System { text, .. } | SessionMessage::Synthetic { text, .. } => {
+            SessionMessage::System { text, .. }
+            | SessionMessage::Synthetic { text, .. }
+            | SessionMessage::Skill { text, .. } => {
                 b.system_chars += text.len();
             }
-            SessionMessage::Other => {}
+            SessionMessage::Compaction { summary, .. } => {
+                if let Some(s) = summary {
+                    b.system_chars += s.len();
+                }
+            }
+            SessionMessage::AgentSwitched { .. }
+            | SessionMessage::ModelSwitched { .. }
+            | SessionMessage::LocationSwitched { .. }
+            | SessionMessage::Idle { .. }
+            | SessionMessage::Other => {}
         }
     }
     b
@@ -458,6 +469,7 @@ pub struct TodoSummary {
     pub cancelled: usize,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Default)]
 pub struct ProjectedTimeline {
     pub entries: Vec<TimelineEntry>,
@@ -499,6 +511,8 @@ pub struct ToolStep {
 
 /// Projected editorial conversation entry so consecutive tool-only assistant messages collapse
 /// into a single quiet `Worked · ...` summary just like RedCode Desktop.
+#[cfg(test)]
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub enum TimelineEntry {
     User {
@@ -650,6 +664,7 @@ pub fn format_relative_age(epoch_ms: Option<u64>) -> String {
     }
 }
 
+#[cfg(test)]
 pub fn format_duration_ms(ms: u64) -> String {
     let secs = ms / 1000;
     if secs < 1 {
@@ -670,6 +685,7 @@ pub fn format_duration_ms(ms: u64) -> String {
 /// Projects raw server messages into a calm editorial timeline: consecutive tool runs across
 /// assistant steps collapse into a single expandable `WorkSummary` line right above the reply,
 /// and internal `Synthetic` / instruction-loaded / todo-reminder notices are hidden unless toggled.
+#[cfg(test)]
 pub fn project_timeline(
     messages: &[SessionMessage],
     show_system_notices: bool,
@@ -728,6 +744,7 @@ pub fn project_timeline(
                 cost: _,
                 time,
                 content,
+                ..
             } => {
                 let mut text_parts = Vec::new();
                 for block in content {
@@ -792,6 +809,7 @@ pub fn project_timeline(
                 id,
                 command,
                 status,
+                ..
             } => {
                 if pending_first_id.is_none() {
                     pending_first_id = Some(id.clone());
@@ -806,6 +824,7 @@ pub fn project_timeline(
                 id: _,
                 text,
                 description,
+                ..
             } => {
                 let summary = description.clone().unwrap_or_else(|| text.clone());
                 if !summary.trim().is_empty() {
@@ -822,6 +841,7 @@ pub fn project_timeline(
                 id: _,
                 text,
                 description,
+                ..
             } => {
                 let summary = description.clone().unwrap_or_else(|| text.clone());
                 let trimmed = summary.trim();
@@ -835,7 +855,13 @@ pub fn project_timeline(
                     }
                 }
             }
-            SessionMessage::Other => {}
+            SessionMessage::AgentSwitched { .. }
+            | SessionMessage::ModelSwitched { .. }
+            | SessionMessage::LocationSwitched { .. }
+            | SessionMessage::Skill { .. }
+            | SessionMessage::Compaction { .. }
+            | SessionMessage::Idle { .. }
+            | SessionMessage::Other => {}
         }
     }
 
@@ -853,6 +879,7 @@ pub fn project_timeline(
     }
 }
 
+#[cfg(test)]
 fn is_internal_noise_notice(text: &str) -> bool {
     let lower = text.to_lowercase();
     lower.starts_with("loaded ") && (lower.contains("agents.md") || lower.contains("claude.md"))
@@ -904,6 +931,7 @@ pub fn compute_context_percent(session: &SessionInfo, models: &[ModelInfo]) -> O
     Some(pct.clamp(0.0, 100.0) as u32)
 }
 
+#[cfg(test)]
 fn extract_tool_detail(name: &str, state: &serde_json::Value) -> Option<String> {
     let input = state.get("input")?;
     for key in ["command", "file_path", "path", "pattern", "query", "title"] {
@@ -918,6 +946,7 @@ fn extract_tool_detail(name: &str, state: &serde_json::Value) -> Option<String> 
     None
 }
 
+#[cfg(test)]
 fn summarize_tool_steps(steps: &[ToolStep], duration: Option<&str>) -> String {
     let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for step in steps {
@@ -1429,6 +1458,9 @@ fn ensure_assistant_message<'a>(
                 completed: None,
             }),
             content: Vec::new(),
+            error: None,
+            retry: None,
+            snapshot: None,
         });
         messages.len() - 1
     };
@@ -1593,6 +1625,9 @@ mod tests {
                         state: json!({ "status": "error", "input": { "command": "curl :8787" } }),
                     },
                 ],
+                error: None,
+                retry: None,
+                snapshot: None,
             },
             SessionMessage::Assistant {
                 id: "m3".into(),
@@ -1603,6 +1638,9 @@ mod tests {
                 content: vec![AssistantContent::Text {
                     text: "Found two versions.".into(),
                 }],
+                error: None,
+                retry: None,
+                snapshot: None,
             },
         ];
 
@@ -1631,11 +1669,13 @@ mod tests {
                 id: "s1".into(),
                 text: "You still have unfinished todo items. Continue working.".into(),
                 description: None,
+                metadata: None,
             },
             SessionMessage::System {
                 id: "s2".into(),
                 text: "Loaded C:\\Users\\filip\\AGENTS.md".into(),
                 description: None,
+                metadata: None,
             },
             SessionMessage::User {
                 id: "u1".into(),

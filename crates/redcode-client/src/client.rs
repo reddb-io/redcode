@@ -1851,6 +1851,107 @@ impl RedcodeClient {
             .await
     }
 
+    /// Resolves the server temporary directory path via `GET /api/path` (falling back to
+    /// `GET /api/system/info` and finally the local OS temporary directory).
+    pub async fn server_tmp_path(&self, directory: &str) -> Result<String, ClientError> {
+        fn extract_tmp(body: &Value) -> Option<String> {
+            let data = body.get("data");
+            let candidates = [
+                data.and_then(|d| d.get("tmp")),
+                data.and_then(|d| d.get("temp")),
+                data.and_then(|d| d.get("tmpdir")),
+                data.and_then(|d| d.get("tempDir")),
+                data,
+                body.get("tmp"),
+                body.get("temp"),
+                body.get("tmpdir"),
+                body.get("tempDir"),
+            ];
+            for candidate in candidates.into_iter().flatten() {
+                if let Some(s) = candidate.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    return Some(s.to_owned());
+                }
+            }
+            None
+        }
+
+        match self
+            .send_json::<Value>(
+                self.request(Method::GET, "/api/path")
+                    .query(&[("directory", directory)]),
+            )
+            .await
+        {
+            Ok(body) => {
+                if let Some(path) = extract_tmp(&body) {
+                    return Ok(path);
+                }
+            }
+            Err(ClientError::Http(err)) => return Err(ClientError::Http(err)),
+            Err(_) => {}
+        }
+
+        if let Ok(body) = self
+            .send_json::<Value>(self.request(Method::GET, "/api/system/info"))
+            .await
+            && let Some(path) = extract_tmp(&body)
+        {
+            return Ok(path);
+        }
+
+        Ok(std::env::temp_dir().display().to_string())
+    }
+
+    /// Uploads raw binary bytes via `POST /api/experimental/fs/write` and returns the resolved path.
+    pub async fn fs_write_upload(
+        &self,
+        directory: &str,
+        path: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::POST, "/api/experimental/fs/write")
+                    .query(&[("location[directory]", directory), ("path", path)])
+                    .header("content-type", "application/octet-stream")
+                    .body(bytes),
+            )
+            .await?;
+        body.get("data")
+            .and_then(|d| d.get("path"))
+            .and_then(Value::as_str)
+            .or_else(|| body.get("path").and_then(Value::as_str))
+            .map(str::to_owned)
+            .ok_or_else(|| ClientError::Status {
+                status: 502,
+                body: format!("Upload response missing path field: {body}"),
+            })
+    }
+
+    /// Transcribes a base64-encoded 16 kHz mono PCM16 WAV clip via `POST /api/voice/transcribe`.
+    pub async fn voice_transcribe(
+        &self,
+        directory: &str,
+        audio_base64: &str,
+    ) -> Result<String, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::POST, "/api/voice/transcribe")
+                    .query(&[("location[directory]", directory)])
+                    .json(&json!({ "audio": audio_base64 })),
+            )
+            .await?;
+        body.get("data")
+            .and_then(|d| d.get("text"))
+            .and_then(Value::as_str)
+            .or_else(|| body.get("text").and_then(Value::as_str))
+            .map(str::to_owned)
+            .ok_or_else(|| ClientError::Status {
+                status: 502,
+                body: format!("Voice transcribe response missing text field: {body}"),
+            })
+    }
+
     /// Streams live Server-Sent Events from `GET /api/event` into `sender` until closed or cancelled.
     pub async fn stream_events(
         &self,

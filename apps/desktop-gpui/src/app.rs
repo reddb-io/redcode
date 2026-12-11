@@ -225,6 +225,15 @@ pub struct RedcodeDesktop {
     pub file_tree_changes_only: bool,
     // Waves 4 & 5 state
     pub active_auth_attempt: Option<Value>,
+    pub auth_attempt_meta: Option<(String, String, bool)>,
+    pub auth_poll_task: Option<AbortOnDrop>,
+    pub oauth_code_input: Entity<InputState>,
+    pub voice_state: crate::voice::VoiceCaptureState,
+    pub voice_recorder: Option<crate::voice::VoiceRecorderHandle>,
+    pub voice_tick_task: Option<AbortOnDrop>,
+    pub composer_drag_over: bool,
+    pub uploading_attachments: Vec<crate::composer_media::AttachmentUploadStatus>,
+    pub upload_abort_handles: BTreeMap<String, tokio::task::AbortHandle>,
     pub wsl_distros: Vec<String>,
     pub vault_secret_input: Entity<InputState>,
     pub provider_key_input: Entity<InputState>,
@@ -349,6 +358,10 @@ impl RedcodeDesktop {
             InputState::new(window, cx)
                 .masked(true)
                 .placeholder("Provider API key")
+        });
+        let oauth_code_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Paste authorization code or callback token…")
         });
 
         let _input_subs = vec![
@@ -593,6 +606,15 @@ impl RedcodeDesktop {
             debug_bar_open: false,
             file_tree_changes_only: false,
             active_auth_attempt: None,
+            auth_attempt_meta: None,
+            auth_poll_task: None,
+            oauth_code_input,
+            voice_state: crate::voice::VoiceCaptureState::Idle,
+            voice_recorder: None,
+            voice_tick_task: None,
+            composer_drag_over: false,
+            uploading_attachments: Vec::new(),
+            upload_abort_handles: BTreeMap::new(),
             wsl_distros: Vec::new(),
             vault_secret_input,
             provider_key_input,

@@ -221,6 +221,7 @@ pub struct DataEnvelope<T> {
 }
 
 /// Projected session message returned by `GET /api/session/:id/message`.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum SessionMessage {
@@ -240,24 +241,96 @@ pub enum SessionMessage {
         time: Option<MessageTime>,
         #[serde(default)]
         content: Vec<AssistantContent>,
+        #[serde(default)]
+        error: Option<Value>,
+        #[serde(default)]
+        retry: Option<Value>,
+        #[serde(default)]
+        snapshot: Option<Value>,
     },
     System {
         id: String,
         text: String,
         #[serde(default)]
         description: Option<String>,
+        #[serde(default)]
+        metadata: Option<Value>,
     },
     Synthetic {
         id: String,
         text: String,
         #[serde(default)]
         description: Option<String>,
+        #[serde(default)]
+        metadata: Option<Value>,
     },
     Shell {
         id: String,
         command: String,
         #[serde(default)]
         status: Option<String>,
+        #[serde(default)]
+        exit: Option<f64>,
+        #[serde(default)]
+        output: Option<Value>,
+    },
+    AgentSwitched {
+        id: String,
+        #[serde(default)]
+        agent: String,
+        #[serde(default)]
+        previous: Option<String>,
+        #[serde(default)]
+        time: Option<MessageTime>,
+    },
+    ModelSwitched {
+        id: String,
+        #[serde(default)]
+        model: Option<ModelRef>,
+        #[serde(default)]
+        previous: Option<ModelRef>,
+        #[serde(default)]
+        time: Option<MessageTime>,
+    },
+    LocationSwitched {
+        id: String,
+        #[serde(default)]
+        location: Option<Value>,
+        #[serde(default)]
+        subpath: Option<String>,
+        #[serde(default)]
+        time: Option<MessageTime>,
+    },
+    Skill {
+        id: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        time: Option<MessageTime>,
+    },
+    Compaction {
+        id: String,
+        #[serde(default)]
+        status: Option<String>,
+        #[serde(default)]
+        reason: Option<String>,
+        #[serde(default)]
+        summary: Option<String>,
+        #[serde(default)]
+        error: Option<Value>,
+        #[serde(default)]
+        time: Option<MessageTime>,
+    },
+    Idle {
+        id: String,
+        #[serde(default)]
+        outcome: Option<String>,
+        #[serde(default)]
+        error: Option<Value>,
+        #[serde(default)]
+        time: Option<MessageTime>,
     },
     #[serde(other)]
     Other,
@@ -1179,4 +1252,140 @@ pub struct PluginInfo {
     pub outdated: bool,
     #[serde(default)]
     pub error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn deserializes_expanded_session_message_variants_and_optional_fields() {
+        let msgs: Vec<SessionMessage> = serde_json::from_value(json!([
+            {
+                "id": "msg_1",
+                "type": "agent-switched",
+                "agent": "plan",
+                "previous": "build",
+                "time": { "created": 1000 }
+            },
+            {
+                "id": "msg_2",
+                "type": "model-switched",
+                "model": { "providerID": "openai", "id": "gpt-5.4", "variant": "high" },
+                "previous": { "providerID": "anthropic", "id": "claude-sonnet-4" },
+                "time": { "created": 1001 }
+            },
+            {
+                "id": "msg_3",
+                "type": "location-switched",
+                "location": { "directory": "/repo/wt-1" },
+                "subpath": "apps/desktop-gpui",
+                "time": { "created": 1002 }
+            },
+            {
+                "id": "msg_4",
+                "type": "skill",
+                "name": "review-pr",
+                "text": "Review checklist loaded.",
+                "time": { "created": 1003 }
+            },
+            {
+                "id": "msg_5",
+                "type": "compaction",
+                "status": "completed",
+                "reason": "auto",
+                "summary": "Condensed 42 messages.",
+                "time": { "created": 1004 }
+            },
+            {
+                "id": "msg_6",
+                "type": "idle",
+                "outcome": "failed",
+                "error": { "message": "Rate limit exceeded" },
+                "time": { "created": 1005 }
+            },
+            {
+                "id": "msg_7",
+                "type": "assistant",
+                "agent": "build",
+                "error": { "message": "Timeout" },
+                "retry": { "attempt": 2, "at": 2000 },
+                "snapshot": { "start": "snap_1", "end": "snap_2" },
+                "content": []
+            },
+            {
+                "id": "msg_8",
+                "type": "shell",
+                "command": "cargo test",
+                "status": "exited",
+                "exit": 0,
+                "output": { "stdout": "ok" }
+            },
+            {
+                "id": "msg_9",
+                "type": "system",
+                "text": "Loaded instructions",
+                "metadata": { "source": "AGENTS.md" }
+            },
+            {
+                "id": "msg_10",
+                "type": "synthetic",
+                "text": "Continue working",
+                "metadata": { "internal": true }
+            }
+        ]))
+        .expect("decode expanded SessionMessage variants");
+
+        assert_eq!(msgs.len(), 10);
+        assert!(matches!(
+            &msgs[0],
+            SessionMessage::AgentSwitched { agent, previous, .. }
+            if agent == "plan" && previous.as_deref() == Some("build")
+        ));
+        assert!(matches!(
+            &msgs[1],
+            SessionMessage::ModelSwitched { model: Some(m), previous: Some(_), .. }
+            if m.model_id.as_deref() == Some("gpt-5.4")
+        ));
+        assert!(matches!(
+            &msgs[2],
+            SessionMessage::LocationSwitched { location: Some(_), subpath, .. }
+            if subpath.as_deref() == Some("apps/desktop-gpui")
+        ));
+        assert!(matches!(
+            &msgs[3],
+            SessionMessage::Skill { name, text, .. }
+            if name == "review-pr" && text == "Review checklist loaded."
+        ));
+        assert!(matches!(
+            &msgs[4],
+            SessionMessage::Compaction { status, reason, summary, .. }
+            if status.as_deref() == Some("completed")
+                && reason.as_deref() == Some("auto")
+                && summary.as_deref() == Some("Condensed 42 messages.")
+        ));
+        assert!(matches!(
+            &msgs[5],
+            SessionMessage::Idle { outcome, error: Some(_), .. }
+            if outcome.as_deref() == Some("failed")
+        ));
+        assert!(matches!(
+            &msgs[6],
+            SessionMessage::Assistant { error: Some(_), retry: Some(_), snapshot: Some(_), .. }
+        ));
+        assert!(matches!(
+            &msgs[7],
+            SessionMessage::Shell { exit: Some(code), output: Some(_), .. }
+            if code.abs() < f64::EPSILON
+        ));
+        assert!(matches!(
+            &msgs[8],
+            SessionMessage::System { metadata: Some(_), .. }
+        ));
+        assert!(matches!(
+            &msgs[9],
+            SessionMessage::Synthetic { metadata: Some(_), .. }
+        ));
+    }
 }

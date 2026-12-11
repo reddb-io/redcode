@@ -1,0 +1,471 @@
+//! Milestone 4 — Composer media chips, image thumbnail previews, upload progress pills,
+//! external file drag-and-drop banner, and live voice capture control.
+//!
+//! Built exclusively with `@reddb-io/design-system` (`reddb_design_system_gpui`) primitives
+//! and palette tokens (strictly Design System controls, zero hardcoded colors).
+
+use crate::app::RedcodeDesktop;
+use crate::icons::RcIcon;
+use crate::state::truncate_chars;
+use crate::voice::{VoiceCaptureState, format_recording_elapsed};
+use redcode_app::composer::attachments::uploads::{Upload, upload_percent};
+use redcode_client::PromptAttachment;
+use reddb_design_system_gpui::{
+    Appearance, ControlSize, TextRole,
+    base::{Alert, Badge, Button, ButtonVariant, Text, Tone},
+    gpui::{
+        component::{
+            Disableable as _, Sizable as _, Size,
+            button::{Button as KitButton, ButtonVariants as _},
+        },
+        prelude::FluentBuilder as _,
+        *,
+    },
+};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// Tracks an in-flight attachment upload surfaced in the composer attachment strip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentUploadStatus {
+    pub id: String,
+    pub filename: String,
+    pub size: u64,
+    pub loaded: u64,
+    pub error: Option<String>,
+}
+
+impl AttachmentUploadStatus {
+    /// Computes integer completion percentage (`0..=100`) via `redcode_app`'s `upload_percent`.
+    pub fn percent(&self) -> u32 {
+        let probe = Upload {
+            id: self.id.clone(),
+            filename: self.filename.clone(),
+            mime: String::new(),
+            size: self.size,
+            loaded: self.loaded,
+            cancel: Arc::new(|| {}),
+        };
+        upload_percent(&probe)
+    }
+}
+
+/// Returns `true` when `att` has an `image/*` MIME type or a recognized image file extension.
+pub fn is_image_attachment(att: &PromptAttachment) -> bool {
+    if let Some(mime) = att.mime.as_deref()
+        && mime.trim().to_ascii_lowercase().starts_with("image/")
+    {
+        return true;
+    }
+    let has_image_ext = |candidate: &str| {
+        Path::new(candidate)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg"
+                )
+            })
+    };
+    has_image_ext(&att.path) || has_image_ext(&att.name)
+}
+
+/// Formats a byte count into a human-readable English size label (`"512 B"`, `"12.4 KB"`, `"3.2 MB"`).
+pub fn format_byte_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if (bytes as f64) < MB {
+        format!("{:.1} KB", bytes as f64 / KB)
+    } else if (bytes as f64) < GB {
+        format!("{:.1} MB", bytes as f64 / MB)
+    } else {
+        format!("{:.1} GB", bytes as f64 / GB)
+    }
+}
+
+/// Renders the wrapped composer strip for inline `@mentions`, comment chips, active upload
+/// progress pills, and attached files/image thumbnails. Returns `None` when empty.
+pub fn render_composer_attachment_chips(
+    app: &RedcodeDesktop,
+    a: &Appearance,
+    draft_mentions: &[String],
+    cx: &mut Context<RedcodeDesktop>,
+) -> Option<AnyElement> {
+    if draft_mentions.is_empty()
+        && app.composer_comments.is_empty()
+        && app.composer_attachments.is_empty()
+        && app.uploading_attachments.is_empty()
+    {
+        return None;
+    }
+
+    let p = a.palette();
+    let mut chips = div().flex().flex_wrap().items_center().gap(px(6.));
+
+    for (idx, tok) in draft_mentions.iter().enumerate() {
+        let tok_rm = tok.clone();
+        chips = chips.child(
+            Button::new(
+                a,
+                SharedString::from(format!("mention-chip-{idx}")),
+                format!("@{} ×", truncate_chars(tok, 36)),
+            )
+            .variant(ButtonVariant::Secondary)
+            .size(ControlSize::Sm)
+            .on_click(cx.listener(move |app, _, window, cx| {
+                app.remove_draft_mention(tok_rm.clone(), window, cx);
+            })),
+        );
+    }
+
+    for (idx, chip) in app.composer_comments.iter().enumerate() {
+        let cid = chip.id.clone();
+        chips = chips.child(
+            Button::new(
+                a,
+                SharedString::from(format!("cmt-chip-{idx}")),
+                format!("Comment: {} ×", truncate_chars(&chip.label, 28)),
+            )
+            .variant(ButtonVariant::Secondary)
+            .size(ControlSize::Sm)
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.remove_composer_comment(&cid, cx);
+            })),
+        );
+    }
+
+    for (idx, upload) in app.uploading_attachments.iter().enumerate() {
+        let pct = upload.percent();
+        let upload_id = upload.id.clone();
+        let short_name = truncate_chars(&upload.filename, 24);
+        let (badge_label, badge_tone) = if upload.error.is_some() {
+            (format!("Upload failed · {short_name}"), Tone::Danger)
+        } else {
+            (format!("Uploading {short_name} · {pct}%"), Tone::Info)
+        };
+
+        let mut pill = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(6.))
+            .py(px(3.))
+            .rounded(a.radius())
+            .bg(p.raised.gpui())
+            .border_1()
+            .border_color(p.border.gpui())
+            .child(
+                Badge::new(
+                    a,
+                    SharedString::from(format!("upload-status-{idx}")),
+                    badge_label,
+                )
+                .tone(badge_tone),
+            );
+
+        if let Some(err) = upload.error.as_deref() {
+            pill = pill.child(
+                Text::new(a, truncate_chars(err, 36))
+                    .role(TextRole::Caption)
+                    .muted(true),
+            );
+        } else if upload.size > 0 {
+            pill = pill.child(
+                Text::new(a, format_byte_size(upload.size))
+                    .role(TextRole::Caption)
+                    .muted(true),
+            );
+        }
+
+        pill = pill.child(
+            Button::new(
+                a,
+                SharedString::from(format!("upload-cancel-{idx}")),
+                "Cancel",
+            )
+            .variant(ButtonVariant::Ghost)
+            .size(ControlSize::Sm)
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.cancel_attachment_upload(upload_id.clone(), cx);
+            })),
+        );
+
+        chips = chips.child(pill);
+    }
+
+    for (idx, att) in app.composer_attachments.iter().enumerate() {
+        let path_rm = att.path.clone();
+        let fs_path = Path::new(&att.path);
+        let size_label = std::fs::metadata(fs_path)
+            .ok()
+            .map(|meta| format_byte_size(meta.len()));
+
+        let remove_btn = KitButton::new(SharedString::from(format!("att-rm-{idx}")))
+            .ghost()
+            .compact()
+            .with_size(Size::XSmall)
+            .size(px(20.))
+            .p_0()
+            .rounded(a.radius())
+            .text_color(p.muted.gpui())
+            .accessibility_label(format!("Remove {}", att.name))
+            .tooltip(format!("Remove {}", att.name))
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.remove_composer_attachment(&path_rm, cx);
+            }))
+            .child(RcIcon::Close.render(px(12.)));
+
+        if is_image_attachment(att) && fs_path.exists() {
+            let thumb = img(PathBuf::from(&att.path))
+                .size(px(32.))
+                .rounded(a.radius())
+                .object_fit(ObjectFit::Cover);
+            let meta_col = div()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(
+                    Text::new(a, truncate_chars(&att.name, 26))
+                        .role(TextRole::Caption)
+                        .medium(true),
+                )
+                .when_some(size_label, |col, sz| {
+                    col.child(Text::new(a, sz).role(TextRole::Caption).muted(true))
+                });
+            chips = chips.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(6.))
+                    .py(px(4.))
+                    .rounded(a.radius())
+                    .bg(p.raised.gpui())
+                    .border_1()
+                    .border_color(p.border.gpui())
+                    .child(thumb)
+                    .child(meta_col)
+                    .child(remove_btn),
+            );
+        } else {
+            chips = chips.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(a.radius())
+                    .bg(p.raised.gpui())
+                    .border_1()
+                    .border_color(p.border.gpui())
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(p.muted.gpui())
+                            .child(RcIcon::FileCode.render(px(14.))),
+                    )
+                    .child(
+                        Text::new(a, truncate_chars(&att.name, 28))
+                            .role(TextRole::Caption)
+                            .medium(true),
+                    )
+                    .when_some(size_label, |row, sz| {
+                        row.child(Text::new(a, sz).role(TextRole::Caption).muted(true))
+                    })
+                    .child(remove_btn),
+            );
+        }
+    }
+
+    Some(chips.into_any_element())
+}
+
+/// Compact DS info banner displayed while dragging external files over the composer.
+pub fn render_drop_zone_banner(a: &Appearance) -> AnyElement {
+    Alert::new(
+        a,
+        "composer-drop-hint",
+        "Drop images or files here to attach to your prompt",
+    )
+    .tone(Tone::Info)
+    .into_any_element()
+}
+
+/// Renders the live voice dictation button in the composer action strip.
+pub fn render_voice_capture_control(
+    app: &RedcodeDesktop,
+    a: &Appearance,
+    now_ms: u64,
+    cx: &mut Context<RedcodeDesktop>,
+) -> AnyElement {
+    let p = a.palette();
+    match &app.voice_state {
+        VoiceCaptureState::Idle => KitButton::new("composer-voice-btn")
+            .ghost()
+            .compact()
+            .with_size(Size::XSmall)
+            .size(px(24.))
+            .p_0()
+            .rounded(a.radius())
+            .text_color(p.muted.gpui())
+            .accessibility_label("Dictate prompt (click to record)")
+            .tooltip("Dictate prompt (click to record)")
+            .on_click(cx.listener(|app, _, window, cx| {
+                app.toggle_voice_recording(window, cx);
+            }))
+            .child(RcIcon::Microphone.render(px(14.)))
+            .into_any_element(),
+
+        VoiceCaptureState::Recording { started_epoch_ms } => {
+            let elapsed = format_recording_elapsed(*started_epoch_ms, now_ms);
+            KitButton::new("composer-voice-btn")
+                .danger()
+                .compact()
+                .with_size(Size::XSmall)
+                .h(px(24.))
+                .px(px(6.))
+                .rounded(a.radius())
+                .bg(p.danger.gpui())
+                .border_color(p.danger.gpui())
+                .text_color(p.on_primary.gpui())
+                .accessibility_label("Stop recording & transcribe")
+                .tooltip("Stop recording & transcribe")
+                .on_click(cx.listener(|app, _, window, cx| {
+                    app.toggle_voice_recording(window, cx);
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(RcIcon::Stop.render(px(12.)))
+                        .child(
+                            div()
+                                .text_size(a.text_size(TextRole::Caption))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.on_primary.gpui())
+                                .child(elapsed),
+                        ),
+                )
+                .into_any_element()
+        }
+
+        VoiceCaptureState::Transcribing => KitButton::new("composer-voice-btn")
+            .ghost()
+            .compact()
+            .with_size(Size::XSmall)
+            .h(px(24.))
+            .px(px(6.))
+            .rounded(a.radius())
+            .disabled(true)
+            .text_color(p.muted.gpui())
+            .accessibility_label("Transcribing…")
+            .tooltip("Transcribing…")
+            .child(Text::new(a, "…").role(TextRole::Caption).muted(true))
+            .into_any_element(),
+
+        VoiceCaptureState::Error(msg) => {
+            let tip = SharedString::from(msg.clone());
+            KitButton::new("composer-voice-btn")
+                .ghost()
+                .compact()
+                .with_size(Size::XSmall)
+                .size(px(24.))
+                .p_0()
+                .rounded(a.radius())
+                .text_color(p.danger.gpui())
+                .accessibility_label(tip.clone())
+                .tooltip(tip)
+                .on_click(cx.listener(|app, _, window, cx| {
+                    app.toggle_voice_recording(window, cx);
+                }))
+                .child(RcIcon::Microphone.render(px(14.)))
+                .into_any_element()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn detects_image_attachments_by_mime_and_extension() {
+        let by_mime = PromptAttachment {
+            path: "/tmp/blob".into(),
+            name: "blob".into(),
+            mime: Some("image/png".into()),
+        };
+        assert!(is_image_attachment(&by_mime));
+
+        for ext in ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "PNG", "JPG"] {
+            let att = PromptAttachment {
+                path: format!("/workspace/assets/diagram.{ext}"),
+                name: format!("diagram.{ext}"),
+                mime: None,
+            };
+            assert!(
+                is_image_attachment(&att),
+                "expected .{ext} to be recognized as image"
+            );
+        }
+
+        let pdf = PromptAttachment {
+            path: "/workspace/docs/spec.pdf".into(),
+            name: "spec.pdf".into(),
+            mime: Some("application/pdf".into()),
+        };
+        assert!(!is_image_attachment(&pdf));
+
+        let rust_src = PromptAttachment {
+            path: "/workspace/src/main.rs".into(),
+            name: "main.rs".into(),
+            mime: Some("text/plain".into()),
+        };
+        assert!(!is_image_attachment(&rust_src));
+    }
+
+    #[::core::prelude::v1::test]
+    fn formats_byte_sizes_cleanly() {
+        assert_eq!(format_byte_size(0), "0 B");
+        assert_eq!(format_byte_size(512), "512 B");
+        assert_eq!(format_byte_size(1023), "1023 B");
+        assert_eq!(format_byte_size(12_698), "12.4 KB");
+        assert_eq!(format_byte_size(3_355_443), "3.2 MB");
+    }
+
+    #[::core::prelude::v1::test]
+    fn computes_attachment_upload_percent_via_redcode_app() {
+        let half = AttachmentUploadStatus {
+            id: "up-1".into(),
+            filename: "shot.png".into(),
+            size: 200,
+            loaded: 100,
+            error: None,
+        };
+        assert_eq!(half.percent(), 50);
+
+        let empty = AttachmentUploadStatus {
+            id: "up-2".into(),
+            filename: "empty.txt".into(),
+            size: 0,
+            loaded: 0,
+            error: None,
+        };
+        assert_eq!(empty.percent(), 100);
+
+        let overflow = AttachmentUploadStatus {
+            id: "up-3".into(),
+            filename: "full.bin".into(),
+            size: 100,
+            loaded: 250,
+            error: None,
+        };
+        assert_eq!(overflow.percent(), 100);
+    }
+}

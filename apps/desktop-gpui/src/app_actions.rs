@@ -2200,6 +2200,288 @@ impl RedcodeDesktop {
         self.persist_prefs();
         cx.notify();
     }
+
+    // ---------- Milestone 4: Voice Dictation Capture & Drag-and-Drop / Remote Uploads ----------
+
+    pub fn toggle_voice_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.voice_state, crate::voice::VoiceCaptureState::Transcribing) {
+            return;
+        }
+        if matches!(self.voice_state, crate::voice::VoiceCaptureState::Recording { .. }) {
+            self.voice_tick_task = None;
+            let Some(handle) = self.voice_recorder.take() else {
+                self.voice_state = crate::voice::VoiceCaptureState::Idle;
+                cx.notify();
+                return;
+            };
+            self.voice_state = crate::voice::VoiceCaptureState::Transcribing;
+            self.status_banner = Some("Transcribing recorded voice…".into());
+            cx.notify();
+
+            let client = self.client.clone();
+            let dir = self.active_directory(cx);
+            let generation = self.generation;
+            let task = self.runtime.spawn(async move {
+                let encoded = tokio::task::spawn_blocking(move || {
+                    crate::voice::stop_and_encode_wav_base64(handle)
+                })
+                .await
+                .map_err(|e| format!("Voice encoder task failed: {e}"))??;
+                let text = client
+                    .voice_transcribe(&dir, &encoded.0)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok::<String, String>(text)
+            });
+
+            cx.spawn_in(window, async move |owner, cx| {
+                let res = task.await;
+                let _ = owner.update_in(cx, |app, window, cx| {
+                    if app.generation != generation {
+                        return;
+                    }
+                    match res {
+                        Ok(Ok(transcript)) => {
+                            let clean = transcript.trim();
+                            if !clean.is_empty() {
+                                let existing = app.composer_input.read(cx).value().to_string();
+                                let next = if existing.trim().is_empty() {
+                                    clean.to_owned()
+                                } else {
+                                    format!("{} {}", existing.trim_end(), clean)
+                                };
+                                app.composer_input
+                                    .update(cx, |f, cx| f.set_value(next, window, cx));
+                                app.composer_input
+                                    .update(cx, |f, cx| f.focus(window, cx));
+                                app.status_banner = Some("Voice transcription inserted.".into());
+                            } else {
+                                app.status_banner = Some("No speech detected in recording.".into());
+                            }
+                            app.voice_state = crate::voice::VoiceCaptureState::Idle;
+                        }
+                        Ok(Err(err)) => {
+                            let safe = crate::engine::redact_sensitive_text(&err);
+                            app.voice_state =
+                                crate::voice::VoiceCaptureState::Error(safe.clone());
+                            app.status_banner = Some(format!("Voice transcription failed: {safe}"));
+                        }
+                        Err(err) => {
+                            let msg = format!("Voice task interrupted: {err}");
+                            app.voice_state = crate::voice::VoiceCaptureState::Error(msg.clone());
+                            app.status_banner = Some(msg);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+
+        match crate::voice::start_recording() {
+            Ok(handle) => {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                self.voice_recorder = Some(handle);
+                self.voice_state = crate::voice::VoiceCaptureState::Recording {
+                    started_epoch_ms: now_ms,
+                };
+                self.voice_enabled = true;
+                self.status_banner = Some("Recording audio… click microphone again to stop & transcribe.".into());
+                let (tx, mut rx) = mpsc::unbounded_channel::<()>();
+                let tick_handle = self.runtime.spawn(async move {
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+                    loop {
+                        interval.tick().await;
+                        if tx.send(()).is_err() {
+                            break;
+                        }
+                    }
+                });
+                self.voice_tick_task = Some(AbortOnDrop(tick_handle.abort_handle()));
+                cx.spawn_in(window, async move |owner, cx| {
+                    while rx.recv().await.is_some() {
+                        let keep_going = owner
+                            .update_in(cx, |app, _, cx| {
+                                let recording = matches!(
+                                    app.voice_state,
+                                    crate::voice::VoiceCaptureState::Recording { .. }
+                                );
+                                if recording {
+                                    cx.notify();
+                                }
+                                recording
+                            })
+                            .unwrap_or(false);
+                        if !keep_going {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(err) => {
+                self.voice_state = crate::voice::VoiceCaptureState::Error(err.clone());
+                self.status_banner = Some(format!("Microphone error: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn handle_dropped_paths(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer_drag_over = false;
+        let files: Vec<std::path::PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
+        if files.is_empty() {
+            cx.notify();
+            return;
+        }
+
+        let endpoint_url = self.client.endpoint().url.clone();
+        let is_local = is_local_endpoint_url(&endpoint_url);
+
+        if is_local {
+            let mut added = 0usize;
+            for path in files {
+                let att = attachment_from_path(&path);
+                if !self.composer_attachments.iter().any(|a| a.path == att.path) {
+                    self.composer_attachments.push(att);
+                    added += 1;
+                }
+            }
+            if added > 0 {
+                self.status_banner = Some(format!(
+                    "Attached {added} dropped file{}.",
+                    if added == 1 { "" } else { "s" }
+                ));
+            }
+            cx.notify();
+            return;
+        }
+
+        // Remote server: stream each dropped file to `/api/experimental/fs/write`
+        let dir = self.active_directory(cx);
+        let generation = self.generation;
+        for (idx, path) in files.into_iter().enumerate() {
+            let att = attachment_from_path(&path);
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let upload_id = format!(
+                "upl-{}-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0),
+                idx
+            );
+            self.uploading_attachments
+                .push(crate::composer_media::AttachmentUploadStatus {
+                    id: upload_id.clone(),
+                    filename: att.name.clone(),
+                    size,
+                    loaded: 0,
+                    error: None,
+                });
+
+            let client = self.client.clone();
+            let dir_c = dir.clone();
+            let filename = att.name.clone();
+            let mime = att.mime.clone();
+            let uid = upload_id.clone();
+            let base_url = endpoint_url.clone();
+
+            let task = self.runtime.spawn(async move {
+                let bytes = tokio::task::spawn_blocking(move || std::fs::read(&path))
+                    .await
+                    .map_err(|e| format!("Failed joining file read task: {e}"))?
+                    .map_err(|e| format!("Failed reading file: {e}"))?;
+                let tmp = client
+                    .server_tmp_path(&dir_c)
+                    .await
+                    .unwrap_or_else(|_| "/tmp".to_owned());
+                // Validate canonical upload URL path construction via `redcode_app`.
+                let _ = redcode_app::composer::attachments::destination::build_upload_url(
+                    &base_url,
+                    &dir_c,
+                    &tmp,
+                    &uid,
+                    &filename,
+                )
+                .map_err(|e| format!("Invalid upload URL: {e}"))?;
+                let remote_target = format!("{tmp}/uploads/{uid}/{filename}");
+                let resolved_path = client
+                    .fs_write_upload(&dir_c, &remote_target, bytes)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok::<redcode_client::PromptAttachment, String>(redcode_client::PromptAttachment {
+                    path: resolved_path,
+                    name: filename,
+                    mime,
+                })
+            });
+            self.upload_abort_handles
+                .insert(upload_id.clone(), task.abort_handle());
+
+            cx.spawn_in(window, async move |owner, cx| {
+                let res = task.await;
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation != generation {
+                        return;
+                    }
+                    app.upload_abort_handles.remove(&upload_id);
+                    match res {
+                        Ok(Ok(uploaded_att)) => {
+                            app.uploading_attachments.retain(|u| u.id != upload_id);
+                            if !app
+                                .composer_attachments
+                                .iter()
+                                .any(|a| a.path == uploaded_att.path)
+                            {
+                                app.composer_attachments.push(uploaded_att);
+                            }
+                        }
+                        Ok(Err(err)) => {
+                            if let Some(entry) = app
+                                .uploading_attachments
+                                .iter_mut()
+                                .find(|u| u.id == upload_id)
+                            {
+                                entry.error = Some(crate::engine::redact_sensitive_text(&err));
+                            }
+                        }
+                        Err(_) => {
+                            app.uploading_attachments.retain(|u| u.id != upload_id);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    pub fn cancel_attachment_upload(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(handle) = self.upload_abort_handles.remove(&id) {
+            handle.abort();
+        }
+        self.uploading_attachments.retain(|u| u.id != id);
+        cx.notify();
+    }
+}
+
+fn is_local_endpoint_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.contains("://127.0.0.1")
+        || lower.contains("://localhost")
+        || lower.contains("://[::1]")
+        || lower.contains("://0.0.0.0")
 }
 
 fn strip_draft_mention(draft: &str, token: &str) -> String {
