@@ -5,3 +5,5 @@ pub mod variant;
 pub mod configured;
 #[allow(clippy::module_inception)]
 pub mod models;
+pub mod manage;
+pub mod selection;

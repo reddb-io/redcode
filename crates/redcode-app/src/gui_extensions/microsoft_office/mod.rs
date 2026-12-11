@@ -8,3 +8,4 @@ pub mod worker_rpc;
 pub mod sheet_protocol;
 pub mod slide_protocol;
 pub mod i18n;
+pub mod sheet_paint;

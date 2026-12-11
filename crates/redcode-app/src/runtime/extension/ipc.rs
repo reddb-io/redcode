@@ -285,6 +285,7 @@ pub fn create_ipc_clients(bridge: Option<Arc<dyn Bridge>>) -> IpcClients {
                     cb(decoded.clone());
                 }
             }
+            BridgeMessage::Extensions { .. } | BridgeMessage::MenubarItems { .. } => {}
         }));
         inner.lock().unwrap().stop = Some(unsub);
     }

@@ -10,3 +10,5 @@ pub mod workspaces;
 pub mod about;
 pub mod controller;
 pub mod model;
+pub mod keybinds;
+pub mod voice;
