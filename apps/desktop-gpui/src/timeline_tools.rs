@@ -16,7 +16,7 @@ use redcode_app::session_ui::timeline::detail::{
     TIMELINE_PRESETS, TimelineCategory, TimelineDetail, TimelineExpansion, TimelinePlacement,
     TimelinePreset, timeline_preset,
 };
-use redcode_app::util::redact::redact;
+use crate::engine::redact_sensitive_text;
 use redcode_client::SessionInfo;
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
@@ -38,10 +38,7 @@ use reddb_design_system_gpui::{
 /// Redacts API keys, tokens, credentials, and secret assignments from tool inputs/outputs
 /// via `redcode_app::util::redact` before rendering in the session timeline.
 fn redact_tool_text(text: &str) -> String {
-    if text.is_empty() {
-        return String::new();
-    }
-    redact(text)
+    redact_sensitive_text(text)
 }
 
 /// Resolves the active `timeline_detail` preference (`everything`, `detailed`,

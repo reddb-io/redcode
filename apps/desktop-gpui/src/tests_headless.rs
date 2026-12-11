@@ -342,6 +342,7 @@ fn bench_render_and_resize_frame_times() {
                 });
             }
             let mut messages = Vec::new();
+            let long_para = "Here is a **detailed architectural summary** inspecting `apps/desktop-gpui/src/view.rs`, `markdown.rs`, and `workbench_deep.rs` across Windows DirectX swapchains, virtualized lists, retained sub-views, and background Tokio workers. ".repeat(10);
             for i in 0..75 {
                 messages.push(SessionMessage::User {
                     id: format!("u_{i}"),
@@ -357,11 +358,11 @@ fn bench_render_and_resize_frame_times() {
                         AssistantContent::Tool {
                             id: format!("t_{i}"),
                             name: "shell".into(),
-                            state: serde_json::json!({"status": "completed", "input": {"command": "cargo test"}}),
+                            state: serde_json::json!({"status": "completed", "input": {"command": "cargo test --release"}}),
                         },
                         AssistantContent::Text {
                             text: format!(
-                                "## Turn {i}\nHere is a **markdown** paragraph with `inline_code` and a code block:\n```rust\nfn tick(x: usize) -> usize {{ x + {i} }}\n```\n- Bullet one\n- Bullet two\n"
+                                "## Turn {i}\n{long_para}\n```rust\nfn tick(x: usize) -> usize {{ x + {i} }}\n```\n- Bullet one with `inline_code`\n- Bullet two with **bold text**\n"
                             ),
                         },
                     ],
@@ -370,6 +371,22 @@ fn bench_render_and_resize_frame_times() {
                     snapshot: None,
                 });
             }
+            let mut large_patch = String::from("@@ -1,200 +1,220 @@\n");
+            for line_ix in 0..240 {
+                match line_ix % 4 {
+                    0 => large_patch.push_str(&format!(" fn existing_line_{line_ix}() {{ /* context */ }}\n")),
+                    1 => large_patch.push_str(&format!("-let old_value_{line_ix} = compute_legacy();\n")),
+                    2 => large_patch.push_str(&format!("+let fast_value_{line_ix} = compute_cached();\n")),
+                    _ => large_patch.push_str(&format!(" // unchanged comment {line_ix}\n")),
+                }
+            }
+            desktop.active_session.diffs = vec![FileDiffInfo {
+                file: "apps/desktop-gpui/src/view.rs".into(),
+                patch: large_patch,
+                additions: 60,
+                deletions: 60,
+                status: "modified".into(),
+            }];
             desktop.sessions = sessions;
             desktop.open_tabs = vec!["ses_0000".into(), "ses_0001".into(), "ses_0002".into()];
             desktop.selected_session_id = Some("ses_0000".into());

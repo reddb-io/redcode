@@ -478,9 +478,43 @@ pub fn project_display_name(worktree: &str, name: Option<&str>) -> String {
 }
 
 /// Redacts recognized API keys, bearer tokens, URL credentials, and private keys via
-/// `redcode_app::util::redact::redact`.
+/// `redcode_app::util::redact::redact`, backed by a bounded lock-sharded cache so repeated
+/// renders/resizes never re-run multi-pass secret regexes on unchanged strings.
 pub fn redact_sensitive_text(input: &str) -> String {
-    redact(input)
+    use std::collections::HashMap;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use std::sync::{LazyLock, RwLock};
+
+    if input.is_empty() {
+        return String::new();
+    }
+
+    type RedactCacheMap = HashMap<(u64, usize), (String, String)>;
+    static REDACT_CACHE: LazyLock<RwLock<RedactCacheMap>> =
+        LazyLock::new(|| RwLock::new(HashMap::new()));
+
+    let mut hasher = DefaultHasher::new();
+    input.hash(&mut hasher);
+    let key = (hasher.finish(), input.len());
+
+    if let Ok(map) = REDACT_CACHE.read()
+        && let Some((src, redacted)) = map.get(&key)
+        && src == input
+    {
+        return redacted.clone();
+    }
+
+    let redacted = redact(input);
+    if input.len() <= 32_768
+        && let Ok(mut map) = REDACT_CACHE.write()
+    {
+        if map.len() >= 512 {
+            map.clear();
+        }
+        map.insert(key, (input.to_owned(), redacted.clone()));
+    }
+    redacted
 }
 
 /// Formats a sanitized diagnostic monitor title with ANSI control sequences, URL secrets,

@@ -191,7 +191,7 @@ impl ReviewDiffMode {
 
 /// Redacts recognized secret tokens, credentials, and query secrets from text output.
 fn redact_text_preview(text: &str) -> String {
-    redact(text)
+    crate::engine::redact_sensitive_text(text)
 }
 
 /// Pretty-prints a JSON value with deep secret redaction and bounded character length.

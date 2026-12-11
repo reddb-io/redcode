@@ -16,7 +16,7 @@ use crate::composer_media::{
 };
 use crate::engine::format_elapsed_ms;
 use crate::icons::{
-    GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown, ghost_chip_dropdown_lazy,
+    GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown_lazy,
     ghost_chip_dropdown_with_suffix_lazy, ghost_icon_dropdown_lazy, icon_button,
     icon_button_with_count,
 };
@@ -56,7 +56,10 @@ impl Render for RedcodeDesktop {
         };
         let palette_entity = cx.entity().downgrade();
         let settings_modal_entity = cx.entity().downgrade();
-        let titlebar = self.titlebar_view.clone();
+        let titlebar = self
+            .titlebar_view
+            .clone()
+            .cached(StyleRefinement::default().w_full().h(px(34.)));
         let body = self.render_application_workspace(&a, window, cx);
 
         a.canvas()
@@ -167,42 +170,44 @@ impl Render for RedcodeDesktop {
             })
             .child(div().flex_1().min_h_0().w_full().child(body))
             .child(self.render_debug_bottom_bar(&a, cx))
-            .child(
-                CommandPalette::new(
-                    &a,
-                    "redcode-command-palette",
-                    "Redcode Commands",
-                    palette_actions,
-                    self.palette_open,
-                    move |open, _, cx| {
-                        let _ = palette_entity.update(cx, |app, cx| {
-                            app.palette_open = open;
-                            cx.notify();
-                        });
-                    },
+            .when(self.palette_open, |root| {
+                root.child(
+                    CommandPalette::new(
+                        &a,
+                        "redcode-command-palette",
+                        "Redcode Commands",
+                        palette_actions,
+                        true,
+                        move |open, _, cx| {
+                            let _ = palette_entity.update(cx, |app, cx| {
+                                app.palette_open = open;
+                                cx.notify();
+                            });
+                        },
+                    )
+                    .placeholder("Type a command or jump to a session…"),
                 )
-                .placeholder("Type a command or jump to a session…"),
-            )
-            .child(
-                Dialog::new(&a, "redcode-settings-modal", "Settings")
-                    .size(DialogSize::Wide)
-                    .open(self.settings_modal_open)
-                    .on_open_change(move |open, _, cx| {
-                        let open = *open;
-                        let _ = settings_modal_entity.update(cx, |app, cx| {
-                            app.settings_modal_open = open;
-                            cx.notify();
-                        });
-                    })
-                    .when(self.settings_modal_open, |dlg| {
-                        dlg.content(
+            })
+            .when(self.settings_modal_open, |root| {
+                root.child(
+                    Dialog::new(&a, "redcode-settings-modal", "Settings")
+                        .size(DialogSize::Wide)
+                        .open(true)
+                        .on_open_change(move |open, _, cx| {
+                            let open = *open;
+                            let _ = settings_modal_entity.update(cx, |app, cx| {
+                                app.settings_modal_open = open;
+                                cx.notify();
+                            });
+                        })
+                        .content(
                             div()
                                 .w_full()
                                 .h(px(620.))
                                 .child(self.render_full_settings_page(&a, cx)),
-                        )
-                    }),
-            )
+                        ),
+                )
+            })
     }
 }
 
@@ -3653,49 +3658,55 @@ impl RedcodeDesktop {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let weak = cx.entity().downgrade();
-        let ask_label = if !self.auto_approve {
-            "✓ Ask before running tools"
-        } else {
-            "Ask before running tools"
-        };
-        let auto_label = if self.auto_approve {
-            "✓ Auto-approve tool permissions"
-        } else {
-            "Auto-approve tool permissions"
-        };
-        let items = vec![
-            GhostMenuItem::new(ask_label, {
-                let w = weak.clone();
-                move |window, cx| {
-                    let _ = w.update(cx, |app, cx| {
-                        if app.auto_approve {
-                            app.toggle_auto_approve(window, cx);
-                        }
-                    });
-                }
-            }),
-            GhostMenuItem::new(auto_label, {
-                let w = weak;
-                move |window, cx| {
-                    let _ = w.update(cx, |app, cx| {
-                        if !app.auto_approve {
-                            app.toggle_auto_approve(window, cx);
-                        }
-                    });
-                }
-            }),
-        ];
-        ghost_chip_dropdown(
+        let auto_now = self.auto_approve;
+        ghost_chip_dropdown_lazy(
             a,
             id,
             None,
             Some(RcIcon::Shield),
-            if self.auto_approve { "Auto" } else { "Ask" },
+            if auto_now { "Auto" } else { "Ask" },
             true,
-            self.auto_approve,
+            auto_now,
             "Tool permissions (Ctrl+Shift+A)",
             Anchor::BottomRight,
-            items,
+            move |_, cx| {
+                let is_auto = weak
+                    .upgrade()
+                    .map(|e| e.read(cx).auto_approve)
+                    .unwrap_or(auto_now);
+                let ask_label = if !is_auto {
+                    "✓ Ask before running tools"
+                } else {
+                    "Ask before running tools"
+                };
+                let auto_label = if is_auto {
+                    "✓ Auto-approve tool permissions"
+                } else {
+                    "Auto-approve tool permissions"
+                };
+                vec![
+                    GhostMenuItem::new(ask_label, {
+                        let w = weak.clone();
+                        move |window, cx| {
+                            let _ = w.update(cx, |app, cx| {
+                                if app.auto_approve {
+                                    app.toggle_auto_approve(window, cx);
+                                }
+                            });
+                        }
+                    }),
+                    GhostMenuItem::new(auto_label, {
+                        let w = weak.clone();
+                        move |window, cx| {
+                            let _ = w.update(cx, |app, cx| {
+                                if !app.auto_approve {
+                                    app.toggle_auto_approve(window, cx);
+                                }
+                            });
+                        }
+                    }),
+                ]
+            },
         )
     }
 

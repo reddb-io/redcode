@@ -20,10 +20,15 @@ use std::ops::Range;
 use std::sync::{Arc, LazyLock, RwLock};
 
 const MD_CACHE_MAX_ENTRIES: usize = 512;
+const MD_INLINE_CACHE_MAX_ENTRIES: usize = 1024;
 
 type MarkdownBlockCacheMap = HashMap<(u64, usize), (String, Arc<Vec<MarkdownBlock>>)>;
+type MarkdownInlineCacheMap = HashMap<(u64, usize), (String, Arc<Vec<InlineRun>>)>;
 
 static MD_BLOCK_CACHE: LazyLock<RwLock<MarkdownBlockCacheMap>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+static MD_INLINE_CACHE: LazyLock<RwLock<MarkdownInlineCacheMap>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
 fn parse_markdown_blocks_cached(text: &str) -> Arc<Vec<MarkdownBlock>> {
@@ -46,11 +51,45 @@ fn parse_markdown_blocks_cached(text: &str) -> Arc<Vec<MarkdownBlock>> {
     parsed
 }
 
-/// Pre-warms the shared Markdown AST cache from a background worker thread so the GPUI UI thread
-/// hits an O(1) read lock during frame rendering.
+fn parse_inline_runs_cached(input: &str) -> Arc<Vec<InlineRun>> {
+    let mut hasher = DefaultHasher::new();
+    input.hash(&mut hasher);
+    let key = (hasher.finish(), input.len());
+    if let Ok(map) = MD_INLINE_CACHE.read()
+        && let Some((cached_src, cached_runs)) = map.get(&key)
+        && cached_src == input
+    {
+        return Arc::clone(cached_runs);
+    }
+    let parsed = Arc::new(parse_inline_runs(input));
+    if let Ok(mut map) = MD_INLINE_CACHE.write() {
+        if map.len() >= MD_INLINE_CACHE_MAX_ENTRIES {
+            map.clear();
+        }
+        map.insert(key, (input.to_owned(), Arc::clone(&parsed)));
+    }
+    parsed
+}
+
+/// Pre-warms the shared Markdown AST & inline run caches from a background worker thread so
+/// the GPUI UI thread hits O(1) read locks during frame rendering.
 pub fn prewarm_markdown_cache(text: &str) {
-    if !text.is_empty() {
-        let _ = parse_markdown_blocks_cached(text);
+    if text.is_empty() {
+        return;
+    }
+    let blocks = parse_markdown_blocks_cached(text);
+    for block in blocks.iter() {
+        match block {
+            MarkdownBlock::Paragraph(p) | MarkdownBlock::Quote(p) => {
+                let _ = parse_inline_runs_cached(p);
+            }
+            MarkdownBlock::BulletList(items) => {
+                for item in items {
+                    let _ = parse_inline_runs_cached(item);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -443,25 +482,31 @@ pub fn parse_inline_runs(input: &str) -> Vec<InlineRun> {
             i += 2;
             continue;
         }
-        if let Some(tok) = try_inline_math_token(&input[i..])
-            && !tok.raw.is_empty()
-        {
-            flush_text(&mut runs, &mut text_buf);
-            runs.push(InlineRun::Math {
-                expression: tok.text,
-                display: tok.display_mode,
-            });
-            i += tok.raw.len();
-            continue;
-        }
-        if let Some((raw_len, inner)) = match_inline_bracket_math(&input[i..]) {
-            flush_text(&mut runs, &mut text_buf);
-            runs.push(InlineRun::Math {
-                expression: inner.to_owned(),
-                display: true,
-            });
-            i += raw_len;
-            continue;
+        // Fast-path: only invoke math tokenizers when standing on `$` or `\`, avoiding
+        // O(N^2) per-character scanner calls across long plain-text paragraphs.
+        if bytes[i] == b'$' || bytes[i] == b'\\' {
+            if let Some(tok) = try_inline_math_token(&input[i..])
+                && !tok.raw.is_empty()
+            {
+                flush_text(&mut runs, &mut text_buf);
+                runs.push(InlineRun::Math {
+                    expression: tok.text,
+                    display: tok.display_mode,
+                });
+                i += tok.raw.len();
+                continue;
+            }
+            if bytes[i] == b'\\'
+                && let Some((raw_len, inner)) = match_inline_bracket_math(&input[i..])
+            {
+                flush_text(&mut runs, &mut text_buf);
+                runs.push(InlineRun::Math {
+                    expression: inner.to_owned(),
+                    display: true,
+                });
+                i += raw_len;
+                continue;
+            }
         }
         let ch = input[i..].chars().next().unwrap();
         text_buf.push(ch);
@@ -561,7 +606,7 @@ fn render_inline_slice(a: &Appearance, runs: &[InlineRun], muted: bool) -> AnyEl
 /// Renders inline `**bold**`, `` `code` ``, and LaTeX math runs, promoting embedded display
 /// math runs into canonical DS `MathExpression` blocks.
 fn render_inline_text(a: &Appearance, input: &str, muted: bool) -> AnyElement {
-    let runs = parse_inline_runs(input);
+    let runs = parse_inline_runs_cached(input);
     let has_display_math = runs
         .iter()
         .any(|run| matches!(run, InlineRun::Math { display: true, .. }));
@@ -571,7 +616,7 @@ fn render_inline_text(a: &Appearance, input: &str, muted: bool) -> AnyElement {
 
     let mut col = div().w_full().flex().flex_col().gap(px(6.));
     let mut segment: Vec<InlineRun> = Vec::new();
-    for run in runs {
+    for run in runs.iter() {
         match run {
             InlineRun::Math {
                 expression,
@@ -584,9 +629,9 @@ fn render_inline_text(a: &Appearance, input: &str, muted: bool) -> AnyElement {
                     col = col.child(render_inline_slice(a, &segment, muted));
                 }
                 segment.clear();
-                col = col.child(render_math_block(a, expression, true));
+                col = col.child(render_math_block(a, expression.clone(), true));
             }
-            other => segment.push(other),
+            other => segment.push(other.clone()),
         }
     }
     if segment
