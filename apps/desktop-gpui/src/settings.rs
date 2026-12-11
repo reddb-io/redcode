@@ -5,13 +5,20 @@ use crate::app::RedcodeDesktop;
 use crate::icons::RcIcon;
 use crate::state::{ConnectionState, InspectorTab, SettingsSection};
 use reddb_design_system_gpui::{
-    Appearance, ButtonStyle, ControlSize, Density, MotionLevel, Scheme, TextRole,
-    app::{PageHeading, PropertyPanel, SettingsRow},
+    Appearance, ControlSize, Density, MotionLevel, Scheme, TextRole,
+    app::{PageHeading, PropertyPanel, SettingsRow, SidebarNavigation},
     base::{
         Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, Heading,
-        StatusIndicator, Text, Tone,
+        StatusIndicator, Switch, Text, Tone,
     },
-    gpui::{prelude::FluentBuilder as _, *},
+    gpui::{
+        component::{
+            Selectable as _, Sizable as _, Size,
+            button::{Button as KitButton, ButtonVariants as _},
+        },
+        prelude::FluentBuilder as _,
+        *,
+    },
 };
 
 fn settings_section_icon(sec: SettingsSection) -> RcIcon {
@@ -46,7 +53,97 @@ impl RedcodeDesktop {
             .trim()
             .to_lowercase();
 
-        let mut nav = div()
+        let visible_sections: Vec<SettingsSection> = if needle.is_empty() {
+            SettingsSection::ALL.to_vec()
+        } else {
+            let ranked_ids = crate::engine::search_settings_section_ids(&needle);
+            let mut matched: Vec<SettingsSection> = Vec::new();
+            for id in ranked_ids {
+                if let Some(&sec) = SettingsSection::ALL
+                    .iter()
+                    .find(|s| s.id().eq_ignore_ascii_case(id))
+                    && !matched.contains(&sec)
+                {
+                    matched.push(sec);
+                }
+            }
+            if matched.is_empty() {
+                for &sec in &SettingsSection::ALL {
+                    if sec.label().to_lowercase().contains(&needle)
+                        || sec.id().to_lowercase().contains(&needle)
+                    {
+                        matched.push(sec);
+                    }
+                }
+            }
+            matched
+        };
+
+        let active_section = if !needle.is_empty()
+            && !visible_sections.is_empty()
+            && !visible_sections.contains(&self.settings_section)
+        {
+            visible_sections[0]
+        } else {
+            self.settings_section
+        };
+
+        let nav_height = a.control_height(Some(ControlSize::Sm));
+        let mut nav_list = SidebarNavigation::new(a, "settings-nav-list")
+            .title(format!("Settings ({})", visible_sections.len()));
+
+        if visible_sections.is_empty() {
+            nav_list = nav_list.child(EmptyState::new(
+                a,
+                "settings-search-empty",
+                "No matching settings",
+            ));
+        } else {
+            for sec in visible_sections {
+                let selected = active_section == sec;
+                let row_content = div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .gap(s.gap_sm())
+                    .child(settings_section_icon(sec).render(px(14.)))
+                    .child(
+                        Text::new(a, sec.label())
+                            .role(TextRole::Caption)
+                            .medium(selected)
+                            .muted(!selected),
+                    );
+                nav_list = nav_list.child(
+                    KitButton::new(SharedString::from(format!("set-nav-{}", sec.id())))
+                        .accessibility_label(sec.label())
+                        .ghost()
+                        .selected(selected)
+                        .compact()
+                        .with_size(Size::Size(nav_height))
+                        .w_full()
+                        .h(nav_height)
+                        .px(s.inset_sm())
+                        .rounded(a.radius())
+                        .bg(if selected {
+                            p.selected.gpui()
+                        } else {
+                            transparent_black()
+                        })
+                        .text_color(if selected {
+                            p.ink.gpui()
+                        } else {
+                            p.muted.gpui()
+                        })
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.select_settings_section(sec, window, cx);
+                        }))
+                        .child(row_content),
+                );
+            }
+        }
+
+        let nav = div()
             .id("settings-nav-scroll")
             .w(px(230.))
             .flex_none()
@@ -55,61 +152,21 @@ impl RedcodeDesktop {
             .border_r_1()
             .border_color(p.border.gpui())
             .bg(p.navigation.gpui())
-            .p(s.inset_sm())
             .flex()
             .flex_col()
-            .gap(px(4.))
-            .child(a.field(
-                "settings-search-field",
-                &self.settings_search_input,
-                "Search settings",
-            ))
-            .child(div().pt(px(4.)).child(Eyebrow::new(a, "Settings (16)")));
-
-        for &sec in &SettingsSection::ALL {
-            if !needle.is_empty()
-                && !sec.label().to_lowercase().contains(&needle)
-                && !sec.id().to_lowercase().contains(&needle)
-            {
-                continue;
-            }
-            let selected = self.settings_section == sec;
-            nav = nav.child(
+            .child(
                 div()
-                    .id(SharedString::from(format!("set-nav-{}", sec.id())))
-                    .w_full()
-                    .h(px(30.))
-                    .px(px(8.))
-                    .rounded(a.radius())
-                    .bg(if selected {
-                        p.selected.gpui()
-                    } else {
-                        transparent_black()
-                    })
-                    .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
-                    .text_color(if selected {
-                        p.ink.gpui()
-                    } else {
-                        p.muted.gpui()
-                    })
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.select_settings_section(sec, window, cx);
-                    }))
-                    .child(settings_section_icon(sec).render(px(14.)))
-                    .child(
-                        Text::new(a, sec.label())
-                            .role(TextRole::Caption)
-                            .medium(selected)
-                            .muted(!selected),
-                    ),
-            );
-        }
+                    .px(s.inset_sm())
+                    .pt(s.inset_sm())
+                    .child(a.field(
+                        "settings-search-field",
+                        &self.settings_search_input,
+                        "Search settings",
+                    )),
+            )
+            .child(nav_list);
 
-        let detail = match self.settings_section {
+        let detail = match active_section {
             SettingsSection::General => self.render_set_general(a, cx),
             SettingsSection::Appearance => self.render_set_appearance(a, cx),
             SettingsSection::Voice => self.render_set_voice(a, cx),
@@ -151,6 +208,40 @@ impl RedcodeDesktop {
     // ---------- 1. general ----------
     fn render_set_general(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
+        let active_preset = match self.timeline_detail.as_str() {
+            "balanced" => "compact",
+            other => other,
+        };
+        let mut timeline_detail_row = div().flex().flex_wrap().gap(px(4.));
+        for (preset, label) in [
+            ("everything", "Everything"),
+            ("detailed", "Detailed"),
+            ("compact", "Compact"),
+            ("quiet", "Quiet"),
+            ("text-only", "Text only"),
+        ] {
+            let active = active_preset == preset;
+            let preset_owned = preset.to_owned();
+            timeline_detail_row = timeline_detail_row.child(
+                Button::new(
+                    a,
+                    SharedString::from(format!("set-gen-td-{preset}")),
+                    label,
+                )
+                .variant(if active {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                })
+                .size(ControlSize::Sm)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.timeline_detail = preset_owned.clone();
+                    app.persist_prefs();
+                    cx.notify();
+                })),
+            );
+        }
+
         div()
             .flex()
             .flex_col()
@@ -162,21 +253,19 @@ impl RedcodeDesktop {
                         SettingsRow::new(a, "Composer Submit Shortcut")
                             .description("Choose between Ctrl+Enter (safe multiline) or Enter to send.")
                             .control(
-                                a.button(
+                                Switch::new(
+                                    a,
                                     "set-send-enter",
                                     if self.send_on_enter {
                                         "Enter sends"
                                     } else {
                                         "Ctrl+Enter sends"
                                     },
-                                    ButtonStyle::Segment {
-                                        selected: self.send_on_enter,
-                                    },
-                                    None,
+                                    self.send_on_enter,
                                 )
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.send_on_enter = !app.send_on_enter;
-                                    let submit = app.send_on_enter;
+                                .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                    let submit = *checked;
+                                    app.send_on_enter = submit;
                                     app.composer_input.update(cx, |state, cx| {
                                         state.set_submit_on_enter(submit, cx);
                                     });
@@ -189,16 +278,16 @@ impl RedcodeDesktop {
                         SettingsRow::new(a, "Auto-approve Permissions")
                             .description("Automatically approve incoming tool permission requests.")
                             .control(
-                                a.button(
+                                Switch::new(
+                                    a,
                                     "set-auto-approve",
                                     if self.auto_approve { "Enabled" } else { "Ask" },
-                                    ButtonStyle::Segment {
-                                        selected: self.auto_approve,
-                                    },
-                                    None,
+                                    self.auto_approve,
                                 )
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.toggle_auto_approve(window, cx);
+                                .on_change(cx.listener(|app, checked: &bool, window, cx| {
+                                    if app.auto_approve != *checked {
+                                        app.toggle_auto_approve(window, cx);
+                                    }
                                 })),
                             ),
                     )
@@ -206,22 +295,29 @@ impl RedcodeDesktop {
                         SettingsRow::new(a, "Internal System Notices")
                             .description("Show Synthetic / Loaded AGENTS.md reminders in timeline.")
                             .control(
-                                a.button(
+                                Switch::new(
+                                    a,
                                     "set-sys-notices",
                                     if self.show_system_notices {
                                         "Shown"
                                     } else {
                                         "Hidden"
                                     },
-                                    ButtonStyle::Segment {
-                                        selected: self.show_system_notices,
-                                    },
-                                    None,
+                                    self.show_system_notices,
                                 )
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.toggle_system_notices(cx);
+                                .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                    if app.show_system_notices != *checked {
+                                        app.toggle_system_notices(cx);
+                                    }
                                 })),
                             ),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Timeline Detail")
+                            .description(
+                                "Control how much reasoning and tool activity appears in the timeline.",
+                            )
+                            .control(timeline_detail_row),
                     ),
             )
             .into_any_element()
@@ -238,34 +334,32 @@ impl RedcodeDesktop {
             .flex()
             .gap(px(4.))
             .child(
-                a.button(
-                    "set-scheme-dark",
-                    "Dark",
-                    ButtonStyle::Segment {
-                        selected: cur_scheme == Scheme::Dark,
-                    },
-                    None,
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    if app.skin.scheme() != Scheme::Dark {
-                        app.toggle_scheme(cx);
-                    }
-                })),
+                Button::new(a, "set-scheme-dark", "Dark")
+                    .variant(if cur_scheme == Scheme::Dark {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    })
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        if app.skin.scheme() != Scheme::Dark {
+                            app.toggle_scheme(cx);
+                        }
+                    })),
             )
             .child(
-                a.button(
-                    "set-scheme-light",
-                    "Light",
-                    ButtonStyle::Segment {
-                        selected: cur_scheme == Scheme::Light,
-                    },
-                    None,
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    if app.skin.scheme() != Scheme::Light {
-                        app.toggle_scheme(cx);
-                    }
-                })),
+                Button::new(a, "set-scheme-light", "Light")
+                    .variant(if cur_scheme == Scheme::Light {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    })
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        if app.skin.scheme() != Scheme::Light {
+                            app.toggle_scheme(cx);
+                        }
+                    })),
             );
 
         let mut density_row = div().flex().flex_wrap().gap(px(4.));
@@ -276,15 +370,14 @@ impl RedcodeDesktop {
             ("spacious", "Spacious", Density::Spacious),
         ] {
             density_row = density_row.child(
-                a.button(
-                    SharedString::from(format!("set-dens-{id}")),
-                    label,
-                    ButtonStyle::Segment {
-                        selected: cur_density == d,
-                    },
-                    None,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| app.set_density(d, cx))),
+                Button::new(a, SharedString::from(format!("set-dens-{id}")), label)
+                    .variant(if cur_density == d {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    })
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, _, cx| app.set_density(d, cx))),
             );
         }
 
@@ -296,35 +389,43 @@ impl RedcodeDesktop {
             ("playful", "Playful", MotionLevel::Playful),
         ] {
             motion_row = motion_row.child(
-                a.button(
-                    SharedString::from(format!("set-mot-{id}")),
-                    label,
-                    ButtonStyle::Segment {
-                        selected: cur_motion == m,
-                    },
-                    None,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| app.set_motion(m, cx))),
+                Button::new(a, SharedString::from(format!("set-mot-{id}")), label)
+                    .variant(if cur_motion == m {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    })
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, _, cx| app.set_motion(m, cx))),
             );
         }
 
-        let mut detail_row = div().flex().gap(px(4.));
-        for mode in ["minimal", "balanced", "verbose"] {
-            let m_owned = mode.to_owned();
+        let active_preset = match self.timeline_detail.as_str() {
+            "balanced" => "compact",
+            other => other,
+        };
+        let mut detail_row = div().flex().flex_wrap().gap(px(4.));
+        for (preset, label) in [
+            ("everything", "Everything"),
+            ("detailed", "Detailed"),
+            ("compact", "Compact"),
+            ("quiet", "Quiet"),
+            ("text-only", "Text only"),
+        ] {
+            let m_owned = preset.to_owned();
             detail_row = detail_row.child(
-                a.button(
-                    SharedString::from(format!("set-td-{mode}")),
-                    mode,
-                    ButtonStyle::Segment {
-                        selected: self.timeline_detail == mode,
-                    },
-                    None,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.timeline_detail = m_owned.clone();
-                    app.persist_prefs();
-                    cx.notify();
-                })),
+                Button::new(a, SharedString::from(format!("set-td-{preset}")), label)
+                    .variant(if active_preset == preset {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    })
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.timeline_detail = m_owned.clone();
+                        app.persist_prefs();
+                        cx.notify();
+                    })),
             );
         }
 
@@ -360,20 +461,18 @@ impl RedcodeDesktop {
                     SettingsRow::new(a, "Voice Dictation")
                         .description("Enable server-backed /api/voice transcription in composer.")
                         .control(
-                            a.button(
+                            Switch::new(
+                                a,
                                 "set-voice-toggle",
                                 if self.voice_enabled {
                                     "Enabled"
                                 } else {
                                     "Disabled"
                                 },
-                                ButtonStyle::Segment {
-                                    selected: self.voice_enabled,
-                                },
-                                None,
+                                self.voice_enabled,
                             )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.voice_enabled = !app.voice_enabled;
+                            .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                app.voice_enabled = *checked;
                                 app.persist_prefs();
                                 cx.notify();
                             })),
@@ -397,20 +496,14 @@ impl RedcodeDesktop {
                         SettingsRow::new(a, "Desktop Notifications")
                             .description("Alert when a background session finishes or needs approval.")
                             .control(
-                                a.button(
+                                Switch::new(
+                                    a,
                                     "set-notif-toggle",
-                                    if self.notifications_enabled {
-                                        "On"
-                                    } else {
-                                        "Off"
-                                    },
-                                    ButtonStyle::Segment {
-                                        selected: self.notifications_enabled,
-                                    },
-                                    None,
+                                    if self.notifications_enabled { "On" } else { "Off" },
+                                    self.notifications_enabled,
                                 )
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.notifications_enabled = !app.notifications_enabled;
+                                .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                    app.notifications_enabled = *checked;
                                     app.persist_prefs();
                                     cx.notify();
                                 })),
@@ -420,16 +513,14 @@ impl RedcodeDesktop {
                         SettingsRow::new(a, "Completion Sound")
                             .description("Play an audio chime on session completion.")
                             .control(
-                                a.button(
+                                Switch::new(
+                                    a,
                                     "set-sound-toggle",
                                     if self.sound_enabled { "On" } else { "Off" },
-                                    ButtonStyle::Segment {
-                                        selected: self.sound_enabled,
-                                    },
-                                    None,
+                                    self.sound_enabled,
                                 )
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.sound_enabled = !app.sound_enabled;
+                                .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                    app.sound_enabled = *checked;
                                     app.persist_prefs();
                                     cx.notify();
                                 })),
@@ -1187,7 +1278,8 @@ impl RedcodeDesktop {
                         .control(
                             div()
                                 .flex()
-                                .gap(px(4.))
+                                .items_center()
+                                .gap(s.gap_sm())
                                 .child(
                                     Button::new(
                                         a,
@@ -1202,14 +1294,18 @@ impl RedcodeDesktop {
                                     })),
                                 )
                                 .child(
-                                    a.button(
+                                    Switch::new(
+                                        a,
                                         SharedString::from(format!("gext-tog-{}", ext.id())),
                                         if enabled { "Enabled" } else { "Disabled" },
-                                        ButtonStyle::Segment { selected: enabled },
-                                        None,
+                                        enabled,
                                     )
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.toggle_gui_extension_enabled(ext_id.clone(), cx);
+                                    .on_change(cx.listener(move |app, checked: &bool, _, cx| {
+                                        let currently_enabled =
+                                            !app.disabled_extensions.contains(&ext_id);
+                                        if currently_enabled != *checked {
+                                            app.toggle_gui_extension_enabled(ext_id.clone(), cx);
+                                        }
                                     })),
                                 ),
                         ),

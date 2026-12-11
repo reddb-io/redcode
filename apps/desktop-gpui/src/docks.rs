@@ -7,9 +7,12 @@ use crate::icons::RcIcon;
 use crate::state::{session_display_title, session_tree_ids, truncate_chars};
 use redcode_client::{FormField, FormInfo, PermissionReply, PermissionRequest};
 use reddb_design_system_gpui::{
-    Appearance, ButtonStyle, ControlSize, TextRole,
+    Appearance, ControlSize, TextRole,
     app::ApprovalPrompt,
-    base::{Badge, Button, ButtonVariant, Card, Eyebrow, Heading, StatusIndicator, Text, Tone},
+    base::{
+        Alert, Badge, Button, ButtonVariant, Card, CardPadding, Eyebrow, Heading, StatusIndicator,
+        Switch, Text, Tone,
+    },
     gpui::{prelude::FluentBuilder as _, *},
 };
 use serde_json::json;
@@ -119,7 +122,6 @@ impl RedcodeDesktop {
         a: &Appearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = a.palette();
         let s = a.spatial();
         let mut stack = div().w_full().flex().flex_col().gap(s.gap_sm());
 
@@ -167,22 +169,29 @@ impl RedcodeDesktop {
                 summary = format!("[Subagent: {sub_title}] {summary}");
             }
 
+            let preview_lines =
+                crate::engine::permission_preview_lines(&perm.action, &perm.metadata);
+            if !preview_lines.is_empty() {
+                let formatted: Vec<String> = preview_lines
+                    .iter()
+                    .take(6)
+                    .map(|(label, value)| format!("{label}: {}", truncate_chars(value, 120)))
+                    .collect();
+                summary.push('\n');
+                summary.push_str(&formatted.join("\n"));
+                if preview_lines.len() > 6 {
+                    summary.push_str(&format!("\n+{} more field(s)", preview_lines.len() - 6));
+                }
+            }
+
             if is_protected {
                 stack = stack.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_color(p.danger.gpui())
-                        .child(RcIcon::Lock.render(px(13.)))
-                        .child(
-                            Badge::new(
-                                a,
-                                SharedString::from(format!("perm-prot-{}", perm.id)),
-                                "Protected permission · manual approval required",
-                            )
-                            .tone(Tone::Danger),
-                        ),
+                    Alert::new(
+                        a,
+                        SharedString::from(format!("perm-prot-{}", perm.id)),
+                        "Protected permission · manual approval required",
+                    )
+                    .tone(Tone::Danger),
                 );
             }
 
@@ -193,6 +202,11 @@ impl RedcodeDesktop {
                     format!("Permission · {}", perm.action),
                     summary,
                 )
+                .tone(if is_protected {
+                    Tone::Danger
+                } else {
+                    Tone::Warning
+                })
                 .on_approve(cx.listener(move |app, _, window, cx| {
                     app.reply_permission_for_session(
                         sid.clone(),
@@ -586,55 +600,70 @@ impl RedcodeDesktop {
                             } else {
                                 String::new()
                             };
-                            let mut opt_card = div()
-                                .id(SharedString::from(format!(
-                                    "fopt-{}-{}-{}",
-                                    form.id, key, opt_idx
-                                )))
-                                .p(s.inset_sm())
-                                .rounded(a.radius())
-                                .border_1()
-                                .border_color(if selected {
-                                    p.primary.gpui()
+                            let mut opt_card = Card::new(a)
+                                .padding(CardPadding::Sm)
+                                .tone(if selected {
+                                    Tone::Info
                                 } else {
-                                    p.border.gpui()
+                                    Tone::Neutral
                                 })
-                                .bg(if selected {
-                                    p.selected.gpui()
-                                } else {
-                                    p.canvas.gpui()
-                                })
-                                .hover(|st| st.bg(p.hover.gpui()))
-                                .cursor_pointer()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.set_form_string(&fid, fkey.clone(), oval.clone(), cx);
-                                }))
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
                                         .justify_between()
+                                        .gap(s.gap_sm())
                                         .child(
-                                            Text::new(a, format!("{shortcut}{}", opt.label))
-                                                .role(TextRole::Caption)
-                                                .medium(true),
-                                        )
-                                        .when(rec, |r| {
-                                            r.child(
-                                                Badge::new(
-                                                    a,
-                                                    SharedString::from(format!(
-                                                        "rec-{}-{}",
-                                                        form.id, opt_idx
-                                                    )),
-                                                    "Recommended",
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .child(
+                                                    Text::new(a, format!("{shortcut}{}", opt.label))
+                                                        .role(TextRole::Caption)
+                                                        .medium(true),
                                                 )
-                                                .tone(Tone::Success),
+                                                .when(rec, |r| {
+                                                    r.child(
+                                                        Badge::new(
+                                                            a,
+                                                            SharedString::from(format!(
+                                                                "rec-{}-{}",
+                                                                form.id, opt_idx
+                                                            )),
+                                                            "Recommended",
+                                                        )
+                                                        .tone(Tone::Success),
+                                                    )
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!(
+                                                    "fopt-{}-{}-{}",
+                                                    form.id, key, opt_idx
+                                                )),
+                                                if selected { "Selected" } else { "Select" },
                                             )
-                                        }),
+                                            .variant(if selected {
+                                                ButtonVariant::Primary
+                                            } else {
+                                                ButtonVariant::Secondary
+                                            })
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.set_form_string(
+                                                    &fid,
+                                                    fkey.clone(),
+                                                    oval.clone(),
+                                                    cx,
+                                                );
+                                            })),
+                                        ),
                                 );
                             if let Some(ref desc) = opt.description {
                                 opt_card = opt_card.child(
@@ -702,14 +731,22 @@ impl RedcodeDesktop {
                                     }),
                             )
                             .child(
-                                a.button(
+                                Switch::new(
+                                    a,
                                     SharedString::from(format!("fbool-{}-{}", form.id, key)),
                                     if current { "Yes" } else { "No" },
-                                    ButtonStyle::Segment { selected: current },
-                                    None,
+                                    current,
                                 )
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.toggle_form_bool(&fid, fkey.clone(), cx);
+                                .on_change(cx.listener(move |app, checked: &bool, _, cx| {
+                                    let cur = app
+                                        .form_drafts
+                                        .get(&fid)
+                                        .and_then(|d| d.values.bools.get(&fkey))
+                                        .copied()
+                                        .unwrap_or(false);
+                                    if cur != *checked {
+                                        app.toggle_form_bool(&fid, fkey.clone(), cx);
+                                    }
                                 })),
                             ),
                     );
@@ -748,12 +785,17 @@ impl RedcodeDesktop {
                         let fkey = key.clone();
                         let oval = opt.value.clone();
                         chips = chips.child(
-                            a.button(
+                            Button::new(
+                                a,
                                 SharedString::from(format!("fms-{}-{}-{}", form.id, key, idx)),
                                 opt.label.clone(),
-                                ButtonStyle::Segment { selected: sel },
-                                None,
                             )
+                            .variant(if sel {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Secondary
+                            })
+                            .size(ControlSize::Sm)
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.toggle_form_multiselect(&fid, fkey.clone(), oval.clone(), cx);
                             })),

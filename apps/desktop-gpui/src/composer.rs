@@ -7,6 +7,17 @@
 //! 5. `suggestions`: `@` 6-group context (`reference`, `skill`, `agent`, `resource`, `recent`, `file`),
 //!    `/` 16 client-side builtins + custom server commands + `/queue` prefix, `!` shell trigger.
 
+use redcode_app::composer::client_slash_command::{
+    ClientSlashCommand, ClientSlashCommandType, parse_client_slash_command, parse_slash_command,
+};
+use redcode_app::composer::comment_note::{format_comment_note, format_note_comment};
+use redcode_app::composer::queue_command::{QUEUE_SLASH, strip_queue_command};
+use redcode_app::composer::reasoning::options::{REASONING_CHOICES, reasoning_choice_key};
+use redcode_app::composer::reasoning::state::ReasoningChoice;
+use redcode_app::composer::schema::{
+    ContentPart as EngineContentPart, NoteComment, Prompt as EnginePrompt,
+    TextPart as EngineTextPart,
+};
 use redcode_client::{
     AgentInfo, CommandInfo, FsEntry, PromptAttachment, ReferenceInfo, SkillInfo,
 };
@@ -33,7 +44,36 @@ pub enum ReasoningMode {
 }
 
 impl ReasoningMode {
-    pub const ALL: [Self; 4] = [Self::Default, Self::Single, Self::Observe, Self::Dual];
+    pub const ALL: [Self; 4] = [
+        Self::from_choice(REASONING_CHOICES[0]),
+        Self::from_choice(REASONING_CHOICES[1]),
+        Self::from_choice(REASONING_CHOICES[2]),
+        Self::from_choice(REASONING_CHOICES[3]),
+    ];
+
+    pub const fn from_choice(choice: ReasoningChoice) -> Self {
+        match choice {
+            ReasoningChoice::Default => Self::Default,
+            ReasoningChoice::Single => Self::Single,
+            ReasoningChoice::Observe => Self::Observe,
+            ReasoningChoice::Dual => Self::Dual,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub const fn into_choice(self) -> ReasoningChoice {
+        match self {
+            Self::Default => ReasoningChoice::Default,
+            Self::Single => ReasoningChoice::Single,
+            Self::Observe => ReasoningChoice::Observe,
+            Self::Dual => ReasoningChoice::Dual,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub const fn i18n_key(self) -> &'static str {
+        reasoning_choice_key(self.into_choice())
+    }
 
     pub fn api_value(self) -> &'static str {
         match self {
@@ -45,12 +85,8 @@ impl ReasoningMode {
     }
 
     pub fn from_api(value: &str) -> Self {
-        match value.trim().to_lowercase().as_str() {
-            "single" => Self::Single,
-            "observe" => Self::Observe,
-            "dual" => Self::Dual,
-            _ => Self::Default,
-        }
+        let normalized = serde_json::Value::String(value.trim().to_ascii_lowercase());
+        Self::from_choice(ReasoningChoice::from_metadata(Some(&normalized)))
     }
 
     pub fn short_label(self) -> &'static str {
@@ -161,17 +197,29 @@ pub struct ComposerCommentChip {
     pub path: Option<String>,
 }
 
-/// Formats comment chips into the prompt body when submitting (matching `composer/comment-note.ts`).
+/// Formats comment chips into the prompt body when submitting via
+/// `redcode_app::composer::comment_note` (`format_comment_note` / `format_note_comment`).
 pub fn serialize_prompt_with_comments(text: &str, comments: &[ComposerCommentChip]) -> String {
     if comments.is_empty() {
         return text.to_owned();
     }
     let mut out = String::new();
     for chip in comments {
-        out.push_str(&format!(
-            "[{} comment on {}]: {}\n",
-            chip.origin, chip.label, chip.comment
-        ));
+        let formatted = if let Some(ref path) = chip.path {
+            format_comment_note(path, None, &chip.comment)
+        } else {
+            format_note_comment(&NoteComment {
+                origin: chip.origin.clone(),
+                label: chip.label.clone(),
+                icon: "select-element".to_owned(),
+                subject: chip.label.clone(),
+                href: None,
+                live: None,
+                comment: chip.comment.clone(),
+            })
+        };
+        out.push_str(&formatted);
+        out.push('\n');
     }
     if !text.trim().is_empty() {
         out.push('\n');
@@ -180,21 +228,26 @@ pub fn serialize_prompt_with_comments(text: &str, comments: &[ComposerCommentChi
     out
 }
 
-/// Strips a leading `/queue <text>` prefix if present (and no custom server command named `queue` exists).
+/// Strips a leading `/queue <text>` prefix if present (and no custom server command named `queue`
+/// exists) via `redcode_app::composer::queue_command::strip_queue_command`.
 pub fn strip_queue_prefix(text: &str, commands: &[CommandInfo]) -> Option<String> {
-    if commands.iter().any(|c| c.name == "queue") {
+    if commands.iter().any(|c| c.name == QUEUE_SLASH) {
         return None;
     }
     let trimmed = text.trim_start();
-    let rest = trimmed.strip_prefix("/queue")?;
-    if rest.is_empty() {
-        return Some(String::new());
+    let prompt: EnginePrompt = vec![EngineContentPart::Text(EngineTextPart {
+        content: trimmed.to_owned(),
+        start: 0.0,
+        end: trimmed.encode_utf16().count() as f64,
+    })];
+    let stripped = strip_queue_command(&prompt)?;
+    let mut body = String::new();
+    for part in stripped {
+        if let EngineContentPart::Text(text_part) = part {
+            body.push_str(&text_part.content);
+        }
     }
-    if rest.starts_with(char::is_whitespace) {
-        Some(rest.trim().to_owned())
-    } else {
-        None
-    }
+    Some(body.trim().to_owned())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,20 +296,55 @@ pub fn apply_mention_completion(draft: &str, replacement: &str) -> String {
     }
 }
 
-/// Parses a `/command args...` submission if the prompt starts with `/`.
+/// Parses a `/command args...` submission if the prompt starts with `/` via
+/// `redcode_app::composer::client_slash_command::parse_slash_command`.
 pub fn parse_slash_submission(text: &str) -> Option<(String, String)> {
-    let trimmed = text.trim();
-    let rest = trimmed.strip_prefix('/')?;
-    if rest.is_empty() {
+    let parsed = parse_slash_command(text.trim())?;
+    if parsed.name.is_empty() {
         return None;
     }
-    let mut parts = rest.splitn(2, char::is_whitespace);
-    let name = parts.next()?.trim();
-    if name.is_empty() {
-        return None;
-    }
-    let args = parts.next().map(str::trim).unwrap_or("").to_owned();
-    Some((name.to_owned(), args))
+    Some((parsed.name, parsed.input))
+}
+
+/// Resolves built-in client-side slash commands that accept inline arguments
+/// (`/btw`, `/goal`, `/reasoning`, `/review`, `/queue`) via
+/// `redcode_app::composer::client_slash_command::parse_client_slash_command`.
+#[allow(dead_code)]
+pub fn parse_builtin_client_command(text: &str) -> Option<(String, String)> {
+    let options = [
+        ClientSlashCommand {
+            id: "btw.ask".to_owned(),
+            trigger: "btw".to_owned(),
+            arguments: true,
+            kind: ClientSlashCommandType::Builtin,
+        },
+        ClientSlashCommand {
+            id: "goal.start".to_owned(),
+            trigger: "goal".to_owned(),
+            arguments: true,
+            kind: ClientSlashCommandType::Builtin,
+        },
+        ClientSlashCommand {
+            id: "reasoning.set".to_owned(),
+            trigger: "reasoning".to_owned(),
+            arguments: true,
+            kind: ClientSlashCommandType::Builtin,
+        },
+        ClientSlashCommand {
+            id: "review.start".to_owned(),
+            trigger: "review".to_owned(),
+            arguments: true,
+            kind: ClientSlashCommandType::Builtin,
+        },
+        ClientSlashCommand {
+            id: "queue.enqueue".to_owned(),
+            trigger: QUEUE_SLASH.to_owned(),
+            arguments: true,
+            kind: ClientSlashCommandType::Builtin,
+        },
+    ];
+    let parsed = parse_client_slash_command(&options, text.trim())?;
+    Some((parsed.id, parsed.input))
 }
 
 /// Returns all 16 client-side built-in slash commands + `/queue` + server-registered commands matching `query`.
@@ -547,5 +635,36 @@ mod tests {
         assert_eq!(h.previous("second prompt"), Some("first prompt"));
         assert_eq!(h.next(), Some("second prompt"));
         assert_eq!(h.next(), Some("in-progress"));
+    }
+
+    #[test]
+    fn wires_redcode_app_composer_reasoning_slash_queue_and_comments() {
+        assert_eq!(ReasoningMode::ALL.len(), REASONING_CHOICES.len());
+        assert_eq!(ReasoningMode::from_api("DUAL"), ReasoningMode::Dual);
+        assert_eq!(
+            ReasoningMode::Dual.i18n_key(),
+            "composer.reasoning.option.dual"
+        );
+        assert_eq!(
+            parse_builtin_client_command("/btw why this approach?"),
+            Some(("btw.ask".into(), "why this approach?".into()))
+        );
+        assert_eq!(parse_builtin_client_command("/unknown foo"), None);
+        assert_eq!(strip_queue_prefix("/queue", &[]), Some(String::new()));
+        assert_eq!(strip_queue_prefix("/queued work", &[]), None);
+
+        let serialized = serialize_prompt_with_comments(
+            "Please apply this.",
+            &[ComposerCommentChip {
+                id: "c1".into(),
+                origin: "review".into(),
+                label: "src/main.rs:10".into(),
+                comment: "avoid unwrap".into(),
+                path: Some("src/main.rs".into()),
+            }],
+        );
+        assert!(serialized.contains("src/main.rs"));
+        assert!(serialized.contains("avoid unwrap"));
+        assert!(serialized.ends_with("Please apply this."));
     }
 }

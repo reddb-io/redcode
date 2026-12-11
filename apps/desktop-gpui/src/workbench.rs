@@ -4,7 +4,7 @@
 use crate::app::RedcodeDesktop;
 use crate::daemon::format_terminal_lines;
 use crate::diff::parse_unified_patch;
-use crate::icons::{RcIcon, icon_button};
+use crate::icons::{RcIcon, icon_button, icon_button_with_count};
 use crate::state::{
     InspectorTab, compute_context_breakdown, compute_context_percent, directory_basename,
     session_display_title, truncate_chars,
@@ -13,11 +13,18 @@ use reddb_design_system_gpui::{
     Appearance, ButtonStyle, ControlSize, TextRole,
     app::{Diff, PropertyPanel, UsageMeter},
     base::{
-        Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, Heading,
+        Badge, Button, ButtonVariant, Card, CardPadding, CodeBlock, EmptyState, Eyebrow, Heading,
         StatusIndicator, Text, Tone,
     },
     data::TerminalSession,
-    gpui::{component::tooltip::Tooltip, prelude::FluentBuilder as _, *},
+    gpui::{
+        component::{
+            Selectable as _, Sizable as _, Size,
+            button::{Button as KitButton, ButtonVariants as _},
+        },
+        prelude::FluentBuilder as _,
+        *,
+    },
 };
 
 fn extension_icon(tab: InspectorTab) -> RcIcon {
@@ -25,21 +32,34 @@ fn extension_icon(tab: InspectorTab) -> RcIcon {
         InspectorTab::Review => RcIcon::Review,
         InspectorTab::Terminal => RcIcon::Terminal,
         InspectorTab::File => RcIcon::FileTree,
-        InspectorTab::Context => RcIcon::Activity,
+        InspectorTab::Context => RcIcon::Layers,
         InspectorTab::Details => RcIcon::Sliders,
         InspectorTab::Execution => RcIcon::Activity,
         InspectorTab::Delivery => RcIcon::BranchOut,
         InspectorTab::Btw => RcIcon::Help,
-        InspectorTab::Debug => RcIcon::Terminal,
+        InspectorTab::Debug => RcIcon::Console,
         InspectorTab::Creator => RcIcon::Extensions,
         InspectorTab::Design => RcIcon::Models,
         InspectorTab::Browser => RcIcon::Globe,
-        InspectorTab::Pairing => RcIcon::Server,
+        InspectorTab::Pairing => RcIcon::Lock,
         InspectorTab::Import => RcIcon::FolderAdd,
         InspectorTab::Ssh => RcIcon::Server,
-        InspectorTab::Wsl => RcIcon::Terminal,
+        InspectorTab::Wsl => RcIcon::Cpu,
         InspectorTab::Updater => RcIcon::Refresh,
         InspectorTab::Office => RcIcon::Folder,
+    }
+}
+
+fn extension_icon_for(tab: InspectorTab, active: bool) -> RcIcon {
+    if active {
+        match tab {
+            InspectorTab::Review => RcIcon::ReviewActive,
+            InspectorTab::Terminal => RcIcon::TerminalActive,
+            InspectorTab::File => RcIcon::FileTreeActive,
+            _ => extension_icon(tab),
+        }
+    } else {
+        extension_icon(tab)
     }
 }
 
@@ -95,6 +115,80 @@ impl RedcodeDesktop {
         }
     }
 
+    fn extension_badge_count(&self, tab: InspectorTab) -> usize {
+        match tab {
+            InspectorTab::Review => self.active_session.diffs.len(),
+            InspectorTab::Debug => self.sse_debug_log.len(),
+            _ => 0,
+        }
+    }
+
+    fn extension_tooltip(&self, tab: InspectorTab) -> SharedString {
+        match tab {
+            InspectorTab::Review => {
+                let n = self.active_session.diffs.len();
+                if n > 0 {
+                    format!("Review ({n} {})", if n == 1 { "change" } else { "changes" }).into()
+                } else {
+                    "Review".into()
+                }
+            }
+            InspectorTab::Debug => {
+                let n = self.sse_debug_log.len();
+                if n > 0 {
+                    format!("Debug ({n} {})", if n == 1 { "event" } else { "events" }).into()
+                } else {
+                    "Debug".into()
+                }
+            }
+            InspectorTab::Terminal => {
+                let n = self.active_session.ptys.len();
+                if n > 0 {
+                    format!(
+                        "Terminal ({n} {})",
+                        if n == 1 { "session" } else { "sessions" }
+                    )
+                    .into()
+                } else {
+                    "Terminal".into()
+                }
+            }
+            _ => tab.label().into(),
+        }
+    }
+
+    fn render_workbench_icon_tab(
+        &self,
+        a: &Appearance,
+        id: impl Into<ElementId>,
+        tab: InspectorTab,
+        selected: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let p = a.palette();
+        let icon = extension_icon_for(tab, selected);
+        let tooltip = self.extension_tooltip(tab);
+        let count = self.extension_badge_count(tab);
+        let btn = if count > 0 {
+            icon_button_with_count(a, id, icon, tooltip, count, selected, on_click)
+                .into_any_element()
+        } else {
+            icon_button(a, id, icon, tooltip, selected, false, on_click).into_any_element()
+        };
+        div()
+            .h_full()
+            .flex()
+            .items_center()
+            .border_b_2()
+            .border_color(if selected {
+                p.ink.gpui()
+            } else {
+                transparent_black()
+            })
+            .child(btn)
+            .into_any_element()
+    }
+
     fn render_workbench_launcher(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let p = a.palette();
         let s = a.spatial();
@@ -105,59 +199,92 @@ impl RedcodeDesktop {
                 continue;
             }
             let is_open = self.open_inspector_tabs.contains(&tab);
+            let can_close =
+                is_open && self.open_inspector_tabs.len() > 1 && tab != InspectorTab::Review;
+
             grid = grid.child(
-                div()
-                    .id(SharedString::from(format!("wb-launch-{}", tab.id())))
-                    .w(px(196.))
-                    .p(s.inset_sm())
-                    .rounded(a.radius())
-                    .border_1()
-                    .border_color(if is_open {
-                        p.ink.gpui()
-                    } else {
-                        p.border.gpui()
-                    })
-                    .bg(p.raised.gpui())
-                    .hover(|st| st.bg(p.hover.gpui()))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.open_inspector_ext(tab, window, cx);
-                    }))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .text_color(p.ink.gpui())
-                                    .child(extension_icon(tab).render(px(14.)))
-                                    .child(
-                                        Text::new(a, tab.label())
-                                            .role(TextRole::Caption)
-                                            .medium(true),
-                                    ),
-                            )
-                            .when(is_open, |r| {
-                                r.child(
+                div().w(px(210.)).min_w(px(184.)).child(
+                    Card::new(a)
+                        .id(SharedString::from(format!("wb-launch-card-{}", tab.id())))
+                        .padding(CardPadding::Sm)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(6.))
+                                .child(
                                     div()
-                                        .text_color(p.success.gpui())
-                                        .child(RcIcon::Check.render(px(12.))),
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .min_w_0()
+                                        .text_color(p.ink.gpui())
+                                        .child(extension_icon(tab).render(px(14.)))
+                                        .child(
+                                            Text::new(a, tab.label())
+                                                .role(TextRole::Caption)
+                                                .medium(true),
+                                        ),
                                 )
-                            }),
-                    )
-                    .child(
-                        Text::new(a, extension_summary(tab))
-                            .role(TextRole::Caption)
-                            .muted(true),
-                    ),
+                                .when(is_open, |row| {
+                                    row.child(
+                                        Badge::new(
+                                            a,
+                                            SharedString::from(format!(
+                                                "wb-launch-open-{}",
+                                                tab.id()
+                                            )),
+                                            "Open",
+                                        )
+                                        .tone(Tone::Success),
+                                    )
+                                }),
+                        )
+                        .child(
+                            Text::new(a, extension_summary(tab))
+                                .role(TextRole::Caption)
+                                .muted(true),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("wb-launch-{}", tab.id())),
+                                            if is_open { "Focus" } else { "Open" },
+                                        )
+                                        .variant(if is_open {
+                                            ButtonVariant::Ghost
+                                        } else {
+                                            ButtonVariant::Secondary
+                                        })
+                                        .size(ControlSize::Sm)
+                                        .block(true)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.open_inspector_ext(tab, window, cx);
+                                        })),
+                                    ),
+                                )
+                                .when(can_close, |row| {
+                                    row.child(icon_button(
+                                        a,
+                                        SharedString::from(format!("wb-launch-close-{}", tab.id())),
+                                        RcIcon::Close,
+                                        format!("Close {}", tab.label()),
+                                        false,
+                                        false,
+                                        cx.listener(move |app, _, _, cx| {
+                                            app.close_inspector_ext(tab, cx);
+                                        }),
+                                    ))
+                                }),
+                        ),
+                ),
             );
         }
 
@@ -203,6 +330,83 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
+    fn render_workbench_bottom_split(
+        &self,
+        a: &Appearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = a.palette();
+        let s = a.spatial();
+        let quick_bottom_tabs = [
+            InspectorTab::Terminal,
+            InspectorTab::Review,
+            InspectorTab::Execution,
+            InspectorTab::Btw,
+            InspectorTab::Debug,
+        ];
+
+        let mut bottom_tabs_row = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .overflow_hidden();
+
+        for tab in quick_bottom_tabs {
+            let sel = self.workbench_bottom_tab == tab;
+            bottom_tabs_row = bottom_tabs_row.child(self.render_workbench_icon_tab(
+                a,
+                SharedString::from(format!("wb-bot-tab-{}", tab.id())),
+                tab,
+                sel,
+                cx.listener(move |app, _, window, cx| {
+                    app.workbench_bottom_tab = tab;
+                    app.load_inspector_tab_data(tab, window, cx);
+                    cx.notify();
+                }),
+            ));
+        }
+
+        let bottom_body = self.render_extension_body(self.workbench_bottom_tab, a, cx);
+        div()
+            .flex_1()
+            .min_h(px(200.))
+            .border_t_1()
+            .border_color(p.border.gpui())
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(36.))
+                    .px(s.inset_sm())
+                    .border_b_1()
+                    .border_color(p.border.gpui())
+                    .bg(p.canvas.gpui())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .child(bottom_tabs_row)
+                    .child(icon_button(
+                        a,
+                        "wb-bot-close",
+                        RcIcon::Close,
+                        "Close bottom split",
+                        false,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.workbench_split_open = false;
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(div().flex_1().min_h_0().overflow_hidden().child(bottom_body))
+            .into_any_element()
+    }
+
     pub fn render_workbench_pane(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let p = a.palette();
         let s = a.spatial();
@@ -213,82 +417,38 @@ impl RedcodeDesktop {
             .h_full()
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(2.))
             .overflow_hidden();
 
-        let compact_inactive = self.open_inspector_tabs.len() > 2;
         for &tab in &self.open_inspector_tabs {
             let selected = !self.workbench_launcher_open && self.inspector_tab == tab;
-            let show_label = selected || !compact_inactive;
-            let label = if tab == InspectorTab::Review && !self.active_session.diffs.is_empty() {
-                format!("Review ({})", self.active_session.diffs.len())
-            } else if tab == InspectorTab::Creator {
-                "Creator".to_owned()
-            } else if tab == InspectorTab::Debug && !self.sse_debug_log.is_empty() {
-                format!("Debug ({})", self.sse_debug_log.len())
-            } else {
-                tab.label().to_owned()
-            };
-            let tip_label: SharedString = tab.label().into();
-            tabs_row = tabs_row.child(
-                div()
-                    .id(SharedString::from(format!("wb-tab-{}", tab.id())))
-                    .h_full()
-                    .px(if show_label { px(8.) } else { px(7.) })
-                    .border_b_2()
-                    .border_color(if selected {
-                        p.ink.gpui()
-                    } else {
-                        transparent_black()
-                    })
-                    .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
-                    .text_color(if selected {
-                        p.ink.gpui()
-                    } else {
-                        p.muted.gpui()
-                    })
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .cursor_pointer()
-                    .tooltip(move |w, cx| Tooltip::new(tip_label.clone()).build(w, cx))
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.open_inspector_ext(tab, window, cx);
-                    }))
-                    .child(extension_icon(tab).render(px(14.)))
-                    .when(show_label, |row| {
-                        row.child(
-                            Text::new(a, label)
-                                .role(TextRole::Caption)
-                                .medium(selected)
-                                .muted(!selected),
-                        )
-                    })
-                    .when(
-                        self.open_inspector_tabs.len() > 1
-                            && selected
-                            && tab != InspectorTab::Review,
-                        |row| {
-                            row.child(
-                                div()
-                                    .id(SharedString::from(format!("wb-close-{}", tab.id())))
-                                    .size(px(16.))
-                                    .rounded(px(3.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_color(p.muted.gpui())
-                                    .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        cx.stop_propagation();
-                                        app.close_inspector_ext(tab, cx);
-                                    }))
-                                    .child(RcIcon::Close.render(px(11.))),
-                            )
-                        },
-                    ),
-            );
+            tabs_row = tabs_row.child(self.render_workbench_icon_tab(
+                a,
+                SharedString::from(format!("wb-tab-{}", tab.id())),
+                tab,
+                selected,
+                cx.listener(move |app, _, window, cx| {
+                    app.open_inspector_ext(tab, window, cx);
+                }),
+            ));
+        }
+
+        let active_tab = self.inspector_tab;
+        if !self.workbench_launcher_open
+            && self.open_inspector_tabs.len() > 1
+            && active_tab != InspectorTab::Review
+        {
+            tabs_row = tabs_row.child(icon_button(
+                a,
+                SharedString::from(format!("wb-close-{}", active_tab.id())),
+                RcIcon::Close,
+                format!("Close {}", active_tab.label()),
+                false,
+                false,
+                cx.listener(move |app, _, _, cx| {
+                    app.close_inspector_ext(active_tab, cx);
+                }),
+            ));
         }
 
         tabs_row = tabs_row.child(icon_button(
@@ -383,74 +543,7 @@ impl RedcodeDesktop {
             .child(div().flex_1().min_h_0().overflow_hidden().child(top_body));
 
         if self.workbench_split_open {
-            let quick_bottom_tabs = [
-                InspectorTab::Terminal,
-                InspectorTab::Review,
-                InspectorTab::Execution,
-                InspectorTab::Btw,
-                InspectorTab::Debug,
-            ];
-            let mut bottom_tabs_row = div().flex().items_center().gap(px(2.));
-            for tab in quick_bottom_tabs {
-                let sel = self.workbench_bottom_tab == tab;
-                bottom_tabs_row = bottom_tabs_row.child(icon_button(
-                    a,
-                    SharedString::from(format!("wb-bot-tab-{}", tab.id())),
-                    extension_icon(tab),
-                    tab.label(),
-                    sel,
-                    false,
-                    cx.listener(move |app, _, window, cx| {
-                        app.workbench_bottom_tab = tab;
-                        app.load_inspector_tab_data(tab, window, cx);
-                        cx.notify();
-                    }),
-                ));
-            }
-            bottom_tabs_row = bottom_tabs_row.child(
-                div().pl(px(6.)).child(
-                    Text::new(a, self.workbench_bottom_tab.label())
-                        .role(TextRole::Caption)
-                        .medium(true),
-                ),
-            );
-
-            let bottom_body = self.render_extension_body(self.workbench_bottom_tab, a, cx);
-            root = root.child(
-                div()
-                    .flex_1()
-                    .min_h(px(200.))
-                    .border_t_1()
-                    .border_color(p.border.gpui())
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex_none()
-                            .h(px(34.))
-                            .px(s.inset_sm())
-                            .border_b_1()
-                            .border_color(p.border.gpui())
-                            .bg(p.canvas.gpui())
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(bottom_tabs_row)
-                            .child(icon_button(
-                                a,
-                                "wb-bot-close",
-                                RcIcon::Close,
-                                "Close bottom split",
-                                false,
-                                false,
-                                cx.listener(|app, _, _, cx| {
-                                    app.workbench_split_open = false;
-                                    cx.notify();
-                                }),
-                            )),
-                    )
-                    .child(div().flex_1().min_h_0().overflow_hidden().child(bottom_body)),
-            );
+            root = root.child(self.render_workbench_bottom_split(a, cx));
         }
 
         root.into_any_element()
@@ -911,38 +1004,61 @@ impl RedcodeDesktop {
                     .description("Click Refresh to list project files via /api/fs/list."),
             );
         } else {
-            let mut list = div()
-                .rounded(a.radius())
-                .border_1()
-                .border_color(p.border.gpui())
-                .bg(p.canvas.gpui())
-                .p(px(6.))
-                .flex()
-                .flex_col()
-                .gap(px(2.));
+            let mut list = div().flex().flex_col().gap(px(2.));
 
             for (idx, entry) in self.active_session.fs_entries.iter().take(120).enumerate() {
                 let is_dir = entry.is_dir();
                 let target = entry.path.clone();
                 let selected = self.active_session.fs_selected_file.as_deref()
                     == Some(entry.path.as_str());
-                let prefix = if is_dir { "📁 " } else { "📄 " };
+                let entry_icon = if is_dir {
+                    RcIcon::Folder
+                } else {
+                    RcIcon::FileCode
+                };
+                let row_content = div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .min_w_0()
+                            .flex_1()
+                            .text_color(if selected || is_dir {
+                                p.ink.gpui()
+                            } else {
+                                p.muted.gpui()
+                            })
+                            .child(entry_icon.render(px(13.)))
+                            .child(
+                                Text::new(a, entry.name.clone())
+                                    .role(TextRole::Caption)
+                                    .medium(is_dir || selected),
+                            ),
+                    )
+                    .when_some(entry.size, |r, sz| {
+                        r.child(
+                            Text::new(a, format!("{sz} B"))
+                                .role(TextRole::Caption)
+                                .muted(true),
+                        )
+                    });
                 list = list.child(
-                    div()
-                        .id(SharedString::from(format!("fs-entry-{idx}")))
+                    KitButton::new(SharedString::from(format!("fs-entry-{idx}")))
+                        .ghost()
+                        .compact()
+                        .with_size(Size::Small)
+                        .w_full()
+                        .h(px(26.))
                         .px(px(6.))
-                        .py(px(4.))
                         .rounded(a.radius())
-                        .bg(if selected {
-                            p.selected.gpui()
-                        } else {
-                            transparent_black()
-                        })
-                        .hover(|st| st.bg(p.hover.gpui()))
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_between()
+                        .selected(selected)
+                        .when(selected, |btn| btn.bg(p.selected.gpui()))
                         .on_click(cx.listener(move |app, _, window, cx| {
                             if is_dir {
                                 app.open_fs_directory(target.clone(), window, cx);
@@ -950,21 +1066,10 @@ impl RedcodeDesktop {
                                 app.open_fs_file(target.clone(), window, cx);
                             }
                         }))
-                        .child(
-                            Text::new(a, format!("{prefix}{}", entry.name))
-                                .role(TextRole::Caption)
-                                .medium(is_dir || selected),
-                        )
-                        .when_some(entry.size, |r, sz| {
-                            r.child(
-                                Text::new(a, format!("{sz} B"))
-                                    .role(TextRole::Caption)
-                                    .muted(true),
-                            )
-                        }),
+                        .child(row_content),
                 );
             }
-            root = root.child(list);
+            root = root.child(Card::new(a).padding(CardPadding::Sm).child(list));
         }
 
         if let (Some(path), Some(content)) = (
@@ -1585,50 +1690,34 @@ impl RedcodeDesktop {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(14.))
+                    .gap(px(4.))
                     .child(
-                        div()
-                            .id("creator-sub-visual")
-                            .py(px(8.))
-                            .border_b_2()
-                            .border_color(if visual_active {
-                                p.ink.gpui()
-                            } else {
-                                transparent_black()
-                            })
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.creator_subtab = 0;
-                                cx.notify();
-                            }))
-                            .child(
-                                Text::new(a, "Visual")
-                                    .role(TextRole::Caption)
-                                    .medium(visual_active)
-                                    .muted(!visual_active),
-                            ),
+                        a.button(
+                            "creator-sub-visual",
+                            "Visual",
+                            ButtonStyle::Segment {
+                                selected: visual_active,
+                            },
+                            None,
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.creator_subtab = 0;
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        div()
-                            .id("creator-sub-plugins")
-                            .py(px(8.))
-                            .border_b_2()
-                            .border_color(if plugins_active {
-                                p.ink.gpui()
-                            } else {
-                                transparent_black()
-                            })
-                            .cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.creator_subtab = 1;
-                                cx.notify();
-                            }))
-                            .child(
-                                Text::new(a, "Plugins")
-                                    .role(TextRole::Caption)
-                                    .medium(plugins_active)
-                                    .muted(!plugins_active),
-                            ),
+                        a.button(
+                            "creator-sub-plugins",
+                            "Plugins",
+                            ButtonStyle::Segment {
+                                selected: plugins_active,
+                            },
+                            None,
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.creator_subtab = 1;
+                            cx.notify();
+                        })),
                     ),
             )
             .child(

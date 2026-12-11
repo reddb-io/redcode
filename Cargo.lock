@@ -5886,6 +5886,7 @@ name = "redcode-desktop-gpui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "redcode-app",
  "redcode-client",
  "reddb-io-design-system-gpui",
  "serde",

@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+redcode-app = { path = "../../crates/redcode-app" }
 redcode-client = { path = "../../crates/redcode-client" }
 reddb-io-design-system-gpui = { path = "../../vendor/design-system-gpui/rust/reddb-io-design-system-gpui" }
 serde = { version = "1", features = ["derive"] }

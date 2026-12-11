@@ -6,10 +6,9 @@ use reddb_design_system_gpui::{
     Appearance,
     gpui::{
         component::{
-            Icon, Sizable, Size,
+            Disableable as _, Icon, Selectable as _, Sizable, Size,
             button::{Button as KitButton, ButtonVariants as _},
             menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-            tooltip::Tooltip,
         },
         prelude::FluentBuilder as _,
         *,
@@ -167,8 +166,9 @@ impl RcIcon {
     }
 }
 
-/// Crisp borderless `28×28` icon-only toolbar button matching RedCode's `IconButton variant="ghost-muted"`
-/// (100% DS palette tokens, native GPUI tooltip, pressed/active state, disabled state).
+/// Crisp borderless `28×28` icon-only toolbar button built strictly on the DS
+/// `KitButton::ghost().compact()` control (100% DS palette tokens, native tooltip,
+/// active/toggled state, disabled state, zero hand-rolled clickable divs).
 pub fn icon_button(
     a: &Appearance,
     id: impl Into<ElementId>,
@@ -177,35 +177,33 @@ pub fn icon_button(
     active: bool,
     disabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> AnyElement {
     let p = a.palette();
     let tip = tooltip.into();
     let fg = if active { p.ink.gpui() } else { p.muted.gpui() };
-    div()
-        .id(id)
-        .size(px(28.))
+    KitButton::new(id)
+        .ghost()
+        .compact()
+        .with_size(Size::XSmall)
+        .accessibility_label(tip.clone())
+        .tooltip(tip)
+        .selected(active)
+        .toggled(active)
+        .disabled(disabled)
+        .w(px(28.))
+        .h(px(28.))
+        .min_w(px(28.))
+        .p_0()
         .flex_none()
         .rounded(a.radius())
-        .flex()
-        .items_center()
-        .justify_center()
         .text_color(fg)
-        .bg(if active {
-            p.selected.gpui()
-        } else {
-            transparent_black()
-        })
-        .when(disabled, |el| el.opacity(0.4))
-        .when(!disabled, |el| {
-            el.cursor_pointer()
-                .hover(move |st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
-                .on_click(on_click)
-        })
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .when(active, |btn| btn.bg(p.selected.gpui()))
+        .on_click(on_click)
         .child(icon.render(px(15.)))
+        .into_any_element()
 }
 
-/// Same crisp `28×28` ghost icon button with an optional tiny count indicator (e.g. diff count on Review).
+/// Same crisp `28×28` DS ghost `KitButton` with an optional tiny count indicator (e.g. diff count on Review).
 #[allow(clippy::too_many_arguments)]
 pub fn icon_button_with_count(
     a: &Appearance,
@@ -215,29 +213,16 @@ pub fn icon_button_with_count(
     count: usize,
     active: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> AnyElement {
     let p = a.palette();
     let tip = tooltip.into();
     let fg = if active { p.ink.gpui() } else { p.muted.gpui() };
-    div()
-        .id(id)
+    let content = div()
         .relative()
         .size(px(28.))
-        .flex_none()
-        .rounded(a.radius())
         .flex()
         .items_center()
         .justify_center()
-        .text_color(fg)
-        .bg(if active {
-            p.selected.gpui()
-        } else {
-            transparent_black()
-        })
-        .cursor_pointer()
-        .hover(move |st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
-        .on_click(on_click)
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(icon.render(px(15.)))
         .when(count > 0, |el| {
             let label = if count > 99 {
@@ -265,7 +250,27 @@ pub fn icon_button_with_count(
                             .child(label),
                     ),
             )
-        })
+        });
+
+    KitButton::new(id)
+        .ghost()
+        .compact()
+        .with_size(Size::XSmall)
+        .accessibility_label(tip.clone())
+        .tooltip(tip)
+        .selected(active)
+        .toggled(active)
+        .w(px(28.))
+        .h(px(28.))
+        .min_w(px(28.))
+        .p_0()
+        .flex_none()
+        .rounded(a.radius())
+        .text_color(fg)
+        .when(active, |btn| btn.bg(p.selected.gpui()))
+        .on_click(on_click)
+        .child(content)
+        .into_any_element()
 }
 
 pub type GhostMenuCallback = Rc<dyn Fn(&mut Window, &mut App)>;

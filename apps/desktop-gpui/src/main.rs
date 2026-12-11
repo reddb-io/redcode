@@ -7,6 +7,7 @@ mod composer;
 mod daemon;
 mod diff;
 mod docks;
+mod engine;
 mod forms;
 mod home;
 mod icons;

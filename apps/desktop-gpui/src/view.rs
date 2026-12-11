@@ -11,6 +11,7 @@ use crate::composer::{
     ComposerMode, ComposerPopup, agent_mode_description, agent_series_role, detect_composer_popup,
     filter_mentions, filter_slash_commands, primary_writing_modes,
 };
+use crate::engine::format_elapsed_ms;
 use crate::icons::{
     GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown, ghost_chip_dropdown_with_suffix,
     ghost_icon_dropdown, icon_button, icon_button_with_count,
@@ -23,7 +24,7 @@ use crate::state::{
     monogram, online_worker_count, project_timeline, session_display_title, summarize_todos,
     truncate_chars,
 };
-use redcode_client::{ModelRef, PromptDelivery};
+use redcode_client::{ModelRef, PromptDelivery, SessionMessage};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, Scheme, TextRole,
     app::{CommandPalette, OpenCommandPalette, SidebarPanel, SplitView},
@@ -32,7 +33,11 @@ use reddb_design_system_gpui::{
         Tone,
     },
     gpui::{
-        component::{TitleBar, input::Textarea, tooltip::Tooltip},
+        component::{
+            Disableable as _, Selectable as _, Sizable as _, Size, TitleBar,
+            button::{Button as KitButton, ButtonVariants as _},
+            input::Textarea,
+        },
         prelude::FluentBuilder as _,
         *,
     },
@@ -193,11 +198,10 @@ impl RedcodeDesktop {
 
             tab_strip = tab_strip.child(
                 div()
-                    .id(SharedString::from(format!("tb-tab-{idx}")))
                     .h(px(28.))
-                    .max_w(px(188.))
-                    .min_w(px(72.))
-                    .px(px(8.))
+                    .max_w(px(196.))
+                    .min_w(px(76.))
+                    .px(px(2.))
                     .rounded(a.radius())
                     .border_1()
                     .border_color(if active {
@@ -210,79 +214,97 @@ impl RedcodeDesktop {
                     } else {
                         transparent_black()
                     })
-                    .hover(move |st| {
-                        st.bg(if active {
-                            p.canvas.gpui()
-                        } else {
-                            p.hover.gpui()
-                        })
-                    })
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.page = Page::Threads;
-                        app.select_session(sid_select.clone(), window, cx);
-                    }))
+                    .gap(px(2.))
                     .child(
-                        div()
-                            .size(px(16.))
-                            .flex_none()
-                            .rounded(px(3.))
-                            .bg(p.raised.gpui())
-                            .border_1()
-                            .border_color(p.border.gpui())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .text_size(px(9.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if active {
-                                        p.ink.gpui()
-                                    } else {
-                                        p.muted.gpui()
-                                    })
-                                    .child(proj_mono),
-                            ),
-                    )
-                    .when(busy, |row| {
-                        row.child(div().size(px(5.)).flex_none().rounded_full().bg(p.success.gpui()))
-                    })
-                    .child(
-                        div()
+                        KitButton::new(SharedString::from(format!("tb-tab-{idx}")))
+                            .ghost()
+                            .compact()
+                            .with_size(Size::XSmall)
+                            .toggled(active)
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .text_size(px(12.))
-                            .font_weight(if active {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(if active {
-                                p.ink.gpui()
-                            } else {
-                                p.muted.gpui()
-                            })
-                            .whitespace_nowrap()
-                            .child(title),
+                            .h(px(24.))
+                            .px(px(6.))
+                            .rounded(a.radius())
+                            .accessibility_label(title.clone())
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.page = Page::Threads;
+                                app.select_session(sid_select.clone(), window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .size(px(16.))
+                                            .flex_none()
+                                            .rounded(px(3.))
+                                            .bg(p.raised.gpui())
+                                            .border_1()
+                                            .border_color(p.border.gpui())
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                div()
+                                                    .text_size(px(9.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(if active {
+                                                        p.ink.gpui()
+                                                    } else {
+                                                        p.muted.gpui()
+                                                    })
+                                                    .child(proj_mono),
+                                            ),
+                                    )
+                                    .when(busy, |row| {
+                                        row.child(
+                                            div()
+                                                .size(px(5.))
+                                                .flex_none()
+                                                .rounded_full()
+                                                .bg(p.success.gpui()),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .text_size(px(12.))
+                                            .font_weight(if active {
+                                                FontWeight::MEDIUM
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .text_color(if active {
+                                                p.ink.gpui()
+                                            } else {
+                                                p.muted.gpui()
+                                            })
+                                            .whitespace_nowrap()
+                                            .child(title),
+                                    ),
+                            ),
                     )
                     .when(active, |row| {
                         row.child(
-                            div()
-                                .id(SharedString::from(format!("tb-tab-close-{idx}")))
-                                .size(px(16.))
-                                .flex_none()
-                                .rounded(px(3.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
+                            KitButton::new(SharedString::from(format!("tb-tab-close-{idx}")))
+                                .ghost()
+                                .compact()
+                                .with_size(Size::XSmall)
+                                .size(px(18.))
+                                .p_0()
+                                .rounded(a.radius())
                                 .text_color(p.muted.gpui())
-                                .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
-                                .cursor_pointer()
+                                .accessibility_label("Close tab")
+                                .tooltip("Close tab")
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     cx.stop_propagation();
                                     app.close_tab(&sid_close, window, cx);
@@ -490,84 +512,81 @@ impl RedcodeDesktop {
     ) -> AnyElement {
         let p = a.palette();
         let fg = if active { p.ink.gpui() } else { p.muted.gpui() };
-        div()
-            .id(id)
-            .relative()
+        KitButton::new(id)
+            .ghost()
+            .compact()
+            .with_size(Size::Small)
+            .selected(active)
+            .toggled(active)
             .w(px(46.))
-            .py(px(6.))
+            .h(px(46.))
+            .p_0()
             .rounded(a.radius())
-            .bg(if active {
-                p.selected.gpui()
-            } else {
-                transparent_black()
-            })
             .text_color(fg)
-            .hover(move |st| {
-                st.bg(if active {
-                    p.selected.gpui()
-                } else {
-                    p.hover.gpui()
-                })
-                .text_color(p.ink.gpui())
-            })
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(3.))
-            .cursor_pointer()
+            .when(active, |el| el.bg(p.selected.gpui()))
+            .accessibility_label(label)
+            .tooltip(label)
             .on_click(on_click)
-            .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
-            .when(active, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .top(px(6.))
-                        .bottom(px(6.))
-                        .w(px(2.))
-                        .rounded_full()
-                        .bg(p.ink.gpui()),
-                )
-            })
-            .child(icon.render(px(16.)))
             .child(
                 div()
-                    .text_size(px(10.))
-                    .font_weight(if active {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .child(label),
-            )
-            .when(badge_count > 0, |el| {
-                let txt = if badge_count > 99 {
-                    "99+".to_owned()
-                } else {
-                    badge_count.to_string()
-                };
-                el.child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .right(px(2.))
-                        .px(px(4.))
-                        .h(px(13.))
-                        .rounded_full()
-                        .bg(p.primary.gpui())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(3.))
+                    .when(active, |el| {
+                        el.child(
                             div()
-                                .text_size(px(9.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.on_primary.gpui())
-                                .child(txt),
-                        ),
-                )
-            })
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(6.))
+                                .bottom(px(6.))
+                                .w(px(2.))
+                                .rounded_full()
+                                .bg(p.ink.gpui()),
+                        )
+                    })
+                    .child(icon.render(px(16.)))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_weight(if active {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .child(label),
+                    )
+                    .when(badge_count > 0, |el| {
+                        let txt = if badge_count > 99 {
+                            "99+".to_owned()
+                        } else {
+                            badge_count.to_string()
+                        };
+                        el.child(
+                            div()
+                                .absolute()
+                                .top(px(2.))
+                                .right(px(2.))
+                                .px(px(4.))
+                                .h(px(13.))
+                                .rounded_full()
+                                .bg(p.primary.gpui())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .text_size(px(9.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.on_primary.gpui())
+                                        .child(txt),
+                                ),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 
@@ -864,16 +883,21 @@ impl RedcodeDesktop {
             .items_center()
             .gap(px(12.))
             .child(
-                div()
-                    .id("mode-attention")
-                    .py(px(6.))
+                KitButton::new("mode-attention")
+                    .ghost()
+                    .compact()
+                    .with_size(Size::XSmall)
+                    .selected(att_active)
+                    .toggled(att_active)
+                    .h(px(28.))
+                    .px(px(4.))
+                    .rounded(px(0.))
                     .border_b_2()
                     .border_color(if att_active {
                         p.ink.gpui()
                     } else {
                         transparent_black()
                     })
-                    .cursor_pointer()
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.sidebar_mode = SidebarMode::Attention;
                         cx.notify();
@@ -886,16 +910,21 @@ impl RedcodeDesktop {
                     ),
             )
             .child(
-                div()
-                    .id("mode-project")
-                    .py(px(6.))
+                KitButton::new("mode-project")
+                    .ghost()
+                    .compact()
+                    .with_size(Size::XSmall)
+                    .selected(proj_active)
+                    .toggled(proj_active)
+                    .h(px(28.))
+                    .px(px(4.))
+                    .rounded(px(0.))
                     .border_b_2()
                     .border_color(if proj_active {
                         p.ink.gpui()
                     } else {
                         transparent_black()
                     })
-                    .cursor_pointer()
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.sidebar_mode = SidebarMode::ByProject;
                         cx.notify();
@@ -956,58 +985,64 @@ impl RedcodeDesktop {
 
                 list = list.child(
                     div()
-                        .id(SharedString::from(format!("proj-hdr-{g_idx}")))
-                        .px(px(6.))
-                        .py(px(4.))
-                        .rounded(a.radius())
-                        .hover(|st| st.bg(p.hover.gpui()))
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(6.))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.toggle_project_collapsed(dir_toggle.clone(), cx);
-                        }))
+                        .gap(px(4.))
                         .child(
-                            div()
-                                .min_w_0()
+                            KitButton::new(SharedString::from(format!("proj-hdr-{g_idx}")))
+                                .ghost()
+                                .compact()
+                                .with_size(Size::XSmall)
+                                .aria_expanded(!collapsed)
                                 .flex_1()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
+                                .min_w_0()
+                                .h(px(28.))
+                                .px(px(6.))
+                                .rounded(a.radius())
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.toggle_project_collapsed(dir_toggle.clone(), cx);
+                                }))
                                 .child(
                                     div()
-                                        .text_color(p.muted.gpui())
-                                        .child(if collapsed {
-                                            RcIcon::ChevronRight.render(px(12.))
-                                        } else {
-                                            RcIcon::ChevronDown.render(px(12.))
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .size(px(18.))
-                                        .rounded(a.radius())
-                                        .bg(p.raised.gpui())
-                                        .border_1()
-                                        .border_color(p.border.gpui())
+                                        .w_full()
+                                        .min_w_0()
                                         .flex()
                                         .items_center()
-                                        .justify_center()
+                                        .gap(px(6.))
                                         .child(
-                                            a.text(TextRole::Caption)
-                                                .font_weight(FontWeight::SEMIBOLD)
+                                            div()
                                                 .text_color(p.muted.gpui())
-                                                .child(group.monogram.clone()),
+                                                .child(if collapsed {
+                                                    RcIcon::ChevronRight.render(px(12.))
+                                                } else {
+                                                    RcIcon::ChevronDown.render(px(12.))
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .size(px(18.))
+                                                .rounded(a.radius())
+                                                .bg(p.raised.gpui())
+                                                .border_1()
+                                                .border_color(p.border.gpui())
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    a.text(TextRole::Caption)
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(p.muted.gpui())
+                                                        .child(group.monogram.clone()),
+                                                ),
+                                        )
+                                        .child(
+                                            div().flex_1().min_w_0().overflow_hidden().child(
+                                                Text::new(a, truncate_chars(&group.label, 22))
+                                                    .role(TextRole::Caption)
+                                                    .medium(true),
+                                            ),
                                         ),
-                                )
-                                .child(
-                                    div().flex_1().min_w_0().overflow_hidden().child(
-                                        Text::new(a, truncate_chars(&group.label, 22))
-                                            .role(TextRole::Caption)
-                                            .medium(true),
-                                    ),
                                 ),
                         )
                         .child(
@@ -1034,60 +1069,61 @@ impl RedcodeDesktop {
                         );
 
                         list = list.child(
-                            div()
-                                .id(SharedString::from(format!("ses-row-{sid}")))
+                            KitButton::new(SharedString::from(format!("ses-row-{sid}")))
+                                .ghost()
+                                .compact()
+                                .with_size(Size::XSmall)
+                                .selected(active)
+                                .w_full()
+                                .h(px(28.))
                                 .pl(px(22.))
                                 .pr(px(8.))
-                                .py(px(5.))
                                 .rounded(a.radius())
-                                .bg(if active {
-                                    p.selected.gpui()
-                                } else {
-                                    transparent_black()
-                                })
-                                .hover(|st| {
-                                    st.bg(if active {
-                                        p.selected.gpui()
-                                    } else {
-                                        p.hover.gpui()
-                                    })
-                                })
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(6.))
-                                .cursor_pointer()
+                                .when(active, |btn| btn.bg(p.selected.gpui()))
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     app.select_session(sid.clone(), window, cx);
                                 }))
                                 .child(
                                     div()
-                                        .flex_1()
+                                        .w_full()
                                         .min_w_0()
                                         .flex()
                                         .items_center()
+                                        .justify_between()
                                         .gap(px(6.))
-                                        .when(needs_attention || is_running, |r| {
-                                            r.child(div().size(px(6.)).rounded_full().bg(
-                                                if needs_attention {
-                                                    p.primary.gpui()
-                                                } else {
-                                                    p.success.gpui()
-                                                },
-                                            ))
-                                        })
                                         .child(
-                                            div().flex_1().min_w_0().overflow_hidden().child(
-                                                Text::new(a, title)
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .when(needs_attention || is_running, |r| {
+                                                    r.child(div().size(px(6.)).rounded_full().bg(
+                                                        if needs_attention {
+                                                            p.primary.gpui()
+                                                        } else {
+                                                            p.success.gpui()
+                                                        },
+                                                    ))
+                                                })
+                                                .child(
+                                                    div().flex_1().min_w_0().overflow_hidden().child(
+                                                        Text::new(a, title)
+                                                            .role(TextRole::Caption)
+                                                            .medium(active || needs_attention)
+                                                            .muted(!active && !needs_attention && !is_running),
+                                                    ),
+                                                ),
+                                        )
+                                        .when(!age.is_empty(), |row| {
+                                            row.child(
+                                                Text::new(a, age)
                                                     .role(TextRole::Caption)
-                                                    .medium(active || needs_attention)
-                                                    .muted(!active && !needs_attention && !is_running),
-                                            ),
-                                        ),
-                                )
-                                .when(!age.is_empty(), |row| {
-                                    row.child(Text::new(a, age).role(TextRole::Caption).muted(true))
-                                }),
+                                                    .muted(true),
+                                            )
+                                        }),
+                                ),
                         );
                     }
                     if group.sessions.len() > 5 {
@@ -1127,72 +1163,83 @@ impl RedcodeDesktop {
                         );
 
                         list = list.child(
-                            div()
-                                .id(SharedString::from(format!("rec-{sid}")))
+                            KitButton::new(SharedString::from(format!("rec-{sid}")))
+                                .ghost()
+                                .compact()
+                                .with_size(Size::XSmall)
+                                .selected(active)
+                                .w_full()
+                                .h(px(46.))
                                 .px(px(6.))
-                                .py(px(5.))
+                                .py(px(4.))
                                 .rounded(a.radius())
-                                .bg(if active {
-                                    p.selected.gpui()
-                                } else {
-                                    transparent_black()
-                                })
-                                .hover(|st| st.bg(p.hover.gpui()))
-                                .flex()
-                                .items_start()
-                                .gap(px(8.))
-                                .cursor_pointer()
+                                .when(active, |btn| btn.bg(p.selected.gpui()))
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     app.select_session(sid.clone(), window, cx);
                                 }))
                                 .child(
                                     div()
-                                        .mt(px(2.))
-                                        .size(px(18.))
-                                        .rounded(a.radius())
-                                        .bg(p.raised.gpui())
-                                        .border_1()
-                                        .border_color(p.border.gpui())
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            a.text(TextRole::Caption)
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(p.muted.gpui())
-                                                .child(monogram(&group.label)),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
+                                        .w_full()
                                         .min_w_0()
                                         .flex()
-                                        .flex_col()
+                                        .items_start()
+                                        .gap(px(8.))
                                         .child(
                                             div()
+                                                .mt(px(2.))
+                                                .size(px(18.))
+                                                .flex_none()
+                                                .rounded(a.radius())
+                                                .bg(p.raised.gpui())
+                                                .border_1()
+                                                .border_color(p.border.gpui())
                                                 .flex()
                                                 .items_center()
-                                                .justify_between()
-                                                .gap(px(4.))
+                                                .justify_center()
                                                 .child(
-                                                    div().flex_1().min_w_0().overflow_hidden().child(
-                                                        Text::new(a, title)
-                                                            .role(TextRole::Caption)
-                                                            .medium(active)
-                                                            .muted(!active),
-                                                    ),
-                                                )
-                                                .when(!age.is_empty(), |r| {
-                                                    r.child(
-                                                        Text::new(a, age)
-                                                            .role(TextRole::Caption)
-                                                            .muted(true),
-                                                    )
-                                                }),
+                                                    a.text(TextRole::Caption)
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(p.muted.gpui())
+                                                        .child(monogram(&group.label)),
+                                                ),
                                         )
                                         .child(
-                                            Text::new(a, sub).role(TextRole::Caption).muted(true),
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .gap(px(4.))
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .overflow_hidden()
+                                                                .child(
+                                                                    Text::new(a, title)
+                                                                        .role(TextRole::Caption)
+                                                                        .medium(active)
+                                                                        .muted(!active),
+                                                                ),
+                                                        )
+                                                        .when(!age.is_empty(), |r| {
+                                                            r.child(
+                                                                Text::new(a, age)
+                                                                    .role(TextRole::Caption)
+                                                                    .muted(true),
+                                                            )
+                                                        }),
+                                                )
+                                                .child(
+                                                    Text::new(a, sub)
+                                                        .role(TextRole::Caption)
+                                                        .muted(true),
+                                                ),
                                         ),
                                 ),
                         );
@@ -1236,88 +1283,100 @@ impl RedcodeDesktop {
                 );
 
                 list = list.child(
-                    div()
-                        .id(SharedString::from(format!("att-{sid}")))
+                    KitButton::new(SharedString::from(format!("att-{sid}")))
+                        .ghost()
+                        .compact()
+                        .with_size(Size::XSmall)
+                        .selected(active)
+                        .w_full()
+                        .h(px(48.))
                         .px(px(8.))
-                        .py(px(6.))
+                        .py(px(4.))
                         .rounded(a.radius())
-                        .bg(if active {
-                            p.selected.gpui()
-                        } else {
-                            transparent_black()
-                        })
-                        .hover(|st| st.bg(p.hover.gpui()))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .cursor_pointer()
+                        .when(active, |btn| btn.bg(p.selected.gpui()))
                         .on_click(cx.listener(move |app, _, window, cx| {
                             app.select_session(sid_click.clone(), window, cx);
                         }))
                         .child(
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(6.))
+                                .flex_col()
+                                .gap(px(2.))
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
                                         .flex()
                                         .items_center()
+                                        .justify_between()
                                         .gap(px(6.))
-                                        .when(needs_attention || is_running, |r| {
-                                            r.child(div().size(px(6.)).rounded_full().bg(
-                                                if needs_attention {
-                                                    p.primary.gpui()
-                                                } else {
-                                                    p.success.gpui()
-                                                },
-                                            ))
-                                        })
                                         .child(
-                                            Text::new(a, truncate_chars(&title_full, 24))
-                                                .role(TextRole::Caption)
-                                                .medium(active || needs_attention)
-                                                .muted(!active && !needs_attention && !is_running),
-                                        ),
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .when(needs_attention || is_running, |r| {
+                                                    r.child(div().size(px(6.)).rounded_full().bg(
+                                                        if needs_attention {
+                                                            p.primary.gpui()
+                                                        } else {
+                                                            p.success.gpui()
+                                                        },
+                                                    ))
+                                                })
+                                                .child(
+                                                    Text::new(a, truncate_chars(&title_full, 24))
+                                                        .role(TextRole::Caption)
+                                                        .medium(active || needs_attention)
+                                                        .muted(
+                                                            !active
+                                                                && !needs_attention
+                                                                && !is_running,
+                                                        ),
+                                                ),
+                                        )
+                                        .when(!age.is_empty(), |r| {
+                                            r.child(
+                                                Text::new(a, age)
+                                                    .role(TextRole::Caption)
+                                                    .muted(true),
+                                            )
+                                        }),
                                 )
-                                .when(!age.is_empty(), |r| {
-                                    r.child(Text::new(a, age).role(TextRole::Caption).muted(true))
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(4.))
                                 .child(
-                                    Text::new(a, truncate_chars(&dir_name, 22))
-                                        .role(TextRole::Caption)
-                                        .muted(true),
-                                )
-                                .when(needs_attention, |r| {
-                                    r.child(
-                                        Badge::new(
-                                            a,
-                                            SharedString::from(format!("att-badge-{sid}")),
-                                            "Needs input",
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(4.))
+                                        .child(
+                                            Text::new(a, truncate_chars(&dir_name, 22))
+                                                .role(TextRole::Caption)
+                                                .muted(true),
                                         )
-                                        .tone(Tone::Warning),
-                                    )
-                                })
-                                .when(!needs_attention && is_running, |r| {
-                                    r.child(
-                                        Badge::new(
-                                            a,
-                                            SharedString::from(format!("run-badge-{sid}")),
-                                            "Running",
-                                        )
-                                        .tone(Tone::Success),
-                                    )
-                                }),
+                                        .when(needs_attention, |r| {
+                                            r.child(
+                                                Badge::new(
+                                                    a,
+                                                    SharedString::from(format!("att-badge-{sid}")),
+                                                    "Needs input",
+                                                )
+                                                .tone(Tone::Warning),
+                                            )
+                                        })
+                                        .when(!needs_attention && is_running, |r| {
+                                            r.child(
+                                                Badge::new(
+                                                    a,
+                                                    SharedString::from(format!("run-badge-{sid}")),
+                                                    "Running",
+                                                )
+                                                .tone(Tone::Success),
+                                            )
+                                        }),
+                                ),
                         ),
                 );
             }
@@ -1450,6 +1509,35 @@ impl RedcodeDesktop {
         let diff_count = self.active_session.diffs.len();
         let is_running =
             self.active_sessions.contains(&session.id) || self.active_session.sending;
+        let running_elapsed = if is_running {
+            let started_ms = self
+                .active_session
+                .messages
+                .iter()
+                .rev()
+                .find_map(|m| match m {
+                    SessionMessage::Assistant { time: Some(t), .. } if t.completed.is_none() => {
+                        t.created
+                    }
+                    _ => None,
+                })
+                .or_else(|| session.time.as_ref().and_then(|t| t.updated));
+            started_ms.and_then(|start| {
+                let start_ms = if start < 10_000_000_000 {
+                    start.saturating_mul(1000)
+                } else {
+                    start
+                };
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?
+                    .as_millis() as u64;
+                let diff = now_ms.saturating_sub(start_ms);
+                (diff > 0 && diff < 86_400_000).then(|| format_elapsed_ms(diff as i64))
+            })
+        } else {
+            None
+        };
         let has_pending_requests =
             !self.active_session.permissions.is_empty() || !self.active_session.forms.is_empty();
         let is_renaming = self.renaming_session_id.as_deref() == Some(session.id.as_str());
@@ -1571,15 +1659,15 @@ impl RedcodeDesktop {
                             .child(self.render_session_ancestor_trail(session, a, cx))
                             .child({
                                 let sid_inline_ren = session.id.clone();
-                                div()
-                                    .id("hdr-session-title-rename")
+                                KitButton::new("hdr-session-title-rename")
+                                    .ghost()
+                                    .compact()
+                                    .with_size(Size::XSmall)
+                                    .h(px(24.))
+                                    .px(px(6.))
                                     .min_w_0()
-                                    .overflow_hidden()
-                                    .px(px(4.))
-                                    .py(px(2.))
                                     .rounded(a.radius())
-                                    .hover(|st| st.bg(p.hover.gpui()))
-                                    .cursor_pointer()
+                                    .tooltip("Rename session")
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.begin_rename_session(
                                             sid_inline_ren.clone(),
@@ -1606,13 +1694,15 @@ impl RedcodeDesktop {
                                     p.muted.gpui()
                                 };
                                 row.child(
-                                    div()
-                                        .id("session-ctx-pct")
-                                        .px(px(5.))
-                                        .py(px(2.))
+                                    KitButton::new("session-ctx-pct")
+                                        .ghost()
+                                        .compact()
+                                        .with_size(Size::XSmall)
+                                        .h(px(24.))
+                                        .px(px(6.))
                                         .rounded(a.radius())
-                                        .hover(|st| st.bg(p.hover.gpui()))
-                                        .cursor_pointer()
+                                        .text_color(pct_color)
+                                        .tooltip("Inspect context window usage")
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.open_inspector_ext(
                                                 InspectorTab::Context,
@@ -1632,7 +1722,11 @@ impl RedcodeDesktop {
                                 row.child(Text::new(a, format!("· {cost}")).role(TextRole::Caption).muted(true))
                             })
                             .when(is_running, |row| {
-                                row.child(StatusIndicator::new(a, "Running").tone(Tone::Success))
+                                let label = match &running_elapsed {
+                                    Some(dur) => format!("Running · {dur}"),
+                                    None => "Running".to_owned(),
+                                };
+                                row.child(StatusIndicator::new(a, label).tone(Tone::Success))
                             })
                             .when(!is_running && has_pending_requests, |row| {
                                 row.child(
@@ -1641,20 +1735,17 @@ impl RedcodeDesktop {
                             })
                             .when(!is_running && !has_pending_requests, |row| {
                                 row.child(
-                                    div()
-                                        .id("hdr-install-plugin")
+                                    KitButton::new("hdr-install-plugin")
+                                        .outline()
+                                        .compact()
+                                        .with_size(Size::XSmall)
                                         .h(px(24.))
                                         .px(px(8.))
                                         .rounded(a.radius())
-                                        .border_1()
-                                        .border_color(p.border.gpui())
                                         .bg(p.raised.gpui())
-                                        .hover(|st| st.bg(p.hover.gpui()))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(5.))
-                                        .cursor_pointer()
+                                        .border_color(p.border.gpui())
                                         .text_color(p.ink.gpui())
+                                        .tooltip("Browse and install Creator plugins")
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.creator_subtab = 1;
                                             app.open_inspector_ext(
@@ -1663,11 +1754,17 @@ impl RedcodeDesktop {
                                                 cx,
                                             );
                                         }))
-                                        .child(RcIcon::Extensions.render(px(12.)))
                                         .child(
-                                            Text::new(a, "Install plugin")
-                                                .role(TextRole::Caption)
-                                                .medium(true),
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(5.))
+                                                .child(RcIcon::Extensions.render(px(12.)))
+                                                .child(
+                                                    Text::new(a, "Install plugin")
+                                                        .role(TextRole::Caption)
+                                                        .medium(true),
+                                                ),
                                         ),
                                 )
                             }),
@@ -1804,19 +1901,16 @@ impl RedcodeDesktop {
                             ))
                             .when(is_running, |row| {
                                 row.child(
-                                    div()
-                                        .id("tb-stop")
+                                    KitButton::new("tb-stop")
+                                        .ghost()
+                                        .compact()
+                                        .with_size(Size::Small)
                                         .size(px(28.))
+                                        .p_0()
                                         .rounded(a.radius())
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
                                         .text_color(p.danger.gpui())
-                                        .hover(|st| st.bg(p.hover.gpui()))
-                                        .cursor_pointer()
-                                        .tooltip(|w, cx| {
-                                            Tooltip::new("Stop generation (Esc)").build(w, cx)
-                                        })
+                                        .accessibility_label("Stop generation")
+                                        .tooltip("Stop generation (Esc)")
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.interrupt_active_session(window, cx);
                                         }))
@@ -2047,27 +2141,36 @@ impl RedcodeDesktop {
                         let expanded = self.expanded_work.contains(&id);
                         let toggle_id = id.clone();
                         let mut work_col = div().w_full().flex().flex_col().gap(px(6.)).child(
-                            div()
-                                .id(SharedString::from(format!("work-{id}")))
-                                .py(px(2.))
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.toggle_work_expanded(toggle_id.clone(), cx);
-                                }))
-                                .child(
-                                    Text::new(a, summary)
-                                        .role(TextRole::Caption)
-                                        .medium(true)
-                                        .muted(failed_count == 0),
-                                )
-                                .child(
-                                    Text::new(a, if expanded { "⌃" } else { "⌄" })
-                                        .role(TextRole::Caption)
-                                        .muted(true),
-                                ),
+                            div().flex().items_center().child(
+                                KitButton::new(SharedString::from(format!("work-{id}")))
+                                    .ghost()
+                                    .compact()
+                                    .with_size(Size::XSmall)
+                                    .h(px(24.))
+                                    .px(px(4.))
+                                    .rounded(a.radius())
+                                    .aria_expanded(expanded)
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.toggle_work_expanded(toggle_id.clone(), cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                Text::new(a, summary)
+                                                    .role(TextRole::Caption)
+                                                    .medium(true)
+                                                    .muted(failed_count == 0),
+                                            )
+                                            .child(
+                                                Text::new(a, if expanded { "⌃" } else { "⌄" })
+                                                    .role(TextRole::Caption)
+                                                    .muted(true),
+                                            ),
+                                    ),
+                            ),
                         );
 
                         if expanded {
@@ -2453,16 +2556,16 @@ impl RedcodeDesktop {
                     .child(
                         div()
                             .w_full()
-                            .rounded(px(14.))
+                            .rounded(px(18.))
                             .bg(p.sunken.gpui())
                             .border_1()
                             .border_color(composer_border)
-                            .px(px(12.))
-                            .pt(px(9.))
-                            .pb(px(7.))
+                            .px(px(14.))
+                            .pt(px(11.))
+                            .pb(px(8.))
                             .flex()
                             .flex_col()
-                            .gap(px(4.))
+                            .gap(px(6.))
                             // Attachments & Comment Chips strip (normal mode only)
                             .when(
                                 !is_shell_mode
@@ -2522,8 +2625,9 @@ impl RedcodeDesktop {
                             .child(
                                 div()
                                     .id("composer-editor-hitbox")
-                                    .min_h(px(24.))
+                                    .min_h(px(36.))
                                     .px(px(2.))
+                                    .py(px(2.))
                                     .cursor_text()
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.composer_input
@@ -2535,7 +2639,7 @@ impl RedcodeDesktop {
                                     .when(is_shell_mode, |row| {
                                         row.child(
                                             div()
-                                                .pt(px(1.))
+                                                .pt(px(2.))
                                                 .text_size(a.text_size(TextRole::Code))
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(p.primary.gpui())
@@ -2545,10 +2649,16 @@ impl RedcodeDesktop {
                                     .child(
                                         div().flex_1().min_w_0().child(
                                             Textarea::new(&self.composer_input)
+                                                .aria_label(if is_shell_mode {
+                                                    "Shell command input"
+                                                } else {
+                                                    "Prompt composer"
+                                                })
                                                 .appearance(false)
                                                 .bordered(false)
                                                 .px_0()
-                                                .py_0()
+                                                .py(px(2.))
+                                                .min_h(px(36.))
                                                 .w_full()
                                                 .text_size(a.text_size(if is_shell_mode {
                                                     TextRole::Code
@@ -2691,83 +2801,81 @@ impl RedcodeDesktop {
                                             )
                                             .when(!is_shell_mode, |row| {
                                                 row.child(
-                                                    div()
-                                                        .id("composer-auto-approve")
+                                                    KitButton::new("composer-auto-approve")
+                                                        .ghost()
+                                                        .compact()
+                                                        .with_size(Size::XSmall)
+                                                        .selected(self.auto_approve)
+                                                        .toggled(self.auto_approve)
                                                         .h(px(24.))
-                                                        .px(px(5.))
+                                                        .px(px(6.))
                                                         .rounded(a.radius())
-                                                        .bg(if self.auto_approve {
-                                                            p.selected.gpui()
-                                                        } else {
-                                                            transparent_black()
-                                                        })
-                                                        .hover(|st| {
-                                                            st.bg(p.hover.gpui())
-                                                                .text_color(p.ink.gpui())
-                                                        })
                                                         .text_color(if self.auto_approve {
                                                             p.ink.gpui()
                                                         } else {
                                                             p.muted.gpui()
                                                         })
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(px(4.))
-                                                        .cursor_pointer()
-                                                        .tooltip(|w, cx| {
-                                                            Tooltip::new(
-                                                                "Toggle auto-approve (Ctrl+Shift+A)",
-                                                            )
-                                                            .build(w, cx)
+                                                        .when(self.auto_approve, |btn| {
+                                                            btn.bg(p.selected.gpui())
                                                         })
+                                                        .accessibility_label(if self.auto_approve {
+                                                            "Auto-approve enabled"
+                                                        } else {
+                                                            "Ask before running tools"
+                                                        })
+                                                        .tooltip(
+                                                            "Toggle auto-approve (Ctrl+Shift+A)",
+                                                        )
                                                         .on_click(cx.listener(
                                                             |app, _, window, cx| {
                                                                 app.toggle_auto_approve(window, cx);
                                                             },
                                                         ))
-                                                        .child(RcIcon::Shield.render(px(13.)))
                                                         .child(
-                                                            Text::new(
-                                                                a,
-                                                                if self.auto_approve {
-                                                                    "Auto"
-                                                                } else {
-                                                                    "Ask"
-                                                                },
-                                                            )
-                                                            .role(TextRole::Caption)
-                                                            .medium(self.auto_approve)
-                                                            .muted(!self.auto_approve),
-                                                        )
-                                                        .child(RcIcon::ChevronDown.render(px(10.))),
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(px(4.))
+                                                                .child(RcIcon::Shield.render(px(13.)))
+                                                                .child(
+                                                                    Text::new(
+                                                                        a,
+                                                                        if self.auto_approve {
+                                                                            "Auto"
+                                                                        } else {
+                                                                            "Ask"
+                                                                        },
+                                                                    )
+                                                                    .role(TextRole::Caption)
+                                                                    .medium(self.auto_approve)
+                                                                    .muted(!self.auto_approve),
+                                                                )
+                                                                .child(
+                                                                    RcIcon::ChevronDown
+                                                                        .render(px(10.)),
+                                                                ),
+                                                        ),
                                                 )
                                                 .child(
-                                                    div()
-                                                        .id("composer-voice-btn")
+                                                    KitButton::new("composer-voice-btn")
+                                                        .ghost()
+                                                        .compact()
+                                                        .with_size(Size::XSmall)
+                                                        .selected(self.voice_enabled)
+                                                        .toggled(self.voice_enabled)
                                                         .size(px(24.))
+                                                        .p_0()
                                                         .rounded(a.radius())
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
                                                         .text_color(if self.voice_enabled {
                                                             p.ink.gpui()
                                                         } else {
                                                             p.muted.gpui()
                                                         })
-                                                        .bg(if self.voice_enabled {
-                                                            p.selected.gpui()
-                                                        } else {
-                                                            transparent_black()
+                                                        .when(self.voice_enabled, |btn| {
+                                                            btn.bg(p.selected.gpui())
                                                         })
-                                                        .hover(|st| {
-                                                            st.bg(p.hover.gpui())
-                                                                .text_color(p.ink.gpui())
-                                                        })
-                                                        .cursor_pointer()
-                                                        .tooltip(|w, cx| {
-                                                            Tooltip::new("Toggle voice input")
-                                                                .build(w, cx)
-                                                        })
+                                                        .accessibility_label("Toggle voice input")
+                                                        .tooltip("Toggle voice input")
                                                         .on_click(cx.listener(|app, _, _, cx| {
                                                             app.voice_enabled = !app.voice_enabled;
                                                             app.persist_prefs();
@@ -2780,58 +2888,61 @@ impl RedcodeDesktop {
                                                 let has_draft = !draft_now.trim().is_empty()
                                                     || !self.composer_comments.is_empty()
                                                     || !self.composer_attachments.is_empty();
-                                                div()
-                                                    .id("btn-send-prompt")
+                                                let tip = if is_stopping {
+                                                    "Stop generation & take back (Esc)"
+                                                } else if is_shell_mode {
+                                                    "Run shell command (Enter)"
+                                                } else {
+                                                    "Send (Enter · Shift+Enter for newline)"
+                                                };
+                                                let btn = KitButton::new("btn-send-prompt")
+                                                    .compact()
+                                                    .with_size(Size::Size(px(28.)))
                                                     .size(px(28.))
+                                                    .p_0()
+                                                    .rounded(px(999.))
                                                     .rounded_full()
-                                                    .bg(if is_stopping {
-                                                        p.danger.gpui()
-                                                    } else if has_draft {
-                                                        p.primary.gpui()
+                                                    .disabled(self.active_session.sending)
+                                                    .accessibility_label(if is_stopping {
+                                                        "Stop generation"
+                                                    } else if is_shell_mode {
+                                                        "Run shell command"
                                                     } else {
-                                                        p.ink.gpui()
+                                                        "Send prompt"
                                                     })
-                                                    .text_color(if is_stopping || has_draft {
-                                                        p.on_primary.gpui()
-                                                    } else {
-                                                        p.canvas.gpui()
-                                                    })
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .when(self.active_session.sending, |el| {
-                                                        el.opacity(0.5)
-                                                    })
-                                                    .when(!self.active_session.sending, |el| {
-                                                        el.cursor_pointer().on_click(cx.listener(
-                                                            move |app, _, window, cx| {
-                                                                if is_stopping {
-                                                                    app.stop_or_take_back(
-                                                                        window, cx,
-                                                                    );
-                                                                } else {
-                                                                    app.send_prompt(window, cx);
-                                                                }
-                                                            },
-                                                        ))
-                                                    })
-                                                    .tooltip(move |w, cx| {
-                                                        Tooltip::new(if is_stopping {
-                                                            "Stop generation & take back (Esc)"
-                                                        } else if is_shell_mode {
-                                                            "Run shell command (Enter)"
-                                                        } else {
-                                                            "Send (Enter · Shift+Enter for newline)"
-                                                        })
-                                                        .build(w, cx)
-                                                    })
+                                                    .tooltip(tip)
+                                                    .on_click(cx.listener(
+                                                        move |app, _, window, cx| {
+                                                            if is_stopping {
+                                                                app.stop_or_take_back(window, cx);
+                                                            } else {
+                                                                app.send_prompt(window, cx);
+                                                            }
+                                                        },
+                                                    ))
                                                     .child(if is_stopping {
                                                         RcIcon::Stop.render(px(13.))
                                                     } else if is_shell_mode {
                                                         RcIcon::ArrowUndoDown.render(px(14.))
                                                     } else {
                                                         RcIcon::ArrowUp.render(px(15.))
-                                                    })
+                                                    });
+                                                if is_stopping {
+                                                    btn.danger()
+                                                        .bg(p.danger.gpui())
+                                                        .border_color(p.danger.gpui())
+                                                        .text_color(p.on_primary.gpui())
+                                                } else if has_draft {
+                                                    btn.primary()
+                                                        .bg(p.primary.gpui())
+                                                        .border_color(p.primary.gpui())
+                                                        .text_color(p.on_primary.gpui())
+                                                } else {
+                                                    btn.primary()
+                                                        .bg(p.ink.gpui())
+                                                        .border_color(p.ink.gpui())
+                                                        .text_color(p.canvas.gpui())
+                                                }
                                             }),
                                     ),
                             ),
@@ -2884,36 +2995,46 @@ impl RedcodeDesktop {
             .flex_col()
             .gap(px(6.))
             .child(
-                div()
-                    .id("task-activity-strip-toggle")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(s.gap_sm())
-                    .cursor_pointer()
+                KitButton::new("task-activity-strip-toggle")
+                    .ghost()
+                    .compact()
+                    .with_size(Size::XSmall)
+                    .w_full()
+                    .h(px(24.))
+                    .px(px(2.))
+                    .rounded(a.radius())
+                    .aria_expanded(self.todos_expanded)
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.toggle_todos_expanded(cx);
                     }))
                     .child(
                         div()
+                            .w_full()
                             .flex()
                             .items_center()
+                            .justify_between()
                             .gap(s.gap_sm())
                             .child(
-                                Text::new(a, "Task activity")
-                                    .role(TextRole::Caption)
-                                    .medium(true),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(s.gap_sm())
+                                    .child(
+                                        Text::new(a, "Task activity")
+                                            .role(TextRole::Caption)
+                                            .medium(true),
+                                    )
+                                    .child(
+                                        Text::new(a, counts.join(" · "))
+                                            .role(TextRole::Caption)
+                                            .muted(true),
+                                    ),
                             )
                             .child(
-                                Text::new(a, counts.join(" · "))
+                                Text::new(a, if self.todos_expanded { "⌃" } else { "⌄" })
                                     .role(TextRole::Caption)
                                     .muted(true),
                             ),
-                    )
-                    .child(
-                        Text::new(a, if self.todos_expanded { "⌃" } else { "⌄" })
-                            .role(TextRole::Caption)
-                            .muted(true),
                     ),
             );
 
@@ -2998,28 +3119,36 @@ impl RedcodeDesktop {
                     for (idx, cmd) in items.into_iter().enumerate() {
                         let name = cmd.name.clone();
                         panel = panel.child(
-                            div()
-                                .id(SharedString::from(format!("slash-opt-{idx}")))
+                            KitButton::new(SharedString::from(format!("slash-opt-{idx}")))
+                                .ghost()
+                                .compact()
+                                .with_size(Size::XSmall)
+                                .w_full()
+                                .h(px(26.))
                                 .px(px(6.))
-                                .py(px(4.))
                                 .rounded(a.radius())
-                                .hover(|st| st.bg(p.hover.gpui()))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(s.gap_sm())
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     app.apply_slash_completion(name.clone(), window, cx);
                                 }))
-                                .child(Text::new(a, format!("/{}", cmd.name)).role(TextRole::Code))
-                                .when_some(cmd.description, |r, d| {
-                                    r.child(
-                                        Text::new(a, truncate_chars(&d, 56))
-                                            .role(TextRole::Caption)
-                                            .muted(true),
-                                    )
-                                }),
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(s.gap_sm())
+                                        .child(
+                                            Text::new(a, format!("/{}", cmd.name))
+                                                .role(TextRole::Code),
+                                        )
+                                        .when_some(cmd.description, |r, d| {
+                                            r.child(
+                                                Text::new(a, truncate_chars(&d, 56))
+                                                    .role(TextRole::Caption)
+                                                    .muted(true),
+                                            )
+                                        }),
+                                ),
                         );
                     }
                 }
@@ -3044,42 +3173,47 @@ impl RedcodeDesktop {
                     for (idx, m) in items.into_iter().enumerate() {
                         let ins = m.insert_text.clone();
                         panel = panel.child(
-                            div()
-                                .id(SharedString::from(format!("mention-opt-{idx}")))
+                            KitButton::new(SharedString::from(format!("mention-opt-{idx}")))
+                                .ghost()
+                                .compact()
+                                .with_size(Size::XSmall)
+                                .w_full()
+                                .h(px(26.))
                                 .px(px(6.))
-                                .py(px(4.))
                                 .rounded(a.radius())
-                                .hover(|st| st.bg(p.hover.gpui()))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(s.gap_sm())
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     app.apply_mention_item(ins.clone(), window, cx);
                                 }))
                                 .child(
                                     div()
+                                        .w_full()
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.))
+                                        .justify_between()
+                                        .gap(s.gap_sm())
                                         .child(
-                                            Badge::new(
-                                                a,
-                                                SharedString::from(format!("mkind-{idx}")),
-                                                m.kind,
-                                            )
-                                            .tone(Tone::Neutral),
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .child(
+                                                    Badge::new(
+                                                        a,
+                                                        SharedString::from(format!("mkind-{idx}")),
+                                                        m.kind,
+                                                    )
+                                                    .tone(Tone::Neutral),
+                                                )
+                                                .child(
+                                                    Text::new(a, truncate_chars(&m.label, 48))
+                                                        .role(TextRole::Code),
+                                                ),
                                         )
                                         .child(
-                                            Text::new(a, truncate_chars(&m.label, 48))
-                                                .role(TextRole::Code),
+                                            Text::new(a, truncate_chars(&m.detail, 32))
+                                                .role(TextRole::Caption)
+                                                .muted(true),
                                         ),
-                                )
-                                .child(
-                                    Text::new(a, truncate_chars(&m.detail, 32))
-                                        .role(TextRole::Caption)
-                                        .muted(true),
                                 ),
                         );
                     }
@@ -3093,7 +3227,6 @@ impl RedcodeDesktop {
         if self.active_session.inbox.is_empty() {
             return div().into_any_element();
         }
-        let p = a.palette();
         let s = a.spatial();
         let mut card = Card::new(a).child(Eyebrow::new(
             a,
@@ -3114,15 +3247,15 @@ impl RedcodeDesktop {
                     .justify_between()
                     .gap(s.gap_sm())
                     .child(
-                        div()
-                            .id(SharedString::from(format!("ibx-edit-{idx}")))
+                        KitButton::new(SharedString::from(format!("ibx-edit-{idx}")))
+                            .ghost()
+                            .compact()
+                            .with_size(Size::XSmall)
                             .flex_1()
                             .min_w_0()
+                            .h(px(26.))
                             .px(px(4.))
-                            .py(px(2.))
                             .rounded(a.radius())
-                            .hover(|st| st.bg(p.hover.gpui()))
-                            .cursor_pointer()
                             .on_click(cx.listener(move |app, _, window, cx| {
                                 app.edit_queue_item_in_composer(
                                     id_edit.clone(),
@@ -3131,20 +3264,27 @@ impl RedcodeDesktop {
                                     cx,
                                 );
                             }))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
                             .child(
-                                Badge::new(
-                                    a,
-                                    SharedString::from(format!("ibx-del-{idx}")),
-                                    item.delivery.clone().unwrap_or_else(|| "queue".into()),
-                                )
-                                .tone(Tone::Info),
-                            )
-                            .child(
-                                Text::new(a, truncate_chars(&preview, 52))
-                                    .role(TextRole::Caption),
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        Badge::new(
+                                            a,
+                                            SharedString::from(format!("ibx-del-{idx}")),
+                                            item.delivery
+                                                .clone()
+                                                .unwrap_or_else(|| "queue".into()),
+                                        )
+                                        .tone(Tone::Info),
+                                    )
+                                    .child(
+                                        Text::new(a, truncate_chars(&preview, 52))
+                                            .role(TextRole::Caption),
+                                    ),
                             ),
                     )
                     .child(
