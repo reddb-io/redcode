@@ -1,5 +1,13 @@
+pub mod activity;
 pub mod address;
+pub mod analysis;
+pub mod binary_tunnel;
 pub mod comment;
+pub mod connection;
+pub mod errors;
+pub mod files;
 pub mod history;
 pub mod ipc;
 pub mod policy;
+pub mod profile;
+pub mod refs;

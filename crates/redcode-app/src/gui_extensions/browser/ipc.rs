@@ -1,5 +1,6 @@
 //! Types-first declarations from `packages/gui-extensions/src/browser/ipc.ts`.
 
+pub use super::connection::{BrowserPaneClient as BrowserPane, PaneEvent};
 use crate::plugin_browser::rpc::Ref as BrowserRef;
 use serde::{Deserialize, Serialize};
 

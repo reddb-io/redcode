@@ -10,5 +10,7 @@ pub mod microsoft_office;
 pub mod pairing;
 pub mod review;
 pub mod sdk;
+pub mod ssh;
 pub mod terminal;
 pub mod updater;
+pub mod wsl;

@@ -163,6 +163,28 @@ getTextLength = "redcode_app::composer::editor::dom::get_text_length"
 setCursorPosition = "redcode_app::composer::editor::dom::set_cursor_position"
 
 [[module]]
+ts = "packages/app/src/composer/editor/interaction.ts"
+status = "ported"
+rust = "composer/editor/interaction.rs"
+module = "redcode_app::composer::editor::interaction"
+ported_at = "2026-12-11T01:25:20Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/composer/editor/interaction.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/composer/editor/interaction.test.ts" = "510ee02451425d0b6b968b731af04e983423d8d0"
+"packages/app/src/composer/editor/interaction.ts" = "3fa142b37ea4492d42a9c169f560f1e9d6a2d420"
+
+[module.symbols]
+ComposerEditorModel = "redcode_app::composer::editor::interaction::ComposerEditorModel"
+ComposerEditorView = "redcode_app::composer::editor::interaction::ComposerEditorView"
+ComposerSelectControl = "redcode_app::composer::editor::interaction::ComposerSelectControl"
+createComposerEditor = "redcode_app::composer::editor::interaction::create_composer_editor"
+createComposerEditorState = "redcode_app::composer::editor::interaction::create_composer_editor_state"
+cyclesAgent = "redcode_app::composer::editor::interaction::cycles_agent"
+shouldHandlePasteAsAttachment = "redcode_app::composer::editor::interaction::should_handle_paste_as_attachment"
+
+[[module]]
 ts = "packages/app/src/composer/history/entry.ts"
 status = "ported"
 rust = "composer/history/entry.rs"
@@ -517,6 +539,28 @@ createPhaseState = "redcode_app::new_session::phase_runner::create_phase_state"
 transitionPhase = "redcode_app::new_session::phase_runner::transition_phase"
 
 [[module]]
+ts = "packages/app/src/new-session/project/selector.tsx"
+status = "ported"
+rust = "new_session/project/selector.rs"
+module = "redcode_app::new_session::project::selector"
+ported_at = "2026-12-11T01:27:33Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/new-session/project/selector.test.tsx"]
+
+[module.ts_blobs]
+"packages/app/src/new-session/project/selector.test.tsx" = "219c6e037b59b6d77e7e16f36abd4838e56e06fd"
+"packages/app/src/new-session/project/selector.tsx" = "d50bcc9da1e7dab068fc7da193e5311fb934918f"
+
+[module.symbols]
+PromptProject = "redcode_app::new_session::project::selector::PromptProject"
+PromptProjectAddButton = "new_session::project::selector::prompt_project_add_button"
+PromptProjectController = "redcode_app::new_session::project::selector::PromptProjectController"
+PromptProjectControls = "redcode_app::new_session::project::selector::PromptProjectControls"
+PromptProjectSelector = "new_session::project::selector::prompt_project_selector"
+createProjectSelectorServices = "redcode_app::new_session::project::selector::create_project_selector_services"
+createPromptProjectController = "redcode_app::new_session::project::selector::create_prompt_project_controller"
+
+[[module]]
 ts = "packages/app/src/new-session/workspace/controller.ts"
 status = "ported"
 rust = "new_session/workspace/controller.rs"
@@ -688,6 +732,20 @@ tests = ["packages/app/test-browser/animated-presence-state.test.ts"]
 
 [module.symbols]
 createAnimatedPresence = "redcode_app::runtime::animated_presence::create_animated_presence"
+
+[[module]]
+ts = "packages/app/src/runtime/extension/embeds.tsx"
+status = "ported"
+rust = "runtime/extension/embeds.rs"
+module = "redcode_app::runtime::extension::embeds"
+ported_at = "2026-12-11T01:33:09Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/extension/embeds.tsx" = "61a25ba917e8c69d4a7d809152da62d5ab753166"
+
+[module.symbols]
+createEmbeds = "redcode_app::runtime::extension::embeds::create_embeds"
 
 [[module]]
 ts = "packages/app/src/runtime/extension/ipc.ts"
@@ -1052,6 +1110,45 @@ authTokenFromCredentials = "redcode_app::runtime::server::api::auth_token_from_c
 createApiForServer = "redcode_app::runtime::server::api::create_api_for_server"
 
 [[module]]
+ts = "packages/app/src/runtime/server/client.tsx"
+status = "ported"
+rust = "runtime/server/client.rs"
+module = "redcode_app::runtime::server::client"
+ported_at = "2026-12-11T01:34:15Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/client.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/client.test.ts" = "1089ce7e21c85f043128548ad825e522fc588b38"
+"packages/app/src/runtime/server/client.tsx" = "07efbc7f2cf64206f3d759fb7ca11b93cd541ba4"
+
+[module.symbols]
+LocationContext = "redcode_app::runtime::server::client::LocationContext"
+OpenCodeEventStream = "redcode_app::runtime::server::client::OpenCodeEventStream"
+ServerConnectionStatus = "redcode_app::runtime::server::client::ServerConnectionStatus"
+ServerSDK = "redcode_app::runtime::server::client::ServerSDK"
+createOpenCodeEventSource = "redcode_app::runtime::server::client::create_open_code_event_source"
+createServerSdkContext = "redcode_app::runtime::server::client::create_server_sdk_context"
+createServerTransport = "redcode_app::runtime::server::client::create_server_transport"
+useServerSDK = "redcode_app::runtime::server::client::use_server_sdk"
+
+[[module]]
+ts = "packages/app/src/runtime/server/current.tsx"
+status = "ported"
+rust = "runtime/server/current.rs"
+module = "redcode_app::runtime::server::current"
+ported_at = "2026-12-11T01:34:15Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/current.tsx" = "93a9ca8054633a1db1edeca5aeba51825e5f9f0b"
+
+[module.symbols]
+ServerProvider = "redcode_app::runtime::server::current::ServerProvider"
+useData = "runtime::server::current::use_data"
+useServer = "runtime::server::current::use_server"
+
+[[module]]
 ts = "packages/app/src/runtime/server/data.ts"
 status = "ported"
 rust = "runtime/server/data.rs"
@@ -1109,6 +1206,22 @@ bootstrapGlobal = "redcode_app::runtime::server::global_sync::bootstrap::bootstr
 loadLspQuery = "redcode_app::runtime::server::global_sync::bootstrap::load_lsp_query"
 loadPathQuery = "redcode_app::runtime::server::global_sync::bootstrap::load_path_query"
 loadProjectsQuery = "redcode_app::runtime::server::global_sync::bootstrap::load_projects_query"
+
+[[module]]
+ts = "packages/app/src/runtime/server/global-sync/child-store.ts"
+status = "ported"
+rust = "runtime/server/global_sync/child_store.rs"
+module = "redcode_app::runtime::server::global_sync::child_store"
+ported_at = "2026-12-11T01:34:15Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/global-sync/child-store.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/global-sync/child-store.test.ts" = "742e8e0e63818c62583f128963314579f8e5e977"
+"packages/app/src/runtime/server/global-sync/child-store.ts" = "1266e084884701ea9f6d471dace63300b1e8b60d"
+
+[module.symbols]
+createChildStoreManager = "redcode_app::runtime::server::global_sync::child_store::create_child_store_manager"
 
 [[module]]
 ts = "packages/app/src/runtime/server/global-sync/eviction.ts"
@@ -1239,6 +1352,21 @@ tests = ["packages/app/src/runtime/server/image.test.ts"]
 
 [module.symbols]
 readLocalImage = "redcode_app::runtime::server::image::read_local_image"
+
+[[module]]
+ts = "packages/app/src/runtime/server/intelligence.ts"
+status = "ported"
+rust = "runtime/server/intelligence.rs"
+module = "redcode_app::runtime::server::intelligence"
+ported_at = "2026-12-11T01:34:15Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/intelligence.ts" = "015a2959cbf32c66ea1a2c987fc63b37634e2b18"
+
+[module.symbols]
+intelligenceSettingsKey = "redcode_app::runtime::server::intelligence::intelligence_settings_key"
+useIntelligenceSettings = "redcode_app::runtime::server::intelligence::use_intelligence_settings"
 
 [[module]]
 ts = "packages/app/src/runtime/server/media.ts"
@@ -1384,6 +1512,22 @@ tests = ["packages/app/src/runtime/server/request-queue.test.ts"]
 createRequestQueue = "redcode_app::runtime::server::request_queue::create_request_queue"
 
 [[module]]
+ts = "packages/app/src/runtime/server/runtime.tsx"
+status = "ported"
+rust = "runtime/server/runtime.rs"
+module = "redcode_app::runtime::server::runtime"
+ported_at = "2026-12-11T01:34:15Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/runtime.tsx" = "a2cfe9fad1bfb4ba3761ffc2e209a2f5495c709b"
+
+[module.symbols]
+ServerCtx = "redcode_app::runtime::server::runtime::ServerCtx"
+useServerCtx = "redcode_app::runtime::server::runtime::use_server_ctx"
+"{ use: useGlobal, provider: GlobalProvider }" = "runtime::server::runtime::GlobalRuntime"
+
+[[module]]
 ts = "packages/app/src/runtime/server/scope.ts"
 status = "ported"
 rust = "runtime/server/scope.rs"
@@ -1474,6 +1618,25 @@ ConnectionSyncEvent = "redcode_app::runtime::server::server_sync::machine::Conne
 ConnectionSyncState = "redcode_app::runtime::server::server_sync::machine::ConnectionSyncState"
 ConnectionSyncTransition = "redcode_app::runtime::server::server_sync::machine::ConnectionSyncTransition"
 transitionConnectionSync = "redcode_app::runtime::server::server_sync::machine::transition_connection_sync"
+
+[[module]]
+ts = "packages/app/src/runtime/server/sync.tsx"
+status = "ported"
+rust = "runtime/server/sync.rs"
+module = "redcode_app::runtime::server::sync"
+ported_at = "2026-12-11T01:34:15Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/app/src/runtime/server/global-sync/child-store.test.ts"]
+
+[module.ts_blobs]
+"packages/app/src/runtime/server/global-sync/child-store.test.ts" = "742e8e0e63818c62583f128963314579f8e5e977"
+"packages/app/src/runtime/server/sync.tsx" = "1334c66887c184aaf9c074ea33921e787e4de005"
+
+[module.symbols]
+QueryOptionsApi = "redcode_app::runtime::server::sync::QueryOptionsApi"
+ServerSync = "redcode_app::runtime::server::sync::ServerSync"
+createServerSyncContext = "redcode_app::runtime::server::sync::create_server_sync_context"
+createServerSyncContextInner = "redcode_app::runtime::server::sync::create_server_sync_context_inner"
 
 [[module]]
 ts = "packages/app/src/runtime/server/types.ts"
@@ -3097,6 +3260,28 @@ pageNote = "redcode_app::gui_extensions::browser::comment::page_note"
 readHref = "redcode_app::gui_extensions::browser::comment::read_href"
 
 [[module]]
+ts = "packages/gui-extensions/src/browser/connection.ts"
+status = "ported"
+rust = "gui_extensions/browser/connection.rs"
+module = "redcode_app::gui_extensions::browser::connection"
+ported_at = "2026-12-11T01:33:31Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/browser/connection.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/browser/connection.test.ts" = "40bfd21c79c1c3b6539d68ed763cb0f90f9348ed"
+"packages/gui-extensions/src/browser/connection.ts" = "7d3478de9c1f230484934633615ca285d1ee4021"
+
+[module.symbols]
+Connection = "redcode_app::gui_extensions::browser::connection::Connection"
+InspectEvent = "redcode_app::gui_extensions::browser::connection::InspectEvent"
+PageEvent = "redcode_app::gui_extensions::browser::connection::PageEvent"
+Registration = "redcode_app::gui_extensions::browser::connection::Registration"
+Zoom = "redcode_app::gui_extensions::browser::connection::Zoom"
+createConnection = "redcode_app::gui_extensions::browser::connection::create_connection"
+unavailable = "redcode_app::gui_extensions::browser::connection::unavailable"
+
+[[module]]
 ts = "packages/gui-extensions/src/browser/history.ts"
 status = "ported"
 rust = "gui_extensions/browser/history.rs"
@@ -3257,6 +3442,28 @@ invalidatesExecutionGraph = "redcode_app::gui_extensions::execution::model::inva
 isLive = "redcode_app::gui_extensions::execution::model::is_live"
 
 [[module]]
+ts = "packages/gui-extensions/src/file/artifact.ts"
+status = "ported"
+rust = "gui_extensions/file/artifact.rs"
+module = "redcode_app::gui_extensions::file::artifact"
+ported_at = "2026-12-11T01:33:23Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/gui-extensions/src/file/artifact.test.ts"]
+
+[module.ts_blobs]
+"packages/gui-extensions/src/file/artifact.test.ts" = "d7b7466204f316d37009862bc80ff7477963e0f3"
+"packages/gui-extensions/src/file/artifact.ts" = "09d5eff9a943469ebc1ae3eea600c57aa32003e0"
+
+[module.symbols]
+FrontmatterProperty = "redcode_app::gui_extensions::file::artifact::FrontmatterProperty"
+blobUrlFromContent = "redcode_app::gui_extensions::file::artifact::blob_url_from_content"
+bytesFromContent = "redcode_app::gui_extensions::file::artifact::bytes_from_content"
+contentBytes = "redcode_app::gui_extensions::file::artifact::content_bytes"
+parseDelimited = "redcode_app::gui_extensions::file::artifact::parse_delimited"
+resolveArtifactPath = "redcode_app::gui_extensions::file::artifact::resolve_artifact_path"
+splitFrontmatter = "redcode_app::gui_extensions::file::artifact::split_frontmatter"
+
+[[module]]
 ts = "packages/gui-extensions/src/file/path.ts"
 status = "ported"
 rust = "gui_extensions/file/path.rs"
@@ -3403,7 +3610,7 @@ ts = "packages/gui-extensions/src/microsoft-office/worker-rpc.ts"
 status = "ported"
 rust = "gui_extensions/microsoft_office/worker_rpc.rs"
 module = "redcode_app::gui_extensions::microsoft_office::worker_rpc"
-ported_at = "2026-12-10T17:22:32Z"
+ported_at = "2026-12-11T01:33:38Z"
 ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 
 [module.ts_blobs]
@@ -3537,6 +3744,20 @@ TokenId = "redcode_app::gui_extensions::sdk::core::TokenId"
 TokenValue = "redcode_app::gui_extensions::sdk::core::TokenValue"
 Tokens = "redcode_app::gui_extensions::sdk::core::Tokens"
 Usable = "redcode_app::gui_extensions::sdk::core::Usable"
+
+[[module]]
+ts = "packages/gui-extensions/src/ssh/target.ts"
+status = "ported"
+rust = "gui_extensions/ssh/target.rs"
+module = "redcode_app::gui_extensions::ssh::target"
+ported_at = "2026-12-11T01:28:45Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/ssh/target.ts" = "157b2247e7075f4b3fc9a3a44be8acef64dfae95"
+
+[module.symbols]
+connectionTarget = "redcode_app::gui_extensions::ssh::target::connection_target"
 
 [[module]]
 ts = "packages/gui-extensions/src/terminal/persistent-connection.ts"
@@ -6478,6 +6699,47 @@ boundToastDescription = "redcode_app::ui::feedback::toast::description::bound_to
 toastDescriptionLimit = "ui::feedback::toast::description::TOAST_DESCRIPTION_LIMIT"
 
 [[module]]
+ts = "packages/ui/src/hooks/create-auto-scroll.tsx"
+status = "ported"
+rust = "ui/hooks/create_auto_scroll.rs"
+module = "redcode_app::ui::hooks::create_auto_scroll"
+ported_at = "2026-12-11T01:25:01Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/hooks/create-auto-scroll.tsx" = "7c213f37e2a7d4beccc7436a8d0397563c2c57d5"
+
+[module.symbols]
+AutoScrollOptions = "redcode_app::ui::hooks::create_auto_scroll::AutoScrollOptions"
+createAutoScroll = "redcode_app::ui::hooks::create_auto_scroll::create_auto_scroll"
+
+[[module]]
+ts = "packages/ui/src/hooks/index.ts"
+status = "ported"
+rust = "ui/hooks/mod.rs"
+module = "redcode_app::ui::hooks"
+ported_at = "2026-12-11T01:25:13Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/hooks/index.ts" = "8ad36c5091995dc94b6f6d2587517fefea216305"
+
+[[module]]
+ts = "packages/ui/src/hooks/use-filtered-list.tsx"
+status = "ported"
+rust = "ui/hooks/use_filtered_list.rs"
+module = "redcode_app::ui::hooks::use_filtered_list"
+ported_at = "2026-12-11T01:25:07Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/hooks/use-filtered-list.tsx" = "4e2bfcb9dc599742499668638bdb3d420ba285ea"
+
+[module.symbols]
+FilteredListProps = "redcode_app::ui::hooks::use_filtered_list::FilteredListProps"
+useFilteredList = "redcode_app::ui::hooks::use_filtered_list::use_filtered_list"
+
+[[module]]
 ts = "packages/ui/src/i18n/en.ts"
 status = "ported"
 rust = "ui/i18n/en.rs"
@@ -6542,6 +6804,140 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 [module.symbols]
 observeReducedMotion = "redcode_app::ui::motion::reduced::observe_reduced_motion"
 prefersReducedMotion = "redcode_app::ui::motion::reduced::prefers_reduced_motion"
+
+[[module]]
+ts = "packages/ui/src/theme/color.ts"
+status = "ported"
+rust = "ui/theme/color.rs"
+module = "redcode_app::ui::theme::color"
+ported_at = "2026-12-11T01:25:52Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/theme/color.ts" = "6b060208d8a6adc0be3388dd0bc8ddb329e98d9c"
+
+[module.symbols]
+blend = "redcode_app::ui::theme::color::blend"
+contrastRatio = "redcode_app::ui::theme::color::contrast_ratio"
+darken = "redcode_app::ui::theme::color::darken"
+fitOklch = "redcode_app::ui::theme::color::fit_oklch"
+generateAlphaScale = "redcode_app::ui::theme::color::generate_alpha_scale"
+generateNeutralScale = "redcode_app::ui::theme::color::generate_neutral_scale"
+generateScale = "redcode_app::ui::theme::color::generate_scale"
+hexToOklch = "redcode_app::ui::theme::color::hex_to_oklch"
+hexToRgb = "redcode_app::ui::theme::color::hex_to_rgb"
+lighten = "redcode_app::ui::theme::color::lighten"
+mixColors = "redcode_app::ui::theme::color::mix_colors"
+oklchToHex = "redcode_app::ui::theme::color::oklch_to_hex"
+oklchToRgb = "redcode_app::ui::theme::color::oklch_to_rgb"
+rgbToHex = "redcode_app::ui::theme::color::rgb_to_hex"
+rgbToOklch = "redcode_app::ui::theme::color::rgb_to_oklch"
+shift = "redcode_app::ui::theme::color::shift"
+withAlpha = "redcode_app::ui::theme::color::with_alpha"
+
+[[module]]
+ts = "packages/ui/src/theme/types.ts"
+status = "ported"
+rust = "ui/theme/types.rs"
+module = "redcode_app::ui::theme::types"
+ported_at = "2026-12-11T01:25:46Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/theme/types.ts" = "2284659b48426bc293c744916583260d3c4aa3f5"
+
+[module.symbols]
+ColorValue = "redcode_app::ui::theme::types::ColorValue"
+CssVarRef = "redcode_app::ui::theme::types::CssVarRef"
+DesktopTheme = "redcode_app::ui::theme::types::DesktopTheme"
+HexColor = "redcode_app::ui::theme::types::HexColor"
+OklchColor = "redcode_app::ui::theme::types::OklchColor"
+ResolvedTheme = "redcode_app::ui::theme::types::ResolvedTheme"
+ResolvedV2Theme = "redcode_app::ui::theme::types::ResolvedV2Theme"
+ThemePaletteColors = "redcode_app::ui::theme::types::ThemePaletteColors"
+ThemeSeedColors = "redcode_app::ui::theme::types::ThemeSeedColors"
+ThemeToken = "redcode_app::ui::theme::types::ThemeToken"
+ThemeVariant = "redcode_app::ui::theme::types::ThemeVariant"
+TokenCategory = "redcode_app::ui::theme::types::TokenCategory"
+V2ColorValue = "redcode_app::ui::theme::types::V2ColorValue"
+
+[[module]]
+ts = "packages/ui/src/theme/v2/avatar.ts"
+status = "ported"
+rust = "ui/theme/v2/avatar.rs"
+module = "redcode_app::ui::theme::v2::avatar"
+ported_at = "2026-12-11T01:25:59Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/theme/v2/avatar.ts" = "52c0cc67acf50e246579eb7d299c849efec015ac"
+
+[module.symbols]
+V2_AVATAR_DARK = "redcode_app::ui::theme::v2::avatar::V2_AVATAR_DARK"
+V2_AVATAR_FG = "redcode_app::ui::theme::v2::avatar::V2_AVATAR_FG"
+V2_AVATAR_LIGHT = "redcode_app::ui::theme::v2::avatar::V2_AVATAR_LIGHT"
+
+[[module]]
+ts = "packages/ui/src/theme/v2/default-primitives.ts"
+status = "ported"
+rust = "ui/theme/v2/default_primitives.rs"
+module = "redcode_app::ui::theme::v2::default_primitives"
+ported_at = "2026-12-11T01:26:05Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/theme/v2/default-primitives.ts" = "45e45f7adf110ae40bfdea725f4eeadd32b7aa94"
+
+[module.symbols]
+V2_PRIMITIVES_DEFAULT = "redcode_app::ui::theme::v2::default_primitives::V2_PRIMITIVES_DEFAULT"
+
+[[module]]
+ts = "packages/ui/src/theme/v2/foreground.ts"
+status = "ported"
+rust = "ui/theme/v2/foreground.rs"
+module = "redcode_app::ui::theme::v2::foreground"
+ported_at = "2026-12-11T01:26:20Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/theme/v2/foreground.ts" = "ad38075c0fddbd2e6366b0a50634a569b99bc9c2"
+
+[module.symbols]
+mapV2Foreground = "redcode_app::ui::theme::v2::foreground::map_v2_foreground"
+
+[[module]]
+ts = "packages/ui/src/theme/v2/mapping.ts"
+status = "ported"
+rust = "ui/theme/v2/mapping.rs"
+module = "redcode_app::ui::theme::v2::mapping"
+ported_at = "2026-12-11T01:26:13Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+
+[module.ts_blobs]
+"packages/ui/src/theme/v2/mapping.ts" = "74cf02a664dad4193bad220480969d843cc07494"
+
+[module.symbols]
+mapV2Semantics = "redcode_app::ui::theme::v2::mapping::map_v2_semantics"
+mergeV2Tokens = "redcode_app::ui::theme::v2::mapping::merge_v2_tokens"
+
+[[module]]
+ts = "packages/ui/src/theme/v2/resolve.ts"
+status = "ported"
+rust = "ui/theme/v2/resolve.rs"
+module = "redcode_app::ui::theme::v2::resolve"
+ported_at = "2026-12-11T01:26:28Z"
+ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
+tests = ["packages/ui/src/theme/v2/resolve.test.ts"]
+
+[module.ts_blobs]
+"packages/ui/src/theme/v2/resolve.test.ts" = "b9af4b835ad32f7d34b89753babae5a33816e28b"
+"packages/ui/src/theme/v2/resolve.ts" = "7c9fdad098de97d9c128a6d834dd4f3eab696ba3"
+
+[module.symbols]
+generateV2Primitives = "redcode_app::ui::theme::v2::resolve::generate_v2_primitives"
+resolveThemeV2 = "redcode_app::ui::theme::v2::resolve::resolve_theme_v2"
+resolveThemeVariantV2 = "redcode_app::ui::theme::v2::resolve::resolve_theme_variant_v2"
+themeV2ToCss = "redcode_app::ui::theme::v2::resolve::theme_v2_to_css"
 
 [[module]]
 ts = "packages/ui/src/typography/text-shimmer/machine.ts"

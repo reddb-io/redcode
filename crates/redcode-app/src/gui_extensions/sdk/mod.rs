@@ -2,6 +2,7 @@
 
 pub mod bridge;
 pub mod core;
+pub mod scope;
 
 pub use crate::composer::schema::{LiveNote, NoteContextItem as ComposerNote};
 pub use crate::runtime::server::types::FileNode;
@@ -131,3 +132,7 @@ pub type IpcClient = crate::runtime::extension::ipc::IpcClientHandle;
 
 /// Types-first alias matching TS `ServerEntry` from `packages/gui-extensions/src/sdk/index.ts`.
 pub type ServerEntry = crate::runtime::server::registry::ServerExtension;
+
+/// Types-first re-exports matching `packages/gui-extensions/src/sdk/index.ts`.
+pub use crate::runtime::extension::embeds::{EmbedProps, Embeds};
+pub use crate::runtime::server::types::FileContent;

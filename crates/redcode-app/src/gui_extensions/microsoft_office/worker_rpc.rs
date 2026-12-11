@@ -110,6 +110,8 @@ enum WorkerToClient {
 pub type WorkerHandler =
     Arc<dyn Fn(Value, AbortSignal) -> BoxFuture<Result<Transfer<Value>, String>> + Send + Sync>;
 
+type QueuedRequest = (u64, String, Option<String>, Value);
+
 pub struct WorkerChannel {
     to_worker: mpsc::UnboundedSender<ClientToWorker>,
     from_worker: Mutex<Option<mpsc::UnboundedReceiver<WorkerToClient>>>,
@@ -124,13 +126,60 @@ impl WorkerChannel {
     }
 }
 
+/// Frees the bitmaps among objects that were moved for a reply nobody takes.
+fn close_bitmaps(transfer: &[Arc<dyn TransferableResource>]) {
+    for item in transfer {
+        item.close();
+    }
+}
+
+fn handle_client_message(
+    msg: ClientToWorker,
+    queue: &mut VecDeque<QueuedRequest>,
+    current: &Option<(u64, AbortSignal)>,
+    to_client_tx: &mpsc::UnboundedSender<WorkerToClient>,
+) {
+    match msg {
+        ClientToWorker::Cancel { id } => {
+            if let Some(pos) = queue.iter().position(|(req_id, _, _, _)| *req_id == id) {
+                queue.remove(pos);
+            }
+            if let Some((curr_id, signal)) = current
+                && *curr_id == id
+            {
+                signal.abort();
+            }
+        }
+        ClientToWorker::Request {
+            id,
+            method,
+            key,
+            input,
+        } => {
+            if let Some(k) = key.as_deref()
+                && let Some(pos) = queue
+                    .iter()
+                    .position(|(_, _, rk, _)| rk.as_deref() == Some(k))
+                && let Some((old_id, _, _, _)) = queue.remove(pos)
+            {
+                let _ = to_client_tx.send(WorkerToClient::Err {
+                    id: old_id,
+                    superseded: true,
+                    message: "Replaced by a newer call".into(),
+                });
+            }
+            queue.push_back((id, method, key, input));
+        }
+    }
+}
+
 /// Starts a worker task that runs calls one at a time, in order, letting messages through between them.
 pub fn serve_worker(handlers: HashMap<String, WorkerHandler>) -> WorkerChannel {
     let (to_worker_tx, mut to_worker_rx) = mpsc::unbounded_channel::<ClientToWorker>();
     let (to_client_tx, to_client_rx) = mpsc::unbounded_channel::<WorkerToClient>();
 
     let task = tokio::spawn(async move {
-        let mut queue: VecDeque<(u64, String, Option<String>, Value)> = VecDeque::new();
+        let mut queue: VecDeque<QueuedRequest> = VecDeque::new();
         let mut current: Option<(u64, AbortSignal)> = None;
         let mut running_rx: Option<oneshot::Receiver<()>> = None;
 
@@ -142,31 +191,7 @@ pub fn serve_worker(handlers: HashMap<String, WorkerHandler>) -> WorkerChannel {
                     let Some(msg) = msg else {
                         break;
                     };
-                    match msg {
-                        ClientToWorker::Cancel { id } => {
-                            if let Some(pos) = queue.iter().position(|(req_id, _, _, _)| *req_id == id) {
-                                queue.remove(pos);
-                            }
-                            if let Some((curr_id, ref signal)) = current
-                                && curr_id == id
-                            {
-                                signal.abort();
-                            }
-                        }
-                        ClientToWorker::Request { id, method, key, input } => {
-                            if let Some(ref k) = key
-                                && let Some(pos) = queue.iter().position(|(_, _, rk, _)| rk.as_deref() == Some(k.as_str()))
-                                && let Some((old_id, _, _, _)) = queue.remove(pos)
-                            {
-                                let _ = to_client_tx.send(WorkerToClient::Err {
-                                    id: old_id,
-                                    superseded: true,
-                                    message: "Replaced by a newer call".into(),
-                                });
-                            }
-                            queue.push_back((id, method, key, input));
-                        }
-                    }
+                    handle_client_message(msg, &mut queue, &current, &to_client_tx);
                 }
 
                 _ = async {
@@ -184,36 +209,13 @@ pub fn serve_worker(handlers: HashMap<String, WorkerHandler>) -> WorkerChannel {
             // Drain any additional immediately queued messages before dispatching the next call
             // so a newer keyed call or cancel arriving in the same tick can supersede it.
             while let Ok(msg) = to_worker_rx.try_recv() {
-                match msg {
-                    ClientToWorker::Cancel { id } => {
-                        if let Some(pos) = queue.iter().position(|(req_id, _, _, _)| *req_id == id) {
-                            queue.remove(pos);
-                        }
-                        if let Some((curr_id, ref signal)) = current
-                            && curr_id == id
-                        {
-                            signal.abort();
-                        }
-                    }
-                    ClientToWorker::Request { id, method, key, input } => {
-                        if let Some(ref k) = key
-                            && let Some(pos) = queue.iter().position(|(_, _, rk, _)| rk.as_deref() == Some(k.as_str()))
-                            && let Some((old_id, _, _, _)) = queue.remove(pos)
-                        {
-                            let _ = to_client_tx.send(WorkerToClient::Err {
-                                id: old_id,
-                                superseded: true,
-                                message: "Replaced by a newer call".into(),
-                            });
-                        }
-                        queue.push_back((id, method, key, input));
-                    }
-                }
+                handle_client_message(msg, &mut queue, &current, &to_client_tx);
             }
 
-            if running_rx.is_none()
-                && let Some((id, method, _key, input)) = queue.pop_front()
-            {
+            while running_rx.is_none() {
+                let Some((id, method, _key, input)) = queue.pop_front() else {
+                    break;
+                };
                 let Some(handler) = handlers.get(&method).cloned() else {
                     let _ = to_client_tx.send(WorkerToClient::Err {
                         id,
@@ -232,9 +234,7 @@ pub fn serve_worker(handlers: HashMap<String, WorkerHandler>) -> WorkerChannel {
                     match res {
                         Ok(transfer) => {
                             if signal.is_aborted() {
-                                for item in &transfer.transfer {
-                                    item.close();
-                                }
+                                close_bitmaps(&transfer.transfer);
                             } else {
                                 let _ = tx.send(WorkerToClient::Ok {
                                     id,
@@ -266,10 +266,15 @@ pub fn serve_worker(handlers: HashMap<String, WorkerHandler>) -> WorkerChannel {
     }
 }
 
+struct PendingCall {
+    tx: oneshot::Sender<Result<Value, WorkerRpcError>>,
+    _cancel_watcher: Option<oneshot::Sender<()>>,
+}
+
 struct ClientInner {
     next: u64,
     failure: Option<WorkerClosedError>,
-    pending: HashMap<u64, oneshot::Sender<Result<Value, WorkerRpcError>>>,
+    pending: HashMap<u64, PendingCall>,
 }
 
 #[derive(Clone)]
@@ -282,15 +287,25 @@ impl WorkerClient {
     fn fail(&self, error: WorkerClosedError) {
         let mut inner = self.inner.lock().unwrap();
         if inner.failure.is_none() {
-            inner.failure = Some(error.clone());
+            inner.failure = Some(error);
         }
         let err = inner.failure.clone().unwrap();
         let drained: Vec<_> = inner.pending.drain().collect();
         drop(inner);
-        for (_, tx) in drained {
-            let _ = tx.send(Err(WorkerRpcError::Closed(err.clone())));
+        for (_, pending) in drained {
+            let _ = pending.tx.send(Err(WorkerRpcError::Closed(err.clone())));
         }
         self.channel.terminate();
+    }
+
+    fn abort_pending(&self, id: u64) {
+        let entry = self.inner.lock().unwrap().pending.remove(&id);
+        if let Some(pending) = entry {
+            let _ = pending.tx.send(Err(WorkerRpcError::Closed(WorkerClosedError(
+                "The call was aborted".into(),
+            ))));
+            let _ = self.channel.to_worker.send(ClientToWorker::Cancel { id });
+        }
     }
 
     pub fn call(
@@ -302,7 +317,7 @@ impl WorkerClient {
         let method = method.into();
         {
             let inner = self.inner.lock().unwrap();
-            if let Some(ref failure) = inner.failure {
+            if let Some(failure) = &inner.failure {
                 let err = WorkerRpcError::Closed(failure.clone());
                 return Box::pin(async move { Err(err) });
             }
@@ -316,11 +331,24 @@ impl WorkerClient {
         }
 
         let (tx, rx) = oneshot::channel();
+        let (stop_tx, stop_rx) = if options.signal.is_some() {
+            let (stop_tx, stop_rx) = oneshot::channel::<()>();
+            (Some(stop_tx), Some(stop_rx))
+        } else {
+            (None, None)
+        };
+
         let id = {
             let mut inner = self.inner.lock().unwrap();
             inner.next += 1;
             let id = inner.next;
-            inner.pending.insert(id, tx);
+            inner.pending.insert(
+                id,
+                PendingCall {
+                    tx,
+                    _cancel_watcher: stop_tx,
+                },
+            );
             id
         };
 
@@ -331,24 +359,40 @@ impl WorkerClient {
             input,
         });
 
+        if let (Some(signal), Some(stop_rx)) = (options.signal.clone(), stop_rx) {
+            let client = self.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    biased;
+                    _ = stop_rx => {}
+                    () = signal.cancelled() => {
+                        client.abort_pending(id);
+                    }
+                }
+            });
+        }
+
         let client = self.clone();
         let signal = options.signal;
         Box::pin(async move {
+            let mut rx = rx;
             if let Some(signal) = signal {
                 tokio::select! {
                     biased;
-                    () = signal.cancelled() => {
-                        client.inner.lock().unwrap().pending.remove(&id);
-                        let _ = client.channel.to_worker.send(ClientToWorker::Cancel { id });
-                        Err(WorkerRpcError::Closed(WorkerClosedError(
-                            "The call was aborted".into(),
-                        )))
-                    }
-                    res = rx => match res {
+                    res = &mut rx => match res {
                         Ok(val) => val,
                         Err(_) => Err(WorkerRpcError::Closed(WorkerClosedError(
                             "The Office engine stopped".into(),
                         ))),
+                    },
+                    () = signal.cancelled() => {
+                        client.abort_pending(id);
+                        match rx.await {
+                            Ok(val) => val,
+                            Err(_) => Err(WorkerRpcError::Closed(WorkerClosedError(
+                                "The call was aborted".into(),
+                            ))),
+                        }
                     }
                 }
             } else {
@@ -388,13 +432,11 @@ pub fn create_worker_client(channel: WorkerChannel) -> WorkerClient {
                     value,
                     transferred,
                 } => {
-                    let tx = reader_client.inner.lock().unwrap().pending.remove(&id);
-                    if let Some(tx) = tx {
-                        let _ = tx.send(Ok(value));
+                    let pending = reader_client.inner.lock().unwrap().pending.remove(&id);
+                    if let Some(pending) = pending {
+                        let _ = pending.tx.send(Ok(value));
                     } else {
-                        for item in &transferred {
-                            item.close();
-                        }
+                        close_bitmaps(&transferred);
                     }
                 }
                 WorkerToClient::Err {
@@ -402,18 +444,19 @@ pub fn create_worker_client(channel: WorkerChannel) -> WorkerClient {
                     superseded,
                     message,
                 } => {
-                    let tx = reader_client.inner.lock().unwrap().pending.remove(&id);
-                    if let Some(tx) = tx {
+                    let pending = reader_client.inner.lock().unwrap().pending.remove(&id);
+                    if let Some(pending) = pending {
                         let err = if superseded {
                             WorkerRpcError::Superseded(SupersededError(message))
                         } else {
                             WorkerRpcError::Method(message)
                         };
-                        let _ = tx.send(Err(err));
+                        let _ = pending.tx.send(Err(err));
                     }
                 }
             }
         }
+        reader_client.fail(WorkerClosedError("The Office engine stopped".into()));
     });
 
     client
@@ -573,7 +616,10 @@ mod tests {
         assert!(matches!(first.await, Err(WorkerRpcError::Superseded(_))));
         assert_eq!(second.await.unwrap(), json!("second"));
         busy.await.unwrap();
-        let log = client.call("log", Value::Null, CallOptions::default()).await.unwrap();
+        let log = client
+            .call("log", Value::Null, CallOptions::default())
+            .await
+            .unwrap();
         assert_eq!(log["ran"], json!(["sleep", "echo:second"]));
         client.close();
     }
@@ -602,7 +648,10 @@ mod tests {
                 .unwrap(),
             json!("next")
         );
-        let log = client.call("log", Value::Null, CallOptions::default()).await.unwrap();
+        let log = client
+            .call("log", Value::Null, CallOptions::default())
+            .await
+            .unwrap();
         assert_eq!(log["ran"], json!(["sleep", "echo:next"]));
         client.close();
     }
@@ -623,8 +672,14 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(25)).await;
         signal.abort();
         assert!(matches!(call.await, Err(WorkerRpcError::Closed(_))));
-        let log = client.call("log", Value::Null, CallOptions::default()).await.unwrap();
-        assert_eq!(log, json!({ "ran": ["hold"], "aborted": ["hold"], "closed": 0 }));
+        let log = client
+            .call("log", Value::Null, CallOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            log,
+            json!({ "ran": ["hold"], "aborted": ["hold"], "closed": 0 })
+        );
         client.close();
     }
 
@@ -644,8 +699,14 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(20)).await;
         signal.abort();
         assert!(matches!(call.await, Err(WorkerRpcError::Closed(_))));
-        let log = client.call("log", Value::Null, CallOptions::default()).await.unwrap();
-        assert_eq!(log, json!({ "ran": ["paint"], "aborted": [], "closed": 1 }));
+        let log = client
+            .call("log", Value::Null, CallOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            log,
+            json!({ "ran": ["paint"], "aborted": [], "closed": 1 })
+        );
         client.close();
     }
 
@@ -672,7 +733,10 @@ mod tests {
                 .unwrap(),
             json!("after")
         );
-        let log = client.call("log", Value::Null, CallOptions::default()).await.unwrap();
+        let log = client
+            .call("log", Value::Null, CallOptions::default())
+            .await
+            .unwrap();
         assert_eq!(log["ran"], json!(["spin", "echo:after"]));
         client.close();
     }
@@ -690,5 +754,119 @@ mod tests {
                 .await,
             Err(WorkerRpcError::Closed(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn client_closes_transferred_bitmaps_when_reply_crosses_cancel() {
+        let (to_worker_tx, mut to_worker_rx) = mpsc::unbounded_channel::<ClientToWorker>();
+        let (to_client_tx, to_client_rx) = mpsc::unbounded_channel::<WorkerToClient>();
+        let closed = Arc::new(AtomicUsize::new(0));
+        let closed_for_worker = closed.clone();
+
+        let task = tokio::spawn(async move {
+            while let Some(msg) = to_worker_rx.recv().await {
+                match msg {
+                    ClientToWorker::Request {
+                        id,
+                        method,
+                        input,
+                        ..
+                    } => {
+                        if method == "slow" {
+                            // Wait for cancel to arrive on client side, then send a crossed Ok reply with a bitmap.
+                            tokio::time::sleep(Duration::from_millis(20)).await;
+                            let bmp: Arc<dyn TransferableResource> = Arc::new(MockBitmap {
+                                closed: closed_for_worker.clone(),
+                            });
+                            let _ = to_client_tx.send(WorkerToClient::Ok {
+                                id,
+                                value: json!("stale"),
+                                transferred: vec![bmp],
+                            });
+                        } else {
+                            let _ = to_client_tx.send(WorkerToClient::Ok {
+                                id,
+                                value: input,
+                                transferred: Vec::new(),
+                            });
+                        }
+                    }
+                    ClientToWorker::Cancel { .. } => {}
+                }
+            }
+        });
+
+        let client = create_worker_client(WorkerChannel {
+            to_worker: to_worker_tx,
+            from_worker: Mutex::new(Some(to_client_rx)),
+            task: Mutex::new(Some(task)),
+        });
+
+        let signal = AbortSignal::new();
+        let call = client.call(
+            "slow",
+            Value::Null,
+            CallOptions {
+                key: None,
+                signal: Some(signal.clone()),
+            },
+        );
+        signal.abort();
+        assert!(matches!(call.await, Err(WorkerRpcError::Closed(_))));
+
+        assert_eq!(
+            client
+                .call("echo", json!("fresh"), CallOptions::default())
+                .await
+                .unwrap(),
+            json!("fresh")
+        );
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        client.close();
+    }
+
+    #[tokio::test]
+    async fn unknown_method_rejects_without_stalling_following_calls() {
+        let client = start_fixture();
+        let busy = client.call("sleep", json!(20), CallOptions::default());
+        let bad = client.call("missing", Value::Null, CallOptions::default());
+        let good = client.call("echo", json!("ok"), CallOptions::default());
+
+        busy.await.unwrap();
+        assert_eq!(
+            bad.await,
+            Err(WorkerRpcError::Method("Unknown method missing".into()))
+        );
+        assert_eq!(good.await.unwrap(), json!("ok"));
+        client.close();
+    }
+
+    #[tokio::test]
+    async fn already_aborted_signal_rejects_immediately() {
+        let client = start_fixture();
+        let signal = AbortSignal::new();
+        signal.abort();
+        let res = client
+            .call(
+                "echo",
+                json!("never"),
+                CallOptions {
+                    key: None,
+                    signal: Some(signal),
+                },
+            )
+            .await;
+        assert!(matches!(res, Err(WorkerRpcError::Closed(_))));
+        let log = client
+            .call("log", Value::Null, CallOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(log["ran"], json!([]));
+        client.close();
+    }
+
+    #[test]
+    fn movable_buffer_returns_bytes() {
+        assert_eq!(movable_buffer(vec![1, 2, 3]), vec![1, 2, 3]);
     }
 }
