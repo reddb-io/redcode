@@ -93,6 +93,9 @@ impl Render for RedcodeDesktop {
             }))
             .on_action(cx.listener(|app, _: &ToggleThreadSearch, _, cx| {
                 app.thread_search_open = !app.thread_search_open;
+                if !app.thread_search_open {
+                    app.thread_search_match_index = 0;
+                }
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &PromptHistoryPrev, window, cx| {
@@ -117,6 +120,7 @@ impl Render for RedcodeDesktop {
                     cx.notify();
                 } else if app.thread_search_open {
                     app.thread_search_open = false;
+                    app.thread_search_match_index = 0;
                     cx.notify();
                 } else if app.composer_mode == ComposerMode::Shell {
                     app.exit_shell_mode(cx);
@@ -315,7 +319,43 @@ impl RedcodeDesktop {
             );
         }
 
+        let active_tab_move = if self.page == Page::Threads && tab_ids.len() > 1 {
+            self.selected_session_id
+                .as_deref()
+                .and_then(|sid| tab_ids.iter().position(|id| id == sid))
+                .map(|pos| (tab_ids[pos].clone(), pos, tab_ids.len()))
+        } else {
+            None
+        };
+
         tab_strip = tab_strip
+            .when_some(active_tab_move, |row, (sid, pos, len)| {
+                let sid_left = sid.clone();
+                let sid_right = sid;
+                row.child(div().mx(px(2.)).w(px(1.)).h(px(14.)).bg(p.border.gpui()))
+                    .child(icon_button(
+                        a,
+                        "tb-tab-move-left",
+                        RcIcon::ArrowLeft,
+                        "Move tab left",
+                        false,
+                        pos == 0,
+                        cx.listener(move |app, _, _, cx| {
+                            app.move_open_tab(sid_left.clone(), -1, cx);
+                        }),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "tb-tab-move-right",
+                        RcIcon::ArrowRight,
+                        "Move tab right",
+                        false,
+                        pos + 1 >= len,
+                        cx.listener(move |app, _, _, cx| {
+                            app.move_open_tab(sid_right.clone(), 1, cx);
+                        }),
+                    ))
+            })
             .child(icon_button(
                 a,
                 "tb-new-session",
@@ -1551,7 +1591,22 @@ impl RedcodeDesktop {
         } else {
             "Show Internal Notices"
         };
-        let session_actions = vec![
+        let visible_tab_pos = {
+            let visible: Vec<&String> = self
+                .open_tabs
+                .iter()
+                .filter(|id| self.sessions.iter().any(|s| &s.id == *id))
+                .collect();
+            if visible.len() > 1 {
+                visible
+                    .iter()
+                    .position(|id| id.as_str() == session.id.as_str())
+                    .map(|pos| (pos, visible.len()))
+            } else {
+                None
+            }
+        };
+        let mut session_actions = vec![
             GhostMenuItem::new("Rename Session…", {
                 let weak = menu_weak.clone();
                 move |w, cx| {
@@ -1601,6 +1656,60 @@ impl RedcodeDesktop {
                 }
             }),
         ];
+        if let Some((pos, len)) = visible_tab_pos {
+            let sid_move_left = session.id.clone();
+            let sid_move_right = session.id.clone();
+            let mut move_left = GhostMenuItem::new("Move Tab Left", {
+                let weak = menu_weak.clone();
+                move |_, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.move_open_tab(sid_move_left.clone(), -1, cx);
+                    });
+                }
+            });
+            move_left.disabled = pos == 0;
+            let mut move_right = GhostMenuItem::new("Move Tab Right", {
+                let weak = menu_weak.clone();
+                move |_, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.move_open_tab(sid_move_right.clone(), 1, cx);
+                    });
+                }
+            });
+            move_right.disabled = pos + 1 >= len;
+            session_actions.push(move_left);
+            session_actions.push(move_right);
+        }
+
+        let search_needle = if self.thread_search_open {
+            self.thread_search_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_lowercase()
+        } else {
+            String::new()
+        };
+        let projected = project_timeline(&self.active_session.messages, self.show_system_notices);
+        let filtered_entries: Vec<TimelineEntry> = if search_needle.is_empty() {
+            projected.entries
+        } else {
+            projected
+                .entries
+                .into_iter()
+                .filter(|entry| timeline_entry_matches(entry, &search_needle))
+                .collect()
+        };
+        let total_matches = if search_needle.is_empty() {
+            0
+        } else {
+            filtered_entries.len()
+        };
+        let current_match_idx = if total_matches == 0 {
+            0
+        } else {
+            self.thread_search_match_index % total_matches
+        };
 
         let delivery_active = self.inspector_open
             && !self.workbench_launcher_open
@@ -1806,6 +1915,9 @@ impl RedcodeDesktop {
                                 false,
                                 cx.listener(|app, _, _, cx| {
                                     app.thread_search_open = !app.thread_search_open;
+                                    if !app.thread_search_open {
+                                        app.thread_search_match_index = 0;
+                                    }
                                     cx.notify();
                                 }),
                             ))
@@ -1957,6 +2069,7 @@ impl RedcodeDesktop {
                 )
             })
             .when(self.thread_search_open, |hdr| {
+                let has_needle = !search_needle.is_empty();
                 hdr.child(
                     div()
                         .flex()
@@ -1967,46 +2080,55 @@ impl RedcodeDesktop {
                             &self.thread_search_input,
                             "Search in conversation",
                         )))
+                        .when(has_needle, |bar| {
+                            let badge = if total_matches > 0 {
+                                Badge::new(
+                                    a,
+                                    "thread-search-count",
+                                    format!("{} / {}", current_match_idx + 1, total_matches),
+                                )
+                                .tone(Tone::Info)
+                            } else {
+                                Badge::new(a, "thread-search-count", "0 matches")
+                                    .tone(Tone::Warning)
+                            };
+                            bar.child(badge)
+                                .child(icon_button(
+                                    a,
+                                    "btn-thread-search-prev",
+                                    RcIcon::ArrowLeft,
+                                    "Previous match",
+                                    false,
+                                    total_matches == 0,
+                                    cx.listener(move |app, _, _, cx| {
+                                        app.step_thread_search(-1, total_matches, cx);
+                                    }),
+                                ))
+                                .child(icon_button(
+                                    a,
+                                    "btn-thread-search-next",
+                                    RcIcon::ArrowRight,
+                                    "Next match",
+                                    false,
+                                    total_matches == 0,
+                                    cx.listener(move |app, _, _, cx| {
+                                        app.step_thread_search(1, total_matches, cx);
+                                    }),
+                                ))
+                        })
                         .child(
                             Button::new(a, "btn-close-thread-search", "Close")
                                 .variant(ButtonVariant::Ghost)
                                 .size(ControlSize::Sm)
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.thread_search_open = false;
+                                    app.thread_search_match_index = 0;
                                     cx.notify();
                                 })),
                         ),
                 )
             });
 
-        let search_needle = if self.thread_search_open {
-            self.thread_search_input
-                .read(cx)
-                .value()
-                .trim()
-                .to_lowercase()
-        } else {
-            String::new()
-        };
-        let projected = project_timeline(&self.active_session.messages, self.show_system_notices);
-        let filtered_entries: Vec<TimelineEntry> = if search_needle.is_empty() {
-            projected.entries
-        } else {
-            projected
-                .entries
-                .into_iter()
-                .filter(|entry| match entry {
-                    TimelineEntry::User { text, .. }
-                    | TimelineEntry::AssistantReply { text, .. }
-                    | TimelineEntry::SystemNote { text } => {
-                        text.to_lowercase().contains(&search_needle)
-                    }
-                    TimelineEntry::WorkSummary { summary, .. } => {
-                        summary.to_lowercase().contains(&search_needle)
-                    }
-                })
-                .collect()
-        };
         let mut column = div()
             .w_full()
             .max_w(px(740.))
@@ -2049,12 +2171,20 @@ impl RedcodeDesktop {
                     .muted(true),
             );
         } else if filtered_entries.is_empty() {
-            column = column.child(
-                EmptyState::new(a, "empty-thread", session_display_title(session))
-                    .description("Ask anything below with Ctrl+Enter (Shift+Enter for new line)."),
-            );
+            if search_needle.is_empty() {
+                column = column.child(
+                    EmptyState::new(a, "empty-thread", session_display_title(session))
+                        .description("Ask anything below with Ctrl+Enter (Shift+Enter for new line)."),
+                );
+            } else {
+                column = column.child(
+                    EmptyState::new(a, "empty-thread-search", "No matching messages")
+                        .description("Try a different search query or close search to view the full thread."),
+                );
+            }
         } else {
-            for entry in filtered_entries {
+            for (entry_idx, entry) in filtered_entries.into_iter().enumerate() {
+                let is_active_match = !search_needle.is_empty() && entry_idx == current_match_idx;
                 match entry {
                     TimelineEntry::User { id, text } => {
                         let sid_rev = session.id.clone();
@@ -2065,6 +2195,11 @@ impl RedcodeDesktop {
                             div()
                                 .w_full()
                                 .py(px(4.))
+                                .when(is_active_match, |row| {
+                                    row.border_l_2()
+                                        .border_color(p.primary.gpui())
+                                        .pl(px(8.))
+                                })
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
@@ -2138,9 +2273,21 @@ impl RedcodeDesktop {
                         failed_count,
                         steps,
                     } => {
-                        let expanded = self.expanded_work.contains(&id);
+                        let search_matched_work = !search_needle.is_empty()
+                            && work_summary_matches(&summary, &steps, &search_needle);
+                        let expanded = self.expanded_work.contains(&id) || search_matched_work;
                         let toggle_id = id.clone();
-                        let mut work_col = div().w_full().flex().flex_col().gap(px(6.)).child(
+                        let mut work_col = div()
+                            .w_full()
+                            .when(is_active_match, |row| {
+                                row.border_l_2()
+                                    .border_color(p.primary.gpui())
+                                    .pl(px(8.))
+                            })
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
                             div().flex().items_center().child(
                                 KitButton::new(SharedString::from(format!("work-{id}")))
                                     .ghost()
@@ -2196,6 +2343,11 @@ impl RedcodeDesktop {
                         column = column.child(
                             div()
                                 .w_full()
+                                .when(is_active_match, |row| {
+                                    row.border_l_2()
+                                        .border_color(p.primary.gpui())
+                                        .pl(px(8.))
+                                })
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
@@ -2230,7 +2382,14 @@ impl RedcodeDesktop {
                     }
                     TimelineEntry::SystemNote { text } => {
                         column = column.child(
-                            Text::new(a, text).role(TextRole::Caption).muted(true),
+                            div()
+                                .w_full()
+                                .when(is_active_match, |row| {
+                                    row.border_l_2()
+                                        .border_color(p.primary.gpui())
+                                        .pl(px(8.))
+                                })
+                                .child(Text::new(a, text).role(TextRole::Caption).muted(true)),
                         );
                     }
                 }
@@ -2390,6 +2549,11 @@ impl RedcodeDesktop {
         let draft_now = self.composer_input.read(cx).value().to_string();
         let active_popup = detect_composer_popup(&draft_now, self.composer_mode);
         let is_shell_mode = self.composer_mode == ComposerMode::Shell;
+        let draft_mentions = if is_shell_mode {
+            Vec::new()
+        } else {
+            extract_draft_mentions(&draft_now)
+        };
         let is_stopping = is_running
             && draft_now.trim().is_empty()
             && self.composer_comments.is_empty()
@@ -2566,13 +2730,33 @@ impl RedcodeDesktop {
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            // Attachments & Comment Chips strip (normal mode only)
+                            // Attachments, Inline @Mentions & Comment Chips strip (normal mode only)
                             .when(
                                 !is_shell_mode
                                     && (!self.composer_comments.is_empty()
-                                        || !self.composer_attachments.is_empty()),
+                                        || !self.composer_attachments.is_empty()
+                                        || !draft_mentions.is_empty()),
                                 |box_div| {
                                     let mut chips = div().flex().flex_wrap().gap(px(4.));
+                                    for (idx, tok) in draft_mentions.iter().enumerate() {
+                                        let tok_rm = tok.clone();
+                                        chips = chips.child(
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("mention-chip-{idx}")),
+                                                format!("@{} ×", truncate_chars(tok, 36)),
+                                            )
+                                            .variant(ButtonVariant::Secondary)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.remove_draft_mention(
+                                                    tok_rm.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                        );
+                                    }
                                     for (idx, chip) in self.composer_comments.iter().enumerate() {
                                         let cid = chip.id.clone();
                                         chips = chips.child(
@@ -3228,9 +3412,10 @@ impl RedcodeDesktop {
             return div().into_any_element();
         }
         let s = a.spatial();
+        let queue_len = self.active_session.inbox.len();
         let mut card = Card::new(a).child(Eyebrow::new(
             a,
-            format!("Queued / Steering Prompts ({})", self.active_session.inbox.len()),
+            format!("Queued / Steering Prompts ({queue_len})"),
         ));
         for (idx, item) in self.active_session.inbox.iter().enumerate() {
             let preview = item.preview_text();
@@ -3292,6 +3477,34 @@ impl RedcodeDesktop {
                             .flex()
                             .items_center()
                             .gap(px(2.))
+                            .when(queue_len > 1, |row| {
+                                row.child(icon_button(
+                                    a,
+                                    SharedString::from(format!("ibx-up-{idx}")),
+                                    RcIcon::ArrowUp,
+                                    "Move queued prompt up",
+                                    false,
+                                    idx == 0,
+                                    cx.listener(move |app, _, _, cx| {
+                                        if idx > 0 {
+                                            app.move_queue_item(idx, idx - 1, cx);
+                                        }
+                                    }),
+                                ))
+                                .child(icon_button(
+                                    a,
+                                    SharedString::from(format!("ibx-down-{idx}")),
+                                    RcIcon::ArrowDownToLine,
+                                    "Move queued prompt down",
+                                    false,
+                                    idx + 1 >= queue_len,
+                                    cx.listener(move |app, _, _, cx| {
+                                        if idx + 1 < queue_len {
+                                            app.move_queue_item(idx, idx + 1, cx);
+                                        }
+                                    }),
+                                ))
+                            })
                             .child(
                                 Button::new(
                                     a,
@@ -3414,4 +3627,42 @@ impl RedcodeDesktop {
             )
             .into_any_element()
     }
+}
+
+fn work_summary_matches(summary: &str, steps: &[crate::state::ToolStep], needle: &str) -> bool {
+    summary.to_lowercase().contains(needle)
+        || steps.iter().any(|step| {
+            step.name.to_lowercase().contains(needle)
+                || step
+                    .detail
+                    .as_deref()
+                    .is_some_and(|d| d.to_lowercase().contains(needle))
+        })
+}
+
+fn timeline_entry_matches(entry: &TimelineEntry, needle: &str) -> bool {
+    match entry {
+        TimelineEntry::User { text, .. }
+        | TimelineEntry::AssistantReply { text, .. }
+        | TimelineEntry::SystemNote { text } => text.to_lowercase().contains(needle),
+        TimelineEntry::WorkSummary { summary, steps, .. } => {
+            work_summary_matches(summary, steps, needle)
+        }
+    }
+}
+
+fn extract_draft_mentions(draft: &str) -> Vec<String> {
+    let mut mentions = Vec::new();
+    for word in draft.split_whitespace() {
+        if let Some(raw) = word.strip_prefix('@')
+            && !raw.is_empty()
+            && !raw.starts_with('@')
+        {
+            let token = raw.to_owned();
+            if !mentions.contains(&token) {
+                mentions.push(token);
+            }
+        }
+    }
+    mentions
 }

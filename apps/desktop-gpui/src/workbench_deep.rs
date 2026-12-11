@@ -15,7 +15,7 @@ use crate::markdown::render_markdown_body;
 use crate::state::{
     ConnectionState, InspectorTab, directory_basename, session_display_title, truncate_chars,
 };
-use crate::vt100::{AnsiTone, parse_vt100_lines};
+use crate::vt100::{AnsiTone, KeyModifiers, encode_key_to_pty, parse_vt100_lines};
 use redcode_app::gui_extensions::pairing::routes::{PairingRoute, RouteKind, pairing_routes};
 use redcode_app::util::artifact::{ArtifactKind, artifact_kind};
 use redcode_app::util::monitor_label::{MonitorDescriptor, monitor_label};
@@ -1169,17 +1169,87 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    /// Renders a VT100/ANSI color-aware terminal surface using 100% DS tokens + automatic secret redaction.
+    /// Renders an interactive, focusable VT100/ANSI color-aware terminal surface using 100% DS
+    /// tokens, automatic secret redaction, a quick-key DS toolbar, and direct PTY keyboard forwarding.
     pub fn render_vt100_terminal_block(
         &self,
         a: &Appearance,
-        raw_output: &str,
+        raw: &str,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
+        const QUICK_KEYS: [(&str, &str, &str); 6] = [
+            ("vt100-btn-ctrlc", "Ctrl+C", "\x03"),
+            ("vt100-btn-ctrld", "Ctrl+D", "\x04"),
+            ("vt100-btn-ctrll", "Ctrl+L", "\x0c"),
+            ("vt100-btn-tab", "Tab", "\t"),
+            ("vt100-btn-up", "↑", "\x1b[A"),
+            ("vt100-btn-down", "↓", "\x1b[B"),
+        ];
+
         let p = a.palette();
-        let safe_output = redact_text_preview(raw_output);
+        let s = a.spatial();
+        let safe_output = redact_text_preview(raw);
         let parsed = parse_vt100_lines(&safe_output, 250);
+
+        let active_pty = self
+            .active_session
+            .active_pty_id
+            .as_deref()
+            .and_then(|id| self.active_session.ptys.iter().find(|pty| pty.info.id == id))
+            .or_else(|| self.active_session.ptys.first());
+        let has_active_pty = active_pty.is_some();
+        let pty_connected = active_pty.is_some_and(|pty| pty.connected);
+
+        let mut controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                Button::new(a, "vt100-btn-focus", "Focus PTY")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.terminal_focus.focus(window, cx);
+                        cx.notify();
+                    })),
+            );
+
+        for (id, label, seq) in QUICK_KEYS {
+            controls = controls.child(
+                Button::new(a, id, label)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.send_pty_raw_bytes(seq.to_owned(), window, cx);
+                    })),
+            );
+        }
+
+        let toolbar = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(s.gap_sm())
+            .child(controls)
+            .when(has_active_pty, |row| {
+                row.child(
+                    Badge::new(a, "vt100-live-pty-badge", "Live PTY").tone(if pty_connected {
+                        Tone::Success
+                    } else {
+                        Tone::Neutral
+                    }),
+                )
+            });
+
+        let focus_color = p.primary.gpui();
+        let click_focus = self.terminal_focus.clone();
         let mut col = div()
             .id("vt100-screen-scroll")
+            .track_focus(&self.terminal_focus)
+            .tab_stop(true)
             .w_full()
             .max_h(px(360.))
             .overflow_y_scroll()
@@ -1187,16 +1257,39 @@ impl RedcodeDesktop {
             .bg(p.sunken.gpui())
             .border_1()
             .border_color(p.border.gpui())
+            .focus_visible(move |style| style.border_color(focus_color))
             .p(px(10.))
             .flex()
             .flex_col()
-            .gap(px(2.));
+            .gap(px(2.))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                click_focus.focus(window, cx);
+            })
+            .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+                let mods = KeyModifiers {
+                    control: event.keystroke.modifiers.control,
+                    alt: event.keystroke.modifiers.alt,
+                    shift: event.keystroke.modifiers.shift,
+                    platform: event.keystroke.modifiers.platform,
+                };
+                if let Some(seq) = encode_key_to_pty(
+                    event.keystroke.key.as_str(),
+                    event.keystroke.key_char.as_deref(),
+                    mods,
+                ) {
+                    app.send_pty_raw_bytes(seq, window, cx);
+                    cx.stop_propagation();
+                }
+            }));
 
         if parsed.is_empty() || (parsed.len() == 1 && parsed[0].spans.is_empty()) {
             col = col.child(
-                Text::new(a, "Terminal ready — type input below or launch a PTY session.")
-                    .role(TextRole::Code)
-                    .muted(true),
+                Text::new(
+                    a,
+                    "Terminal ready — click Focus PTY to type directly, or launch a PTY session.",
+                )
+                .role(TextRole::Code)
+                .muted(true),
             );
         } else {
             for line in parsed {
@@ -1232,7 +1325,15 @@ impl RedcodeDesktop {
                 col = col.child(row);
             }
         }
-        col.into_any_element()
+
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(toolbar)
+            .child(col)
+            .into_any_element()
     }
 
     /// Compact icon-only Open-in-App SplitButton (`[📁 ⌄]`) matching `gui-extensions/src/file/open-in-app.tsx`.

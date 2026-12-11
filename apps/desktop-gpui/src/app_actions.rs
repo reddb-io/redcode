@@ -1258,6 +1258,34 @@ impl RedcodeDesktop {
         cx.notify();
     }
 
+    pub fn send_pty_raw_bytes(
+        &mut self,
+        data: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = window;
+        let active_tab = self
+            .active_session
+            .active_pty_id
+            .as_deref()
+            .and_then(|id| self.active_session.ptys.iter().find(|p| p.info.id == id))
+            .or_else(|| self.active_session.ptys.first());
+        match active_tab.and_then(|tab| tab.stdin_tx.as_ref()) {
+            Some(tx) => {
+                if !data.is_empty() && tx.send(data).is_err() {
+                    self.status_banner =
+                        Some("Active PTY stream disconnected. Start a new PTY session.".into());
+                }
+            }
+            None => {
+                self.status_banner =
+                    Some("Start a PTY session first to send live keystrokes.".into());
+            }
+        }
+        cx.notify();
+    }
+
     pub fn close_pty_tab(&mut self, pty_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.active_session.ptys.retain(|p| p.info.id != pty_id);
         if self.active_session.active_pty_id.as_deref() == Some(pty_id.as_str()) {
@@ -2068,5 +2096,173 @@ impl RedcodeDesktop {
             }
         })
         .detach();
+    }
+
+    // ---------- Interactive Shortcuts, Thread Search, Mentions, Queue & Tab Reordering ----------
+
+    pub fn start_recording_shortcut(&mut self, action_id: String, cx: &mut Context<Self>) {
+        self.recording_shortcut_id = Some(action_id);
+        cx.notify();
+    }
+
+    pub fn cancel_recording_shortcut(&mut self, cx: &mut Context<Self>) {
+        self.recording_shortcut_id = None;
+        cx.notify();
+    }
+
+    pub fn set_custom_shortcut(
+        &mut self,
+        action_id: String,
+        combo: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        match combo.map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()) {
+            Some(binding) => {
+                self.custom_shortcuts.insert(action_id, binding);
+            }
+            None => {
+                self.custom_shortcuts.remove(&action_id);
+            }
+        }
+        self.recording_shortcut_id = None;
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn reset_custom_shortcuts(&mut self, cx: &mut Context<Self>) {
+        self.custom_shortcuts.clear();
+        self.recording_shortcut_id = None;
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn step_thread_search(
+        &mut self,
+        delta: isize,
+        total_matches: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if total_matches == 0 {
+            self.thread_search_match_index = 0;
+        } else {
+            let total = total_matches as isize;
+            let current = (self.thread_search_match_index % total_matches) as isize;
+            let step = delta.rem_euclid(total);
+            self.thread_search_match_index = ((current + step) % total) as usize;
+        }
+        cx.notify();
+    }
+
+    pub fn remove_draft_mention(
+        &mut self,
+        token: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.composer_input.read(cx).value().to_string();
+        let next = strip_draft_mention(&current, &token);
+        if next != current {
+            self.composer_input
+                .update(cx, |f, cx| f.set_value(next, window, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn move_queue_item(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        let len = self.active_session.inbox.len();
+        if from >= len || to >= len || from == to {
+            return;
+        }
+        let item = self.active_session.inbox.remove(from);
+        self.active_session.inbox.insert(to, item);
+        cx.notify();
+    }
+
+    pub fn move_open_tab(&mut self, session_id: String, delta: isize, cx: &mut Context<Self>) {
+        if delta == 0 {
+            return;
+        }
+        let Some(pos) = self.open_tabs.iter().position(|id| id == &session_id) else {
+            return;
+        };
+        let len = self.open_tabs.len();
+        if len < 2 {
+            return;
+        }
+        let target = (pos as isize)
+            .saturating_add(delta)
+            .clamp(0, (len - 1) as isize) as usize;
+        if target == pos {
+            return;
+        }
+        let tab = self.open_tabs.remove(pos);
+        self.open_tabs.insert(target, tab);
+        self.persist_prefs();
+        cx.notify();
+    }
+}
+
+fn strip_draft_mention(draft: &str, token: &str) -> String {
+    let trimmed = token.trim();
+    let clean = trimmed.strip_prefix('@').unwrap_or(trimmed);
+    if clean.is_empty() {
+        return draft.to_owned();
+    }
+    let needle = format!("@{clean}");
+    let mut removed_any = false;
+    let mut lines: Vec<String> = Vec::new();
+    for line in draft.split('\n') {
+        let mut line_removed = false;
+        let mut kept: Vec<&str> = Vec::new();
+        for part in line.split_whitespace() {
+            if part == needle {
+                removed_any = true;
+                line_removed = true;
+            } else {
+                kept.push(part);
+            }
+        }
+        if line_removed {
+            if !kept.is_empty() {
+                lines.push(kept.join(" "));
+            }
+        } else {
+            lines.push(line.to_owned());
+        }
+    }
+    if !removed_any {
+        let replaced = draft.replacen(&needle, "", 1);
+        let fallback_lines: Vec<String> = replaced
+            .split('\n')
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        return fallback_lines.join("\n").trim().to_owned();
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_draft_mention;
+
+    #[test]
+    fn strip_draft_mention_collapses_whitespace_and_preserves_other_tokens() {
+        assert_eq!(
+            strip_draft_mention("please check @src/app.rs today", "src/app.rs"),
+            "please check today"
+        );
+        assert_eq!(
+            strip_draft_mention("@src/app.rs check this", "@src/app.rs"),
+            "check this"
+        );
+        assert_eq!(
+            strip_draft_mention("check @src/app.rs and @src/app.rs.bak", "src/app.rs"),
+            "check and @src/app.rs.bak"
+        );
+        assert_eq!(
+            strip_draft_mention("line1\n@src/app.rs\nline2", "src/app.rs"),
+            "line1\nline2"
+        );
+        assert_eq!(strip_draft_mention("@src/app.rs", "src/app.rs"), "");
     }
 }

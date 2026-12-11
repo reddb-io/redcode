@@ -2,7 +2,7 @@
 # Every path below is relative to the git repository root.
 
 state_dir = "port"
-upstream = "origin/main"
+upstream = "main"
 conventions = "port/PORTING.md"
 
 roots = [

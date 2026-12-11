@@ -788,7 +788,7 @@ impl RedcodeDesktop {
             .and_then(|id| self.active_session.ptys.iter().find(|p| p.info.id == id))
             .or_else(|| self.active_session.ptys.first())
         {
-            let vt_block = self.render_vt100_terminal_block(a, &active_pty.output);
+            let vt_block = self.render_vt100_terminal_block(a, &active_pty.output, cx);
             let pty_id_sig = active_pty.info.id.clone();
             let pty_id_eof = active_pty.info.id.clone();
             root = root.child(vt_block).child(

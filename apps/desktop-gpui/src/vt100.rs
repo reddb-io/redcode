@@ -188,6 +188,122 @@ fn apply_sgr_params(params: &str, mut current: AnsiTone) -> AnsiTone {
     current
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyModifiers {
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub platform: bool,
+}
+
+/// Encodes a GPUI keystroke into a VT100/ANSI byte sequence for interactive PTY stdin.
+/// Returns `None` for OS/platform shortcuts (`platform == true`) or non-transmittable keys.
+pub fn encode_key_to_pty(
+    key: &str,
+    key_char: Option<&str>,
+    mods: KeyModifiers,
+) -> Option<String> {
+    if mods.platform {
+        return None;
+    }
+
+    let key_lower = key.to_ascii_lowercase();
+
+    // Ctrl+<key> control bytes (0x01..=0x1a, Ctrl+[, Ctrl+], Ctrl+\)
+    if mods.control && !mods.alt {
+        if key_lower.len() == 1 {
+            let byte = key_lower.as_bytes()[0];
+            if byte.is_ascii_lowercase() {
+                let ctrl = (byte - b'a') + 1;
+                return Some((ctrl as char).to_string());
+            }
+            return match byte {
+                b'[' => Some("\x1b".to_owned()),
+                b'\\' => Some("\x1c".to_owned()),
+                b']' => Some("\x1d".to_owned()),
+                _ => None,
+            };
+        }
+        return None;
+    }
+
+    // Alt+<char> Meta escape prefix (\x1b<char>)
+    if mods.alt && !mods.control {
+        if key_lower == "backspace" {
+            return Some("\x1b\x7f".to_owned());
+        }
+        if key_lower == "space" {
+            return Some("\x1b ".to_owned());
+        }
+        if let Some(ch) = key_char
+            && !ch.is_empty()
+            && !ch.chars().all(char::is_control)
+        {
+            return Some(format!("\x1b{ch}"));
+        }
+        let mut chars = key.chars();
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && !c.is_control()
+        {
+            let out = if mods.shift && c.is_ascii_lowercase() {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            };
+            return Some(format!("\x1b{out}"));
+        }
+        return None;
+    }
+
+    if mods.control && mods.alt {
+        return None;
+    }
+
+    // Named special & navigation keys
+    let special = match key_lower.as_str() {
+        "enter" => Some("\r"),
+        "backspace" => Some("\x7f"),
+        "tab" => Some(if mods.shift { "\x1b[Z" } else { "\t" }),
+        "escape" => Some("\x1b"),
+        "space" => Some(" "),
+        "up" => Some("\x1b[A"),
+        "down" => Some("\x1b[B"),
+        "right" => Some("\x1b[C"),
+        "left" => Some("\x1b[D"),
+        "home" => Some("\x1b[H"),
+        "end" => Some("\x1b[F"),
+        "pageup" => Some("\x1b[5~"),
+        "pagedown" => Some("\x1b[6~"),
+        "delete" => Some("\x1b[3~"),
+        _ => None,
+    };
+    if let Some(seq) = special {
+        return Some(seq.to_owned());
+    }
+
+    // Printable character via `key_char` (or single-character `key`)
+    if let Some(ch) = key_char
+        && !ch.is_empty()
+        && !ch.chars().all(char::is_control)
+    {
+        return Some(ch.to_owned());
+    }
+
+    let mut chars = key.chars();
+    if let (Some(c), None) = (chars.next(), chars.next())
+        && !c.is_control()
+    {
+        let out = if mods.shift && c.is_ascii_lowercase() {
+            c.to_ascii_uppercase()
+        } else {
+            c
+        };
+        return Some(out.to_string());
+    }
+
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,5 +319,82 @@ mod tests {
         assert_eq!(lines[0].spans[2].tone, AnsiTone::Danger);
         let second: String = lines[1].spans.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(second, "ready     ");
+    }
+
+    #[test]
+    fn encodes_control_keys_to_vt100_control_bytes() {
+        let ctrl = KeyModifiers {
+            control: true,
+            ..Default::default()
+        };
+        assert_eq!(encode_key_to_pty("a", None, ctrl).as_deref(), Some("\x01"));
+        assert_eq!(
+            encode_key_to_pty("c", Some("c"), ctrl).as_deref(),
+            Some("\x03")
+        );
+        assert_eq!(encode_key_to_pty("d", None, ctrl).as_deref(), Some("\x04"));
+        assert_eq!(encode_key_to_pty("l", None, ctrl).as_deref(), Some("\x0c"));
+        assert_eq!(encode_key_to_pty("z", None, ctrl).as_deref(), Some("\x1a"));
+        assert_eq!(encode_key_to_pty("[", None, ctrl).as_deref(), Some("\x1b"));
+        assert_eq!(encode_key_to_pty("]", None, ctrl).as_deref(), Some("\x1d"));
+    }
+
+    #[test]
+    fn encodes_arrows_navigation_and_special_keys() {
+        let none = KeyModifiers::default();
+        let shift = KeyModifiers {
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(encode_key_to_pty("up", None, none).as_deref(), Some("\x1b[A"));
+        assert_eq!(encode_key_to_pty("down", None, none).as_deref(), Some("\x1b[B"));
+        assert_eq!(encode_key_to_pty("right", None, none).as_deref(), Some("\x1b[C"));
+        assert_eq!(encode_key_to_pty("left", None, none).as_deref(), Some("\x1b[D"));
+        assert_eq!(encode_key_to_pty("home", None, none).as_deref(), Some("\x1b[H"));
+        assert_eq!(encode_key_to_pty("end", None, none).as_deref(), Some("\x1b[F"));
+        assert_eq!(encode_key_to_pty("pageup", None, none).as_deref(), Some("\x1b[5~"));
+        assert_eq!(encode_key_to_pty("pagedown", None, none).as_deref(), Some("\x1b[6~"));
+        assert_eq!(encode_key_to_pty("delete", None, none).as_deref(), Some("\x1b[3~"));
+        assert_eq!(encode_key_to_pty("enter", None, none).as_deref(), Some("\r"));
+        assert_eq!(encode_key_to_pty("backspace", None, none).as_deref(), Some("\x7f"));
+        assert_eq!(encode_key_to_pty("escape", None, none).as_deref(), Some("\x1b"));
+        assert_eq!(encode_key_to_pty("space", None, none).as_deref(), Some(" "));
+        assert_eq!(encode_key_to_pty("tab", None, none).as_deref(), Some("\t"));
+        assert_eq!(encode_key_to_pty("tab", None, shift).as_deref(), Some("\x1b[Z"));
+    }
+
+    #[test]
+    fn encodes_alt_chords_and_printable_text() {
+        let none = KeyModifiers::default();
+        let shift = KeyModifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let alt = KeyModifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let platform = KeyModifiers {
+            platform: true,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            encode_key_to_pty("f", Some("f"), alt).as_deref(),
+            Some("\x1bf")
+        );
+        assert_eq!(encode_key_to_pty("b", None, alt).as_deref(), Some("\x1bb"));
+        assert_eq!(
+            encode_key_to_pty("a", Some("a"), none).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            encode_key_to_pty("a", Some("A"), shift).as_deref(),
+            Some("A")
+        );
+        assert_eq!(encode_key_to_pty("x", None, none).as_deref(), Some("x"));
+        assert_eq!(encode_key_to_pty("x", None, shift).as_deref(), Some("X"));
+        assert_eq!(encode_key_to_pty("c", Some("c"), platform), None);
+        assert_eq!(encode_key_to_pty("shift", None, shift), None);
     }
 }

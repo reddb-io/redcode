@@ -142,6 +142,66 @@ fn route_kind_badge(kind: RouteKind) -> (&'static str, Tone) {
     }
 }
 
+/// Resolves the scannable QR payload and descriptive caption for the Pairing / HTTPS Access card.
+/// Prioritizes an active one-time pairing code (composed as `{base}/auth/connect/{code}` when not
+/// already a full URL or JSON payload), then the active HTTPS tunnel URL, then the top reachable
+/// route, and finally the active daemon server URL as a fallback preview.
+fn resolve_pairing_qr_target(
+    pairing_code: Option<&str>,
+    tunnel_url: Option<&str>,
+    routes: &[PairingRoute],
+    endpoint_url: &str,
+) -> Option<(String, &'static str)> {
+    let base_url = tunnel_url
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .or_else(|| routes.first().map(|r| r.url.as_str()))
+        .or_else(|| {
+            let trimmed = endpoint_url.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        });
+
+    if let Some(code) = pairing_code.map(str::trim).filter(|c| !c.is_empty()) {
+        if code.starts_with("http://") || code.starts_with("https://") || code.starts_with('{') {
+            return Some((
+                code.to_owned(),
+                "Scan with RedCode mobile or another device to pair.",
+            ));
+        }
+        if let Some(base) = base_url {
+            let trimmed_base = base.trim_end_matches('/');
+            return Some((
+                format!("{trimmed_base}/auth/connect/{code}"),
+                "Scan to pair via one-time connect link.",
+            ));
+        }
+    }
+
+    if let Some(tunnel) = tunnel_url.map(str::trim).filter(|u| !u.is_empty()) {
+        return Some((
+            tunnel.to_owned(),
+            "HTTPS tunnel URL preview · generate a pairing link to embed a one-time code.",
+        ));
+    }
+
+    if let Some(route) = routes.first() {
+        return Some((
+            route.url.clone(),
+            "Reachable server route preview · generate a pairing link to embed a one-time code.",
+        ));
+    }
+
+    let trimmed = endpoint_url.trim();
+    if !trimmed.is_empty() {
+        return Some((
+            trimmed.to_owned(),
+            "Active server endpoint preview · enable tunnel or generate a pairing link for remote devices.",
+        ));
+    }
+
+    None
+}
+
 /// Builds a shell-free SSH connection target preview via `redcode_app::gui_extensions::ssh::target`.
 fn build_ssh_bridge_preview(host: &str, user: &str, port: &str) -> String {
     let cmd = connection_target(&ConnectionTargetInput {
@@ -671,7 +731,7 @@ impl RedcodeDesktop {
         };
         let endpoint_url = self.client.endpoint().url.clone();
         if !endpoint_url.is_empty() && !advertised_urls.contains(&endpoint_url) {
-            advertised_urls.push(endpoint_url);
+            advertised_urls.push(endpoint_url.clone());
         }
         let routes: Vec<PairingRoute> =
             pairing_routes(&advertised_urls, url.as_deref().unwrap_or(""));
@@ -762,6 +822,20 @@ impl RedcodeDesktop {
                             })),
                     ),
             );
+
+        if let Some((qr_payload, qr_caption)) = resolve_pairing_qr_target(
+            self.active_session.latest_pairing_code.as_deref(),
+            url.as_deref(),
+            &routes,
+            &endpoint_url,
+        ) {
+            card = card.child(crate::qrcode::render_qr_card(
+                a,
+                "https-tunnel-pairing-qr",
+                &qr_payload,
+                qr_caption,
+            ));
+        }
 
         if !routes.is_empty() {
             card = card.child(Eyebrow::new(
@@ -1142,5 +1216,36 @@ mod tests {
             reasoning_choice_key(REASONING_CHOICES[3]),
             "composer.reasoning.option.dual"
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn resolves_pairing_qr_payload_priority_order() {
+        let routes = vec![PairingRoute {
+            url: "http://192.168.1.10:35555".to_owned(),
+            kind: RouteKind::Local,
+        }];
+
+        let (paired, _) = resolve_pairing_qr_target(
+            Some("ABCD-1234"),
+            Some("https://demo.opentunnel.xyz/"),
+            &routes,
+            "http://127.0.0.1:35555",
+        )
+        .expect("pairing link with tunnel");
+        assert_eq!(paired, "https://demo.opentunnel.xyz/auth/connect/ABCD-1234");
+
+        let (tunnel_only, _) = resolve_pairing_qr_target(
+            None,
+            Some("https://demo.opentunnel.xyz"),
+            &routes,
+            "http://127.0.0.1:35555",
+        )
+        .expect("tunnel preview");
+        assert_eq!(tunnel_only, "https://demo.opentunnel.xyz");
+
+        let (fallback, _) =
+            resolve_pairing_qr_target(None, None, &[], "http://127.0.0.1:35555")
+                .expect("endpoint preview");
+        assert_eq!(fallback, "http://127.0.0.1:35555");
     }
 }

@@ -71,6 +71,7 @@ pub struct RedcodeDesktop {
     pub client: RedcodeClient,
     pub workspace: ApplicationWorkspace,
     pub inspector_divider: FocusHandle,
+    pub terminal_focus: FocusHandle,
     pub page: Page,
     pub sidebar_open: bool,
     pub sidebar_width: Pixels,
@@ -105,9 +106,11 @@ pub struct RedcodeDesktop {
     pub disabled_extensions: BTreeSet<String>,
     pub saved_servers: Vec<SavedServer>,
     pub custom_shortcuts: BTreeMap<String, String>,
+    pub recording_shortcut_id: Option<String>,
     pub todos_expanded: bool,
     pub goal_dialog_open: bool,
     pub thread_search_open: bool,
+    pub thread_search_match_index: usize,
     pub delivery_mode: PromptDelivery,
     pub composer_mode: ComposerMode,
     pub composer_attachments: Vec<PromptAttachment>,
@@ -267,7 +270,10 @@ impl RedcodeDesktop {
         let _filter_observer = cx.observe(&session_filter_input, |_, _, cx| cx.notify());
         let thread_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search in conversation…"));
-        let _thread_search_observer = cx.observe(&thread_search_input, |_, _, cx| cx.notify());
+        let _thread_search_observer = cx.observe(&thread_search_input, |app, _, cx| {
+            app.thread_search_match_index = 0;
+            cx.notify();
+        });
         let settings_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search settings…"));
         let _settings_search_observer =
@@ -437,6 +443,7 @@ impl RedcodeDesktop {
             client: RedcodeClient::new(endpoint),
             workspace,
             inspector_divider: cx.focus_handle(),
+            terminal_focus: cx.focus_handle(),
             page: Page::Threads,
             sidebar_open: prefs.sidebar_open,
             sidebar_width: px(prefs.sidebar_width.clamp(210.0, 420.0)),
@@ -471,9 +478,11 @@ impl RedcodeDesktop {
             disabled_extensions: prefs.disabled_extensions.into_iter().collect(),
             saved_servers: prefs.saved_servers,
             custom_shortcuts: prefs.custom_shortcuts,
+            recording_shortcut_id: None,
             todos_expanded: false,
             goal_dialog_open: false,
             thread_search_open: false,
+            thread_search_match_index: 0,
             delivery_mode: PromptDelivery::Queue,
             composer_mode: ComposerMode::Normal,
             composer_attachments: Vec::new(),
@@ -974,6 +983,8 @@ impl RedcodeDesktop {
         self.open_tabs.clear();
         self.selected_session_id = None;
         self.renaming_session_id = None;
+        self.recording_shortcut_id = None;
+        self.thread_search_match_index = 0;
         self.active_session = ActiveSessionData::default();
         self.form_drafts.clear();
         self.expanded_work.clear();
@@ -1074,6 +1085,7 @@ impl RedcodeDesktop {
             self.form_drafts.clear();
             self.expanded_work.clear();
             self.active_session.terminals.clear();
+            self.thread_search_match_index = 0;
             if record_history {
                 if let Some(idx) = self.nav_cursor {
                     self.nav_history.truncate(idx + 1);

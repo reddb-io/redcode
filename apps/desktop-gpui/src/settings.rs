@@ -8,7 +8,7 @@ use reddb_design_system_gpui::{
     Appearance, ControlSize, Density, MotionLevel, Scheme, TextRole,
     app::{PageHeading, PropertyPanel, SettingsRow, SidebarNavigation},
     base::{
-        Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, Heading,
+        Alert, Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, Heading,
         StatusIndicator, Switch, Text, Tone,
     },
     gpui::{
@@ -20,6 +20,219 @@ use reddb_design_system_gpui::{
         *,
     },
 };
+
+struct ShortcutSpec {
+    id: &'static str,
+    label: &'static str,
+    description: &'static str,
+    default_combo: &'static str,
+}
+
+const SHORTCUT_SPECS: &[ShortcutSpec] = &[
+    ShortcutSpec {
+        id: "send_prompt",
+        label: "Send Prompt / Slash Command",
+        description: "Submit the active composer prompt or slash command.",
+        default_combo: "Ctrl+Enter",
+    },
+    ShortcutSpec {
+        id: "command_palette",
+        label: "Command Palette",
+        description: "Open quick command and session switcher.",
+        default_combo: "Ctrl+K",
+    },
+    ShortcutSpec {
+        id: "new_session",
+        label: "New Draft Session",
+        description: "Open the new session draft workspace.",
+        default_combo: "Ctrl+N",
+    },
+    ShortcutSpec {
+        id: "thread_search",
+        label: "Search in Conversation",
+        description: "Find messages inside the active session timeline.",
+        default_combo: "Ctrl+F",
+    },
+    ShortcutSpec {
+        id: "toggle_sidebar",
+        label: "Toggle Sidebar",
+        description: "Show or hide the left sessions navigation rail.",
+        default_combo: "Ctrl+B",
+    },
+    ShortcutSpec {
+        id: "toggle_workbench",
+        label: "Toggle Right Workbench",
+        description: "Show or hide the right-hand extension inspector.",
+        default_combo: "Ctrl+Shift+R",
+    },
+    ShortcutSpec {
+        id: "refresh_all",
+        label: "Refresh Daemon State",
+        description: "Reload sessions, diffs, and daemon status.",
+        default_combo: "Ctrl+R",
+    },
+    ShortcutSpec {
+        id: "reopen_closed_tab",
+        label: "Reopen Closed Tab",
+        description: "Restore the most recently closed session tab.",
+        default_combo: "Ctrl+Shift+T",
+    },
+    ShortcutSpec {
+        id: "toggle_auto_approve",
+        label: "Toggle Auto-approve Permissions",
+        description: "Switch between automatic and manual tool approvals.",
+        default_combo: "Ctrl+Shift+A",
+    },
+    ShortcutSpec {
+        id: "cycle_agent",
+        label: "Cycle Active Agent",
+        description: "Switch to the next available agent writing mode.",
+        default_combo: "Ctrl+.",
+    },
+    ShortcutSpec {
+        id: "interrupt_session",
+        label: "Interrupt Running Session",
+        description: "Cancel active generation or close open dialogs.",
+        default_combo: "Esc",
+    },
+    ShortcutSpec {
+        id: "prompt_history_prev",
+        label: "Prompt History Previous",
+        description: "Recall the previous submitted prompt in composer.",
+        default_combo: "Alt+Up",
+    },
+    ShortcutSpec {
+        id: "prompt_history_next",
+        label: "Prompt History Next",
+        description: "Step forward in composer prompt history.",
+        default_combo: "Alt+Down",
+    },
+];
+
+fn format_keystroke(ks: &Keystroke) -> Option<String> {
+    let raw = ks.key.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let lower = raw.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "control"
+            | "ctrl"
+            | "shift"
+            | "alt"
+            | "option"
+            | "super"
+            | "meta"
+            | "platform"
+            | "cmd"
+            | "command"
+            | "win"
+            | "fn"
+    ) {
+        return None;
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    if ks.modifiers.control {
+        parts.push("Ctrl".to_owned());
+    }
+    if ks.modifiers.platform {
+        parts.push(if cfg!(target_os = "macos") {
+            "Cmd".to_owned()
+        } else {
+            "Meta".to_owned()
+        });
+    }
+    if ks.modifiers.alt {
+        parts.push("Alt".to_owned());
+    }
+    if ks.modifiers.shift {
+        parts.push("Shift".to_owned());
+    }
+
+    let key_label = match lower.as_str() {
+        "enter" | "return" => "Enter".to_owned(),
+        "escape" | "esc" => "Esc".to_owned(),
+        "space" | " " => "Space".to_owned(),
+        "tab" => "Tab".to_owned(),
+        "backspace" => "Backspace".to_owned(),
+        "delete" => "Delete".to_owned(),
+        "up" | "arrowup" => "Up".to_owned(),
+        "down" | "arrowdown" => "Down".to_owned(),
+        "left" | "arrowleft" => "Left".to_owned(),
+        "right" | "arrowright" => "Right".to_owned(),
+        "pageup" => "PageUp".to_owned(),
+        "pagedown" => "PageDown".to_owned(),
+        "home" => "Home".to_owned(),
+        "end" => "End".to_owned(),
+        other if other.len() == 1 => other.to_ascii_uppercase(),
+        other => {
+            let mut chars = other.chars();
+            let first = chars.next()?;
+            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+        }
+    };
+
+    parts.push(key_label);
+    Some(parts.join("+"))
+}
+
+fn effective_shortcut_combo<'a>(
+    spec: &'a ShortcutSpec,
+    custom: &'a std::collections::BTreeMap<String, String>,
+) -> &'a str {
+    custom
+        .get(spec.id)
+        .map(String::as_str)
+        .filter(|combo| !combo.trim().is_empty())
+        .unwrap_or(spec.default_combo)
+}
+
+fn shortcut_conflict_label(
+    target_id: &str,
+    custom: &std::collections::BTreeMap<String, String>,
+) -> Option<&'static str> {
+    let target = SHORTCUT_SPECS.iter().find(|s| s.id == target_id)?;
+    let target_combo = effective_shortcut_combo(target, custom);
+    SHORTCUT_SPECS
+        .iter()
+        .find(|other| {
+            other.id != target_id
+                && effective_shortcut_combo(other, custom).eq_ignore_ascii_case(target_combo)
+        })
+        .map(|other| other.label)
+}
+
+fn handle_shortcut_key_event(
+    app: &mut RedcodeDesktop,
+    action_id: &str,
+    event: &KeyDownEvent,
+    cx: &mut Context<RedcodeDesktop>,
+) {
+    if app.recording_shortcut_id.as_deref() != Some(action_id) {
+        return;
+    }
+    let ks = &event.keystroke;
+    let no_mods =
+        !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.shift && !ks.modifiers.platform;
+    let key_lower = ks.key.trim().to_ascii_lowercase();
+
+    if no_mods && matches!(key_lower.as_str(), "escape" | "esc") {
+        app.cancel_recording_shortcut(cx);
+        cx.stop_propagation();
+        return;
+    }
+    if no_mods && matches!(key_lower.as_str(), "backspace" | "delete") {
+        app.set_custom_shortcut(action_id.to_owned(), None, cx);
+        cx.stop_propagation();
+        return;
+    }
+    if let Some(combo) = format_keystroke(ks) {
+        app.set_custom_shortcut(action_id.to_owned(), Some(combo), cx);
+        cx.stop_propagation();
+    }
+}
 
 fn settings_section_icon(sec: SettingsSection) -> RcIcon {
     match sec {
@@ -171,7 +384,7 @@ impl RedcodeDesktop {
             SettingsSection::Appearance => self.render_set_appearance(a, cx),
             SettingsSection::Voice => self.render_set_voice(a, cx),
             SettingsSection::Notifications => self.render_set_notifications(a, cx),
-            SettingsSection::Shortcuts => self.render_set_shortcuts(a),
+            SettingsSection::Shortcuts => self.render_set_shortcuts(a, cx),
             SettingsSection::Projects => self.render_set_projects(a, cx),
             SettingsSection::Workspaces => self.render_set_workspaces(a, cx),
             SettingsSection::Providers => self.render_set_providers(a, cx),
@@ -531,24 +744,173 @@ impl RedcodeDesktop {
     }
 
     // ---------- 5. shortcuts ----------
-    fn render_set_shortcuts(&self, a: &Appearance) -> AnyElement {
+    fn render_set_shortcuts(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let panel = PropertyPanel::new(a)
-            .title("Keyboard Shortcuts")
-            .property("Send Prompt / Slash Command", "Ctrl+Enter")
-            .property("Command Palette", "Ctrl+K")
-            .property("Search in Conversation", "Ctrl+F")
-            .property("Refresh Daemon State", "Ctrl+R")
-            .property("Reopen Closed Tab", "Ctrl+Shift+T")
-            .property("Interrupt Running Session", "Esc")
-            .property("Prompt History Previous / Next", "Alt+Up / Alt+Down");
-        div()
+        let mut root = div()
             .flex()
             .flex_col()
             .gap(s.gap_md())
-            .child(PageHeading::new(a, "Keyboard Shortcuts").eyebrow("SETTINGS"))
-            .child(panel)
-            .into_any_element()
+            .when_some(self.recording_shortcut_id.clone(), |el, active_id| {
+                el.on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
+                    handle_shortcut_key_event(app, &active_id, event, cx);
+                }))
+            })
+            .child(
+                PageHeading::new(a, "Keyboard Shortcuts")
+                    .eyebrow("SETTINGS")
+                    .description(
+                        "Click Record on any action to capture a custom key combination.",
+                    )
+                    .action(
+                        Button::new(a, "sc-reset-all", "Reset all to defaults")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .disabled(
+                                self.custom_shortcuts.is_empty()
+                                    && self.recording_shortcut_id.is_none(),
+                            )
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.reset_custom_shortcuts(cx);
+                            })),
+                    ),
+            );
+
+        if let Some(active_id) = self.recording_shortcut_id.as_deref() {
+            let action_label = SHORTCUT_SPECS
+                .iter()
+                .find(|spec| spec.id == active_id)
+                .map(|spec| spec.label)
+                .unwrap_or(active_id);
+            root = root.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(s.gap_sm())
+                    .child(
+                        Alert::new(
+                            a,
+                            "sc-recording-alert",
+                            format!(
+                                "Capturing shortcut for \"{action_label}\" — press keys… (Esc cancels, Backspace clears)."
+                            ),
+                        )
+                        .title("Recording Keyboard Shortcut")
+                        .tone(Tone::Info),
+                    )
+                    .child(
+                        div().flex().justify_end().child(
+                            Button::new(a, "sc-cancel-recording", "Cancel Recording")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.cancel_recording_shortcut(cx);
+                                })),
+                        ),
+                    ),
+            );
+        }
+
+        let mut card = Card::new(a);
+        for spec in SHORTCUT_SPECS {
+            let is_recording = self.recording_shortcut_id.as_deref() == Some(spec.id);
+            let is_custom = self.custom_shortcuts.contains_key(spec.id);
+            let combo = effective_shortcut_combo(spec, &self.custom_shortcuts);
+            let conflict = shortcut_conflict_label(spec.id, &self.custom_shortcuts);
+
+            let mut controls = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap(px(6.));
+
+            if let Some(conflict_label) = conflict {
+                controls = controls.child(
+                    Badge::new(
+                        a,
+                        SharedString::from(format!("sc-conflict-{}", spec.id)),
+                        format!("Conflicts with {conflict_label}"),
+                    )
+                    .tone(Tone::Warning),
+                );
+            }
+
+            if is_recording {
+                let capture_id = spec.id.to_owned();
+                controls = controls.child(
+                    div()
+                        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
+                            handle_shortcut_key_event(app, &capture_id, event, cx);
+                        }))
+                        .child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("sc-rec-{}", spec.id)),
+                                "Press keys… (Esc cancels, Backspace clears)",
+                            )
+                            .variant(ButtonVariant::Primary)
+                            .tone(Tone::Info)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.cancel_recording_shortcut(cx);
+                            })),
+                        ),
+                );
+            } else {
+                controls = controls.child(
+                    Badge::new(
+                        a,
+                        SharedString::from(format!("sc-combo-{}", spec.id)),
+                        combo.to_owned(),
+                    )
+                    .tone(if conflict.is_some() {
+                        Tone::Warning
+                    } else if is_custom {
+                        Tone::Info
+                    } else {
+                        Tone::Neutral
+                    }),
+                );
+
+                if is_custom {
+                    let clear_id = spec.id.to_owned();
+                    controls = controls.child(
+                        Button::new(
+                            a,
+                            SharedString::from(format!("sc-clear-{}", spec.id)),
+                            "Reset",
+                        )
+                        .variant(ButtonVariant::Ghost)
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.set_custom_shortcut(clear_id.clone(), None, cx);
+                        })),
+                    );
+                }
+
+                let rec_id = spec.id.to_owned();
+                controls = controls.child(
+                    Button::new(
+                        a,
+                        SharedString::from(format!("sc-rec-{}", spec.id)),
+                        "Record",
+                    )
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.start_recording_shortcut(rec_id.clone(), cx);
+                    })),
+                );
+            }
+
+            card = card.child(
+                SettingsRow::new(a, spec.label)
+                    .description(spec.description)
+                    .control(controls),
+            );
+        }
+
+        root.child(card).into_any_element()
     }
 
     // ---------- 6. projects & LSP ----------
@@ -1351,5 +1713,61 @@ impl RedcodeDesktop {
             ));
         }
         root.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[::core::prelude::v1::test]
+    fn formats_keystrokes_and_ignores_bare_modifiers() {
+        let ctrl_shift_k = Keystroke {
+            modifiers: Modifiers {
+                control: true,
+                shift: true,
+                ..Default::default()
+            },
+            key: "k".into(),
+            key_char: None,
+        };
+        assert_eq!(format_keystroke(&ctrl_shift_k).as_deref(), Some("Ctrl+Shift+K"));
+
+        let alt_up = Keystroke {
+            modifiers: Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+            key: "up".into(),
+            key_char: None,
+        };
+        assert_eq!(format_keystroke(&alt_up).as_deref(), Some("Alt+Up"));
+
+        let bare_ctrl = Keystroke {
+            modifiers: Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            key: "control".into(),
+            key_char: None,
+        };
+        assert_eq!(format_keystroke(&bare_ctrl), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn detects_custom_shortcut_conflicts() {
+        let mut custom = BTreeMap::new();
+        assert_eq!(shortcut_conflict_label("command_palette", &custom), None);
+
+        custom.insert("command_palette".to_owned(), "Ctrl+F".to_owned());
+        assert_eq!(
+            shortcut_conflict_label("command_palette", &custom),
+            Some("Search in Conversation")
+        );
+        assert_eq!(
+            shortcut_conflict_label("thread_search", &custom),
+            Some("Command Palette")
+        );
     }
 }

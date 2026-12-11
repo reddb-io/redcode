@@ -15,6 +15,7 @@ mod intelligence;
 mod markdown;
 mod new_session;
 mod persistence;
+mod qrcode;
 mod settings;
 mod settings_deep;
 mod state;
