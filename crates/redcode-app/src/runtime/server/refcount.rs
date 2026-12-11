@@ -1,12 +1,11 @@
 //! 1:1 port of `packages/app/src/runtime/server/refcount.ts`.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
-type CreateFn<T> = Box<dyn Fn(&str) -> T>;
-pub type RemoveFn = Box<dyn Fn(&str)>;
-pub type IdentityFn = Box<dyn Fn(&str) -> String>;
+type CreateFn<T> = Box<dyn Fn(&str) -> T + Send + Sync>;
+pub type RemoveFn = Box<dyn Fn(&str) + Send + Sync>;
+pub type IdentityFn = Box<dyn Fn(&str) -> String + Send + Sync>;
 
 struct Inner<T> {
     items: HashMap<String, T>,
@@ -18,13 +17,13 @@ struct Inner<T> {
 
 /// Reference-counted map keyed by normalized identity, matching `createRefCountMap`.
 pub struct RefCountMap<T> {
-    inner: Rc<RefCell<Inner<T>>>,
+    inner: Arc<Mutex<Inner<T>>>,
 }
 
 impl<T> Clone for RefCountMap<T> {
     fn clone(&self) -> Self {
         Self {
-            inner: Rc::clone(&self.inner),
+            inner: Arc::clone(&self.inner),
         }
     }
 }
@@ -32,7 +31,7 @@ impl<T> Clone for RefCountMap<T> {
 /// Owned reference lease; dropping it decrements the refcount and evicts when it hits 0.
 pub struct RefCountLease<T> {
     id: String,
-    inner: Rc<RefCell<Inner<T>>>,
+    inner: Arc<Mutex<Inner<T>>>,
     disposed: bool,
 }
 
@@ -46,7 +45,7 @@ impl<T> RefCountLease<T> {
             return;
         }
         self.disposed = true;
-        let mut inner = self.inner.borrow_mut();
+        let mut inner = self.inner.lock().unwrap();
         let next = inner
             .ref_counts
             .get(&self.id)
@@ -73,7 +72,7 @@ impl<T> Drop for RefCountLease<T> {
 
 impl<T: Clone> RefCountMap<T> {
     pub fn acquire(&self, key: &str) -> (T, RefCountLease<T>) {
-        let mut inner = self.inner.borrow_mut();
+        let mut inner = self.inner.lock().unwrap();
         let id = (inner.identity)(key);
         let value = if let Some(cached) = inner.items.get(&id).cloned() {
             let count = inner.ref_counts.get(&id).copied().unwrap_or(0) + 1;
@@ -87,7 +86,7 @@ impl<T: Clone> RefCountMap<T> {
         };
         let lease = RefCountLease {
             id,
-            inner: Rc::clone(&self.inner),
+            inner: Arc::clone(&self.inner),
             disposed: false,
         };
         (value, lease)
@@ -95,12 +94,12 @@ impl<T: Clone> RefCountMap<T> {
 }
 
 pub fn create_ref_count_map<T>(
-    create: impl Fn(&str) -> T + 'static,
+    create: impl Fn(&str) -> T + Send + Sync + 'static,
     remove: Option<RemoveFn>,
     identity: Option<IdentityFn>,
 ) -> RefCountMap<T> {
     RefCountMap {
-        inner: Rc::new(RefCell::new(Inner {
+        inner: Arc::new(Mutex::new(Inner {
             items: HashMap::new(),
             ref_counts: HashMap::new(),
             create: Box::new(create),
@@ -135,12 +134,12 @@ mod tests {
         ];
 
         for (keys, normalize, expected_removed) in cases {
-            let calls = Rc::new(RefCell::new(Vec::<String>::new()));
-            let calls_clone = Rc::clone(&calls);
+            let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+            let calls_clone = Arc::clone(&calls);
             let map = create_ref_count_map(
                 |key| key.to_string(),
                 Some(Box::new(move |key: &str| {
-                    calls_clone.borrow_mut().push(key.to_string());
+                    calls_clone.lock().unwrap().push(key.to_string());
                 })),
                 normalize,
             );
@@ -149,9 +148,9 @@ mod tests {
             let (_v2, second) = map.acquire(keys[1]);
 
             first.dispose();
-            assert!(calls.borrow().is_empty());
+            assert!(calls.lock().unwrap().is_empty());
             second.dispose();
-            assert_eq!(*calls.borrow(), vec![expected_removed.to_string()]);
+            assert_eq!(*calls.lock().unwrap(), vec![expected_removed.to_string()]);
         }
     }
 }

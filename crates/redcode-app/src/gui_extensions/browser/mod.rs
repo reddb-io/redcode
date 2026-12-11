@@ -14,3 +14,8 @@ pub mod refs;
 pub mod i18n;
 pub mod link;
 pub mod contract;
+pub mod cdp;
+pub mod diagnostics;
+pub mod icon;
+pub mod network;
+pub mod restore;

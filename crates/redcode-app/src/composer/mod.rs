@@ -20,3 +20,5 @@ pub mod types;
 pub mod voice;
 pub mod persistence;
 pub mod commands;
+pub mod model;
+pub mod selection;

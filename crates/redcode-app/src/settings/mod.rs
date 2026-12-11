@@ -12,3 +12,8 @@ pub mod controller;
 pub mod model;
 pub mod keybinds;
 pub mod voice;
+pub mod pages;
+pub mod search;
+pub mod search_catalog;
+pub mod search_index;
+pub mod search_reveal;

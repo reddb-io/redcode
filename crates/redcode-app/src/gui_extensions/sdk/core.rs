@@ -418,10 +418,18 @@ impl InactiveReason {
 pub type LiveReader<T> = Arc<dyn Fn() -> Live<T> + Send + Sync>;
 
 /// Marked `Live` accessor mirroring `Live.accessor` / `Live.is`.
-#[derive(Clone)]
 pub struct LiveAccessor<T> {
     read: LiveReader<T>,
     marked: bool,
+}
+
+impl<T> Clone for LiveAccessor<T> {
+    fn clone(&self) -> Self {
+        Self {
+            read: Arc::clone(&self.read),
+            marked: self.marked,
+        }
+    }
 }
 
 impl<T> LiveAccessor<T> {

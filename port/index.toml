@@ -410,6 +410,21 @@ contextItemKey = "redcode_app::composer::schema::context_item_key"
 durableNote = "redcode_app::composer::schema::durable_note"
 
 [[module]]
+ts = "packages/app/src/composer/selection.ts"
+status = "ported"
+rust = "composer/selection.rs"
+module = "redcode_app::composer::selection"
+ported_at = "2026-12-11T11:23:39Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/composer/selection.ts" = "0790fb7434c7ce98a132317cda33282726013f58"
+
+[module.symbols]
+createComposerControls = "redcode_app::composer::selection::create_composer_controls"
+createComposerModelSelection = "redcode_app::composer::selection::create_composer_model_selection"
+
+[[module]]
 ts = "packages/app/src/composer/state.ts"
 status = "ported"
 rust = "composer/state.rs"
@@ -521,6 +536,21 @@ ComposerVoiceControl = "composer::voice::composer_voice_control"
 createComposerVoice = "redcode_app::composer::voice::create_composer_voice"
 
 [[module]]
+ts = "packages/app/src/home/drilldown.ts"
+status = "ported"
+rust = "home/drilldown.rs"
+module = "redcode_app::home::drilldown"
+ported_at = "2026-12-11T11:24:08Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/home/drilldown.ts" = "6d4e28bd9236b8ac5b9c0f5ddbd25d2b87a6d891"
+
+[module.symbols]
+HomeDrilldown = "redcode_app::home::drilldown::HomeDrilldown"
+createHomeDrilldown = "redcode_app::home::drilldown::create_home_drilldown"
+
+[[module]]
 ts = "packages/app/src/home/model.ts"
 status = "ported"
 rust = "home/model.rs"
@@ -592,6 +622,21 @@ ts_base = "98d9dbc2248d6e94d3caddc882c384f0562296de"
 
 [module.symbols]
 useRevealProject = "redcode_app::home::projects::reveal::use_reveal_project"
+
+[[module]]
+ts = "packages/app/src/home/scroll.ts"
+status = "ported"
+rust = "home/scroll.rs"
+module = "redcode_app::home::scroll"
+ported_at = "2026-12-11T11:26:19Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/home/scroll.ts" = "a25d490d509de68f074557da536e5bc2d78b92b4"
+
+[module.symbols]
+HomeScrollController = "redcode_app::home::scroll::HomeScrollController"
+createHomeScrollController = "redcode_app::home::scroll::create_home_scroll_controller"
 
 [[module]]
 ts = "packages/app/src/home/sessions/archive.ts"
@@ -679,6 +724,20 @@ HomeSessionRecord = "redcode_app::home::sessions::records::HomeSessionRecord"
 buildHomeSessionRecords = "redcode_app::home::sessions::records::build_home_session_records"
 homeProjectForSession = "redcode_app::home::sessions::records::home_project_for_session"
 homeSessionLocation = "redcode_app::home::sessions::records::home_session_location"
+
+[[module]]
+ts = "packages/app/src/new-session/composer-adapter.ts"
+status = "ported"
+rust = "new_session/composer_adapter.rs"
+module = "redcode_app::new_session::composer_adapter"
+ported_at = "2026-12-11T11:23:56Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/new-session/composer-adapter.ts" = "b6032ed3f19ab65583666040b286546fff7b9ebc"
+
+[module.symbols]
+createNewSessionComposerAdapter = "redcode_app::new_session::composer_adapter::create_new_session_composer_adapter"
 
 [[module]]
 ts = "packages/app/src/new-session/layout.ts"
@@ -867,6 +926,20 @@ ts_base = "98d9dbc2248d6e94d3caddc882c384f0562296de"
 [module.symbols]
 pluginLabel = "redcode_app::providers::catalog::plugin::plugin_label"
 pluginLabels = "redcode_app::providers::catalog::plugin::plugin_labels"
+
+[[module]]
+ts = "packages/app/src/providers/catalog/providers.ts"
+status = "ported"
+rust = "providers/catalog/providers.rs"
+module = "redcode_app::providers::catalog::providers"
+ported_at = "2026-12-11T11:25:01Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/providers/catalog/providers.ts" = "963e7360a71f233f628944b51276c737e5fd1499"
+
+[module.symbols]
+useProviders = "redcode_app::providers::catalog::providers::use_providers"
 
 [[module]]
 ts = "packages/app/src/providers/connect/controller.ts"
@@ -1115,6 +1188,20 @@ tests = ["packages/app/src/runtime/extension/ipc.test.ts"]
 createIpcClients = "redcode_app::runtime::extension::ipc::create_ipc_clients"
 
 [[module]]
+ts = "packages/app/src/runtime/extension/located.ts"
+status = "ported"
+rust = "runtime/extension/located.rs"
+module = "redcode_app::runtime::extension::located"
+ported_at = "2026-12-11T11:23:04Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/runtime/extension/located.ts" = "2293703400d071ad58a82fb6fdbfc93812c30ae5"
+
+[module.symbols]
+createLocatedWrites = "redcode_app::runtime::extension::located::create_located_writes"
+
+[[module]]
 ts = "packages/app/src/runtime/extension/menubar-items.ts"
 status = "ported"
 rust = "runtime/extension/menubar_items.rs"
@@ -1129,6 +1216,42 @@ ts_base = "5692d7e366381f6185c914fca5c243a38edbeab2"
 MenubarItemsProvider = "redcode_app::runtime::extension::menubar_items::MenubarItemsProvider"
 createMenubarItems = "redcode_app::runtime::extension::menubar_items::create_menubar_items"
 useMenubarItems = "redcode_app::runtime::extension::menubar_items::use_menubar_items"
+
+[[module]]
+ts = "packages/app/src/runtime/extension/panel-keys.ts"
+status = "ported"
+rust = "runtime/extension/panel_keys.rs"
+module = "redcode_app::runtime::extension::panel_keys"
+ported_at = "2026-12-11T11:22:58Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/runtime/extension/panel-keys.ts" = "5174d7ef838bde04f731392b2b8d63a202769602"
+
+[module.symbols]
+legacyKeys = "redcode_app::runtime::extension::panel_keys::legacy_keys"
+panelKey = "redcode_app::runtime::extension::panel_keys::panel_key"
+
+[[module]]
+ts = "packages/app/src/runtime/extension/stores.ts"
+status = "ported"
+rust = "runtime/extension/stores.rs"
+module = "redcode_app::runtime::extension::stores"
+ported_at = "2026-12-11T11:21:41Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/runtime/extension/stores.ts" = "d17c0b6d27fe736d5f5cc10c4e5040b9faa7ff4e"
+
+[module.symbols]
+createSessionStore = "redcode_app::runtime::extension::stores::create_session_store"
+deferredHandle = "redcode_app::runtime::extension::stores::deferred_handle"
+globalStoreTarget = "redcode_app::runtime::extension::stores::global_store_target"
+locatedHandle = "redcode_app::runtime::extension::stores::located_handle"
+persistedHandle = "redcode_app::runtime::extension::stores::persisted_handle"
+storeImports = "redcode_app::runtime::extension::stores::store_imports"
+storeName = "redcode_app::runtime::extension::stores::store_name"
+whenLoaded = "redcode_app::runtime::extension::stores::when_loaded"
 
 [[module]]
 ts = "packages/app/src/runtime/extension/tab-strip-scroll.ts"
@@ -1180,6 +1303,20 @@ select = "redcode_app::runtime::extension::workbench_model::select"
 shown = "redcode_app::runtime::extension::workbench_model::shown"
 toggleExpanded = "redcode_app::runtime::extension::workbench_model::toggle_expanded"
 toggleMaximized = "redcode_app::runtime::extension::workbench_model::toggle_maximized"
+
+[[module]]
+ts = "packages/app/src/runtime/extension/workbench-store.ts"
+status = "ported"
+rust = "runtime/extension/workbench_store.rs"
+module = "redcode_app::runtime::extension::workbench_store"
+ported_at = "2026-12-11T11:26:19Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/runtime/extension/workbench-store.ts" = "fb3b02712225579cb1de4fdb7da959f3bf019adb"
+
+[module.symbols]
+createWorkbench = "redcode_app::runtime::extension::workbench_store::create_workbench"
 
 [[module]]
 ts = "packages/app/src/runtime/i18n/desktop-native.ts"
@@ -1476,6 +1613,20 @@ ts_base = "b60d2080f3ecf2a8d4987786dc099b7739f58e65"
 
 [module.symbols]
 startWebUpdate = "redcode_app::runtime::platform::web_update::start_web_update"
+
+[[module]]
+ts = "packages/app/src/runtime/platform/web.ts"
+status = "ported"
+rust = "runtime/platform/web.rs"
+module = "redcode_app::runtime::platform::web"
+ported_at = "2026-12-11T11:23:27Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/runtime/platform/web.ts" = "053ec12ca46d93191eec8989a6f393e1621d79fd"
+
+[module.symbols]
+createWebPlatform = "redcode_app::runtime::platform::web::create_web_platform"
 
 [[module]]
 ts = "packages/app/src/runtime/polyfills.ts"
@@ -3126,6 +3277,21 @@ ts_base = "98d9dbc2248d6e94d3caddc882c384f0562296de"
 "{ use: useSettings, provider: SettingsProvider }" = "settings::model::SettingsProvider"
 
 [[module]]
+ts = "packages/app/src/settings/pages.ts"
+status = "ported"
+rust = "settings/pages.rs"
+module = "redcode_app::settings::pages"
+ported_at = "2026-12-11T11:20:20Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/settings/pages.ts" = "59852de90995d7e6919e5ac57d12444bf4a1d099"
+
+[module.symbols]
+pageIcons = "settings::pages::PAGE_ICONS"
+pageLabels = "settings::pages::PAGE_LABELS"
+
+[[module]]
 ts = "packages/app/src/settings/providers/accounts.ts"
 status = "ported"
 rust = "settings/providers/accounts.rs"
@@ -3142,6 +3308,20 @@ tests = ["packages/app/src/settings/providers/accounts.test.ts"]
 ProviderAccount = "redcode_app::settings::providers::accounts::ProviderAccount"
 activeProviderAccount = "redcode_app::settings::providers::accounts::active_provider_account"
 providerAccounts = "redcode_app::settings::providers::accounts::provider_accounts"
+
+[[module]]
+ts = "packages/app/src/settings/providers/controller.ts"
+status = "ported"
+rust = "settings/providers/controller.rs"
+module = "redcode_app::settings::providers::controller"
+ported_at = "2026-12-11T11:26:19Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/settings/providers/controller.ts" = "9f312be68f82e6cf540600fa04308a5c8cb57492"
+
+[module.symbols]
+createProviderSettingsController = "redcode_app::settings::providers::controller::create_provider_settings_controller"
 
 [[module]]
 ts = "packages/app/src/settings/route.ts"
@@ -3173,6 +3353,38 @@ settingsViewRedirect = "redcode_app::settings::route::settings_view_redirect"
 settingsViewUrl = "redcode_app::settings::route::settings_view_url"
 
 [[module]]
+ts = "packages/app/src/settings/search-catalog.ts"
+status = "ported"
+rust = "settings/search_catalog.rs"
+module = "redcode_app::settings::search_catalog"
+ported_at = "2026-12-11T11:20:25Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/settings/search-catalog.ts" = "d2a5b4857c4edde817f09dc74d9ea59eab11db8d"
+
+[module.symbols]
+clientSettings = "settings::search_catalog::CLIENT_SETTINGS"
+projectSettings = "settings::search_catalog::PROJECT_SETTINGS"
+serverSettings = "settings::search_catalog::SERVER_SETTINGS"
+
+[[module]]
+ts = "packages/app/src/settings/search-index.ts"
+status = "ported"
+rust = "settings/search_index.rs"
+module = "redcode_app::settings::search_index"
+ported_at = "2026-12-11T11:24:31Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/settings/search-index.ts" = "46be3971e74a6bc63771363089f7b5263a490257"
+
+[module.symbols]
+SettingsSearchExtension = "redcode_app::settings::search_index::SettingsSearchExtension"
+SettingsSearchServer = "redcode_app::settings::search_index::SettingsSearchServer"
+settingsSearchIndex = "redcode_app::settings::search_index::settings_search_index"
+
+[[module]]
 ts = "packages/app/src/settings/search-results.ts"
 status = "ported"
 rust = "settings/search_results.rs"
@@ -3188,6 +3400,20 @@ tests = ["packages/app/src/settings/search-results.test.ts"]
 [module.symbols]
 SettingsSearchResult = "redcode_app::settings::search_results::SettingsSearchResult"
 rankSettings = "redcode_app::settings::search_results::rank_settings"
+
+[[module]]
+ts = "packages/app/src/settings/search-reveal.ts"
+status = "ported"
+rust = "settings/search_reveal.rs"
+module = "redcode_app::settings::search_reveal"
+ported_at = "2026-12-11T11:24:37Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/settings/search-reveal.ts" = "c6b468496521ab09fdce96179064a09dc530950f"
+
+[module.symbols]
+revealSettingsSearch = "redcode_app::settings::search_reveal::reveal_settings_search"
 
 [[module]]
 ts = "packages/app/src/settings/servers/inventory.ts"
@@ -3233,6 +3459,21 @@ ts_base = "cf833826f26d5bbd67a2afc839421aca5314aeef"
 
 [module.symbols]
 SettingsVoice = "redcode_app::settings::voice::SettingsVoice"
+
+[[module]]
+ts = "packages/app/src/settings/workspaces/controller.ts"
+status = "ported"
+rust = "settings/workspaces/controller.rs"
+module = "redcode_app::settings::workspaces::controller"
+ported_at = "2026-12-11T11:26:19Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/app/src/settings/workspaces/controller.ts" = "9f6305a6f53bd0387ebb9c5f54e043afc40b0350"
+
+[module.symbols]
+WorkspaceConfirmation = "redcode_app::settings::workspaces::controller::WorkspaceConfirmation"
+createWorkspacesController = "redcode_app::settings::workspaces::controller::create_workspaces_controller"
 
 [[module]]
 ts = "packages/app/src/settings/workspaces/project-actions.ts"
@@ -4416,6 +4657,21 @@ createConnection = "redcode_app::gui_extensions::browser::connection::create_con
 unavailable = "redcode_app::gui_extensions::browser::connection::unavailable"
 
 [[module]]
+ts = "packages/gui-extensions/src/browser/contract.ts"
+status = "ported"
+rust = "gui_extensions/browser/contract.rs"
+module = "redcode_app::gui_extensions::browser::contract"
+ported_at = "2026-12-11T11:22:47Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/browser/contract.ts" = "bbd5c301262afd131c3fae566c74cb019eeff271"
+
+[module.symbols]
+Browser = "redcode_app::gui_extensions::browser::contract::Browser"
+CanvasTab = "redcode_app::gui_extensions::browser::contract::CanvasTab"
+
+[[module]]
 ts = "packages/gui-extensions/src/browser/history.ts"
 status = "ported"
 rust = "gui_extensions/browser/history.rs"
@@ -4450,6 +4706,23 @@ ts_base = "98d9dbc2248d6e94d3caddc882c384f0562296de"
 
 [module.symbols]
 default = "gui_extensions::browser::i18n::en::DICT"
+
+[[module]]
+ts = "packages/gui-extensions/src/browser/ipc.ts"
+status = "ported"
+rust = "gui_extensions/browser/ipc.rs"
+module = "redcode_app::gui_extensions::browser::ipc"
+ported_at = "2026-12-11T11:21:35Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/browser/ipc.ts" = "702c699e85e6d43ff595ca69a53d95cc86ade7da"
+
+[module.symbols]
+BrowserPane = "gui_extensions::browser::ipc::browser_pane"
+MAX_ICON_URL = "redcode_app::gui_extensions::browser::ipc::MAX_ICON_URL"
+PaneElement = "redcode_app::gui_extensions::browser::ipc::PaneElement"
+PaneEvent = "redcode_app::gui_extensions::browser::ipc::PaneEvent"
 
 [[module]]
 ts = "packages/gui-extensions/src/browser/link.ts"
@@ -4519,6 +4792,22 @@ BtwModel = "redcode_app::gui_extensions::btw::model::BtwModel"
 createBtw = "redcode_app::gui_extensions::btw::model::create_btw"
 
 [[module]]
+ts = "packages/gui-extensions/src/context/catalog.ts"
+status = "ported"
+rust = "gui_extensions/context/catalog.rs"
+module = "redcode_app::gui_extensions::context::catalog"
+ported_at = "2026-12-11T11:25:07Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/context/catalog.ts" = "acda43136b7b131ad08a3d01a50c9b1e908fc0f7"
+
+[module.symbols]
+catalogModel = "redcode_app::gui_extensions::context::catalog::catalog_model"
+readContext = "redcode_app::gui_extensions::context::catalog::read_context"
+syncCatalog = "redcode_app::gui_extensions::context::catalog::sync_catalog"
+
+[[module]]
 ts = "packages/gui-extensions/src/context/export.ts"
 status = "ported"
 rust = "gui_extensions/context/export.rs"
@@ -4560,6 +4849,21 @@ ts_base = "98d9dbc2248d6e94d3caddc882c384f0562296de"
 
 [module.symbols]
 default = "gui_extensions::context::i18n::en::DICT"
+
+[[module]]
+ts = "packages/gui-extensions/src/context/spending.ts"
+status = "ported"
+rust = "gui_extensions/context/spending.rs"
+module = "redcode_app::gui_extensions::context::spending"
+ported_at = "2026-12-11T11:25:07Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/context/spending.ts" = "3d236eb8ef1d60e36e2afacd198bf74a0d2e52c1"
+
+[module.symbols]
+createSessionSpending = "redcode_app::gui_extensions::context::spending::create_session_spending"
+formatCost = "redcode_app::gui_extensions::context::spending::format_cost"
 
 [[module]]
 ts = "packages/gui-extensions/src/creator/i18n/en.ts"
@@ -4627,6 +4931,53 @@ tests = ["packages/gui-extensions/src/delivery/artifact-preview.test.ts"]
 isolatedArtifactHtml = "redcode_app::gui_extensions::delivery::artifact_preview::isolated_artifact_html"
 
 [[module]]
+ts = "packages/gui-extensions/src/delivery/artifacts.ts"
+status = "ported"
+rust = "gui_extensions/delivery/artifacts.rs"
+module = "redcode_app::gui_extensions::delivery::artifacts"
+ported_at = "2026-12-11T11:25:07Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/delivery/artifacts.ts" = "bd910d8a30dbb507e8a8b7284509259e7a62a795"
+
+[module.symbols]
+DeliveryArtifacts = "redcode_app::gui_extensions::delivery::artifacts::DeliveryArtifacts"
+createDeliveryArtifacts = "redcode_app::gui_extensions::delivery::artifacts::create_delivery_artifacts"
+
+[[module]]
+ts = "packages/gui-extensions/src/delivery/automations.ts"
+status = "ported"
+rust = "gui_extensions/delivery/automations.rs"
+module = "redcode_app::gui_extensions::delivery::automations"
+ported_at = "2026-12-11T11:25:07Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/delivery/automations.ts" = "5eb4111316fda25aa910f63e5e176a420d8eb054"
+
+[module.symbols]
+AutomationChange = "redcode_app::gui_extensions::delivery::automations::AutomationChange"
+DeliveryAutomations = "redcode_app::gui_extensions::delivery::automations::DeliveryAutomations"
+createDeliveryAutomations = "redcode_app::gui_extensions::delivery::automations::create_delivery_automations"
+
+[[module]]
+ts = "packages/gui-extensions/src/delivery/hooks.ts"
+status = "ported"
+rust = "gui_extensions/delivery/hooks.rs"
+module = "redcode_app::gui_extensions::delivery::hooks"
+ported_at = "2026-12-11T11:25:07Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/delivery/hooks.ts" = "6e8f8574674e10b223e952ce4c953176b44de284"
+
+[module.symbols]
+DeliveryHooks = "redcode_app::gui_extensions::delivery::hooks::DeliveryHooks"
+HookAction = "redcode_app::gui_extensions::delivery::hooks::HookAction"
+createDeliveryHooks = "redcode_app::gui_extensions::delivery::hooks::create_delivery_hooks"
+
+[[module]]
 ts = "packages/gui-extensions/src/delivery/i18n/en.ts"
 status = "ported"
 rust = "gui_extensions/delivery/i18n/en.rs"
@@ -4639,6 +4990,21 @@ ts_base = "98d9dbc2248d6e94d3caddc882c384f0562296de"
 
 [module.symbols]
 default = "gui_extensions::delivery::i18n::en::DICT"
+
+[[module]]
+ts = "packages/gui-extensions/src/delivery/monitors.ts"
+status = "ported"
+rust = "gui_extensions/delivery/monitors.rs"
+module = "redcode_app::gui_extensions::delivery::monitors"
+ported_at = "2026-12-11T11:25:07Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/delivery/monitors.ts" = "3d19c8ab97ef266498a296bb3a39abd792bb9b3c"
+
+[module.symbols]
+DeliveryMonitors = "redcode_app::gui_extensions::delivery::monitors::DeliveryMonitors"
+createDeliveryMonitors = "redcode_app::gui_extensions::delivery::monitors::create_delivery_monitors"
 
 [[module]]
 ts = "packages/gui-extensions/src/delivery/resources-model.ts"
@@ -4662,6 +5028,21 @@ deliveryResources = "redcode_app::gui_extensions::delivery::resources_model::del
 pullRequestURL = "gui_extensions::delivery::resources_model::pull_request_url"
 
 [[module]]
+ts = "packages/gui-extensions/src/delivery/resources.ts"
+status = "ported"
+rust = "gui_extensions/delivery/resources.rs"
+module = "redcode_app::gui_extensions::delivery::resources"
+ported_at = "2026-12-11T11:25:07Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/delivery/resources.ts" = "ceb0a0aed31451b6cfc074b59f8303cfde5fd45b"
+
+[module.symbols]
+DeliveryResources = "redcode_app::gui_extensions::delivery::resources::DeliveryResources"
+createDeliveryResources = "redcode_app::gui_extensions::delivery::resources::create_delivery_resources"
+
+[[module]]
 ts = "packages/gui-extensions/src/design/i18n/en.ts"
 status = "ported"
 rust = "gui_extensions/design/i18n/en.rs"
@@ -4674,6 +5055,21 @@ ts_base = "98d9dbc2248d6e94d3caddc882c384f0562296de"
 
 [module.symbols]
 default = "gui_extensions::design::i18n::en::DICT"
+
+[[module]]
+ts = "packages/gui-extensions/src/design/model.ts"
+status = "ported"
+rust = "gui_extensions/design/model.rs"
+module = "redcode_app::gui_extensions::design::model"
+ported_at = "2026-12-11T11:25:07Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/design/model.ts" = "b28243adf78f9b0b5d56f5d295ee150142242f1f"
+
+[module.symbols]
+DesignReviewOpener = "redcode_app::gui_extensions::design::model::DesignReviewOpener"
+createDesignReview = "redcode_app::gui_extensions::design::model::create_design_review"
 
 [[module]]
 ts = "packages/gui-extensions/src/design/state.ts"
@@ -4828,6 +5224,26 @@ OpenRequest = "redcode_app::gui_extensions::file::context::OpenRequest"
 TreeTab = "redcode_app::gui_extensions::file::context::TreeTab"
 current = "redcode_app::gui_extensions::file::context::current"
 useShared = "redcode_app::gui_extensions::file::context::use_shared"
+
+[[module]]
+ts = "packages/gui-extensions/src/file/contract.ts"
+status = "ported"
+rust = "gui_extensions/file/contract.rs"
+module = "redcode_app::gui_extensions::file::contract"
+ported_at = "2026-12-11T11:22:47Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/file/contract.ts" = "f27c093e7d3f1e5ab8a496fb65fabd41b6ba3a97"
+
+[module.symbols]
+FileListProps = "redcode_app::gui_extensions::file::contract::FileListProps"
+FileTree = "redcode_app::gui_extensions::file::contract::FileTree"
+FileTreeProps = "redcode_app::gui_extensions::file::contract::FileTreeProps"
+FileViewer = "redcode_app::gui_extensions::file::contract::FileViewer"
+FileViewerProps = "redcode_app::gui_extensions::file::contract::FileViewerProps"
+OpenInApp = "redcode_app::gui_extensions::file::contract::OpenInApp"
+OpenInAppProps = "redcode_app::gui_extensions::file::contract::OpenInAppProps"
 
 [[module]]
 ts = "packages/gui-extensions/src/file/drag.ts"
@@ -5177,6 +5593,21 @@ customAddress = "redcode_app::gui_extensions::pairing::routes::custom_address"
 pairingRoutes = "redcode_app::gui_extensions::pairing::routes::pairing_routes"
 
 [[module]]
+ts = "packages/gui-extensions/src/review/contract.ts"
+status = "ported"
+rust = "gui_extensions/review/contract.rs"
+module = "redcode_app::gui_extensions::review::contract"
+ported_at = "2026-12-11T11:22:47Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/review/contract.ts" = "d3cb0d7ceab0219ff34840eadb5f9283a946a8af"
+
+[module.symbols]
+ChangeKind = "redcode_app::gui_extensions::review::contract::ChangeKind"
+Changes = "redcode_app::gui_extensions::review::contract::Changes"
+
+[[module]]
 ts = "packages/gui-extensions/src/review/contributions.ts"
 status = "ported"
 rust = "gui_extensions/review/contributions.rs"
@@ -5388,6 +5819,35 @@ System = "redcode_app::gui_extensions::sdk::host_apis::System"
 Workspaces = "redcode_app::gui_extensions::sdk::host_apis::Workspaces"
 
 [[module]]
+ts = "packages/gui-extensions/src/sdk/index.ts"
+status = "ported"
+rust = "gui_extensions/sdk/mod.rs"
+module = "redcode_app::gui_extensions::sdk"
+ported_at = "2026-12-11T11:21:07Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/sdk/index.ts" = "481fac4f886de3085931051fcf981d3405cf17a9"
+
+[[module]]
+ts = "packages/gui-extensions/src/sdk/reactive.ts"
+status = "ported"
+rust = "gui_extensions/sdk/reactive.rs"
+module = "redcode_app::gui_extensions::sdk::reactive"
+ported_at = "2026-12-11T11:21:07Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/sdk/reactive.ts" = "cc47ff2cdcdef18f644bc070c60b72959aa68bc6"
+
+[module.symbols]
+KeyedSource = "redcode_app::gui_extensions::sdk::reactive::KeyedSource"
+KeyedValue = "redcode_app::gui_extensions::sdk::reactive::KeyedValue"
+createKeyed = "redcode_app::gui_extensions::sdk::reactive::create_keyed"
+createLatest = "redcode_app::gui_extensions::sdk::reactive::create_latest"
+createVisitState = "redcode_app::gui_extensions::sdk::reactive::create_visit_state"
+
+[[module]]
 ts = "packages/gui-extensions/src/sdk/registries.ts"
 status = "ported"
 rust = "gui_extensions/sdk/registries.rs"
@@ -5453,6 +5913,27 @@ onIdle = "redcode_app::gui_extensions::sdk::solid::on_idle"
 useDrawer = "redcode_app::gui_extensions::sdk::solid::use_drawer"
 useExtension = "redcode_app::gui_extensions::sdk::solid::use_extension"
 usePanel = "redcode_app::gui_extensions::sdk::solid::use_panel"
+
+[[module]]
+ts = "packages/gui-extensions/src/ssh/contract.ts"
+status = "ported"
+rust = "gui_extensions/ssh/contract.rs"
+module = "redcode_app::gui_extensions::ssh::contract"
+ported_at = "2026-12-11T11:22:47Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/ssh/contract.ts" = "a418984739e2549ed162abafa0c8a2e73587ad87"
+
+[module.symbols]
+Ssh = "redcode_app::gui_extensions::ssh::contract::Ssh"
+SshConfig = "redcode_app::gui_extensions::ssh::contract::SshConfig"
+SshHttp = "redcode_app::gui_extensions::ssh::contract::SshHttp"
+SshItem = "redcode_app::gui_extensions::ssh::contract::SshItem"
+SshPrompt = "redcode_app::gui_extensions::ssh::contract::SshPrompt"
+SshStage = "redcode_app::gui_extensions::ssh::contract::SshStage"
+SshStart = "redcode_app::gui_extensions::ssh::contract::SshStart"
+SshState = "redcode_app::gui_extensions::ssh::contract::SshState"
 
 [[module]]
 ts = "packages/gui-extensions/src/ssh/i18n/en.ts"
@@ -5657,6 +6138,20 @@ ts_base = "5692d7e366381f6185c914fca5c243a38edbeab2"
 
 [module.symbols]
 check = "redcode_app::gui_extensions::updater::actions::check"
+
+[[module]]
+ts = "packages/gui-extensions/src/updater/contract.ts"
+status = "ported"
+rust = "gui_extensions/updater/contract.rs"
+module = "redcode_app::gui_extensions::updater::contract"
+ported_at = "2026-12-11T11:22:47Z"
+ts_base = "35d2de863b051e9e9d4fe1d6cb81bcb2b51a0387"
+
+[module.ts_blobs]
+"packages/gui-extensions/src/updater/contract.ts" = "6a2c2f2788f7f68952dd68f3ec7b1afcf10cfb75"
+
+[module.symbols]
+Updater = "redcode_app::gui_extensions::updater::contract::Updater"
 
 [[module]]
 ts = "packages/gui-extensions/src/updater/i18n/en.ts"

@@ -475,3 +475,5 @@ mod tests {
     }
 }
 pub mod command_palette;
+pub mod controller;
+pub mod search;

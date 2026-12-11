@@ -77,8 +77,28 @@ pub fn create_tab_composer_state(
     initial: Option<&InitialPrompt>,
     host: Option<&PersistencePlatformHost>,
 ) -> ComposerState {
-    tabs.state(tab, "prompt", |_| {
-        create_composer_state(server_scope, scope, initial, host)
+    let seeded_from_draft = tabs.state_value::<ComposerStore>(tab, "prompt").cloned();
+    let derived_initial = if initial.is_some() {
+        None
+    } else {
+        seeded_from_draft.map(|store| {
+            let text = store
+                .prompt
+                .iter()
+                .filter_map(|part| match part {
+                    ContentPart::Text(t) => Some(t.content.as_str()),
+                    _ => None,
+                })
+                .collect::<String>();
+            InitialPrompt {
+                prompt: (!text.is_empty()).then_some(text),
+                model: store.model,
+            }
+        })
+    };
+    let effective_initial = initial.or(derived_initial.as_ref());
+    tabs.state(tab, "prompt_state", |_| {
+        create_composer_state(server_scope, scope, effective_initial, host)
     })
     .clone()
 }

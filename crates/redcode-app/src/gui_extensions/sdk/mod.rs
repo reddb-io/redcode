@@ -145,3 +145,5 @@ pub use context::{Context, Setup, SetupContext};
 pub use host_apis::{DialogHandle, OpenOptions};
 pub use registries::ServerState;
 pub use solid::{bind_extension, on_idle, use_drawer, use_extension, use_panel};
+pub mod reactive;
+pub use reactive::{KeyedSource, KeyedValue, create_keyed, create_latest, create_visit_state};
