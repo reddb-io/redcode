@@ -10,9 +10,11 @@ use crate::new_session::DraftWorkspaceTarget;
 use crate::persistence::{DesktopPrefs, SavedServer, save_prefs};
 use crate::workbench_deep::{DeliverySubtab, ReviewDiffMode};
 use crate::state::{
-    ActiveSessionData, AgentsView, ConnectionState, InspectorTab, Page, SettingsSection,
-    SidebarMode, SseDebugEntry, TerminalEntry, apply_sse_event, session_display_title,
+    ActiveSessionData, AgentsView, ConnectionState, InspectorTab, Page, ProjectGroup,
+    SettingsSection, SidebarMode, SseDebugEntry, TerminalEntry, apply_sse_event,
+    group_sessions_by_project, session_display_title,
 };
+use crate::timeline_projection::{CanonicalTimeline, project_canonical_timeline};
 use redcode_app::shell::commands::palette::{COMMON_COMMAND_IDS, COMMON_VIEW_COMMAND_IDS};
 use redcode_app::util::connection_failure::{
     ConnectionFailureKind, FailureError, FailureInput, connection_failure,
@@ -33,7 +35,10 @@ use reddb_design_system_gpui::gpui::{
 };
 use reddb_design_system_gpui::{Appearance, Density, MotionLevel, Scheme};
 use serde_json::json;
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::runtime::Runtime;
@@ -69,6 +74,159 @@ impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct TimelineCacheKey {
+    session_id: String,
+    messages_len: usize,
+    messages_fingerprint: u64,
+    compaction_count: usize,
+    timeline_detail: String,
+    show_system_notices: bool,
+    is_running: bool,
+    now_bucket_sec: u64,
+}
+
+pub(crate) struct TimelineProjectionCache {
+    key: TimelineCacheKey,
+    projected: Arc<CanonicalTimeline>,
+}
+
+pub(crate) struct SidebarGroupsCache {
+    sessions_fingerprint: u64,
+    filter: String,
+    groups: Arc<Vec<ProjectGroup>>,
+}
+
+fn fingerprint_messages(messages: &[SessionMessage]) -> u64 {
+    let mut h = DefaultHasher::new();
+    messages.len().hash(&mut h);
+    let tail_start = messages.len().saturating_sub(4);
+    for msg in &messages[tail_start..] {
+        match msg {
+            SessionMessage::User { id, text } => {
+                0u8.hash(&mut h);
+                id.hash(&mut h);
+                text.len().hash(&mut h);
+            }
+            SessionMessage::Assistant {
+                id,
+                content,
+                error,
+                retry,
+                time,
+                ..
+            } => {
+                1u8.hash(&mut h);
+                id.hash(&mut h);
+                content.len().hash(&mut h);
+                for part in content.iter().rev().take(3) {
+                    match part {
+                        redcode_client::AssistantContent::Text { text } => {
+                            10u8.hash(&mut h);
+                            text.len().hash(&mut h);
+                        }
+                        redcode_client::AssistantContent::Reasoning { text } => {
+                            11u8.hash(&mut h);
+                            text.len().hash(&mut h);
+                        }
+                        redcode_client::AssistantContent::Tool { id, state, .. } => {
+                            12u8.hash(&mut h);
+                            id.hash(&mut h);
+                            state.get("status").and_then(Value::as_str).hash(&mut h);
+                            state
+                                .get("output")
+                                .and_then(Value::as_str)
+                                .map(str::len)
+                                .hash(&mut h);
+                        }
+                        redcode_client::AssistantContent::Other => 13u8.hash(&mut h),
+                    }
+                }
+                error.is_some().hash(&mut h);
+                retry
+                    .as_ref()
+                    .and_then(|v| v.get("attempt").and_then(Value::as_u64))
+                    .hash(&mut h);
+                time.as_ref().and_then(|t| t.completed).hash(&mut h);
+            }
+            SessionMessage::System { id, text, .. } => {
+                2u8.hash(&mut h);
+                id.hash(&mut h);
+                text.len().hash(&mut h);
+            }
+            SessionMessage::Synthetic { id, text, .. } => {
+                3u8.hash(&mut h);
+                id.hash(&mut h);
+                text.len().hash(&mut h);
+            }
+            SessionMessage::Shell {
+                id,
+                status,
+                output,
+                ..
+            } => {
+                4u8.hash(&mut h);
+                id.hash(&mut h);
+                status.hash(&mut h);
+                output
+                    .as_ref()
+                    .and_then(|v| v.get("output").and_then(Value::as_str))
+                    .map(str::len)
+                    .hash(&mut h);
+            }
+            SessionMessage::Compaction {
+                id,
+                status,
+                summary,
+                ..
+            } => {
+                5u8.hash(&mut h);
+                id.hash(&mut h);
+                status.hash(&mut h);
+                summary.as_ref().map(String::len).hash(&mut h);
+            }
+            SessionMessage::AgentSwitched { id, agent, .. } => {
+                6u8.hash(&mut h);
+                id.hash(&mut h);
+                agent.hash(&mut h);
+            }
+            SessionMessage::ModelSwitched { id, .. } => {
+                7u8.hash(&mut h);
+                id.hash(&mut h);
+            }
+            SessionMessage::LocationSwitched { id, .. } => {
+                8u8.hash(&mut h);
+                id.hash(&mut h);
+            }
+            SessionMessage::Skill { id, text, .. } => {
+                9u8.hash(&mut h);
+                id.hash(&mut h);
+                text.len().hash(&mut h);
+            }
+            SessionMessage::Idle { id, outcome, .. } => {
+                10u8.hash(&mut h);
+                id.hash(&mut h);
+                outcome.hash(&mut h);
+            }
+            SessionMessage::Other => 11u8.hash(&mut h),
+        }
+    }
+    h.finish()
+}
+
+fn fingerprint_sessions(sessions: &[SessionInfo]) -> u64 {
+    let mut h = DefaultHasher::new();
+    sessions.len().hash(&mut h);
+    for s in sessions {
+        s.id.hash(&mut h);
+        s.title.hash(&mut h);
+        s.location.directory.hash(&mut h);
+        s.time.as_ref().and_then(|t| t.updated).hash(&mut h);
+        s.time.as_ref().and_then(|t| t.archived).hash(&mut h);
+    }
+    h.finish()
 }
 
 pub struct RedcodeDesktop {
@@ -141,7 +299,10 @@ pub struct RedcodeDesktop {
     pub draft_agent: String,
     pub draft_model: Option<ModelRef>,
     pub preparing_worktree: bool,
-    pub timeline_scroll: ScrollHandle,
+    pub timeline_list: ListState,
+    pub(crate) timeline_list_key: RefCell<Option<(String, usize, String)>>,
+    pub(crate) timeline_cache: RefCell<Option<TimelineProjectionCache>>,
+    pub(crate) sidebar_groups_cache: RefCell<Option<SidebarGroupsCache>>,
     pub timeline_pinned_bottom: bool,
     pub palette_open: bool,
     pub settings_modal_open: bool,
@@ -554,7 +715,14 @@ impl RedcodeDesktop {
             draft_agent: "build".into(),
             draft_model: None,
             preparing_worktree: false,
-            timeline_scroll: ScrollHandle::new(),
+            timeline_list: {
+                let state = ListState::new(0, ListAlignment::Bottom, px(360.));
+                state.set_follow_mode(FollowMode::Tail);
+                state
+            },
+            timeline_list_key: RefCell::new(None),
+            timeline_cache: RefCell::new(None),
+            sidebar_groups_cache: RefCell::new(None),
             timeline_pinned_bottom: true,
             palette_open: false,
             settings_modal_open: false,
@@ -705,14 +873,76 @@ impl RedcodeDesktop {
 
     pub fn scroll_timeline_to_bottom(&mut self, cx: &mut Context<Self>) {
         self.timeline_pinned_bottom = true;
-        self.timeline_scroll.scroll_to_bottom();
+        self.timeline_list.set_follow_mode(FollowMode::Tail);
+        let count = self.timeline_list.item_count();
+        self.timeline_list.scroll_to(ListOffset {
+            item_ix: count,
+            offset_in_item: px(0.),
+        });
         cx.notify();
     }
 
     pub fn is_timeline_scrolled_up(&self) -> bool {
-        let max = self.timeline_scroll.max_offset().y;
-        let current = -self.timeline_scroll.offset().y;
-        max > px(24.) && (max - current) > px(48.)
+        let count = self.timeline_list.item_count();
+        if count == 0 || self.timeline_list.is_following_tail() {
+            return false;
+        }
+        let top = self.timeline_list.logical_scroll_top();
+        top.item_ix + 1 < count
+    }
+
+    pub fn cached_canonical_timeline(
+        &self,
+        session_id: &str,
+        is_running: bool,
+        queued_compaction_ids: &[String],
+        now_ms: u64,
+    ) -> Arc<CanonicalTimeline> {
+        let key = TimelineCacheKey {
+            session_id: session_id.to_owned(),
+            messages_len: self.active_session.messages.len(),
+            messages_fingerprint: fingerprint_messages(&self.active_session.messages),
+            compaction_count: queued_compaction_ids.len(),
+            timeline_detail: self.timeline_detail.clone(),
+            show_system_notices: self.show_system_notices,
+            is_running,
+            now_bucket_sec: if is_running { now_ms / 1000 } else { 0 },
+        };
+        if let Some(ref cached) = *self.timeline_cache.borrow()
+            && cached.key == key
+        {
+            return Arc::clone(&cached.projected);
+        }
+        let projected = Arc::new(project_canonical_timeline(
+            &self.active_session.messages,
+            &self.timeline_detail,
+            self.show_system_notices,
+            is_running,
+            queued_compaction_ids,
+            now_ms,
+        ));
+        *self.timeline_cache.borrow_mut() = Some(TimelineProjectionCache {
+            key,
+            projected: Arc::clone(&projected),
+        });
+        projected
+    }
+
+    pub fn cached_sidebar_groups(&self, filter: &str) -> Arc<Vec<ProjectGroup>> {
+        let fp = fingerprint_sessions(&self.sessions);
+        if let Some(ref cached) = *self.sidebar_groups_cache.borrow()
+            && cached.sessions_fingerprint == fp
+            && cached.filter == filter
+        {
+            return Arc::clone(&cached.groups);
+        }
+        let groups = Arc::new(group_sessions_by_project(&self.sessions, filter));
+        *self.sidebar_groups_cache.borrow_mut() = Some(SidebarGroupsCache {
+            sessions_fingerprint: fp,
+            filter: filter.to_owned(),
+            groups: Arc::clone(&groups),
+        });
+        groups
     }
 
     pub fn toggle_system_notices(&mut self, cx: &mut Context<Self>) {
@@ -1271,7 +1501,7 @@ impl RedcodeDesktop {
                             app.load_catalog_for_directory(dir, window, cx);
                         }
                         if app.timeline_pinned_bottom {
-                            app.timeline_scroll.scroll_to_bottom();
+                            app.timeline_list.set_follow_mode(FollowMode::Tail);
                         }
                     }
                     Ok(Err(err)) => {
@@ -1988,7 +2218,7 @@ impl RedcodeDesktop {
                 text: final_text.clone(),
             });
             self.timeline_pinned_bottom = true;
-            self.timeline_scroll.scroll_to_bottom();
+            self.timeline_list.set_follow_mode(FollowMode::Tail);
         }
         cx.notify();
 
@@ -2889,7 +3119,7 @@ impl RedcodeDesktop {
                             );
                             app.sync_elapsed_tick(window, cx);
                             if fx.scroll_to_bottom && !app.is_timeline_scrolled_up() {
-                                app.timeline_scroll.scroll_to_bottom();
+                                app.timeline_list.set_follow_mode(FollowMode::Tail);
                             }
                             if let Some((sid, rid)) = fx.auto_approve_permission {
                                 app.auto_approve_permission(sid, rid, window, cx);
@@ -2979,7 +3209,7 @@ impl RedcodeDesktop {
                     {
                         app.active_session.messages = messages;
                         if !app.is_timeline_scrolled_up() {
-                            app.timeline_scroll.scroll_to_bottom();
+                            app.timeline_list.set_follow_mode(FollowMode::Tail);
                         }
                         cx.notify();
                     }

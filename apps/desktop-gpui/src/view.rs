@@ -21,11 +21,12 @@ use crate::icons::{
 };
 use crate::state::{
     AgentsView, ConnectionState, InspectorTab, Page, SettingsSection, SidebarMode,
-    compute_context_percent, directory_basename, format_relative_age, group_sessions_by_project,
-    monogram, online_worker_count, session_display_title, summarize_todos, truncate_chars,
+    compute_context_percent, directory_basename, format_relative_age, monogram,
+    online_worker_count, session_display_title, summarize_todos, truncate_chars,
 };
-use crate::timeline_projection::{CanonicalTimelineEntry, project_canonical_timeline};
+use crate::timeline_projection::CanonicalTimelineEntry;
 use crate::timeline_view::{canonical_entry_matches, render_canonical_timeline_entry};
+use std::sync::Arc;
 use redcode_client::{ModelRef, PromptDelivery, SessionMessage};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, Scheme, TextRole,
@@ -48,7 +49,11 @@ use reddb_design_system_gpui::{
 impl Render for RedcodeDesktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = self.skin.clone();
-        let palette_actions = self.build_palette_actions(cx);
+        let palette_actions = if self.palette_open {
+            self.build_palette_actions(cx)
+        } else {
+            Vec::new()
+        };
         let palette_entity = cx.entity().downgrade();
         let settings_modal_entity = cx.entity().downgrade();
         let titlebar = self.render_titlebar(&a, cx);
@@ -946,7 +951,7 @@ impl RedcodeDesktop {
         let p = a.palette();
         let s = a.spatial();
         let filter = self.session_filter_input.read(cx).value().to_string();
-        let groups = group_sessions_by_project(&self.sessions, &filter);
+        let groups = self.cached_sidebar_groups(&filter);
 
         let header = div()
             .px(s.inset_sm())
@@ -1782,22 +1787,23 @@ impl RedcodeDesktop {
             })
             .map(|item| item.id.clone())
             .collect();
-        let projected = project_canonical_timeline(
-            &self.active_session.messages,
-            &self.timeline_detail,
-            self.show_system_notices,
+        let projected = self.cached_canonical_timeline(
+            &session.id,
             is_running,
             &queued_compaction_ids,
             now_ms,
         );
-        let filtered_entries: Vec<CanonicalTimelineEntry> = if search_needle.is_empty() {
-            projected.entries
+        let filtered_entries: Arc<Vec<CanonicalTimelineEntry>> = if search_needle.is_empty() {
+            Arc::new(projected.entries.clone())
         } else {
-            projected
-                .entries
-                .into_iter()
-                .filter(|entry| canonical_entry_matches(entry, &search_needle))
-                .collect()
+            Arc::new(
+                projected
+                    .entries
+                    .iter()
+                    .filter(|entry| canonical_entry_matches(entry, &search_needle))
+                    .cloned()
+                    .collect(),
+            )
         };
         let total_matches = if search_needle.is_empty() {
             0
@@ -2211,88 +2217,156 @@ impl RedcodeDesktop {
                 )
             });
 
-        let mut column = div()
-            .w_full()
-            .max_w(px(740.))
-            .mx_auto()
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .child(self.render_outputs_summary_card(a, cx))
-            .child(self.render_subagent_timeline_strip(a, cx));
-
-        if projected.hidden_system_count > 0 {
-            column = column.child(
-                div().flex().items_center().justify_end().child(
-                    Button::new(
-                        a,
-                        "btn-show-hidden-notices",
-                        format!(
-                            "{} internal notice{} hidden · Show",
-                            projected.hidden_system_count,
-                            if projected.hidden_system_count == 1 {
-                                ""
-                            } else {
-                                "s"
-                            }
-                        ),
-                    )
-                    .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.toggle_system_notices(cx);
-                    })),
-                ),
-            );
-        }
-
-        if self.active_session.loading && filtered_entries.is_empty() {
-            column = column.child(
-                Text::new(a, "Loading conversation…")
-                    .role(TextRole::Body)
-                    .muted(true),
-            );
-        } else if filtered_entries.is_empty() {
-            if search_needle.is_empty() {
-                column = column.child(
-                    EmptyState::new(a, "empty-thread", session_display_title(session))
-                        .description("Ask anything below with Ctrl+Enter (Shift+Enter for new line)."),
-                );
-            } else {
-                column = column.child(
-                    EmptyState::new(a, "empty-thread-search", "No matching messages")
-                        .description("Try a different search query or close search to view the full thread."),
-                );
-            }
-        } else {
-            for (entry_idx, entry) in filtered_entries.into_iter().enumerate() {
-                let is_active_match = !search_needle.is_empty() && entry_idx == current_match_idx;
-                column = column.child(render_canonical_timeline_entry(
-                    self,
-                    session,
-                    a,
-                    entry,
-                    &search_needle,
-                    is_active_match,
-                    now_ms,
-                    cx,
-                ));
+        let has_turn_changes = !self.active_session.diffs.is_empty() && !is_running;
+        let entry_count = filtered_entries.len();
+        let total_slots = 1 + entry_count + usize::from(has_turn_changes);
+        {
+            let mut prev_key = self.timeline_list_key.borrow_mut();
+            let next_key = (session.id.clone(), total_slots, search_needle.clone());
+            match prev_key.as_ref() {
+                Some((prev_sid, prev_slots, prev_needle))
+                    if prev_sid == &session.id
+                        && prev_needle == &search_needle
+                        && total_slots == *prev_slots =>
+                {
+                    // Same session & slot count (e.g. window resize): keep existing ListState
+                    // measurements intact so GPUI only re-layouts visible viewport items!
+                }
+                Some((prev_sid, prev_slots, prev_needle))
+                    if prev_sid == &session.id
+                        && prev_needle == &search_needle
+                        && total_slots > *prev_slots =>
+                {
+                    let prev_n = *prev_slots;
+                    self.timeline_list
+                        .splice(prev_n..prev_n, total_slots - prev_n);
+                    *prev_key = Some(next_key);
+                }
+                _ => {
+                    self.timeline_list.reset(total_slots);
+                    if search_needle.is_empty() && self.timeline_pinned_bottom {
+                        self.timeline_list.set_follow_mode(FollowMode::Tail);
+                    }
+                    *prev_key = Some(next_key);
+                }
             }
         }
 
-        if !self.active_session.diffs.is_empty() && !is_running {
-            column = column.child(self.render_turn_changes_card(a, cx));
-        }
+        let list_entity = cx.entity().clone();
+        let list_appearance = a.clone();
+        let list_session = session.clone();
+        let list_entries = Arc::clone(&filtered_entries);
+        let list_search_needle = search_needle.clone();
+        let list_hidden_notices = projected.hidden_system_count;
+        let list_inset_x = s.inset_lg();
+        let list_inset_y = s.inset_md();
 
-        let scroll_area = div()
-            .id("thread-editorial-scroll")
-            .track_scroll(&self.timeline_scroll)
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px(s.inset_lg())
-            .py(s.inset_md())
-            .child(column);
+        let scroll_area = list(self.timeline_list.clone(), move |slot_idx, _window, cx| {
+            list_entity.update(cx, |app, cx| {
+                let a = &list_appearance;
+                let inner = if slot_idx == 0 {
+                    let mut top_col = div()
+                        .w_full()
+                        .max_w(px(740.))
+                        .mx_auto()
+                        .pt(list_inset_y)
+                        .pb(px(18.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.))
+                        .child(app.render_outputs_summary_card(a, cx))
+                        .child(app.render_subagent_timeline_strip(a, cx));
+
+                    if list_hidden_notices > 0 {
+                        top_col = top_col.child(
+                            div().flex().items_center().justify_end().child(
+                                Button::new(
+                                    a,
+                                    "btn-show-hidden-notices",
+                                    format!(
+                                        "{} internal notice{} hidden · Show",
+                                        list_hidden_notices,
+                                        if list_hidden_notices == 1 { "" } else { "s" }
+                                    ),
+                                )
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.toggle_system_notices(cx);
+                                })),
+                            ),
+                        );
+                    }
+
+                    if list_entries.is_empty() {
+                        if app.active_session.loading {
+                            top_col = top_col.child(
+                                Text::new(a, "Loading conversation…")
+                                    .role(TextRole::Body)
+                                    .muted(true),
+                            );
+                        } else if list_search_needle.is_empty() {
+                            top_col = top_col.child(
+                                EmptyState::new(
+                                    a,
+                                    "empty-thread",
+                                    session_display_title(&list_session),
+                                )
+                                .description(
+                                    "Ask anything below with Ctrl+Enter (Shift+Enter for new line).",
+                                ),
+                            );
+                        } else {
+                            top_col = top_col.child(
+                                EmptyState::new(
+                                    a,
+                                    "empty-thread-search",
+                                    "No matching messages",
+                                )
+                                .description(
+                                    "Try a different search query or close search to view the full thread.",
+                                ),
+                            );
+                        }
+                    }
+                    top_col.into_any_element()
+                } else if slot_idx <= list_entries.len() {
+                    let entry_idx = slot_idx - 1;
+                    let entry = list_entries[entry_idx].clone();
+                    let is_active_match =
+                        !list_search_needle.is_empty() && entry_idx == current_match_idx;
+                    div()
+                        .w_full()
+                        .max_w(px(740.))
+                        .mx_auto()
+                        .pb(px(18.))
+                        .child(render_canonical_timeline_entry(
+                            app,
+                            &list_session,
+                            a,
+                            entry,
+                            &list_search_needle,
+                            is_active_match,
+                            now_ms,
+                            cx,
+                        ))
+                        .into_any_element()
+                } else {
+                    div()
+                        .w_full()
+                        .max_w(px(740.))
+                        .mx_auto()
+                        .pb(list_inset_y)
+                        .child(app.render_turn_changes_card(a, cx))
+                        .into_any_element()
+                };
+
+                div().w_full().px(list_inset_x).child(inner).into_any_element()
+            })
+        })
+        .flex_1()
+        .min_h_0()
+        .w_full();
 
         let scrolled_up = self.is_timeline_scrolled_up();
 

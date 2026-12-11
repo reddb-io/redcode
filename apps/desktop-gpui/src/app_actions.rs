@@ -2339,14 +2339,12 @@ impl RedcodeDesktop {
             })
             .map(|item| item.id.clone())
             .collect();
-        let projected = crate::timeline_projection::project_canonical_timeline(
-            &self.active_session.messages,
-            &self.timeline_detail,
-            self.show_system_notices,
-            is_running,
-            &queued_compaction_ids,
-            now_ms,
-        );
+        let sid = self
+            .selected_session_id
+            .as_deref()
+            .unwrap_or_default();
+        let projected =
+            self.cached_canonical_timeline(sid, is_running, &queued_compaction_ids, now_ms);
         projected
             .entries
             .iter()
@@ -2367,6 +2365,10 @@ impl RedcodeDesktop {
             let current = (self.thread_search_match_index % total_matches) as isize;
             let step = delta.rem_euclid(total);
             self.thread_search_match_index = ((current + step) % total) as usize;
+            let reveal_ix = 1 + self.thread_search_match_index;
+            if reveal_ix < self.timeline_list.item_count() {
+                self.timeline_list.scroll_to_reveal_item(reveal_ix);
+            }
         }
         cx.notify();
     }

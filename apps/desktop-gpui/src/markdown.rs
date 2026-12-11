@@ -13,8 +13,40 @@ use reddb_design_system_gpui::{
         Styled as _, StyledText, div, px,
     },
 };
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
+
+const MD_CACHE_MAX_ENTRIES: usize = 512;
+
+type MarkdownBlockCacheMap = HashMap<(u64, usize), (String, Arc<Vec<MarkdownBlock>>)>;
+
+thread_local! {
+    static MD_BLOCK_CACHE: RefCell<MarkdownBlockCacheMap> = RefCell::new(HashMap::new());
+}
+
+fn parse_markdown_blocks_cached(text: &str) -> Arc<Vec<MarkdownBlock>> {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    let key = (hasher.finish(), text.len());
+    MD_BLOCK_CACHE.with(|cache| {
+        let mut map = cache.borrow_mut();
+        if let Some((cached_src, cached_blocks)) = map.get(&key)
+            && cached_src == text
+        {
+            return Arc::clone(cached_blocks);
+        }
+        let parsed = Arc::new(parse_markdown_blocks(text));
+        if map.len() >= MD_CACHE_MAX_ENTRIES {
+            map.clear();
+        }
+        map.insert(key, (text.to_owned(), Arc::clone(&parsed)));
+        parsed
+    })
+}
 
 static MATH_EXTENSION: LazyLock<MarkedExtension> = LazyLock::new(markdown_math);
 
@@ -589,10 +621,10 @@ fn verdict_badge(verdict: ReviewVerdict) -> (&'static str, Tone) {
 pub fn render_markdown_body(a: &Appearance, id_prefix: &str, text: &str) -> AnyElement {
     let s = a.spatial();
     let p = a.palette();
-    let blocks = parse_markdown_blocks(text);
+    let blocks = parse_markdown_blocks_cached(text);
     let mut col = div().w_full().flex().flex_col().gap(px(10.));
 
-    for (idx, block) in blocks.into_iter().enumerate() {
+    for (idx, block) in blocks.iter().cloned().enumerate() {
         match block {
             MarkdownBlock::Heading { level, text } => {
                 if level == 1 {
