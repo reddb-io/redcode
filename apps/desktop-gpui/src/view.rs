@@ -16,21 +16,21 @@ use crate::composer_media::{
 };
 use crate::engine::format_elapsed_ms;
 use crate::icons::{
-    GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown, ghost_chip_dropdown_with_suffix,
-    ghost_icon_dropdown, icon_button, icon_button_with_count,
+    GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown, ghost_chip_dropdown_lazy,
+    ghost_chip_dropdown_with_suffix_lazy, ghost_icon_dropdown_lazy, icon_button,
+    icon_button_with_count,
 };
 use crate::state::{
     AgentsView, ConnectionState, InspectorTab, Page, SettingsSection, SidebarMode,
     compute_context_percent, directory_basename, format_relative_age, monogram,
     online_worker_count, session_display_title, summarize_todos, truncate_chars,
 };
-use crate::timeline_projection::CanonicalTimelineEntry;
 use crate::timeline_view::{canonical_entry_matches, render_canonical_timeline_entry};
 use std::sync::Arc;
 use redcode_client::{ModelRef, PromptDelivery, SessionMessage};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, Scheme, TextRole,
-    app::{CommandPalette, OpenCommandPalette, SidebarPanel, SplitView},
+    app::{CommandPalette, OpenCommandPalette, SplitView},
     base::{
         Alert, Badge, Button, ButtonVariant, Card, Dialog, DialogSize, EmptyState, Eyebrow,
         StatusIndicator, Text, Tone,
@@ -56,7 +56,7 @@ impl Render for RedcodeDesktop {
         };
         let palette_entity = cx.entity().downgrade();
         let settings_modal_entity = cx.entity().downgrade();
-        let titlebar = self.render_titlebar(&a, cx);
+        let titlebar = self.titlebar_view.clone();
         let body = self.render_application_workspace(&a, window, cx);
 
         a.canvas()
@@ -207,6 +207,14 @@ impl Render for RedcodeDesktop {
 }
 
 impl RedcodeDesktop {
+    pub(crate) fn render_titlebar_elem(
+        &self,
+        a: &Appearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.render_titlebar(a, cx).into_any_element()
+    }
+
     fn render_titlebar(&self, a: &Appearance, cx: &mut Context<Self>) -> TitleBar {
         let p = a.palette();
         let scheme_tip = match a.scheme() {
@@ -783,7 +791,12 @@ impl RedcodeDesktop {
         let sidebar_view = if matches!(self.page, Page::Home | Page::Threads | Page::NewSession)
             && self.sidebar_open
         {
-            Some(self.render_sessions_sidebar_panel(a, cx))
+            Some(
+                self.sidebar_view
+                    .clone()
+                    .cached(StyleRefinement::default().size_full())
+                    .into_any_element(),
+            )
         } else {
             None
         };
@@ -943,7 +956,7 @@ impl RedcodeDesktop {
         }
     }
 
-    fn render_sessions_sidebar_panel(
+    pub(crate) fn render_sessions_sidebar_panel(
         &self,
         a: &Appearance,
         cx: &mut Context<Self>,
@@ -1022,7 +1035,7 @@ impl RedcodeDesktop {
                     })
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.sidebar_mode = SidebarMode::Attention;
-                        cx.notify();
+                        app.notify_sidebar(cx);
                     }))
                     .child(
                         Text::new(a, "By attention")
@@ -1049,7 +1062,7 @@ impl RedcodeDesktop {
                     })
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.sidebar_mode = SidebarMode::ByProject;
-                        cx.notify();
+                        app.notify_sidebar(cx);
                     }))
                     .child(
                         Text::new(a, "By project")
@@ -1059,455 +1072,724 @@ impl RedcodeDesktop {
                     ),
             );
 
-        let mut list = div()
-            .p(s.inset_sm())
-            .flex()
-            .flex_col()
-            .gap(px(4.));
+        #[derive(Clone)]
+        enum SidebarRow {
+            ProjectsHeader,
+            ProjectHeader {
+                idx: usize,
+                directory: String,
+                label: String,
+                monogram: String,
+                collapsed: bool,
+            },
+            SessionRow {
+                id: String,
+                title: String,
+                age: String,
+                active: bool,
+                is_running: bool,
+                needs_attention: bool,
+            },
+            ShowMore {
+                idx: usize,
+                directory: String,
+                extra: usize,
+                show_all: bool,
+            },
+            RecentsHeader,
+            RecentRow {
+                id: String,
+                title: String,
+                monogram: String,
+                age: String,
+                active: bool,
+            },
+            AttentionRow {
+                id: String,
+                title: String,
+                dir_name: String,
+                age: String,
+                active: bool,
+                is_running: bool,
+                needs_attention: bool,
+            },
+        }
 
-        if self.sessions.is_empty() {
-            list = list.child(
-                Text::new(a, "No sessions yet")
-                    .role(TextRole::Caption)
-                    .muted(true),
-            );
-        } else if self.sidebar_mode == SidebarMode::ByProject {
-            list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(4.))
-                    .child(Eyebrow::new(a, "Projects"))
-                    .child(icon_button(
-                        a,
-                        "sidebar-open-folder",
-                        RcIcon::FolderAdd,
-                        "Open project folder",
-                        false,
-                        false,
-                        cx.listener(|app, _, window, cx| {
-                            app.choose_project_folder(window, cx);
-                        }),
-                    )),
-            );
-            let primary_count = groups
-                .iter()
-                .filter(|g| g.sessions.len() > 1)
-                .count()
-                .clamp(1, groups.len());
-            let (primary, rest) = groups.split_at(primary_count.min(groups.len()));
-
-            for (g_idx, group) in primary.iter().enumerate() {
-                let collapsed = self.collapsed_projects.contains(&group.directory);
-                let show_all = self.expanded_projects.contains(&group.directory);
-                let dir_toggle = group.directory.clone();
-                let dir_new = group.directory.clone();
-                let dir_more = group.directory.clone();
-
-                list = list.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(4.))
-                        .child(
-                            KitButton::new(SharedString::from(format!("proj-hdr-{g_idx}")))
-                                .ghost()
-                                .compact()
-                                .with_size(Size::XSmall)
-                                .aria_expanded(!collapsed)
-                                .flex_1()
-                                .min_w_0()
-                                .h(px(28.))
-                                .px(px(6.))
-                                .rounded(a.radius())
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.toggle_project_collapsed(dir_toggle.clone(), cx);
-                                }))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .min_w_0()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .child(
-                                            div()
-                                                .text_color(p.muted.gpui())
-                                                .child(if collapsed {
-                                                    RcIcon::ChevronRight.render(px(12.))
-                                                } else {
-                                                    RcIcon::ChevronDown.render(px(12.))
-                                                }),
-                                        )
-                                        .child(
-                                            div()
-                                                .size(px(18.))
-                                                .rounded(a.radius())
-                                                .bg(p.raised.gpui())
-                                                .border_1()
-                                                .border_color(p.border.gpui())
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(
-                                                    a.text(TextRole::Caption)
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(p.muted.gpui())
-                                                        .child(group.monogram.clone()),
-                                                ),
-                                        )
-                                        .child(
-                                            div().flex_1().min_w_0().overflow_hidden().child(
-                                                Text::new(a, truncate_chars(&group.label, 22))
-                                                    .role(TextRole::Caption)
-                                                    .medium(true),
-                                            ),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            Button::new(a, SharedString::from(format!("proj-add-{g_idx}")), "+")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    cx.stop_propagation();
-                                    app.create_session_in(Some(dir_new.clone()), None, window, cx);
-                                })),
-                        ),
-                );
-
-                if !collapsed {
-                    let visible_limit = if show_all { group.sessions.len() } else { 5 };
-                    for session in group.sessions.iter().take(visible_limit) {
-                        let sid = session.id.clone();
-                        let active = self.selected_session_id.as_deref() == Some(sid.as_str());
-                        let is_running = self.active_sessions.contains(&sid);
-                        let needs_attention = self.attention_sessions.contains(&sid);
-                        let title = truncate_chars(&session_display_title(session), 24);
-                        let age = format_relative_age(
-                            session.time.as_ref().and_then(|t| t.updated.or(t.created)),
-                        );
-
-                        list = list.child(
-                            KitButton::new(SharedString::from(format!("ses-row-{sid}")))
-                                .ghost()
-                                .compact()
-                                .with_size(Size::XSmall)
-                                .selected(active)
-                                .w_full()
-                                .h(px(28.))
-                                .pl(px(22.))
-                                .pr(px(8.))
-                                .rounded(a.radius())
-                                .when(active, |btn| btn.bg(p.selected.gpui()))
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    app.select_session(sid.clone(), window, cx);
-                                }))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .min_w_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(6.))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(6.))
-                                                .when(needs_attention || is_running, |r| {
-                                                    r.child(div().size(px(6.)).rounded_full().bg(
-                                                        if needs_attention {
-                                                            p.primary.gpui()
-                                                        } else {
-                                                            p.success.gpui()
-                                                        },
-                                                    ))
-                                                })
-                                                .child(
-                                                    div().flex_1().min_w_0().overflow_hidden().child(
-                                                        Text::new(a, title)
-                                                            .role(TextRole::Caption)
-                                                            .medium(active || needs_attention)
-                                                            .muted(!active && !needs_attention && !is_running),
-                                                    ),
-                                                ),
-                                        )
-                                        .when(!age.is_empty(), |row| {
-                                            row.child(
-                                                Text::new(a, age)
-                                                    .role(TextRole::Caption)
-                                                    .muted(true),
-                                            )
-                                        }),
-                                ),
-                        );
-                    }
-                    if group.sessions.len() > 5 {
-                        let extra = group.sessions.len() - 5;
-                        list = list.child(
-                            div().pl(px(18.)).child(
-                                Button::new(
-                                    a,
-                                    SharedString::from(format!("proj-more-{g_idx}")),
-                                    if show_all {
-                                        "Show less".into()
-                                    } else {
-                                        format!("Show more {extra}")
-                                    },
-                                )
-                                .variant(ButtonVariant::Ghost)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.toggle_project_show_all(dir_more.clone(), cx);
-                                })),
-                            ),
-                        );
-                    }
-                }
-            }
-
-            if !rest.is_empty() {
-                list = list.child(div().pt(s.gap_sm()).child(Eyebrow::new(a, "Recents")));
-                for group in rest.iter().take(12) {
-                    for session in &group.sessions {
-                        let sid = session.id.clone();
-                        let active = self.selected_session_id.as_deref() == Some(sid.as_str());
-                        let title = truncate_chars(&session_display_title(session), 23);
-                        let sub = truncate_chars(&group.label, 25);
-                        let age = format_relative_age(
-                            session.time.as_ref().and_then(|t| t.updated.or(t.created)),
-                        );
-
-                        list = list.child(
-                            KitButton::new(SharedString::from(format!("rec-{sid}")))
-                                .ghost()
-                                .compact()
-                                .with_size(Size::XSmall)
-                                .selected(active)
-                                .w_full()
-                                .h(px(46.))
-                                .px(px(6.))
-                                .py(px(4.))
-                                .rounded(a.radius())
-                                .when(active, |btn| btn.bg(p.selected.gpui()))
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    app.select_session(sid.clone(), window, cx);
-                                }))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .min_w_0()
-                                        .flex()
-                                        .items_start()
-                                        .gap(px(8.))
-                                        .child(
-                                            div()
-                                                .mt(px(2.))
-                                                .size(px(18.))
-                                                .flex_none()
-                                                .rounded(a.radius())
-                                                .bg(p.raised.gpui())
-                                                .border_1()
-                                                .border_color(p.border.gpui())
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(
-                                                    a.text(TextRole::Caption)
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(p.muted.gpui())
-                                                        .child(monogram(&group.label)),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .flex()
-                                                .flex_col()
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_between()
-                                                        .gap(px(4.))
-                                                        .child(
-                                                            div()
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .overflow_hidden()
-                                                                .child(
-                                                                    Text::new(a, title)
-                                                                        .role(TextRole::Caption)
-                                                                        .medium(active)
-                                                                        .muted(!active),
-                                                                ),
-                                                        )
-                                                        .when(!age.is_empty(), |r| {
-                                                            r.child(
-                                                                Text::new(a, age)
-                                                                    .role(TextRole::Caption)
-                                                                    .muted(true),
-                                                            )
-                                                        }),
-                                                )
-                                                .child(
-                                                    Text::new(a, sub)
-                                                        .role(TextRole::Caption)
-                                                        .muted(true),
-                                                ),
-                                        ),
-                                ),
-                        );
-                    }
-                }
-            }
+        let body_el: AnyElement = if self.sessions.is_empty() {
+            div()
+                .p(s.inset_sm())
+                .child(
+                    Text::new(a, "No sessions yet")
+                        .role(TextRole::Caption)
+                        .muted(true),
+                )
+                .into_any_element()
         } else {
-            let needle = filter.trim().to_lowercase();
-            let mut prioritized: Vec<&redcode_client::SessionInfo> = self
-                .sessions
-                .iter()
-                .filter(|session| {
-                    if needle.is_empty() {
-                        return true;
+            let mut rows: Vec<SidebarRow> = Vec::new();
+            let is_by_project = self.sidebar_mode == SidebarMode::ByProject;
+            if is_by_project {
+                rows.push(SidebarRow::ProjectsHeader);
+                let primary_count = groups
+                    .iter()
+                    .filter(|g| g.sessions.len() > 1)
+                    .count()
+                    .clamp(1, groups.len());
+                let (primary, rest) = groups.split_at(primary_count.min(groups.len()));
+
+                for (g_idx, group) in primary.iter().enumerate() {
+                    let collapsed = self.collapsed_projects.contains(&group.directory);
+                    let show_all = self.expanded_projects.contains(&group.directory);
+                    rows.push(SidebarRow::ProjectHeader {
+                        idx: g_idx,
+                        directory: group.directory.clone(),
+                        label: truncate_chars(&group.label, 22),
+                        monogram: group.monogram.clone(),
+                        collapsed,
+                    });
+                    if !collapsed {
+                        let visible_limit = if show_all { group.sessions.len() } else { 5 };
+                        for session in group.sessions.iter().take(visible_limit) {
+                            let sid = session.id.clone();
+                            rows.push(SidebarRow::SessionRow {
+                                active: self.selected_session_id.as_deref() == Some(sid.as_str()),
+                                is_running: self.active_sessions.contains(&sid),
+                                needs_attention: self.attention_sessions.contains(&sid),
+                                title: truncate_chars(&session_display_title(session), 24),
+                                age: format_relative_age(
+                                    session.time.as_ref().and_then(|t| t.updated.or(t.created)),
+                                ),
+                                id: sid,
+                            });
+                        }
+                        if group.sessions.len() > 5 {
+                            rows.push(SidebarRow::ShowMore {
+                                idx: g_idx,
+                                directory: group.directory.clone(),
+                                extra: group.sessions.len() - 5,
+                                show_all,
+                            });
+                        }
                     }
-                    let title_full = session_display_title(session);
-                    title_full.to_lowercase().contains(&needle)
-                        || session.location.directory.to_lowercase().contains(&needle)
-                })
-                .collect();
-            prioritized.sort_by_key(|s| {
-                if self.attention_sessions.contains(&s.id) {
-                    0u8
-                } else if self.active_sessions.contains(&s.id) {
-                    1u8
-                } else {
-                    2u8
                 }
-            });
 
-            for session in prioritized {
-                let title_full = session_display_title(session);
-                let sid = session.id.clone();
-                let sid_click = sid.clone();
-                let active = self.selected_session_id.as_deref() == Some(sid.as_str());
-                let is_running = self.active_sessions.contains(&sid);
-                let needs_attention = self.attention_sessions.contains(&sid);
-                let dir_name = directory_basename(&session.location.directory);
-                let age = format_relative_age(
-                    session.time.as_ref().and_then(|t| t.updated.or(t.created)),
-                );
+                if !rest.is_empty() {
+                    rows.push(SidebarRow::RecentsHeader);
+                    for group in rest.iter().take(12) {
+                        for session in &group.sessions {
+                            let sid = session.id.clone();
+                            rows.push(SidebarRow::RecentRow {
+                                active: self.selected_session_id.as_deref() == Some(sid.as_str()),
+                                title: truncate_chars(&session_display_title(session), 21),
+                                monogram: monogram(&group.label),
+                                age: format_relative_age(
+                                    session.time.as_ref().and_then(|t| t.updated.or(t.created)),
+                                ),
+                                id: sid,
+                            });
+                        }
+                    }
+                }
+            } else {
+                let needle = filter.trim().to_lowercase();
+                let mut prioritized: Vec<&redcode_client::SessionInfo> = self
+                    .sessions
+                    .iter()
+                    .filter(|session| {
+                        if needle.is_empty() {
+                            return true;
+                        }
+                        let title_full = session_display_title(session);
+                        title_full.to_lowercase().contains(&needle)
+                            || session.location.directory.to_lowercase().contains(&needle)
+                    })
+                    .collect();
+                prioritized.sort_by_key(|s| {
+                    if self.attention_sessions.contains(&s.id) {
+                        0u8
+                    } else if self.active_sessions.contains(&s.id) {
+                        1u8
+                    } else {
+                        2u8
+                    }
+                });
+                for session in prioritized {
+                    let sid = session.id.clone();
+                    rows.push(SidebarRow::AttentionRow {
+                        active: self.selected_session_id.as_deref() == Some(sid.as_str()),
+                        is_running: self.active_sessions.contains(&sid),
+                        needs_attention: self.attention_sessions.contains(&sid),
+                        title: truncate_chars(&session_display_title(session), 24),
+                        dir_name: truncate_chars(&directory_basename(&session.location.directory), 22),
+                        age: format_relative_age(
+                            session.time.as_ref().and_then(|t| t.updated.or(t.created)),
+                        ),
+                        id: sid,
+                    });
+                }
+            }
 
-                list = list.child(
-                    KitButton::new(SharedString::from(format!("att-{sid}")))
-                        .ghost()
-                        .compact()
-                        .with_size(Size::XSmall)
-                        .selected(active)
-                        .w_full()
-                        .h(px(48.))
-                        .px(px(8.))
-                        .py(px(4.))
-                        .rounded(a.radius())
-                        .when(active, |btn| btn.bg(p.selected.gpui()))
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.select_session(sid_click.clone(), window, cx);
-                        }))
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(6.))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(6.))
-                                                .when(needs_attention || is_running, |r| {
-                                                    r.child(div().size(px(6.)).rounded_full().bg(
-                                                        if needs_attention {
-                                                            p.primary.gpui()
-                                                        } else {
-                                                            p.success.gpui()
-                                                        },
-                                                    ))
-                                                })
-                                                .child(
-                                                    Text::new(a, truncate_chars(&title_full, 24))
-                                                        .role(TextRole::Caption)
-                                                        .medium(active || needs_attention)
-                                                        .muted(
-                                                            !active
-                                                                && !needs_attention
-                                                                && !is_running,
-                                                        ),
-                                                ),
-                                        )
-                                        .when(!age.is_empty(), |r| {
-                                            r.child(
-                                                Text::new(a, age)
-                                                    .role(TextRole::Caption)
-                                                    .muted(true),
-                                            )
+            let row_count = rows.len();
+            let rows_arc = Arc::new(rows);
+            let list_entity = cx.entity().clone();
+            let list_a = a.clone();
+            let inset_x = s.inset_sm();
+
+            uniform_list(
+                if is_by_project {
+                    "sidebar-projects-ulist"
+                } else {
+                    "sidebar-attention-ulist"
+                },
+                row_count,
+                move |range, _window, cx| {
+                    let a = &list_a;
+                    let p = a.palette();
+                    list_entity.update(cx, |_app, cx| {
+                        let mut rendered = Vec::with_capacity(range.len());
+                        for idx in range {
+                            let Some(row) = rows_arc.get(idx) else {
+                                continue;
+                            };
+                            let el: AnyElement = match row {
+                                SidebarRow::ProjectsHeader => div()
+                                    .w_full()
+                                    .h(px(32.))
+                                    .px(inset_x)
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(div().px(px(4.)).child(Eyebrow::new(a, "Projects")))
+                                    .child(icon_button(
+                                        a,
+                                        "sidebar-open-folder",
+                                        RcIcon::FolderAdd,
+                                        "Open project folder",
+                                        false,
+                                        false,
+                                        cx.listener(|app, _, window, cx| {
+                                            app.choose_project_folder(window, cx);
                                         }),
-                                )
-                                .child(
+                                    ))
+                                    .into_any_element(),
+                                SidebarRow::ProjectHeader {
+                                    idx: g_idx,
+                                    directory,
+                                    label,
+                                    monogram: mono,
+                                    collapsed,
+                                } => {
+                                    let dir_toggle = directory.clone();
+                                    let dir_new = directory.clone();
+                                    let collapsed = *collapsed;
+                                    let g_idx = *g_idx;
                                     div()
+                                        .w_full()
+                                        .h(px(32.))
+                                        .px(inset_x)
                                         .flex()
                                         .items_center()
                                         .justify_between()
                                         .gap(px(4.))
                                         .child(
-                                            Text::new(a, truncate_chars(&dir_name, 22))
-                                                .role(TextRole::Caption)
-                                                .muted(true),
+                                            KitButton::new(SharedString::from(format!(
+                                                "proj-hdr-{g_idx}"
+                                            )))
+                                            .ghost()
+                                            .compact()
+                                            .with_size(Size::XSmall)
+                                            .aria_expanded(!collapsed)
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h(px(28.))
+                                            .px(px(6.))
+                                            .rounded(a.radius())
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.toggle_project_collapsed(
+                                                    dir_toggle.clone(),
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(6.))
+                                                    .child(
+                                                        div().text_color(p.muted.gpui()).child(
+                                                            if collapsed {
+                                                                RcIcon::ChevronRight.render(px(12.))
+                                                            } else {
+                                                                RcIcon::ChevronDown.render(px(12.))
+                                                            },
+                                                        ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .size(px(18.))
+                                                            .rounded(a.radius())
+                                                            .bg(p.raised.gpui())
+                                                            .border_1()
+                                                            .border_color(p.border.gpui())
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .child(
+                                                                a.text(TextRole::Caption)
+                                                                    .font_weight(
+                                                                        FontWeight::SEMIBOLD,
+                                                                    )
+                                                                    .text_color(p.muted.gpui())
+                                                                    .child(mono.clone()),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .overflow_hidden()
+                                                            .child(
+                                                                Text::new(a, label.clone())
+                                                                    .role(TextRole::Caption)
+                                                                    .medium(true),
+                                                            ),
+                                                    ),
+                                            ),
                                         )
-                                        .when(needs_attention, |r| {
-                                            r.child(
-                                                Badge::new(
-                                                    a,
-                                                    SharedString::from(format!("att-badge-{sid}")),
-                                                    "Needs input",
-                                                )
-                                                .tone(Tone::Warning),
+                                        .child(
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("proj-add-{g_idx}")),
+                                                "+",
                                             )
-                                        })
-                                        .when(!needs_attention && is_running, |r| {
-                                            r.child(
-                                                Badge::new(
-                                                    a,
-                                                    SharedString::from(format!("run-badge-{sid}")),
-                                                    "Running",
-                                                )
-                                                .tone(Tone::Success),
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                cx.stop_propagation();
+                                                app.create_session_in(
+                                                    Some(dir_new.clone()),
+                                                    None,
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                        )
+                                        .into_any_element()
+                                }
+                                SidebarRow::SessionRow {
+                                    id,
+                                    title,
+                                    age,
+                                    active,
+                                    is_running,
+                                    needs_attention,
+                                } => {
+                                    let sid = id.clone();
+                                    let active = *active;
+                                    let is_running = *is_running;
+                                    let needs_attention = *needs_attention;
+                                    div()
+                                        .w_full()
+                                        .h(px(32.))
+                                        .px(inset_x)
+                                        .flex()
+                                        .items_center()
+                                        .child(
+                                            KitButton::new(SharedString::from(format!(
+                                                "ses-row-{sid}"
+                                            )))
+                                            .ghost()
+                                            .compact()
+                                            .with_size(Size::XSmall)
+                                            .selected(active)
+                                            .w_full()
+                                            .h(px(28.))
+                                            .pl(px(22.))
+                                            .pr(px(8.))
+                                            .rounded(a.radius())
+                                            .when(active, |btn| btn.bg(p.selected.gpui()))
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.select_session(sid.clone(), window, cx);
+                                            }))
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap(px(6.))
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(6.))
+                                                            .when(
+                                                                needs_attention || is_running,
+                                                                |r| {
+                                                                    r.child(
+                                                                        div()
+                                                                            .size(px(6.))
+                                                                            .rounded_full()
+                                                                            .bg(if needs_attention {
+                                                                                p.primary.gpui()
+                                                                            } else {
+                                                                                p.success.gpui()
+                                                                            }),
+                                                                    )
+                                                                },
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .overflow_hidden()
+                                                                    .child(
+                                                                        Text::new(a, title.clone())
+                                                                            .role(TextRole::Caption)
+                                                                            .medium(
+                                                                                active
+                                                                                    || needs_attention,
+                                                                            )
+                                                                            .muted(
+                                                                                !active
+                                                                                    && !needs_attention
+                                                                                    && !is_running,
+                                                                            ),
+                                                                    ),
+                                                            ),
+                                                    )
+                                                    .when(!age.is_empty(), |row| {
+                                                        row.child(
+                                                            Text::new(a, age.clone())
+                                                                .role(TextRole::Caption)
+                                                                .muted(true),
+                                                        )
+                                                    }),
+                                            ),
+                                        )
+                                        .into_any_element()
+                                }
+                                SidebarRow::ShowMore {
+                                    idx: g_idx,
+                                    directory,
+                                    extra,
+                                    show_all,
+                                } => {
+                                    let dir_more = directory.clone();
+                                    let g_idx = *g_idx;
+                                    let extra = *extra;
+                                    let show_all = *show_all;
+                                    div()
+                                        .w_full()
+                                        .h(px(32.))
+                                        .px(inset_x)
+                                        .pl(px(26.))
+                                        .flex()
+                                        .items_center()
+                                        .child(
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("proj-more-{g_idx}")),
+                                                if show_all {
+                                                    "Show less".into()
+                                                } else {
+                                                    format!("Show more {extra}")
+                                                },
                                             )
-                                        }),
-                                ),
-                        ),
-                );
-            }
-        }
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.toggle_project_show_all(dir_more.clone(), cx);
+                                            })),
+                                        )
+                                        .into_any_element()
+                                }
+                                SidebarRow::RecentsHeader => div()
+                                    .w_full()
+                                    .h(px(32.))
+                                    .px(inset_x)
+                                    .pt(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .child(div().px(px(4.)).child(Eyebrow::new(a, "Recents")))
+                                    .into_any_element(),
+                                SidebarRow::RecentRow {
+                                    id,
+                                    title,
+                                    monogram: mono,
+                                    age,
+                                    active,
+                                } => {
+                                    let sid = id.clone();
+                                    let active = *active;
+                                    div()
+                                        .w_full()
+                                        .h(px(32.))
+                                        .px(inset_x)
+                                        .flex()
+                                        .items_center()
+                                        .child(
+                                            KitButton::new(SharedString::from(format!("rec-{sid}")))
+                                                .ghost()
+                                                .compact()
+                                                .with_size(Size::XSmall)
+                                                .selected(active)
+                                                .w_full()
+                                                .h(px(28.))
+                                                .px(px(6.))
+                                                .rounded(a.radius())
+                                                .when(active, |btn| btn.bg(p.selected.gpui()))
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.select_session(sid.clone(), window, cx);
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .w_full()
+                                                        .min_w_0()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .gap(px(6.))
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(px(6.))
+                                                                .child(
+                                                                    div()
+                                                                        .size(px(18.))
+                                                                        .flex_none()
+                                                                        .rounded(a.radius())
+                                                                        .bg(p.raised.gpui())
+                                                                        .border_1()
+                                                                        .border_color(
+                                                                            p.border.gpui(),
+                                                                        )
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .justify_center()
+                                                                        .child(
+                                                                            a.text(TextRole::Caption)
+                                                                                .font_weight(
+                                                                                    FontWeight::SEMIBOLD,
+                                                                                )
+                                                                                .text_color(
+                                                                                    p.muted.gpui(),
+                                                                                )
+                                                                                .child(mono.clone()),
+                                                                        ),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .flex_1()
+                                                                        .min_w_0()
+                                                                        .overflow_hidden()
+                                                                        .child(
+                                                                            Text::new(
+                                                                                a,
+                                                                                title.clone(),
+                                                                            )
+                                                                            .role(TextRole::Caption)
+                                                                            .medium(active)
+                                                                            .muted(!active),
+                                                                        ),
+                                                                ),
+                                                        )
+                                                        .when(!age.is_empty(), |r| {
+                                                            r.child(
+                                                                Text::new(a, age.clone())
+                                                                    .role(TextRole::Caption)
+                                                                    .muted(true),
+                                                            )
+                                                        }),
+                                                ),
+                                        )
+                                        .into_any_element()
+                                }
+                                SidebarRow::AttentionRow {
+                                    id,
+                                    title,
+                                    dir_name,
+                                    age,
+                                    active,
+                                    is_running,
+                                    needs_attention,
+                                } => {
+                                    let sid = id.clone();
+                                    let sid_click = sid.clone();
+                                    let active = *active;
+                                    let is_running = *is_running;
+                                    let needs_attention = *needs_attention;
+                                    div()
+                                        .w_full()
+                                        .h(px(52.))
+                                        .px(inset_x)
+                                        .py(px(2.))
+                                        .flex()
+                                        .items_center()
+                                        .child(
+                                            KitButton::new(SharedString::from(format!("att-{sid}")))
+                                                .ghost()
+                                                .compact()
+                                                .with_size(Size::XSmall)
+                                                .selected(active)
+                                                .w_full()
+                                                .h(px(48.))
+                                                .px(px(8.))
+                                                .py(px(4.))
+                                                .rounded(a.radius())
+                                                .when(active, |btn| btn.bg(p.selected.gpui()))
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.select_session(
+                                                        sid_click.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .w_full()
+                                                        .min_w_0()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap(px(2.))
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_between()
+                                                                .gap(px(6.))
+                                                                .child(
+                                                                    div()
+                                                                        .flex_1()
+                                                                        .min_w_0()
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .gap(px(6.))
+                                                                        .when(
+                                                                            needs_attention
+                                                                                || is_running,
+                                                                            |r| {
+                                                                                r.child(
+                                                                                    div()
+                                                                                        .size(px(6.))
+                                                                                        .rounded_full()
+                                                                                        .bg(if needs_attention {
+                                                                                            p.primary.gpui()
+                                                                                        } else {
+                                                                                            p.success.gpui()
+                                                                                        }),
+                                                                                )
+                                                                            },
+                                                                        )
+                                                                        .child(
+                                                                            Text::new(
+                                                                                a,
+                                                                                title.clone(),
+                                                                            )
+                                                                            .role(TextRole::Caption)
+                                                                            .medium(
+                                                                                active
+                                                                                    || needs_attention,
+                                                                            )
+                                                                            .muted(
+                                                                                !active
+                                                                                    && !needs_attention
+                                                                                    && !is_running,
+                                                                            ),
+                                                                        ),
+                                                                )
+                                                                .when(!age.is_empty(), |r| {
+                                                                    r.child(
+                                                                        Text::new(a, age.clone())
+                                                                            .role(TextRole::Caption)
+                                                                            .muted(true),
+                                                                    )
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_between()
+                                                                .gap(px(4.))
+                                                                .child(
+                                                                    Text::new(a, dir_name.clone())
+                                                                        .role(TextRole::Caption)
+                                                                        .muted(true),
+                                                                )
+                                                                .when(needs_attention, |r| {
+                                                                    r.child(
+                                                                        Badge::new(
+                                                                            a,
+                                                                            SharedString::from(
+                                                                                format!(
+                                                                                    "att-badge-{sid}"
+                                                                                ),
+                                                                            ),
+                                                                            "Needs input",
+                                                                        )
+                                                                        .tone(Tone::Warning),
+                                                                    )
+                                                                })
+                                                                .when(
+                                                                    !needs_attention && is_running,
+                                                                    |r| {
+                                                                        r.child(
+                                                                            Badge::new(
+                                                                                a,
+                                                                                SharedString::from(
+                                                                                    format!(
+                                                                                        "run-badge-{sid}"
+                                                                                    ),
+                                                                                ),
+                                                                                "Running",
+                                                                            )
+                                                                            .tone(Tone::Success),
+                                                                        )
+                                                                    },
+                                                                ),
+                                                        ),
+                                                ),
+                                        )
+                                        .into_any_element()
+                                }
+                            };
+                            rendered.push(el);
+                        }
+                        rendered
+                    })
+                },
+            )
+            .track_scroll(&self.sidebar_scroll_handle)
+            .size_full()
+            .into_any_element()
+        };
 
-        SidebarPanel::new("sessions-sidebar-panel", "Sessions", list)
-            .header(header)
-            .controls(controls)
-            .render(a)
+        div()
+            .id("sessions-sidebar-panel")
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(p.sunken.gpui())
+            .child(header)
+            .child(controls)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(body_el),
+            )
+            .into_any_element()
     }
 
     fn render_thread_with_inspector(
@@ -1526,7 +1808,21 @@ impl RedcodeDesktop {
             .border_1()
             .border_color(p.border.gpui())
             .overflow_hidden()
-            .child(self.render_thread_pane(a, window, cx))
+            .flex()
+            .flex_col()
+            .child(
+                div().flex_1().min_h_0().w_full().child(
+                    self.thread_view
+                        .clone()
+                        .cached(StyleRefinement::default().size_full()),
+                ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .child(self.composer_view.clone()),
+            )
             .into_any_element();
 
         if !self.inspector_open {
@@ -1548,7 +1844,11 @@ impl RedcodeDesktop {
             .border_1()
             .border_color(p.border.gpui())
             .overflow_hidden()
-            .child(self.render_workbench_pane(a, cx))
+            .child(
+                self.workbench_view
+                    .clone()
+                    .cached(StyleRefinement::default().size_full()),
+            )
             .into_any_element();
 
         let viewport_w = window.viewport_size().width;
@@ -1585,10 +1885,9 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    fn render_thread_pane(
+    pub(crate) fn render_thread_timeline_only(
         &self,
         a: &Appearance,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = a.palette();
@@ -1601,7 +1900,7 @@ impl RedcodeDesktop {
 
         let Some(session) = current else {
             return div()
-                .flex_1()
+                .size_full()
                 .min_w_0()
                 .min_h_0()
                 .flex()
@@ -1615,19 +1914,11 @@ impl RedcodeDesktop {
                 .into_any_element();
         };
 
-        let agent = session.agent.clone().unwrap_or_else(|| "build".into());
-        let model_label = session
-            .model
-            .as_ref()
-            .and_then(|m| m.model_id.clone())
-            .unwrap_or_else(|| "Default model".into());
-        let active_variant = session.model.as_ref().and_then(|m| m.variant.clone());
         let context_pct = compute_context_percent(session, &self.models);
         let cost_label = session
             .cost
             .filter(|v| *v > 0.0001)
             .map(|v| format!("${v:.2}"));
-        let _project_name = directory_basename(&session.location.directory);
         let diff_count = self.active_session.diffs.len();
         let is_running =
             self.active_sessions.contains(&session.id) || self.active_session.sending;
@@ -1665,103 +1956,7 @@ impl RedcodeDesktop {
         let is_renaming = self.renaming_session_id.as_deref() == Some(session.id.as_str());
 
         let menu_weak = cx.entity().downgrade();
-        let sid_rename = session.id.clone();
-        let sid_archive = session.id.clone();
-        let sid_delete = session.id.clone();
-        let notices_label = if self.show_system_notices {
-            "Hide Internal Notices"
-        } else {
-            "Show Internal Notices"
-        };
-        let visible_tab_pos = {
-            let visible: Vec<&String> = self
-                .open_tabs
-                .iter()
-                .filter(|id| self.sessions.iter().any(|s| &s.id == *id))
-                .collect();
-            if visible.len() > 1 {
-                visible
-                    .iter()
-                    .position(|id| id.as_str() == session.id.as_str())
-                    .map(|pos| (pos, visible.len()))
-            } else {
-                None
-            }
-        };
-        let mut session_actions = vec![
-            GhostMenuItem::new("Rename Session…", {
-                let weak = menu_weak.clone();
-                move |w, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.begin_rename_session(sid_rename.clone(), w, cx);
-                    });
-                }
-            }),
-            GhostMenuItem::new("Fork Session", {
-                let weak = menu_weak.clone();
-                move |w, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.fork_active_session(w, cx);
-                    });
-                }
-            }),
-            GhostMenuItem::new("Copy Session ID", {
-                let weak = menu_weak.clone();
-                move |_, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.copy_active_session_id(cx);
-                    });
-                }
-            }),
-            GhostMenuItem::new(notices_label, {
-                let weak = menu_weak.clone();
-                move |_, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.toggle_system_notices(cx);
-                    });
-                }
-            }),
-            GhostMenuItem::new("Archive Session", {
-                let weak = menu_weak.clone();
-                move |w, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.archive_session(sid_archive.clone(), w, cx);
-                    });
-                }
-            }),
-            GhostMenuItem::new("Delete Session", {
-                let weak = menu_weak.clone();
-                move |w, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.delete_session(sid_delete.clone(), w, cx);
-                    });
-                }
-            }),
-        ];
-        if let Some((pos, len)) = visible_tab_pos {
-            let sid_move_left = session.id.clone();
-            let sid_move_right = session.id.clone();
-            let mut move_left = GhostMenuItem::new("Move Tab Left", {
-                let weak = menu_weak.clone();
-                move |_, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.move_open_tab(sid_move_left.clone(), -1, cx);
-                    });
-                }
-            });
-            move_left.disabled = pos == 0;
-            let mut move_right = GhostMenuItem::new("Move Tab Right", {
-                let weak = menu_weak.clone();
-                move |_, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.move_open_tab(sid_move_right.clone(), 1, cx);
-                    });
-                }
-            });
-            move_right.disabled = pos + 1 >= len;
-            session_actions.push(move_left);
-            session_actions.push(move_right);
-        }
+        let sid_for_menu = session.id.clone();
 
         let search_needle = if self.thread_search_open {
             self.thread_search_input
@@ -1793,22 +1988,27 @@ impl RedcodeDesktop {
             &queued_compaction_ids,
             now_ms,
         );
-        let filtered_entries: Arc<Vec<CanonicalTimelineEntry>> = if search_needle.is_empty() {
-            Arc::new(projected.entries.clone())
+        let filtered_indices: Option<Arc<Vec<usize>>> = if search_needle.is_empty() {
+            None
         } else {
-            Arc::new(
+            Some(Arc::new(
                 projected
                     .entries
                     .iter()
-                    .filter(|entry| canonical_entry_matches(entry, &search_needle))
-                    .cloned()
+                    .enumerate()
+                    .filter_map(|(i, entry)| {
+                        canonical_entry_matches(entry, &search_needle).then_some(i)
+                    })
                     .collect(),
-            )
+            ))
         };
+        let entry_count = filtered_indices
+            .as_ref()
+            .map_or(projected.entries.len(), |v| v.len());
         let total_matches = if search_needle.is_empty() {
             0
         } else {
-            filtered_entries.len()
+            entry_count
         };
         let current_match_idx = if total_matches == 0 {
             0
@@ -2117,13 +2317,118 @@ impl RedcodeDesktop {
                                         .child(RcIcon::Stop.render(px(14.))),
                                 )
                             })
-                            .child(ghost_icon_dropdown(
+                            .child(ghost_icon_dropdown_lazy(
                                 a,
                                 "session-actions-menu",
                                 RcIcon::MoreHorizontal,
                                 "Session actions",
                                 Anchor::TopRight,
-                                session_actions,
+                                move |_, cx| {
+                                    let Some(entity) = menu_weak.upgrade() else {
+                                        return Vec::new();
+                                    };
+                                    let (notices_label, visible_tab_pos) = {
+                                        let app = entity.read(cx);
+                                        let notices = if app.show_system_notices {
+                                            "Hide Internal Notices"
+                                        } else {
+                                            "Show Internal Notices"
+                                        };
+                                        let visible: Vec<&String> = app
+                                            .open_tabs
+                                            .iter()
+                                            .filter(|id| app.sessions.iter().any(|s| &s.id == *id))
+                                            .collect();
+                                        let pos = if visible.len() > 1 {
+                                            visible
+                                                .iter()
+                                                .position(|id| id.as_str() == sid_for_menu.as_str())
+                                                .map(|p| (p, visible.len()))
+                                        } else {
+                                            None
+                                        };
+                                        (notices, pos)
+                                    };
+                                    let weak = entity.downgrade();
+                                    let sid_rename = sid_for_menu.clone();
+                                    let sid_archive = sid_for_menu.clone();
+                                    let sid_delete = sid_for_menu.clone();
+                                    let mut items = vec![
+                                        GhostMenuItem::new("Rename Session…", {
+                                            let w_ref = weak.clone();
+                                            move |w, cx| {
+                                                let _ = w_ref.update(cx, |app, cx| {
+                                                    app.begin_rename_session(sid_rename.clone(), w, cx);
+                                                });
+                                            }
+                                        }),
+                                        GhostMenuItem::new("Fork Session", {
+                                            let w_ref = weak.clone();
+                                            move |w, cx| {
+                                                let _ = w_ref.update(cx, |app, cx| {
+                                                    app.fork_active_session(w, cx);
+                                                });
+                                            }
+                                        }),
+                                        GhostMenuItem::new("Copy Session ID", {
+                                            let w_ref = weak.clone();
+                                            move |_, cx| {
+                                                let _ = w_ref.update(cx, |app, cx| {
+                                                    app.copy_active_session_id(cx);
+                                                });
+                                            }
+                                        }),
+                                        GhostMenuItem::new(notices_label, {
+                                            let w_ref = weak.clone();
+                                            move |_, cx| {
+                                                let _ = w_ref.update(cx, |app, cx| {
+                                                    app.toggle_system_notices(cx);
+                                                });
+                                            }
+                                        }),
+                                        GhostMenuItem::new("Archive Session", {
+                                            let w_ref = weak.clone();
+                                            move |w, cx| {
+                                                let _ = w_ref.update(cx, |app, cx| {
+                                                    app.archive_session(sid_archive.clone(), w, cx);
+                                                });
+                                            }
+                                        }),
+                                        GhostMenuItem::new("Delete Session", {
+                                            let w_ref = weak.clone();
+                                            move |w, cx| {
+                                                let _ = w_ref.update(cx, |app, cx| {
+                                                    app.delete_session(sid_delete.clone(), w, cx);
+                                                });
+                                            }
+                                        }),
+                                    ];
+                                    if let Some((pos, len)) = visible_tab_pos {
+                                        let sid_left = sid_for_menu.clone();
+                                        let sid_right = sid_for_menu.clone();
+                                        let mut move_left = GhostMenuItem::new("Move Tab Left", {
+                                            let w_ref = weak.clone();
+                                            move |_, cx| {
+                                                let _ = w_ref.update(cx, |app, cx| {
+                                                    app.move_open_tab(sid_left.clone(), -1, cx);
+                                                });
+                                            }
+                                        });
+                                        move_left.disabled = pos == 0;
+                                        let mut move_right = GhostMenuItem::new("Move Tab Right", {
+                                            let w_ref = weak.clone();
+                                            move |_, cx| {
+                                                let _ = w_ref.update(cx, |app, cx| {
+                                                    app.move_open_tab(sid_right.clone(), 1, cx);
+                                                });
+                                            }
+                                        });
+                                        move_right.disabled = pos + 1 >= len;
+                                        items.push(move_left);
+                                        items.push(move_right);
+                                    }
+                                    items
+                                },
                             )),
                     ),
             )
@@ -2218,7 +2523,6 @@ impl RedcodeDesktop {
             });
 
         let has_turn_changes = !self.active_session.diffs.is_empty() && !is_running;
-        let entry_count = filtered_entries.len();
         let total_slots = 1 + entry_count + usize::from(has_turn_changes);
         {
             let mut prev_key = self.timeline_list_key.borrow_mut();
@@ -2255,7 +2559,9 @@ impl RedcodeDesktop {
         let list_entity = cx.entity().clone();
         let list_appearance = a.clone();
         let list_session = session.clone();
-        let list_entries = Arc::clone(&filtered_entries);
+        let list_projected = Arc::clone(&projected);
+        let list_filtered_indices = filtered_indices.clone();
+        let list_entry_count = entry_count;
         let list_search_needle = search_needle.clone();
         let list_hidden_notices = projected.hidden_system_count;
         let list_inset_x = s.inset_lg();
@@ -2298,7 +2604,7 @@ impl RedcodeDesktop {
                         );
                     }
 
-                    if list_entries.is_empty() {
+                    if list_entry_count == 0 {
                         if app.active_session.loading {
                             top_col = top_col.child(
                                 Text::new(a, "Loading conversation…")
@@ -2330,9 +2636,12 @@ impl RedcodeDesktop {
                         }
                     }
                     top_col.into_any_element()
-                } else if slot_idx <= list_entries.len() {
+                } else if slot_idx <= list_entry_count {
                     let entry_idx = slot_idx - 1;
-                    let entry = list_entries[entry_idx].clone();
+                    let raw_idx = list_filtered_indices
+                        .as_ref()
+                        .map_or(entry_idx, |indices| indices[entry_idx]);
+                    let entry = list_projected.entries[raw_idx].clone();
                     let is_active_match =
                         !list_search_needle.is_empty() && entry_idx == current_match_idx;
                     div()
@@ -2370,139 +2679,66 @@ impl RedcodeDesktop {
 
         let scrolled_up = self.is_timeline_scrolled_up();
 
-        // Build borderless ghost dropdown items for the 5 Primary Writing Modes (+ review & custom), Models, Variants.
-        let agent_weak = cx.entity().downgrade();
-        let agent_choices = primary_writing_modes(&self.agents);
-        let agent_menu_actions: Vec<GhostMenuItem> = agent_choices
-            .into_iter()
-            .map(|(id, name)| {
-                let weak = agent_weak.clone();
-                let desc = agent_mode_description(&id);
-                let label = if id == agent {
-                    format!("✓ {name} — {desc}")
-                } else {
-                    format!("{name} — {desc}")
-                };
-                GhostMenuItem::new(label, move |w, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.switch_agent(id.clone(), w, cx);
-                    });
-                })
+        div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(p.canvas.gpui())
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(scroll_area)
+            .when(scrolled_up, |col| {
+                col.child(
+                    div()
+                        .flex_none()
+                        .py(px(4.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            Button::new(a, "btn-jump-latest", "↓ Jump to latest")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.scroll_timeline_to_bottom(cx);
+                                })),
+                        ),
+                )
             })
-            .collect();
+            .into_any_element()
+    }
 
-        let model_weak = cx.entity().downgrade();
-        let mut enabled_models: Vec<&redcode_client::ModelInfo> = self
-            .models
-            .iter()
-            .filter(|m| m.enabled)
-            .collect();
-        // Sort Favorites first, then Recents, then catalog order (matching providers/models/sections.ts).
-        enabled_models.sort_by_key(|m| {
-            if self.favorite_models.contains(&m.id) {
-                0usize
-            } else if let Some(pos) = self.recent_models.iter().position(|r| r == &m.id) {
-                1 + pos
-            } else {
-                100
-            }
-        });
-        enabled_models.truncate(32);
-        let mut model_menu_actions: Vec<GhostMenuItem> = enabled_models
-            .iter()
-            .map(|m| {
-                let weak = model_weak.clone();
-                let pid = m.provider_id.clone();
-                let mid = m.id.clone();
-                let is_current = session.model.as_ref().is_some_and(|cur| {
-                    cur.model_id.as_deref() == Some(m.id.as_str())
-                        && (cur.provider_id.is_none()
-                            || cur.provider_id.as_deref() == Some(m.provider_id.as_str()))
-                });
-                let star = if self.favorite_models.contains(&m.id) {
-                    "★ "
-                } else {
-                    ""
-                };
-                let check = if is_current { "✓ " } else { "" };
-                let display = format!("{check}{star}{} · {}", m.name, m.provider_id);
-                GhostMenuItem::new(display, move |w, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.switch_model(ModelRef::new(pid.clone(), mid.clone(), None), w, cx);
-                    });
-                })
-            })
-            .collect();
-        if let Some(cur_mid) = session.model.as_ref().and_then(|m| m.model_id.clone()) {
-            let is_fav = self.favorite_models.contains(&cur_mid);
-            let w_fav = model_weak.clone();
-            model_menu_actions.push(GhostMenuItem::new(
-                if is_fav {
-                    "☆ Remove current model from Favorites"
-                } else {
-                    "★ Pin current model to Favorites"
-                },
-                move |_, cx| {
-                    let _ = w_fav.update(cx, |app, cx| {
-                        app.toggle_favorite_model(cur_mid.clone(), cx);
-                    });
-                },
-            ));
-        }
-        model_menu_actions.push(GhostMenuItem::new("Manage models & S1/S2…", {
-            let w_m = model_weak.clone();
-            move |w, cx| {
-                let _ = w_m.update(cx, |app, cx| {
-                    app.page = Page::Connection;
-                    app.select_settings_section(SettingsSection::Models, w, cx);
-                    cx.notify();
-                });
-            }
-        }));
+    pub(crate) fn render_composer_region(
+        &self,
+        a: &Appearance,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = a.palette();
+        let s = a.spatial();
 
-        let current_model_variants: Vec<String> = session
+        let current = self
+            .selected_session_id
+            .as_deref()
+            .and_then(|id| self.sessions.iter().find(|s| s.id == id));
+
+        let Some(session) = current else {
+            return div().into_any_element();
+        };
+
+        let agent = session.agent.clone().unwrap_or_else(|| "build".into());
+        let model_label = session
             .model
             .as_ref()
-            .and_then(|mref| {
-                let mid = mref.model_id.as_deref()?;
-                self.models
-                    .iter()
-                    .find(|m| m.id == mid || m.model_id.as_deref() == Some(mid))
-                    .map(|m| m.variant_ids())
-            })
-            .unwrap_or_default();
-
-        let variant_weak = cx.entity().downgrade();
-        let variant_menu_actions: Vec<GhostMenuItem> = if current_model_variants.is_empty() {
-            Vec::new()
-        } else {
-            let mut items = vec![GhostMenuItem::new(
-                if active_variant.is_none() {
-                    "✓ Default effort"
-                } else {
-                    "Default effort"
-                },
-                {
-                    let weak = variant_weak.clone();
-                    move |w, cx| {
-                        let _ = weak.update(cx, |app, cx| {
-                            app.switch_reasoning_variant(None, w, cx);
-                        });
-                    }
-                },
-            )];
-            for v in current_model_variants {
-                let weak = variant_weak.clone();
-                let is_cur = active_variant.as_deref() == Some(v.as_str());
-                let label = if is_cur { format!("✓ {v}") } else { v.clone() };
-                items.push(GhostMenuItem::new(label, move |w, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.switch_reasoning_variant(Some(v.clone()), w, cx);
-                    });
-                }));
-            }
-            items
-        };
+            .and_then(|m| m.model_id.clone())
+            .unwrap_or_else(|| "Default model".into());
+        let active_variant = session.model.as_ref().and_then(|m| m.variant.clone());
+        let is_running =
+            self.active_sessions.contains(&session.id) || self.active_session.sending;
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
 
         let draft_now = self.composer_input.read(cx).value().to_string();
         let active_popup = self.active_composer_popup(cx);
@@ -2518,20 +2754,7 @@ impl RedcodeDesktop {
             && !is_shell_mode;
         let composer_focused = self.composer_input.focus_handle(cx).is_focused(window);
         let mode_color = a.series_color(agent_series_role(&agent)).gpui();
-        // Merge effort variants cleanly into the top of the unified Model+Effort menu
-        // so the composer stays ultra-compact (`✦ Model High ⌄`) with zero extra clutter.
-        let mut unified_model_menu: Vec<GhostMenuItem> = Vec::new();
-        if !variant_menu_actions.is_empty() {
-            for item in variant_menu_actions {
-                let lbl = format!("Effort · {}", item.label);
-                unified_model_menu.push(GhostMenuItem {
-                    label: lbl.into(),
-                    disabled: item.disabled,
-                    invoke: item.invoke,
-                });
-            }
-        }
-        unified_model_menu.extend(model_menu_actions);
+        let has_models = !self.models.is_empty();
 
         let composer_border = if is_shell_mode {
             p.primary.gpui()
@@ -2542,68 +2765,14 @@ impl RedcodeDesktop {
         };
         let parent_sid = session.parent_id.clone();
 
-        // Unified `+` Add Menu matching `ComposerEditorAddMenu` (`Images & files`, `/`, `@`, `!`, `/goal`)
         let add_weak = cx.entity().downgrade();
-        let add_menu_actions = vec![
-            GhostMenuItem::new("Images & files… (Ctrl+U)", {
-                let w = add_weak.clone();
-                move |window, cx| {
-                    let _ = w.update(cx, |app, cx| {
-                        app.pick_composer_attachments(window, cx);
-                    });
-                }
-            }),
-            GhostMenuItem::new("Commands (/)", {
-                let w = add_weak.clone();
-                move |window, cx| {
-                    let _ = w.update(cx, |app, cx| {
-                        app.composer_mode = ComposerMode::Normal;
-                        app.set_composer_text_and_focus("/".to_owned(), window, cx);
-                    });
-                }
-            }),
-            GhostMenuItem::new("Context (@)", {
-                let w = add_weak.clone();
-                move |window, cx| {
-                    let _ = w.update(cx, |app, cx| {
-                        app.composer_mode = ComposerMode::Normal;
-                        let cur = app.composer_input.read(cx).value().to_string();
-                        let next = if cur.is_empty() || cur.ends_with(char::is_whitespace) {
-                            format!("{cur}@")
-                        } else {
-                            format!("{cur} @")
-                        };
-                        app.set_composer_text_and_focus(next, window, cx);
-                    });
-                }
-            }),
-            GhostMenuItem::new("Shell command (!) (Ctrl+Shift+X)", {
-                let w = add_weak.clone();
-                move |window, cx| {
-                    let _ = w.update(cx, |app, cx| {
-                        app.enter_shell_mode(window, cx);
-                    });
-                }
-            }),
-            GhostMenuItem::new("Autonomous /goal runner", {
-                let w = add_weak.clone();
-                move |window, cx| {
-                    let _ = w.update(cx, |app, cx| {
-                        app.goal_dialog_open = !app.goal_dialog_open;
-                        if app.goal_dialog_open
-                            && let Some(sid) = app.selected_session_id.clone()
-                        {
-                            app.reload_session_goal(sid, window, cx);
-                        }
-                        cx.notify();
-                    });
-                }
-            }),
-        ];
+        let agent_weak = cx.entity().downgrade();
+        let model_weak = cx.entity().downgrade();
 
-        let dock_and_composer = div()
+        div()
             .flex_none()
             .w_full()
+            .bg(p.canvas.gpui())
             .px(s.inset_lg())
             .pb(s.inset_md())
             .pt(px(6.))
@@ -2615,18 +2784,6 @@ impl RedcodeDesktop {
                     .flex()
                     .flex_col()
                     .gap(s.gap_sm())
-                    .when(scrolled_up, |col| {
-                        col.child(
-                            div().flex().justify_center().child(
-                                Button::new(a, "btn-jump-latest", "↓ Jump to latest")
-                                    .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.scroll_timeline_to_bottom(cx);
-                                    })),
-                            ),
-                        )
-                    })
                     .child(self.render_live_turn_status(a, cx))
                     .child(self.render_task_activity_strip(a, cx))
                     .child(self.render_inbox_queue_strip(a, cx))
@@ -2804,15 +2961,111 @@ impl RedcodeDesktop {
                                             .items_center()
                                             .gap(px(2.))
                                             .overflow_hidden()
-                                            .child(ghost_icon_dropdown(
+                                            .child(ghost_icon_dropdown_lazy(
                                                 a,
                                                 "composer-add-menu",
                                                 RcIcon::Plus,
                                                 "Add files, commands (/), context (@), or shell (!)",
                                                 Anchor::BottomLeft,
-                                                add_menu_actions,
+                                                move |_, _| {
+                                                    vec![
+                                                        GhostMenuItem::new(
+                                                            "Images & files… (Ctrl+U)",
+                                                            {
+                                                                let w = add_weak.clone();
+                                                                move |window, cx| {
+                                                                    let _ = w.update(
+                                                                        cx,
+                                                                        |app, cx| {
+                                                                            app.pick_composer_attachments(
+                                                                                window, cx,
+                                                                            );
+                                                                        },
+                                                                    );
+                                                                }
+                                                            },
+                                                        ),
+                                                        GhostMenuItem::new("Commands (/)", {
+                                                            let w = add_weak.clone();
+                                                            move |window, cx| {
+                                                                let _ = w.update(cx, |app, cx| {
+                                                                    app.composer_mode =
+                                                                        ComposerMode::Normal;
+                                                                    app.set_composer_text_and_focus(
+                                                                        "/".to_owned(),
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                            }
+                                                        }),
+                                                        GhostMenuItem::new("Context (@)", {
+                                                            let w = add_weak.clone();
+                                                            move |window, cx| {
+                                                                let _ = w.update(cx, |app, cx| {
+                                                                    app.composer_mode =
+                                                                        ComposerMode::Normal;
+                                                                    let cur = app
+                                                                        .composer_input
+                                                                        .read(cx)
+                                                                        .value()
+                                                                        .to_string();
+                                                                    let next = if cur.is_empty()
+                                                                        || cur.ends_with(
+                                                                            char::is_whitespace,
+                                                                        )
+                                                                    {
+                                                                        format!("{cur}@")
+                                                                    } else {
+                                                                        format!("{cur} @")
+                                                                    };
+                                                                    app.set_composer_text_and_focus(
+                                                                        next, window, cx,
+                                                                    );
+                                                                });
+                                                            }
+                                                        }),
+                                                        GhostMenuItem::new(
+                                                            "Shell command (!) (Ctrl+Shift+X)",
+                                                            {
+                                                                let w = add_weak.clone();
+                                                                move |window, cx| {
+                                                                    let _ =
+                                                                        w.update(cx, |app, cx| {
+                                                                            app.enter_shell_mode(
+                                                                                window, cx,
+                                                                            );
+                                                                        });
+                                                                }
+                                                            },
+                                                        ),
+                                                        GhostMenuItem::new(
+                                                            "Autonomous /goal runner",
+                                                            {
+                                                                let w = add_weak.clone();
+                                                                move |window, cx| {
+                                                                    let _ =
+                                                                        w.update(cx, |app, cx| {
+                                                                            app.goal_dialog_open =
+                                                                                !app.goal_dialog_open;
+                                                                            if app.goal_dialog_open
+                                                                                && let Some(sid) = app
+                                                                                    .selected_session_id
+                                                                                    .clone()
+                                                                            {
+                                                                                app.reload_session_goal(
+                                                                                    sid, window, cx,
+                                                                                );
+                                                                            }
+                                                                            cx.notify();
+                                                                        });
+                                                                }
+                                                            },
+                                                        ),
+                                                    ]
+                                                },
                                             ))
-                                            .child(ghost_chip_dropdown(
+                                            .child(ghost_chip_dropdown_lazy(
                                                 a,
                                                 "composer-agent-select",
                                                 Some(mode_color),
@@ -2822,10 +3075,51 @@ impl RedcodeDesktop {
                                                 true,
                                                 "Writing mode (Ctrl+.)",
                                                 Anchor::BottomLeft,
-                                                agent_menu_actions,
+                                                move |_, cx| {
+                                                    let Some(entity) = agent_weak.upgrade() else {
+                                                        return Vec::new();
+                                                    };
+                                                    let (choices, cur_agent) = {
+                                                        let app = entity.read(cx);
+                                                        let cur = app
+                                                            .selected_session_id
+                                                            .as_deref()
+                                                            .and_then(|id| {
+                                                                app.sessions
+                                                                    .iter()
+                                                                    .find(|s| s.id == id)
+                                                            })
+                                                            .and_then(|s| s.agent.clone())
+                                                            .unwrap_or_else(|| "build".into());
+                                                        (primary_writing_modes(&app.agents), cur)
+                                                    };
+                                                    let weak = entity.downgrade();
+                                                    choices
+                                                        .into_iter()
+                                                        .map(|(id, name)| {
+                                                            let w_ref = weak.clone();
+                                                            let desc = agent_mode_description(&id);
+                                                            let label = if id == cur_agent {
+                                                                format!("✓ {name} — {desc}")
+                                                            } else {
+                                                                format!("{name} — {desc}")
+                                                            };
+                                                            GhostMenuItem::new(label, move |w, cx| {
+                                                                let _ = w_ref.update(cx, |app, cx| {
+                                                                    app.switch_agent(
+                                                                        id.clone(),
+                                                                        w,
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                            })
+                                                        })
+                                                        .collect()
+                                                },
                                             ))
-                                            .when(!unified_model_menu.is_empty(), |row| {
-                                                row.child(ghost_chip_dropdown_with_suffix(
+                                            .when(has_models, |row| {
+                                                let m_weak = model_weak.clone();
+                                                row.child(ghost_chip_dropdown_with_suffix_lazy(
                                                     a,
                                                     "composer-model-select",
                                                     None,
@@ -2836,7 +3130,216 @@ impl RedcodeDesktop {
                                                     true,
                                                     "Model & reasoning effort",
                                                     Anchor::BottomLeft,
-                                                    unified_model_menu,
+                                                    move |_, cx| {
+                                                        let Some(entity) = m_weak.upgrade() else {
+                                                            return Vec::new();
+                                                        };
+                                                        let weak = entity.downgrade();
+                                                        let app = entity.read(cx);
+                                                        let cur_model = app
+                                                            .selected_session_id
+                                                            .as_deref()
+                                                            .and_then(|id| {
+                                                                app.sessions
+                                                                    .iter()
+                                                                    .find(|s| s.id == id)
+                                                            })
+                                                            .and_then(|s| s.model.clone());
+                                                        let cur_variant = cur_model
+                                                            .as_ref()
+                                                            .and_then(|m| m.variant.clone());
+                                                        let mut items: Vec<GhostMenuItem> =
+                                                            Vec::new();
+
+                                                        // Effort variants at top of menu
+                                                        let variants: Vec<String> = cur_model
+                                                            .as_ref()
+                                                            .and_then(|mref| {
+                                                                let mid = mref.model_id.as_deref()?;
+                                                                app.models
+                                                                    .iter()
+                                                                    .find(|m| {
+                                                                        m.id == mid
+                                                                            || m.model_id.as_deref()
+                                                                                == Some(mid)
+                                                                    })
+                                                                    .map(|m| m.variant_ids())
+                                                            })
+                                                            .unwrap_or_default();
+                                                        if !variants.is_empty() {
+                                                            items.push(GhostMenuItem::new(
+                                                                if cur_variant.is_none() {
+                                                                    "Effort · ✓ Default effort"
+                                                                } else {
+                                                                    "Effort · Default effort"
+                                                                },
+                                                                {
+                                                                    let w_ref = weak.clone();
+                                                                    move |w, cx| {
+                                                                        let _ = w_ref.update(
+                                                                            cx,
+                                                                            |app, cx| {
+                                                                                app.switch_reasoning_variant(
+                                                                                    None, w, cx,
+                                                                                );
+                                                                            },
+                                                                        );
+                                                                    }
+                                                                },
+                                                            ));
+                                                            for v in variants {
+                                                                let w_ref = weak.clone();
+                                                                let is_cur = cur_variant.as_deref()
+                                                                    == Some(v.as_str());
+                                                                let label = if is_cur {
+                                                                    format!("Effort · ✓ {v}")
+                                                                } else {
+                                                                    format!("Effort · {v}")
+                                                                };
+                                                                items.push(GhostMenuItem::new(
+                                                                    label,
+                                                                    move |w, cx| {
+                                                                        let _ = w_ref.update(
+                                                                            cx,
+                                                                            |app, cx| {
+                                                                                app.switch_reasoning_variant(
+                                                                                    Some(v.clone()),
+                                                                                    w,
+                                                                                    cx,
+                                                                                );
+                                                                            },
+                                                                        );
+                                                                    },
+                                                                ));
+                                                            }
+                                                        }
+
+                                                        // Enabled models sorted Favorites -> Recents -> Catalog
+                                                        let mut enabled: Vec<
+                                                            &redcode_client::ModelInfo,
+                                                        > = app
+                                                            .models
+                                                            .iter()
+                                                            .filter(|m| m.enabled)
+                                                            .collect();
+                                                        enabled.sort_by_key(|m| {
+                                                            if app.favorite_models.contains(&m.id) {
+                                                                0usize
+                                                            } else if let Some(pos) = app
+                                                                .recent_models
+                                                                .iter()
+                                                                .position(|r| r == &m.id)
+                                                            {
+                                                                1 + pos
+                                                            } else {
+                                                                100
+                                                            }
+                                                        });
+                                                        enabled.truncate(32);
+                                                        for m in enabled {
+                                                            let w_ref = weak.clone();
+                                                            let pid = m.provider_id.clone();
+                                                            let mid = m.id.clone();
+                                                            let is_cur = cur_model
+                                                                .as_ref()
+                                                                .is_some_and(|cur| {
+                                                                    cur.model_id.as_deref()
+                                                                        == Some(m.id.as_str())
+                                                                        && (cur
+                                                                            .provider_id
+                                                                            .is_none()
+                                                                            || cur
+                                                                                .provider_id
+                                                                                .as_deref()
+                                                                                == Some(
+                                                                                    m.provider_id
+                                                                                        .as_str(),
+                                                                                ))
+                                                                });
+                                                            let star = if app
+                                                                .favorite_models
+                                                                .contains(&m.id)
+                                                            {
+                                                                "★ "
+                                                            } else {
+                                                                ""
+                                                            };
+                                                            let check =
+                                                                if is_cur { "✓ " } else { "" };
+                                                            let display = format!(
+                                                                "{check}{star}{} · {}",
+                                                                m.name, m.provider_id
+                                                            );
+                                                            items.push(GhostMenuItem::new(
+                                                                display,
+                                                                move |w, cx| {
+                                                                    let _ = w_ref.update(
+                                                                        cx,
+                                                                        |app, cx| {
+                                                                            app.switch_model(
+                                                                                ModelRef::new(
+                                                                                    pid.clone(),
+                                                                                    mid.clone(),
+                                                                                    None,
+                                                                                ),
+                                                                                w,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    );
+                                                                },
+                                                            ));
+                                                        }
+                                                        if let Some(cur_mid) = cur_model
+                                                            .as_ref()
+                                                            .and_then(|m| m.model_id.clone())
+                                                        {
+                                                            let is_fav = app
+                                                                .favorite_models
+                                                                .contains(&cur_mid);
+                                                            let w_fav = weak.clone();
+                                                            items.push(GhostMenuItem::new(
+                                                                if is_fav {
+                                                                    "☆ Remove current model from Favorites"
+                                                                } else {
+                                                                    "★ Pin current model to Favorites"
+                                                                },
+                                                                move |_, cx| {
+                                                                    let _ = w_fav.update(
+                                                                        cx,
+                                                                        |app, cx| {
+                                                                            app.toggle_favorite_model(
+                                                                                cur_mid.clone(),
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    );
+                                                                },
+                                                            ));
+                                                        }
+                                                        items.push(GhostMenuItem::new(
+                                                            "Manage models & S1/S2…",
+                                                            {
+                                                                let w_m = weak.clone();
+                                                                move |w, cx| {
+                                                                    let _ = w_m.update(
+                                                                        cx,
+                                                                        |app, cx| {
+                                                                            app.page =
+                                                                                Page::Connection;
+                                                                            app.select_settings_section(
+                                                                                SettingsSection::Models,
+                                                                                w,
+                                                                                cx,
+                                                                            );
+                                                                            cx.notify();
+                                                                        },
+                                                                    );
+                                                                }
+                                                            },
+                                                        ));
+                                                        items
+                                                    },
                                                 ))
                                             })
                                             .when(self.models.is_empty(), |row| {
@@ -2976,18 +3479,7 @@ impl RedcodeDesktop {
                                     ),
                             )
                     }),
-            );
-
-        div()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .bg(p.canvas.gpui())
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(scroll_area)
-            .child(dock_and_composer)
+            )
             .into_any_element()
     }
 

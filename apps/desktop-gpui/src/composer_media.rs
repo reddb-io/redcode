@@ -237,10 +237,12 @@ pub fn render_composer_attachment_chips(
 
     for (idx, att) in app.composer_attachments.iter().enumerate() {
         let path_rm = att.path.clone();
-        let fs_path = Path::new(&att.path);
-        let size_label = std::fs::metadata(fs_path)
-            .ok()
-            .map(|meta| format_byte_size(meta.len()));
+        let (exists_cached, size_cached) = app
+            .attachment_meta
+            .get(&att.path)
+            .copied()
+            .unwrap_or((false, None));
+        let size_label = size_cached.map(format_byte_size);
 
         let remove_btn = KitButton::new(SharedString::from(format!("att-rm-{idx}")))
             .ghost()
@@ -257,7 +259,7 @@ pub fn render_composer_attachment_chips(
             }))
             .child(RcIcon::Close.render(px(12.)));
 
-        if is_image_attachment(att) && fs_path.exists() {
+        if is_image_attachment(att) && exists_cached {
             let thumb = img(PathBuf::from(&att.path))
                 .size(px(32.))
                 .rounded(a.radius())

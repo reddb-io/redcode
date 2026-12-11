@@ -423,6 +423,146 @@ pub fn ghost_chip_dropdown_with_suffix(
         .into_any_element()
 }
 
+/// Borderless `24×24` ghost icon button that builds its popup items lazily only when opened.
+pub fn ghost_icon_dropdown_lazy(
+    a: &Appearance,
+    id: impl Into<ElementId>,
+    icon: RcIcon,
+    tooltip: impl Into<SharedString>,
+    anchor: Anchor,
+    build_items: impl Fn(&mut Window, &mut App) -> Vec<GhostMenuItem> + 'static,
+) -> AnyElement {
+    let p = a.palette();
+    KitButton::new(id)
+        .ghost()
+        .compact()
+        .with_size(Size::XSmall)
+        .h(px(24.))
+        .min_w(px(24.))
+        .px(px(4.))
+        .rounded(a.radius())
+        .text_color(p.muted.gpui())
+        .tooltip(tooltip)
+        .child(icon.render(px(14.)))
+        .dropdown_menu_with_anchor(anchor, move |menu, window, cx| {
+            let items = build_items(window, cx);
+            populate_ghost_menu(menu, &items)
+        })
+        .into_any_element()
+}
+
+/// Borderless inline ghost trigger (`● Creator ⌄`, `✦ GPT-6.2-Sol High ⌄`, `Last turn ⌄`)
+/// that builds its popup items lazily only when the user actually opens the menu.
+#[allow(clippy::too_many_arguments)]
+pub fn ghost_chip_dropdown_with_suffix_lazy(
+    a: &Appearance,
+    id: impl Into<ElementId>,
+    dot_color: Option<Hsla>,
+    icon: Option<(RcIcon, Option<Hsla>)>,
+    label: impl Into<SharedString>,
+    suffix: Option<SharedString>,
+    show_chevron: bool,
+    emphasized: bool,
+    tooltip: impl Into<SharedString>,
+    anchor: Anchor,
+    build_items: impl Fn(&mut Window, &mut App) -> Vec<GhostMenuItem> + 'static,
+) -> AnyElement {
+    let p = a.palette();
+    let label_str: SharedString = label.into();
+    let fg = if emphasized {
+        p.ink.gpui()
+    } else {
+        p.muted.gpui()
+    };
+    KitButton::new(id)
+        .ghost()
+        .compact()
+        .with_size(Size::XSmall)
+        .h(px(24.))
+        .px(px(5.))
+        .rounded(a.radius())
+        .text_color(fg)
+        .tooltip(tooltip)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .when_some(dot_color, |row, color| {
+                    row.child(div().size(px(6.)).flex_none().rounded_full().bg(color))
+                })
+                .when_some(icon, |row, (ic, tint)| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .text_color(tint.unwrap_or(fg))
+                            .child(ic.render(px(13.))),
+                    )
+                })
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(if emphasized {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .whitespace_nowrap()
+                        .child(label_str),
+                )
+                .when_some(suffix, |row, suf| {
+                    row.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(p.muted.gpui())
+                            .whitespace_nowrap()
+                            .child(suf),
+                    )
+                })
+                .when(show_chevron, |row| {
+                    row.child(
+                        div()
+                            .text_color(p.muted.gpui())
+                            .child(RcIcon::ChevronDown.render(px(10.))),
+                    )
+                }),
+        )
+        .dropdown_menu_with_anchor(anchor, move |menu, window, cx| {
+            let items = build_items(window, cx);
+            populate_ghost_menu(menu, &items)
+        })
+        .into_any_element()
+}
+
+/// Borderless inline ghost trigger without suffix whose items are constructed lazily on open.
+#[allow(clippy::too_many_arguments)]
+pub fn ghost_chip_dropdown_lazy(
+    a: &Appearance,
+    id: impl Into<ElementId>,
+    dot_color: Option<Hsla>,
+    icon: Option<RcIcon>,
+    label: impl Into<SharedString>,
+    show_chevron: bool,
+    emphasized: bool,
+    tooltip: impl Into<SharedString>,
+    anchor: Anchor,
+    build_items: impl Fn(&mut Window, &mut App) -> Vec<GhostMenuItem> + 'static,
+) -> AnyElement {
+    ghost_chip_dropdown_with_suffix_lazy(
+        a,
+        id,
+        dot_color,
+        icon.map(|ic| (ic, None)),
+        label,
+        None,
+        show_chevron,
+        emphasized,
+        tooltip,
+        anchor,
+        build_items,
+    )
+}
+
 /// Borderless inline ghost trigger without suffix.
 #[allow(clippy::too_many_arguments)]
 pub fn ghost_chip_dropdown(

@@ -307,3 +307,231 @@ fn headless_gpui_renders_all_18_extensions_12_agents_views_16_settings_pages_and
     })
     .expect("render theme and density transitions");
 }
+
+#[test]
+fn bench_render_and_resize_frame_times() {
+    use std::time::Instant;
+
+    let (mut app, handle, entity) = open_headless_desktop();
+
+    // Seed 60 sessions + 150 realistic messages to match a heavy live workspace
+    app.update_window(handle, |_, window, cx| {
+        entity.update(cx, |desktop, cx| {
+            let mut sessions = Vec::new();
+            for i in 0..60 {
+                sessions.push(SessionInfo {
+                    id: format!("ses_{i:04}"),
+                    title: Some(format!("Session #{i} — Rust GPUI Migration & Architecture")),
+                    location: SessionLocation {
+                        directory: format!(r"C:\repos\project-{}", i % 6),
+                        workspace_id: None,
+                    },
+                    agent: Some("creator".into()),
+                    model: Some(ModelRef::new("openai", "gpt-5.4", Some("high".into()))),
+                    cost: Some(1.23),
+                    tokens: None,
+                    outcome: None,
+                    time: None,
+                    share: None,
+                    parent_id: None,
+                });
+            }
+            let mut messages = Vec::new();
+            for i in 0..75 {
+                messages.push(SessionMessage::User {
+                    id: format!("u_{i}"),
+                    text: format!("Question #{i}: please inspect `apps/desktop-gpui/src/view.rs` and explain how resize works."),
+                });
+                messages.push(SessionMessage::Assistant {
+                    id: format!("a_{i}"),
+                    agent: Some("creator".into()),
+                    model: Some(ModelRef::new("openai", "gpt-5.4", Some("high".into()))),
+                    cost: Some(0.05),
+                    time: None,
+                    content: vec![
+                        AssistantContent::Tool {
+                            id: format!("t_{i}"),
+                            name: "shell".into(),
+                            state: serde_json::json!({"status": "completed", "input": {"command": "cargo test"}}),
+                        },
+                        AssistantContent::Text {
+                            text: format!(
+                                "## Turn {i}\nHere is a **markdown** paragraph with `inline_code` and a code block:\n```rust\nfn tick(x: usize) -> usize {{ x + {i} }}\n```\n- Bullet one\n- Bullet two\n"
+                            ),
+                        },
+                    ],
+                    error: None,
+                    retry: None,
+                    snapshot: None,
+                });
+            }
+            desktop.sessions = sessions;
+            desktop.open_tabs = vec!["ses_0000".into(), "ses_0001".into(), "ses_0002".into()];
+            desktop.selected_session_id = Some("ses_0000".into());
+            desktop.active_session.messages = messages;
+            desktop.page = Page::Threads;
+            desktop.inspector_open = true;
+            desktop.inspector_tab = InspectorTab::Review;
+            cx.notify();
+        });
+        // Warmup frame
+        let t0 = Instant::now();
+        window.render_frame(cx);
+        let warmup_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+        // Measure 20 consecutive frames with alternating window sizes (simulated resize!)
+        let mut times = Vec::with_capacity(20);
+        for step in 0..20 {
+            let w = 1100.0 + (step as f32) * 15.0;
+            let h = 760.0 + (step as f32) * 8.0;
+            window.resize(size(px(w), px(h)));
+            entity.update(cx, |_, cx| cx.notify());
+            let t = Instant::now();
+            window.render_frame(cx);
+            times.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        let avg = times.iter().sum::<f64>() / times.len() as f64;
+        let max = times.iter().copied().fold(0.0_f64, f64::max);
+        let min = times.iter().copied().fold(f64::MAX, f64::min);
+        eprintln!(
+            "CASE_E (60S+150M + sidebar + review workbench): warmup={warmup_ms:.2}ms avg={avg:.2}ms min={min:.2}ms max={max:.2}ms"
+        );
+
+        // CASE_KEYSTROKE (production retained draw — no forced window.refresh()):
+        // composer-only notification while 60S+150M + sidebar + review workbench are ALL open
+        window.draw(cx).clear(cx);
+        let mut times_key = Vec::with_capacity(20);
+        for _ in 0..20 {
+            entity.update(cx, |desktop, cx| desktop.notify_composer(cx));
+            let t = Instant::now();
+            window.draw(cx).clear(cx);
+            times_key.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        eprintln!(
+            "CASE_KEYSTROKE_RETAINED (composer-only notify, real window.draw): avg={:.2}ms",
+            times_key.iter().sum::<f64>() / times_key.len() as f64
+        );
+
+        // CASE_RESIZE_REAL (production retained draw — window.resize without forced refresh):
+        let mut times_real_resize = Vec::with_capacity(20);
+        for step in 0..20 {
+            let w = 1100.0 + (step as f32) * 15.0;
+            let h = 760.0 + (step as f32) * 8.0;
+            window.resize(size(px(w), px(h)));
+            let t = Instant::now();
+            window.draw(cx).clear(cx);
+            times_real_resize.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        eprintln!(
+            "CASE_RESIZE_REAL (60S+150M+sidebar+workbench, real window.draw): avg={:.2}ms",
+            times_real_resize.iter().sum::<f64>() / times_real_resize.len() as f64
+        );
+
+        // CASE D: inspector CLOSED
+        entity.update(cx, |desktop, cx| {
+            desktop.inspector_open = false;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let mut times_d = Vec::with_capacity(20);
+        for step in 0..20 {
+            window.resize(size(px(1100.0 + (step as f32) * 15.0), px(760.0 + (step as f32) * 8.0)));
+            entity.update(cx, |_, cx| cx.notify());
+            let t = Instant::now();
+            window.render_frame(cx);
+            times_d.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        eprintln!(
+            "CASE_D (60S+150M + sidebar, NO workbench): avg={:.2}ms",
+            times_d.iter().sum::<f64>() / times_d.len() as f64
+        );
+
+        // CASE F: sidebar CLOSED, inspector CLOSED
+        entity.update(cx, |desktop, cx| {
+            desktop.sidebar_open = false;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let mut times_f = Vec::with_capacity(20);
+        for step in 0..20 {
+            window.resize(size(px(1100.0 + (step as f32) * 15.0), px(760.0 + (step as f32) * 8.0)));
+            entity.update(cx, |_, cx| cx.notify());
+            let t = Instant::now();
+            window.render_frame(cx);
+            times_f.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        eprintln!(
+            "CASE_F (60S+150M, NO sidebar, NO workbench): avg={:.2}ms",
+            times_f.iter().sum::<f64>() / times_f.len() as f64
+        );
+
+        // CASE C: 0 sessions, 0 messages, sidebar OPEN, inspector CLOSED
+        entity.update(cx, |desktop, cx| {
+            desktop.sidebar_open = true;
+            desktop.sessions.clear();
+            desktop.open_tabs.clear();
+            desktop.selected_session_id = None;
+            desktop.active_session.messages.clear();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let mut times_c = Vec::with_capacity(20);
+        for step in 0..20 {
+            window.resize(size(px(1100.0 + (step as f32) * 15.0), px(760.0 + (step as f32) * 8.0)));
+            entity.update(cx, |_, cx| cx.notify());
+            let t = Instant::now();
+            window.render_frame(cx);
+            times_c.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        eprintln!(
+            "CASE_C (0S+0M empty RedcodeDesktop): avg={:.2}ms",
+            times_c.iter().sum::<f64>() / times_c.len() as f64
+        );
+    })
+    .expect("bench redcode");
+
+    // CASE A: Bare empty GPUI div() window
+    {
+        struct BareDiv;
+        impl gpui::Render for BareDiv {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                use gpui::Styled as _;
+                gpui::div().size_full()
+            }
+        }
+        let text = gpui::platform::current_platform(true).text_system();
+        let mut bare_app = HeadlessAppContext::with_asset_source(text, Arc::new(gpui::assets::Assets));
+        let (bh, be) = bare_app
+            .update(|cx| {
+                gpui::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds {
+                            origin: point(px(0.), px(0.)),
+                            size: size(px(1320.), px(860.)),
+                        })),
+                        show: false,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    cx,
+                    |_, cx| cx.new(|_| BareDiv),
+                )
+            })
+            .expect("bare window");
+        bare_app.update_window(bh, |_, window, cx| {
+            window.render_frame(cx);
+            let mut times_a = Vec::with_capacity(20);
+            for step in 0..20 {
+                window.resize(size(px(1100.0 + (step as f32) * 15.0), px(760.0 + (step as f32) * 8.0)));
+                be.update(cx, |_, cx| cx.notify());
+                let t = Instant::now();
+                window.render_frame(cx);
+                times_a.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            eprintln!(
+                "CASE_A (Bare empty GPUI div): avg={:.2}ms",
+                times_a.iter().sum::<f64>() / times_a.len() as f64
+            );
+        }).expect("bare bench");
+    }
+}

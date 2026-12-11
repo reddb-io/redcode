@@ -26,6 +26,7 @@ mod timeline_projection;
 mod timeline_tools;
 mod timeline_view;
 mod view;
+mod views_sub;
 mod voice;
 mod vt100;
 mod workbench;
@@ -301,12 +302,124 @@ fn parse_cli_url() -> Option<String> {
     None
 }
 
+fn has_cli_flag(flag: &str) -> bool {
+    std::env::args().skip(1).any(|a| a == flag)
+}
+
+struct BareDsTestWindow {
+    skin: reddb_design_system_gpui::Appearance,
+    workspace: reddb_design_system_gpui::app::ApplicationWorkspace,
+    clicks: usize,
+}
+
+impl BareDsTestWindow {
+    fn new(skin: reddb_design_system_gpui::Appearance, cx: &mut Context<Self>) -> Self {
+        let workspace = reddb_design_system_gpui::app::ApplicationWorkspace::new(
+            "bare-ds-workspace",
+            "DS Bare Resize Test",
+            "Navigation",
+            cx,
+        );
+        Self {
+            skin,
+            workspace,
+            clicks: 0,
+        }
+    }
+}
+
+impl Render for BareDsTestWindow {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use reddb_design_system_gpui::{
+            ControlSize, TextRole,
+            base::{Button, ButtonVariant, Card, Heading, Text},
+        };
+        let a = self.skin.clone();
+        let s = a.spatial();
+        let content = div()
+            .size_full()
+            .p(s.inset_lg())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div().w(px(460.)).child(
+                    Card::new(&a).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(s.gap_sm())
+                            .child(Heading::new(&a, "Bare Design System Window (--bare-ds-test)"))
+                            .child(
+                                Text::new(
+                                    &a,
+                                    "Zero RedCode app state, zero daemon, zero markdown, zero lists. Resize this window to isolate Windows WM_SIZE / DirectX ResizeBuffers latency in gpui-pre-windows.",
+                                )
+                                .role(TextRole::Body)
+                                .muted(true),
+                            )
+                            .child(
+                                Button::new(
+                                    &a,
+                                    "bare-ds-btn",
+                                    format!("Test click ({})", self.clicks),
+                                )
+                                .variant(ButtonVariant::Primary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.clicks += 1;
+                                    cx.notify();
+                                })),
+                            ),
+                    ),
+                ),
+            )
+            .into_any_element();
+
+        let body = self.workspace.frame(&a).content(content);
+        a.canvas()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(TitleBar::new().child(Text::new(&a, "RedDB Design System — Bare Resize Test").role(TextRole::Caption)))
+            .child(div().flex_1().min_h_0().w_full().child(body))
+    }
+}
+
 fn main() -> Result<()> {
+    let bare_ds_test = has_cli_flag("--bare-ds-test");
     let endpoint = resolve_initial_endpoint(parse_cli_url());
     let prefs = load_prefs();
     let initial_scheme = prefs.parsed_scheme();
     let initial_density = prefs.parsed_density();
     let initial_motion = prefs.parsed_motion();
+
+    if bare_ds_test {
+        reddb_design_system_gpui::run(initial_scheme, move |cx, skin| {
+            let skin = skin
+                .region(Some(initial_density))
+                .with_motion(initial_motion);
+            let bounds = Bounds::centered(None, size(px(1080.), px(720.)), cx);
+            if let Err(error) = reddb_design_system_gpui::gpui::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(480.), px(360.))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("DS Bare Resize Test".into()),
+                        ..TitleBar::title_bar_options()
+                    }),
+                    ..TitleBar::window_options()
+                },
+                cx,
+                |_, cx| cx.new(|cx| BareDsTestWindow::new(skin, cx)),
+            ) {
+                eprintln!("Could not open Bare DS Test window: {error}");
+                cx.quit();
+            }
+            cx.activate(true);
+        });
+        return Ok(());
+    }
 
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()

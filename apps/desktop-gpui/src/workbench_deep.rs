@@ -9,7 +9,7 @@
 use crate::app::RedcodeDesktop;
 use crate::diff::parse_unified_patch;
 use crate::icons::{
-    GhostMenuItem, RcIcon, ghost_chip_dropdown, ghost_chip_dropdown_with_suffix,
+    GhostMenuItem, RcIcon, ghost_chip_dropdown, ghost_chip_dropdown_with_suffix_lazy,
     ghost_icon_dropdown, icon_button,
 };
 use crate::markdown::render_markdown_body;
@@ -23,7 +23,7 @@ use redcode_app::util::monitor_label::{MonitorDescriptor, monitor_label};
 use redcode_app::util::redact::{contains_secret, redact, redact_deep, redact_url};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, SeriesRole, TextRole,
-    app::{Diff, DiffLine, PropertyPanel},
+    app::{DiffLine, PropertyPanel},
     base::{
         Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, StatusIndicator,
         Switch, Text, Tone,
@@ -31,6 +31,89 @@ use reddb_design_system_gpui::{
     gpui::{prelude::FluentBuilder as _, *},
 };
 use serde_json::Value;
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, LazyLock, RwLock};
+
+struct CachedReviewDiff {
+    had_secret: bool,
+    truncated: bool,
+    unified: Vec<DiffLine>,
+    split_left: Vec<DiffLine>,
+    split_right: Vec<DiffLine>,
+}
+
+type ReviewDiffCacheMap = HashMap<(u64, usize), Arc<CachedReviewDiff>>;
+
+static REVIEW_DIFF_CACHE: LazyLock<RwLock<ReviewDiffCacheMap>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+fn cached_review_diff(file: &str, patch: &str) -> Arc<CachedReviewDiff> {
+    let mut h = DefaultHasher::new();
+    file.hash(&mut h);
+    patch.hash(&mut h);
+    let key = (h.finish(), patch.len());
+    if let Ok(map) = REVIEW_DIFF_CACHE.read()
+        && let Some(entry) = map.get(&key)
+    {
+        return Arc::clone(entry);
+    }
+    let had_secret = contains_secret(patch);
+    let safe_patch = redact_text_preview(patch);
+    let (unified, truncated) = parse_unified_patch(&safe_patch, 2000);
+    let (split_left, split_right) = split_diff_columns(&unified);
+    let entry = Arc::new(CachedReviewDiff {
+        had_secret,
+        truncated,
+        unified,
+        split_left,
+        split_right,
+    });
+    if let Ok(mut map) = REVIEW_DIFF_CACHE.write() {
+        if map.len() >= 128 {
+            map.clear();
+        }
+        map.insert(key, Arc::clone(&entry));
+    }
+    entry
+}
+
+fn render_diff_line_cell(a: &Appearance, line: &DiffLine) -> AnyElement {
+    let p = a.palette();
+    let s = a.spatial();
+    let (prefix, text, bg, fg) = match line {
+        DiffLine::Context(t) => (" ", t.clone(), p.sunken.gpui(), p.ink.gpui()),
+        DiffLine::Added(t) => (
+            "+",
+            t.clone(),
+            p.success.gpui().opacity(0.14),
+            p.success.gpui(),
+        ),
+        DiffLine::Removed(t) => (
+            "-",
+            t.clone(),
+            p.danger.gpui().opacity(0.14),
+            p.danger.gpui(),
+        ),
+    };
+    div()
+        .w_full()
+        .h(px(20.))
+        .px(s.inset_sm())
+        .bg(bg)
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .child(
+            a.text(TextRole::Code)
+                .font_family(a.mono_family())
+                .text_color(fg)
+                .whitespace_nowrap()
+                .child(format!("{prefix} {text}")),
+        )
+        .into_any_element()
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeliverySubtab {
@@ -975,7 +1058,7 @@ impl RedcodeDesktop {
                         false,
                         cx.listener(|app, _, _, cx| {
                             app.review_split_mode = false;
-                            cx.notify();
+                            app.notify_workbench(cx);
                         }),
                     ))
                     .child(icon_button(
@@ -987,7 +1070,7 @@ impl RedcodeDesktop {
                         false,
                         cx.listener(|app, _, _, cx| {
                             app.review_split_mode = true;
-                            cx.notify();
+                            app.notify_workbench(cx);
                         }),
                     ))
                     .child(icon_button(
@@ -1005,14 +1088,14 @@ impl RedcodeDesktop {
             );
 
         let mut root = div()
-            .id("ext-review-deep-scroll")
+            .id("ext-review-deep-body")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
             .p(s.inset_md())
             .flex()
             .flex_col()
-            .gap(s.gap_md());
+            .gap(s.gap_sm())
+            .overflow_hidden();
 
         if self.active_session.diffs.is_empty() {
             let dir_init = self.active_directory(cx);
@@ -1058,31 +1141,7 @@ impl RedcodeDesktop {
         let total_files = self.active_session.diffs.len();
 
         let file_weak = cx.entity().downgrade();
-        let file_items: Vec<GhostMenuItem> = self
-            .active_session
-            .diffs
-            .iter()
-            .enumerate()
-            .map(|(idx, d)| {
-                let w = file_weak.clone();
-                let f = d.file.clone();
-                let mark = if idx == selected_idx { "✓ " } else { "" };
-                let label = format!(
-                    "{mark}{} (+{} -{})",
-                    redact_text_preview(&d.file),
-                    d.additions,
-                    d.deletions
-                );
-                GhostMenuItem::new(label, move |_, cx| {
-                    let _ = w.update(cx, |app, cx| {
-                        app.active_session.selected_diff_file = Some(f.clone());
-                        cx.notify();
-                    });
-                })
-            })
-            .collect();
-
-        let file_picker = ghost_chip_dropdown_with_suffix(
+        let file_picker = ghost_chip_dropdown_with_suffix_lazy(
             a,
             "rev-file-picker",
             None,
@@ -1099,7 +1158,41 @@ impl RedcodeDesktop {
             true,
             "Select changed file",
             Anchor::TopLeft,
-            file_items,
+            move |_, cx| {
+                let Some(entity) = file_weak.upgrade() else {
+                    return Vec::new();
+                };
+                let weak = entity.downgrade();
+                let app = entity.read(cx);
+                let sel_idx = app
+                    .active_session
+                    .selected_diff_file
+                    .as_deref()
+                    .and_then(|sel| app.active_session.diffs.iter().position(|d| d.file == sel))
+                    .unwrap_or(0);
+                app.active_session
+                    .diffs
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, d)| {
+                        let w = weak.clone();
+                        let f = d.file.clone();
+                        let mark = if idx == sel_idx { "✓ " } else { "" };
+                        let label = format!(
+                            "{mark}{} (+{} -{})",
+                            redact_text_preview(&d.file),
+                            d.additions,
+                            d.deletions
+                        );
+                        GhostMenuItem::new(label, move |_, cx| {
+                            let _ = w.update(cx, |app, cx| {
+                                app.active_session.selected_diff_file = Some(f.clone());
+                                app.notify_workbench(cx);
+                            });
+                        })
+                    })
+                    .collect()
+            },
         );
 
         let prev_file = (total_files > 1).then(|| {
@@ -1117,6 +1210,7 @@ impl RedcodeDesktop {
 
         root = root.child(
             div()
+                .flex_none()
                 .flex()
                 .items_center()
                 .justify_between()
@@ -1140,7 +1234,7 @@ impl RedcodeDesktop {
                                 cx.listener(move |app, _, _, cx| {
                                     if let Some(f) = prev.clone() {
                                         app.active_session.selected_diff_file = Some(f);
-                                        cx.notify();
+                                        app.notify_workbench(cx);
                                     }
                                 }),
                             ))
@@ -1154,7 +1248,7 @@ impl RedcodeDesktop {
                                 cx.listener(move |app, _, _, cx| {
                                     if let Some(f) = next.clone() {
                                         app.active_session.selected_diff_file = Some(f);
-                                        cx.notify();
+                                        app.notify_workbench(cx);
                                     }
                                 }),
                             )),
@@ -1164,12 +1258,11 @@ impl RedcodeDesktop {
 
         {
             let file_for_comment = diff_item.file.clone();
-            let had_secret = contains_secret(&diff_item.patch);
-            let safe_patch = redact_text_preview(&diff_item.patch);
-            let (parsed, truncated) = parse_unified_patch(&safe_patch, 260);
+            let cached = cached_review_diff(&diff_item.file, &diff_item.patch);
 
             root = root.child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -1188,13 +1281,13 @@ impl RedcodeDesktop {
                                 )
                                 .tone(Tone::Info),
                             )
-                            .when(had_secret, |row| {
+                            .when(cached.had_secret, |row| {
                                 row.child(
                                     Badge::new(a, "rev-diff-redacted", "Secrets redacted")
                                         .tone(Tone::Warning),
                                 )
                             })
-                            .when(truncated, |row| {
+                            .when(cached.truncated, |row| {
                                 row.child(
                                     Badge::new(a, "rev-diff-truncated", "Truncated")
                                         .tone(Tone::Neutral),
@@ -1203,42 +1296,88 @@ impl RedcodeDesktop {
                     ),
             );
 
-            if self.review_split_mode {
-                let (left_lines, right_lines) = split_diff_columns(&parsed);
-                root = root.child(
-                    Card::new(a).child(
-                        div()
-                            .flex()
-                            .gap(s.gap_sm())
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.))
-                                    .child(Eyebrow::new(a, "Before"))
-                                    .child(Diff::new(a, left_lines)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.))
-                                    .child(Eyebrow::new(a, "After"))
-                                    .child(Diff::new(a, right_lines)),
-                            ),
-                    ),
-                );
+            let split_mode = self.review_split_mode;
+            let row_count = if split_mode {
+                cached.split_left.len().max(cached.split_right.len())
             } else {
-                root = root.child(Diff::new(a, parsed));
-            }
+                cached.unified.len()
+            };
+            let diff_a = a.clone();
+            let diff_data = Arc::clone(&cached);
+            let diff_ulist = uniform_list("review-diff-ulist", row_count, move |range, _, _| {
+                let mut rows = Vec::with_capacity(range.len());
+                let p = diff_a.palette();
+                for idx in range {
+                    if split_mode {
+                        let left_el = diff_data
+                            .split_left
+                            .get(idx)
+                            .map(|l| render_diff_line_cell(&diff_a, l))
+                            .unwrap_or_else(|| div().w_full().h(px(20.)).into_any_element());
+                        let right_el = diff_data
+                            .split_right
+                            .get(idx)
+                            .map(|l| render_diff_line_cell(&diff_a, l))
+                            .unwrap_or_else(|| div().w_full().h(px(20.)).into_any_element());
+                        rows.push(
+                            div()
+                                .w_full()
+                                .h(px(20.))
+                                .flex()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .border_r_1()
+                                        .border_color(p.border.gpui())
+                                        .child(left_el),
+                                )
+                                .child(div().flex_1().min_w_0().child(right_el))
+                                .into_any_element(),
+                        );
+                    } else if let Some(line) = diff_data.unified.get(idx) {
+                        rows.push(render_diff_line_cell(&diff_a, line));
+                    }
+                }
+                rows
+            })
+            .track_scroll(&self.review_diff_scroll_handle)
+            .size_full();
+
+            root = root.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .rounded(a.radius())
+                    .border_1()
+                    .border_color(p.border.gpui())
+                    .bg(p.sunken.gpui())
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .when(split_mode, |box_div| {
+                        box_div.child(
+                            div()
+                                .flex_none()
+                                .h(px(24.))
+                                .px(s.inset_sm())
+                                .border_b_1()
+                                .border_color(p.border.gpui())
+                                .bg(p.raised.gpui())
+                                .flex()
+                                .items_center()
+                                .child(div().flex_1().child(Eyebrow::new(a, "Before")))
+                                .child(div().flex_1().child(Eyebrow::new(a, "After"))),
+                        )
+                    })
+                    .child(div().flex_1().min_h_0().w_full().overflow_hidden().child(diff_ulist)),
+            );
 
             // Inline review comment bar attaching straight to ComposerCommentChips
             root = root.child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(s.gap_sm())
@@ -1259,7 +1398,7 @@ impl RedcodeDesktop {
 
             if !self.active_session.review_comments.is_empty() {
                 root = root.child(
-                    div().flex().justify_end().child(
+                    div().flex_none().flex().justify_end().child(
                         Button::new(
                             a,
                             "btn-rev-send-comments",

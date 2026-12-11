@@ -279,6 +279,7 @@ pub struct RedcodeDesktop {
     pub delivery_mode: PromptDelivery,
     pub composer_mode: ComposerMode,
     pub composer_attachments: Vec<PromptAttachment>,
+    pub attachment_meta: BTreeMap<String, (bool, Option<u64>)>,
     pub composer_comments: Vec<ComposerCommentChip>,
     pub editing_queue_item_id: Option<String>,
     pub prompt_history: PromptHistory,
@@ -300,6 +301,13 @@ pub struct RedcodeDesktop {
     pub draft_model: Option<ModelRef>,
     pub preparing_worktree: bool,
     pub timeline_list: ListState,
+    pub sidebar_scroll_handle: UniformListScrollHandle,
+    pub review_diff_scroll_handle: UniformListScrollHandle,
+    pub titlebar_view: Entity<crate::views_sub::TitleBarView>,
+    pub sidebar_view: Entity<crate::views_sub::SidebarView>,
+    pub thread_view: Entity<crate::views_sub::ThreadTimelineView>,
+    pub composer_view: Entity<crate::views_sub::ComposerView>,
+    pub workbench_view: Entity<crate::views_sub::WorkbenchView>,
     pub(crate) timeline_list_key: RefCell<Option<(String, usize, String)>>,
     pub(crate) timeline_cache: RefCell<Option<TimelineProjectionCache>>,
     pub(crate) sidebar_groups_cache: RefCell<Option<SidebarGroupsCache>>,
@@ -357,7 +365,6 @@ pub struct RedcodeDesktop {
     pub websearch_result: Option<Value>,
     // Inputs
     pub composer_input: Entity<TextareaState>,
-    pub _composer_observer: Subscription,
     pub _input_subs: Vec<Subscription>,
     pub rename_input: Entity<InputState>,
     pub session_filter_input: Entity<InputState>,
@@ -413,6 +420,8 @@ pub struct RedcodeDesktop {
     pub generation: u64,
     pub sse_task: Option<Task<()>>,
     elapsed_tick_task: Option<AbortOnDrop>,
+    persist_prefs_task: Option<AbortOnDrop>,
+    timeline_proj_task: Option<AbortOnDrop>,
 }
 
 impl RedcodeDesktop {
@@ -439,19 +448,18 @@ impl RedcodeDesktop {
                 .submit_on_enter(send_on_enter)
                 .placeholder("Ask anything, @ to mention, / for actions")
         });
-        let _composer_observer = cx.observe(&composer_input, |_, _, cx| {
-            cx.notify();
-        });
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Session title"));
         let session_filter_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Filter sessions")
         });
-        let _filter_observer = cx.observe(&session_filter_input, |_, _, cx| cx.notify());
+        let _filter_observer = cx.observe(&session_filter_input, |app, _, cx| {
+            app.notify_sidebar(cx);
+        });
         let thread_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search in conversation…"));
         let _thread_search_observer = cx.observe(&thread_search_input, |app, _, cx| {
             app.thread_search_match_index = 0;
-            cx.notify();
+            app.notify_thread(cx);
         });
         let settings_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search settings…"));
@@ -551,7 +559,11 @@ impl RedcodeDesktop {
                                 app.popup_dismissed_text = None;
                             }
                         }
-                        cx.notify();
+                        if app.page == Page::NewSession {
+                            cx.notify();
+                        } else {
+                            app.notify_composer(cx);
+                        }
                     }
                     InputEvent::PressEnter { secondary, shift } if !*shift => {
                         if app.accept_active_composer_popup(window, cx) {
@@ -570,7 +582,13 @@ impl RedcodeDesktop {
                             }
                         }
                     }
-                    InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                    InputEvent::Focus | InputEvent::Blur => {
+                        if app.page == Page::NewSession {
+                            cx.notify();
+                        } else {
+                            app.notify_composer(cx);
+                        }
+                    }
                     _ => {}
                 }
             }),
@@ -644,6 +662,16 @@ impl RedcodeDesktop {
         };
 
         let workspace = ApplicationWorkspace::new("redcode-workspace", "Redcode", "Sessions", cx);
+        let desktop_handle = cx.entity();
+        let titlebar_view =
+            cx.new(|cx| crate::views_sub::TitleBarView::new(desktop_handle.clone(), cx));
+        let sidebar_view =
+            cx.new(|cx| crate::views_sub::SidebarView::new(desktop_handle.clone(), cx));
+        let thread_view =
+            cx.new(|cx| crate::views_sub::ThreadTimelineView::new(desktop_handle.clone(), cx));
+        let composer_view =
+            cx.new(|cx| crate::views_sub::ComposerView::new(desktop_handle.clone(), cx));
+        let workbench_view = cx.new(|cx| crate::views_sub::WorkbenchView::new(desktop_handle, cx));
 
         let mut app = Self {
             skin,
@@ -695,6 +723,7 @@ impl RedcodeDesktop {
             delivery_mode: PromptDelivery::Queue,
             composer_mode: ComposerMode::Normal,
             composer_attachments: Vec::new(),
+            attachment_meta: BTreeMap::new(),
             composer_comments: Vec::new(),
             editing_queue_item_id: None,
             prompt_history: PromptHistory::default(),
@@ -720,6 +749,13 @@ impl RedcodeDesktop {
                 state.set_follow_mode(FollowMode::Tail);
                 state
             },
+            sidebar_scroll_handle: UniformListScrollHandle::new(),
+            review_diff_scroll_handle: UniformListScrollHandle::new(),
+            titlebar_view,
+            sidebar_view,
+            thread_view,
+            composer_view,
+            workbench_view,
             timeline_list_key: RefCell::new(None),
             timeline_cache: RefCell::new(None),
             sidebar_groups_cache: RefCell::new(None),
@@ -775,7 +811,6 @@ impl RedcodeDesktop {
             system_info: None,
             websearch_result: None,
             composer_input,
-            _composer_observer,
             _input_subs,
             rename_input,
             session_filter_input,
@@ -829,13 +864,52 @@ impl RedcodeDesktop {
             generation: 0,
             sse_task: None,
             elapsed_tick_task: None,
+            persist_prefs_task: None,
+            timeline_proj_task: None,
         };
         app.refresh_all(window, cx);
         app.start_sse_loop(window, cx);
         app
     }
 
-    pub fn persist_prefs(&self) {
+    pub fn notify_titlebar(&self, cx: &mut Context<Self>) {
+        self.titlebar_view.update(cx, |_, cx| cx.notify());
+    }
+
+    pub fn notify_sidebar(&self, cx: &mut Context<Self>) {
+        self.sidebar_view.update(cx, |_, cx| cx.notify());
+    }
+
+    pub fn notify_thread(&self, cx: &mut Context<Self>) {
+        self.thread_view.update(cx, |_, cx| cx.notify());
+    }
+
+    pub fn notify_composer(&self, cx: &mut Context<Self>) {
+        self.composer_view.update(cx, |_, cx| cx.notify());
+    }
+
+    pub fn notify_workbench(&self, cx: &mut Context<Self>) {
+        self.workbench_view.update(cx, |_, cx| cx.notify());
+    }
+
+    pub fn record_attachment(&mut self, att: PromptAttachment) {
+        if self.composer_attachments.iter().any(|a| a.path == att.path) {
+            return;
+        }
+        let meta = std::fs::metadata(&att.path)
+            .ok()
+            .map(|m| (m.is_file(), Some(m.len())))
+            .unwrap_or((false, None));
+        self.attachment_meta.insert(att.path.clone(), meta);
+        self.composer_attachments.push(att);
+    }
+
+    pub fn clear_composer_attachments(&mut self) -> Vec<PromptAttachment> {
+        self.attachment_meta.clear();
+        std::mem::take(&mut self.composer_attachments)
+    }
+
+    pub fn persist_prefs(&mut self) {
         let mut prefs = DesktopPrefs {
             sidebar_open: self.sidebar_open,
             sidebar_width: self.sidebar_width.as_f32(),
@@ -868,7 +942,101 @@ impl RedcodeDesktop {
         prefs.set_density(self.skin.density());
         prefs.set_motion(self.skin.motion());
         prefs.set_inspector_tab(self.inspector_tab);
-        save_prefs(&prefs);
+        // Debounced background disk write so UI drags/resizes never block the GPUI main thread.
+        let handle = self.runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            let _ = tokio::task::spawn_blocking(move || save_prefs(&prefs)).await;
+        });
+        self.persist_prefs_task = Some(AbortOnDrop(handle.abort_handle()));
+    }
+
+    pub fn schedule_background_timeline_projection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_id) = self.selected_session_id.clone() else {
+            return;
+        };
+        let is_running =
+            self.active_sessions.contains(&session_id) || self.active_session.sending;
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let queued_compaction_ids: Vec<String> = self
+            .active_session
+            .inbox
+            .iter()
+            .filter(|item| {
+                item.kind
+                    .as_deref()
+                    .is_some_and(|k| k.eq_ignore_ascii_case("compaction"))
+            })
+            .map(|item| item.id.clone())
+            .collect();
+        let key = TimelineCacheKey {
+            session_id: session_id.clone(),
+            messages_len: self.active_session.messages.len(),
+            messages_fingerprint: fingerprint_messages(&self.active_session.messages),
+            compaction_count: queued_compaction_ids.len(),
+            timeline_detail: self.timeline_detail.clone(),
+            show_system_notices: self.show_system_notices,
+            is_running,
+            now_bucket_sec: if is_running { now_ms / 1000 } else { 0 },
+        };
+        if let Some(ref cached) = *self.timeline_cache.borrow()
+            && cached.key == key
+        {
+            return;
+        }
+        let messages = self.active_session.messages.clone();
+        let detail = self.timeline_detail.clone();
+        let show_system_notices = self.show_system_notices;
+        let generation = self.generation;
+
+        let handle = self.runtime.spawn_blocking(move || {
+            let projected = project_canonical_timeline(
+                &messages,
+                &detail,
+                show_system_notices,
+                is_running,
+                &queued_compaction_ids,
+                now_ms,
+            );
+            // Pre-warm shared Markdown AST cache for the most recent visible messages off the UI thread.
+            for entry in projected.entries.iter().rev().take(30) {
+                match entry {
+                    crate::timeline_projection::CanonicalTimelineEntry::AssistantReply {
+                        text,
+                        ..
+                    }
+                    | crate::timeline_projection::CanonicalTimelineEntry::User { text, .. } => {
+                        crate::markdown::prewarm_markdown_cache(text);
+                    }
+                    _ => {}
+                }
+            }
+            Arc::new(projected)
+        });
+        let abort = handle.abort_handle();
+        self.timeline_proj_task = Some(AbortOnDrop(abort));
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(projected) = handle.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation
+                        && app.selected_session_id.as_deref() == Some(session_id.as_str())
+                    {
+                        *app.timeline_cache.borrow_mut() = Some(TimelineProjectionCache {
+                            key,
+                            projected,
+                        });
+                        app.notify_thread(cx);
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn scroll_timeline_to_bottom(&mut self, cx: &mut Context<Self>) {
@@ -879,7 +1047,7 @@ impl RedcodeDesktop {
             item_ix: count,
             offset_in_item: px(0.),
         });
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     pub fn is_timeline_scrolled_up(&self) -> bool {
@@ -1111,21 +1279,21 @@ impl RedcodeDesktop {
         if !self.collapsed_projects.remove(&dir) {
             self.collapsed_projects.insert(dir);
         }
-        cx.notify();
+        self.notify_sidebar(cx);
     }
 
     pub fn toggle_project_show_all(&mut self, dir: String, cx: &mut Context<Self>) {
         if !self.expanded_projects.remove(&dir) {
             self.expanded_projects.insert(dir);
         }
-        cx.notify();
+        self.notify_sidebar(cx);
     }
 
     pub fn toggle_work_expanded(&mut self, work_id: String, cx: &mut Context<Self>) {
         if !self.expanded_work.remove(&work_id) {
             self.expanded_work.insert(work_id);
         }
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -1503,6 +1671,7 @@ impl RedcodeDesktop {
                         if app.timeline_pinned_bottom {
                             app.timeline_list.set_follow_mode(FollowMode::Tail);
                         }
+                        app.schedule_background_timeline_projection(window, cx);
                     }
                     Ok(Err(err)) => {
                         app.status_banner = Some(format!("Failed to load session: {err}"));
@@ -2208,7 +2377,7 @@ impl RedcodeDesktop {
         } else {
             None
         };
-        let attachments = std::mem::take(&mut self.composer_attachments);
+        let attachments = self.clear_composer_attachments();
 
         self.active_session.sending = true;
         self.set_composer_text_and_focus(String::new(), window, cx);
@@ -3023,7 +3192,7 @@ impl RedcodeDesktop {
                             app.elapsed_tick_task = None;
                             return false;
                         }
-                        cx.notify();
+                        app.notify_thread(cx);
                         true
                     })
                     .unwrap_or(false);
@@ -3203,7 +3372,7 @@ impl RedcodeDesktop {
             .spawn(async move { client.list_messages(&sid).await });
         cx.spawn_in(window, async move |owner, cx| {
             if let Ok(Ok(messages)) = task.await {
-                let _ = owner.update_in(cx, |app, _, cx| {
+                let _ = owner.update_in(cx, |app, window, cx| {
                     if app.generation == generation
                         && app.selected_session_id.as_deref() == Some(session_id.as_str())
                     {
@@ -3211,7 +3380,8 @@ impl RedcodeDesktop {
                         if !app.is_timeline_scrolled_up() {
                             app.timeline_list.set_follow_mode(FollowMode::Tail);
                         }
-                        cx.notify();
+                        app.schedule_background_timeline_projection(window, cx);
+                        app.notify_thread(cx);
                     }
                 });
             }

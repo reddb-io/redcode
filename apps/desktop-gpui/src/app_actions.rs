@@ -139,7 +139,7 @@ impl RedcodeDesktop {
             let step = delta.rem_euclid(total);
             self.popup_selected_index = ((current + step) % total) as usize;
         }
-        cx.notify();
+        self.notify_composer(cx);
     }
 
     pub fn accept_active_composer_popup(
@@ -189,7 +189,7 @@ impl RedcodeDesktop {
         let current_draft = self.composer_input.read(cx).value().to_string();
         self.popup_dismissed_text = Some(current_draft);
         self.popup_selected_index = 0;
-        cx.notify();
+        self.notify_composer(cx);
     }
 
     pub fn handle_composer_paste(
@@ -269,13 +269,13 @@ impl RedcodeDesktop {
         } else {
             self.composer_input.update(cx, |f, cx| f.focus(window, cx));
         }
-        cx.notify();
+        self.notify_composer(cx);
     }
 
     pub fn exit_shell_mode(&mut self, cx: &mut Context<Self>) {
         if self.composer_mode == ComposerMode::Shell {
             self.composer_mode = ComposerMode::Normal;
-            cx.notify();
+            self.notify_composer(cx);
         }
     }
 
@@ -368,7 +368,7 @@ impl RedcodeDesktop {
             .clone()
             .or_else(|| self.agent_models.get(&agent).cloned());
         let reasoning = self.reasoning_mode;
-        let attachments = std::mem::take(&mut self.composer_attachments);
+        let attachments = self.clear_composer_attachments();
         if target == DraftWorkspaceTarget::CreateWorktree {
             self.preparing_worktree = true;
         }
@@ -746,11 +746,9 @@ impl RedcodeDesktop {
                 let _ = owner.update_in(cx, |app, _, cx| {
                     for p in paths {
                         let att = attachment_from_path(&p);
-                        if !app.composer_attachments.iter().any(|a| a.path == att.path) {
-                            app.composer_attachments.push(att);
-                        }
+                        app.record_attachment(att);
                     }
-                    cx.notify();
+                    app.notify_composer(cx);
                 });
             }
         })
@@ -759,7 +757,8 @@ impl RedcodeDesktop {
 
     pub fn remove_composer_attachment(&mut self, path: &str, cx: &mut Context<Self>) {
         self.composer_attachments.retain(|a| a.path != path);
-        cx.notify();
+        self.attachment_meta.remove(path);
+        self.notify_composer(cx);
     }
 
     #[allow(dead_code)]
@@ -2370,7 +2369,7 @@ impl RedcodeDesktop {
                 self.timeline_list.scroll_to_reveal_item(reveal_ix);
             }
         }
-        cx.notify();
+        self.notify_thread(cx);
     }
 
     pub fn remove_draft_mention(
@@ -2417,7 +2416,7 @@ impl RedcodeDesktop {
         let tab = self.open_tabs.remove(pos);
         self.open_tabs.insert(target, tab);
         self.persist_prefs();
-        cx.notify();
+        self.notify_titlebar(cx);
     }
 
     // ---------- Milestone 4: Voice Dictation Capture & Drag-and-Drop / Remote Uploads ----------
@@ -2568,7 +2567,7 @@ impl RedcodeDesktop {
             for path in files {
                 let att = attachment_from_path(&path);
                 if !self.composer_attachments.iter().any(|a| a.path == att.path) {
-                    self.composer_attachments.push(att);
+                    self.record_attachment(att);
                     added += 1;
                 }
             }
@@ -2654,13 +2653,7 @@ impl RedcodeDesktop {
                     match res {
                         Ok(Ok(uploaded_att)) => {
                             app.uploading_attachments.retain(|u| u.id != upload_id);
-                            if !app
-                                .composer_attachments
-                                .iter()
-                                .any(|a| a.path == uploaded_att.path)
-                            {
-                                app.composer_attachments.push(uploaded_att);
-                            }
+                            app.record_attachment(uploaded_att);
                         }
                         Ok(Err(err)) => {
                             if let Some(entry) = app
