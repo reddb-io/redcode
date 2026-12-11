@@ -264,12 +264,26 @@ pub struct MentionCandidate {
     pub detail: String,
 }
 
-/// Detects an active `/` command or `@` mention trigger at the end of the composer draft.
-pub fn detect_composer_popup(draft: &str, mode: ComposerMode) -> Option<ComposerPopup> {
+/// Clamps `byte_idx` to a valid UTF-8 character boundary within `s`.
+pub fn safe_char_boundary(s: &str, byte_idx: usize) -> usize {
+    let mut idx = byte_idx.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+/// Detects an active `/` command or `@` mention trigger at the given byte cursor position.
+pub fn detect_composer_popup_at_cursor(
+    draft: &str,
+    cursor_byte: usize,
+    mode: ComposerMode,
+) -> Option<ComposerPopup> {
     if mode == ComposerMode::Shell {
         return None;
     }
-    let trimmed_start = draft.trim_start();
+    let prefix = &draft[..safe_char_boundary(draft, cursor_byte)];
+    let trimmed_start = prefix.trim_start();
     if let Some(rest) = trimmed_start.strip_prefix('/')
         && !rest.contains(char::is_whitespace)
     {
@@ -277,7 +291,7 @@ pub fn detect_composer_popup(draft: &str, mode: ComposerMode) -> Option<Composer
             query: rest.to_lowercase(),
         });
     }
-    let last_token = draft.rsplit(char::is_whitespace).next().unwrap_or("");
+    let last_token = prefix.rsplit(char::is_whitespace).next().unwrap_or("");
     if let Some(query) = last_token.strip_prefix('@') {
         return Some(ComposerPopup::Mentions {
             query: query.to_lowercase(),
@@ -286,14 +300,52 @@ pub fn detect_composer_popup(draft: &str, mode: ComposerMode) -> Option<Composer
     None
 }
 
-/// Replaces the trailing `@query` token in `draft` with the chosen mention token.
-pub fn apply_mention_completion(draft: &str, replacement: &str) -> String {
-    if let Some(idx) = draft.rfind('@') {
-        let prefix = &draft[..idx];
-        format!("{prefix}@{replacement} ")
+/// Detects an active `/` command or `@` mention trigger at the end of the composer draft.
+#[cfg(test)]
+pub fn detect_composer_popup(draft: &str, mode: ComposerMode) -> Option<ComposerPopup> {
+    detect_composer_popup_at_cursor(draft, draft.len(), mode)
+}
+
+/// Replaces the active `@query` token ending at `cursor_byte` with `@replacement `
+/// and returns `(new_text, new_cursor_byte)`.
+pub fn apply_mention_completion_at_cursor(
+    draft: &str,
+    cursor_byte: usize,
+    replacement: &str,
+) -> (String, usize) {
+    let boundary = safe_char_boundary(draft, cursor_byte);
+    let before = &draft[..boundary];
+    let after = &draft[boundary..];
+    let clean = replacement.strip_prefix('@').unwrap_or(replacement);
+
+    let token_start = before
+        .rfind(char::is_whitespace)
+        .map(|idx| {
+            idx + before[idx..]
+                .chars()
+                .next()
+                .map_or(1, char::len_utf8)
+        })
+        .unwrap_or(0);
+
+    let (prefix, inserted) = if before[token_start..].starts_with('@') {
+        (&before[..token_start], format!("@{clean} "))
+    } else if before.is_empty() || before.ends_with(char::is_whitespace) {
+        (before, format!("@{clean} "))
     } else {
-        format!("{draft} @{replacement} ")
-    }
+        (before, format!(" @{clean} "))
+    };
+
+    let tail = after.strip_prefix(' ').unwrap_or(after);
+    let new_cursor = prefix.len() + inserted.len();
+    let new_text = format!("{prefix}{inserted}{tail}");
+    (new_text, new_cursor)
+}
+
+/// Replaces the trailing `@query` token in `draft` with the chosen mention token.
+#[cfg(test)]
+pub fn apply_mention_completion(draft: &str, replacement: &str) -> String {
+    apply_mention_completion_at_cursor(draft, draft.len(), replacement).0
 }
 
 /// Parses a `/command args...` submission if the prompt starts with `/` via
@@ -666,5 +718,32 @@ mod tests {
         assert!(serialized.contains("src/main.rs"));
         assert!(serialized.contains("avoid unwrap"));
         assert!(serialized.ends_with("Please apply this."));
+    }
+
+    #[test]
+    fn detects_and_completes_popups_at_mid_prompt_cursor_safely() {
+        let draft = "review @src/ap before merging";
+        let cursor = "review @src/ap".len();
+        assert_eq!(
+            detect_composer_popup_at_cursor(draft, cursor, ComposerMode::Normal),
+            Some(ComposerPopup::Mentions {
+                query: "src/ap".into()
+            })
+        );
+        let (completed, next_cursor) =
+            apply_mention_completion_at_cursor(draft, cursor, "src/app.rs");
+        assert_eq!(completed, "review @src/app.rs before merging");
+        assert_eq!(next_cursor, "review @src/app.rs ".len());
+
+        // Safe clamping inside a multi-byte UTF-8 character.
+        let unicode = "café @src/m";
+        let mid_e = "caf".len() + 1;
+        assert_eq!(safe_char_boundary(unicode, mid_e), "caf".len());
+        assert_eq!(
+            detect_composer_popup_at_cursor("/comp extra", "/comp".len(), ComposerMode::Normal),
+            Some(ComposerPopup::SlashCommands {
+                query: "comp".into()
+            })
+        );
     }
 }

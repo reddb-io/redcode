@@ -1,10 +1,15 @@
 //! Persistent local workspace preferences (scheme, density, motion, split widths, open tabs).
 
 use crate::state::InspectorTab;
+use redcode_client::ModelRef;
 use reddb_design_system_gpui::{Density, MotionLevel, Scheme};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedServer {
@@ -39,6 +44,14 @@ pub struct DesktopPrefs {
     pub disabled_extensions: Vec<String>,
     pub saved_servers: Vec<SavedServer>,
     pub custom_shortcuts: BTreeMap<String, String>,
+    #[serde(default)]
+    pub favorite_models: Vec<String>,
+    #[serde(default)]
+    pub recent_models: Vec<String>,
+    #[serde(default)]
+    pub agent_models: BTreeMap<String, ModelRef>,
+    #[serde(default = "default_true")]
+    pub auto_spawn_daemon: bool,
 }
 
 impl Default for DesktopPrefs {
@@ -65,6 +78,10 @@ impl Default for DesktopPrefs {
             disabled_extensions: Vec::new(),
             saved_servers: Vec::new(),
             custom_shortcuts: BTreeMap::new(),
+            favorite_models: Vec::new(),
+            recent_models: Vec::new(),
+            agent_models: BTreeMap::new(),
+            auto_spawn_daemon: true,
         }
     }
 }
@@ -192,6 +209,13 @@ mod tests {
         prefs.selected_session_id = Some("ses_b".into());
         prefs.auto_approve = true;
         prefs.show_system_notices = true;
+        prefs.favorite_models = vec!["gpt-5.4".into()];
+        prefs.recent_models = vec!["gpt-5.4".into(), "claude-sonnet-4".into()];
+        prefs.agent_models.insert(
+            "build".into(),
+            ModelRef::new("openai", "gpt-5.4", Some("high".into())),
+        );
+        prefs.auto_spawn_daemon = false;
 
         save_prefs_to(&file, &prefs).expect("save prefs");
         let loaded = load_prefs_from(&file);

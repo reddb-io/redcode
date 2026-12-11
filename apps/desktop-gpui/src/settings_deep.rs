@@ -18,8 +18,8 @@ use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
     app::{PropertyPanel, SettingsRow},
     base::{
-        Badge, Button, ButtonVariant, Card, CodeBlock, Eyebrow, Heading, StatusIndicator, Switch,
-        Text, Tone,
+        Badge, Button, ButtonVariant, Card, CodeBlock, Divider, Eyebrow, Heading, StatusIndicator,
+        Switch, Text, ToggleGroup, ToggleOption, Tone,
     },
     gpui::{prelude::FluentBuilder as _, *},
 };
@@ -424,8 +424,17 @@ impl RedcodeDesktop {
                 .role(TextRole::Caption)
                 .muted(true),
             )
-            .child(oauth_btns)
-            .child(cli_btns);
+            .child(Divider::new(a, "auth-methods-div"))
+            .child(
+                SettingsRow::new(a, "Browser OAuth / Device Flow")
+                    .description("Sign in through a provider browser session or device code.")
+                    .control(oauth_btns),
+            )
+            .child(
+                SettingsRow::new(a, "Server CLI Login")
+                    .description("Authenticate using an installed local CLI session on the daemon host.")
+                    .control(cli_btns),
+            );
 
         if let Some(ref attempt) = self.active_auth_attempt {
             let (pretty, had_secret) = redact_json_preview(attempt, 1500);
@@ -459,6 +468,7 @@ impl RedcodeDesktop {
             };
 
             card = card
+                .child(Divider::new(a, "auth-active-attempt-div"))
                 .child(
                     div()
                         .flex()
@@ -573,21 +583,23 @@ impl RedcodeDesktop {
         // Multi-Account Credential Management via `redcode_app::settings::providers::accounts`
         let account_rows =
             resolve_provider_account_rows(self.integrations.as_ref(), &self.credentials);
-        let mut creds_card = Card::new(a).child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(Heading::new(a, "Multi-Account Credentials").level(4))
-                .child(
-                    Badge::new(
-                        a,
-                        "creds-count-badge",
-                        format!("{} account(s)", account_rows.len()),
-                    )
-                    .tone(Tone::Neutral),
-                ),
-        );
+        let mut creds_card = Card::new(a)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(Heading::new(a, "Multi-Account Credentials").level(4))
+                    .child(
+                        Badge::new(
+                            a,
+                            "creds-count-badge",
+                            format!("{} account(s)", account_rows.len()),
+                        )
+                        .tone(Tone::Neutral),
+                    ),
+            )
+            .child(Divider::new(a, "creds-list-div"));
         if account_rows.is_empty() {
             creds_card = creds_card.child(
                 Text::new(a, "No saved credentials loaded yet.")
@@ -600,26 +612,13 @@ impl RedcodeDesktop {
                 let cid_rm = row.id.clone();
                 let is_active = row.active;
                 creds_card = creds_card.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(s.gap_sm())
-                        .child(
+                    SettingsRow::new(a, row.label)
+                        .description(format!("{} · {}", row.provider, row.method))
+                        .control(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .child(
-                                    Text::new(
-                                        a,
-                                        format!(
-                                            "{} ({} · {})",
-                                            row.label, row.provider, row.method
-                                        ),
-                                    )
-                                    .role(TextRole::Caption),
-                                )
                                 .when(is_active, |r| {
                                     r.child(
                                         Badge::new(
@@ -629,12 +628,7 @@ impl RedcodeDesktop {
                                         )
                                         .tone(Tone::Success),
                                     )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(4.))
+                                })
                                 .when(!is_active, |r| {
                                     r.child(
                                         Button::new(
@@ -1162,29 +1156,32 @@ impl RedcodeDesktop {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(4.))
-                    .children(REASONING_CHOICES.iter().copied().map(|choice| {
-                        let mode = ReasoningMode::from_choice(choice);
-                        let active = self.reasoning_mode == mode;
-                        Button::new(
+                SettingsRow::new(a, "Reasoning Mode")
+                    .description(self.reasoning_mode.menu_label())
+                    .control(
+                        ToggleGroup::new(
                             a,
-                            SharedString::from(format!("set-s1s2-{}", mode.api_value())),
-                            mode.menu_label(),
+                            "set-s1s2-mode",
+                            "Mode",
+                            REASONING_CHOICES.iter().copied().map(|choice| {
+                                let mode = ReasoningMode::from_choice(choice);
+                                let label = match mode {
+                                    ReasoningMode::Default => "Default",
+                                    ReasoningMode::Single => "Single",
+                                    ReasoningMode::Observe => "Observe",
+                                    ReasoningMode::Dual => "Dual",
+                                };
+                                ToggleOption::new(mode.api_value(), label)
+                            }),
                         )
-                        .variant(if active {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Secondary
-                        })
-                        .size(ControlSize::Sm)
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.set_reasoning_mode(mode, window, cx);
-                        }))
-                    })),
+                        .value(self.reasoning_mode.api_value())
+                        .on_change(cx.listener(
+                            |app, val: &SharedString, window, cx| {
+                                let mode = ReasoningMode::from_api(val.as_ref());
+                                app.set_reasoning_mode(mode, window, cx);
+                            },
+                        )),
+                    ),
             )
             .child(
                 div()

@@ -2,8 +2,9 @@
 
 use crate::app::{AbortOnDrop, RedcodeDesktop};
 use crate::composer::{
-    ComposerCommentChip, ComposerMode, ReasoningMode, apply_mention_completion,
-    attachment_from_path,
+    ComposerCommentChip, ComposerMode, ComposerPopup, ReasoningMode,
+    apply_mention_completion_at_cursor, attachment_from_path, detect_composer_popup_at_cursor,
+    filter_mentions, filter_slash_commands, safe_char_boundary,
 };
 use crate::new_session::DraftWorkspaceTarget;
 use crate::persistence::SavedServer;
@@ -14,7 +15,7 @@ use crate::state::{
 use redcode_client::{
     Endpoint, PromptDelivery, SessionMessage, build_pty_ws_url, run_pty_websocket,
 };
-use reddb_design_system_gpui::gpui::*;
+use reddb_design_system_gpui::gpui::{component::input::Position, *};
 use tokio::sync::mpsc;
 
 impl RedcodeDesktop {
@@ -75,6 +76,168 @@ impl RedcodeDesktop {
 
     // ---------- Wave 1: Power Composer, 5 Modes, Shell Mode, S1/S2, Queue & New Session ----------
 
+    pub fn set_composer_text_and_focus(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let end_pos = byte_offset_to_position(&text, text.len());
+        self.composer_input.update(cx, |f, cx| {
+            f.set_value(text, window, cx);
+            f.set_cursor_position(end_pos, window, cx);
+            f.focus(window, cx);
+        });
+    }
+
+    fn set_composer_text_and_cursor(
+        &mut self,
+        text: String,
+        cursor_byte: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pos = byte_offset_to_position(&text, cursor_byte);
+        self.composer_input.update(cx, |f, cx| {
+            f.set_value(text, window, cx);
+            f.set_cursor_position(pos, window, cx);
+            f.focus(window, cx);
+        });
+    }
+
+    pub(crate) fn active_composer_popup(&self, cx: &App) -> Option<ComposerPopup> {
+        let state = self.composer_input.read(cx);
+        let draft = state.value().to_string();
+        if self.popup_dismissed_text.as_deref() == Some(draft.as_str()) {
+            return None;
+        }
+        let cursor_byte = state.cursor();
+        detect_composer_popup_at_cursor(&draft, cursor_byte, self.composer_mode)
+    }
+
+    pub fn move_composer_popup_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let count = match self.active_composer_popup(cx) {
+            Some(ComposerPopup::SlashCommands { query }) => {
+                filter_slash_commands(&self.commands, &query).len()
+            }
+            Some(ComposerPopup::Mentions { query }) => filter_mentions(
+                &query,
+                &self.references,
+                &self.skills,
+                &self.agents,
+                &self.recent_files,
+                &self.project_files,
+            )
+            .len(),
+            None => 0,
+        };
+        if count == 0 {
+            self.popup_selected_index = 0;
+        } else {
+            let total = count as isize;
+            let current = (self.popup_selected_index % count) as isize;
+            let step = delta.rem_euclid(total);
+            self.popup_selected_index = ((current + step) % total) as usize;
+        }
+        cx.notify();
+    }
+
+    pub fn accept_active_composer_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(popup) = self.active_composer_popup(cx) else {
+            return false;
+        };
+        match popup {
+            ComposerPopup::SlashCommands { query } => {
+                let items = filter_slash_commands(&self.commands, &query);
+                if items.is_empty() {
+                    return false;
+                }
+                let idx = self.popup_selected_index.min(items.len() - 1);
+                let name = items[idx].name.clone();
+                self.popup_selected_index = 0;
+                self.popup_dismissed_text = None;
+                self.apply_slash_completion(name, window, cx);
+                true
+            }
+            ComposerPopup::Mentions { query } => {
+                let items = filter_mentions(
+                    &query,
+                    &self.references,
+                    &self.skills,
+                    &self.agents,
+                    &self.recent_files,
+                    &self.project_files,
+                );
+                if items.is_empty() {
+                    return false;
+                }
+                let idx = self.popup_selected_index.min(items.len() - 1);
+                let insert_text = items[idx].insert_text.clone();
+                self.popup_selected_index = 0;
+                self.popup_dismissed_text = None;
+                self.apply_mention_item(insert_text, window, cx);
+                true
+            }
+        }
+    }
+
+    pub fn dismiss_composer_popup(&mut self, cx: &mut Context<Self>) {
+        let current_draft = self.composer_input.read(cx).value().to_string();
+        self.popup_dismissed_text = Some(current_draft);
+        self.popup_selected_index = 0;
+        cx.notify();
+    }
+
+    pub fn handle_composer_paste(
+        &mut self,
+        item: &ClipboardItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut paths: Vec<std::path::PathBuf> = Vec::new();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+
+        for (idx, entry) in item.entries().iter().enumerate() {
+            match entry {
+                ClipboardEntry::Image(img) if !img.bytes().is_empty() => {
+                    let ext = img.format().extension();
+                    let file_path = std::env::temp_dir()
+                        .join(format!("redcode-paste-{now_ms}-{}-{idx}.{ext}", img.id()));
+                    match std::fs::write(&file_path, img.bytes()) {
+                        Ok(()) => paths.push(file_path),
+                        Err(err) => {
+                            self.status_banner = Some(format!("Could not save pasted image: {err}"));
+                            cx.notify();
+                            return true;
+                        }
+                    }
+                }
+                ClipboardEntry::ExternalPaths(ext_paths) if !ext_paths.paths().is_empty() => {
+                    paths.extend(ext_paths.paths().iter().cloned());
+                }
+                _ => {}
+            }
+        }
+
+        if paths.is_empty() {
+            return false;
+        }
+        self.handle_dropped_paths(paths, window, cx);
+        true
+    }
+
+    pub fn toggle_settings_modal(&mut self, cx: &mut Context<Self>) {
+        self.settings_modal_open = !self.settings_modal_open;
+        cx.notify();
+    }
+
     pub fn prompt_history_prev(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.composer_input.read(cx).value().to_string();
         let prev = match self.composer_mode {
@@ -82,8 +245,7 @@ impl RedcodeDesktop {
             ComposerMode::Shell => self.shell_history.previous(&current).map(str::to_owned),
         };
         if let Some(prev) = prev {
-            self.composer_input
-                .update(cx, |f, cx| f.set_value(prev, window, cx));
+            self.set_composer_text_and_focus(prev, window, cx);
             cx.notify();
         }
     }
@@ -94,8 +256,7 @@ impl RedcodeDesktop {
             ComposerMode::Shell => self.shell_history.next().map(str::to_owned),
         };
         if let Some(next) = next {
-            self.composer_input
-                .update(cx, |f, cx| f.set_value(next, window, cx));
+            self.set_composer_text_and_focus(next, window, cx);
             cx.notify();
         }
     }
@@ -104,8 +265,9 @@ impl RedcodeDesktop {
         self.composer_mode = ComposerMode::Shell;
         let current = self.composer_input.read(cx).value().to_string();
         if current.trim() == "!" {
-            self.composer_input
-                .update(cx, |f, cx| f.set_value("", window, cx));
+            self.set_composer_text_and_focus(String::new(), window, cx);
+        } else {
+            self.composer_input.update(cx, |f, cx| f.focus(window, cx));
         }
         cx.notify();
     }
@@ -136,6 +298,7 @@ impl RedcodeDesktop {
         }
         self.load_draft_branches(window, cx);
         self.load_agents_view_data(AgentsView::Worktrees, window, cx);
+        self.composer_input.update(cx, |f, cx| f.focus(window, cx));
         cx.notify();
     }
 
@@ -209,8 +372,7 @@ impl RedcodeDesktop {
         if target == DraftWorkspaceTarget::CreateWorktree {
             self.preparing_worktree = true;
         }
-        self.composer_input
-            .update(cx, |f, cx| f.set_value("", window, cx));
+        self.set_composer_text_and_focus(String::new(), window, cx);
         cx.notify();
 
         let client = self.client.clone();
@@ -362,8 +524,7 @@ impl RedcodeDesktop {
         if let Some((mid, text)) = unanswered_user
             && let Some(sid) = self.selected_session_id.clone()
         {
-            self.composer_input
-                .update(cx, |f, cx| f.set_value(text, window, cx));
+            self.set_composer_text_and_focus(text, window, cx);
             let client = self.client.clone();
             self.runtime
                 .spawn(async move {
@@ -418,8 +579,7 @@ impl RedcodeDesktop {
                 }
                 match res {
                     Ok(Ok(_)) => {
-                        app.composer_input
-                            .update(cx, |f, cx| f.set_value(restore_text, window, cx));
+                        app.set_composer_text_and_focus(restore_text, window, cx);
                         app.status_banner =
                             Some("Reverted turn — prompt restored to composer (/redo to restore).".into());
                         app.reload_active_session(session_id, window, cx);
@@ -476,8 +636,7 @@ impl RedcodeDesktop {
     ) {
         self.editing_queue_item_id = Some(item_id);
         self.composer_mode = ComposerMode::Normal;
-        self.composer_input
-            .update(cx, |f, cx| f.set_value(text, window, cx));
+        self.set_composer_text_and_focus(text, window, cx);
         self.status_banner = Some("Editing queued prompt — Ctrl+Enter saves, Esc cancels.".into());
         cx.notify();
     }
@@ -500,8 +659,7 @@ impl RedcodeDesktop {
         } else {
             format!("{existing}\n{text}")
         };
-        self.composer_input
-            .update(cx, |f, cx| f.set_value(merged, window, cx));
+        self.set_composer_text_and_focus(merged, window, cx);
         self.cancel_inbox_item(item_id, window, cx);
     }
 
@@ -519,6 +677,7 @@ impl RedcodeDesktop {
         if !self.favorite_models.remove(&model_id) {
             self.favorite_models.insert(model_id);
         }
+        self.persist_prefs();
         cx.notify();
     }
 
@@ -531,8 +690,7 @@ impl RedcodeDesktop {
         match name.as_str() {
             "goal" => {
                 self.goal_dialog_open = true;
-                self.composer_input
-                    .update(cx, |f, cx| f.set_value("", window, cx));
+                self.set_composer_text_and_focus(String::new(), window, cx);
                 if let Some(sid) = self.selected_session_id.clone() {
                     self.reload_session_goal(sid, window, cx);
                 }
@@ -540,28 +698,24 @@ impl RedcodeDesktop {
                 return;
             }
             "new" => {
-                self.composer_input
-                    .update(cx, |f, cx| f.set_value("", window, cx));
+                self.set_composer_text_and_focus(String::new(), window, cx);
                 self.open_new_session_draft(window, cx);
                 return;
             }
             "intelligence" => {
-                self.composer_input
-                    .update(cx, |f, cx| f.set_value("", window, cx));
+                self.set_composer_text_and_focus(String::new(), window, cx);
                 self.open_intelligence_dialog(window, cx);
                 return;
             }
             "undo" | "redo" | "compact" | "fork" | "export" | "open" | "mcp" | "model"
             | "connect" | "reload" => {
-                self.composer_input
-                    .update(cx, |f, cx| f.set_value(format!("/{name}"), window, cx));
+                self.set_composer_text_and_focus(format!("/{name}"), window, cx);
                 self.send_prompt(window, cx);
                 return;
             }
             _ => {}
         }
-        self.composer_input
-            .update(cx, |f, cx| f.set_value(format!("/{name} "), window, cx));
+        self.set_composer_text_and_focus(format!("/{name} "), window, cx);
         cx.notify();
     }
 
@@ -571,10 +725,12 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = self.composer_input.read(cx).value().to_string();
-        let next = apply_mention_completion(&current, &insert_text);
-        self.composer_input
-            .update(cx, |f, cx| f.set_value(next, window, cx));
+        let (current, cursor) = {
+            let state = self.composer_input.read(cx);
+            (state.value().to_string(), state.cursor())
+        };
+        let (next, next_cursor) = apply_mention_completion_at_cursor(&current, cursor, &insert_text);
+        self.set_composer_text_and_cursor(next, next_cursor, window, cx);
         cx.notify();
     }
 
@@ -1150,8 +1306,7 @@ impl RedcodeDesktop {
             }
         }
         self.active_session.review_comments.clear();
-        self.composer_input
-            .update(cx, |f, cx| f.set_value(draft, window, cx));
+        self.set_composer_text_and_focus(draft, window, cx);
         cx.notify();
     }
 
@@ -1322,6 +1477,9 @@ impl RedcodeDesktop {
         let client = self.client.clone();
         let generation = self.generation;
         let p = rel_path.clone();
+        self.recent_files.retain(|existing| existing != &rel_path);
+        self.recent_files.insert(0, rel_path.clone());
+        self.recent_files.truncate(20);
         self.active_session.fs_selected_file = Some(rel_path);
         let task = self
             .runtime
@@ -2102,6 +2260,17 @@ impl RedcodeDesktop {
 
     pub fn start_recording_shortcut(&mut self, action_id: String, cx: &mut Context<Self>) {
         self.recording_shortcut_id = Some(action_id);
+        let focus = self.shortcut_recorder_focus.clone();
+        cx.defer(move |cx| {
+            if let Some(handle) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = handle.update(cx, |_, window, cx| {
+                    focus.focus(window, cx);
+                });
+            }
+        });
         cx.notify();
     }
 
@@ -2126,6 +2295,7 @@ impl RedcodeDesktop {
         }
         self.recording_shortcut_id = None;
         self.persist_prefs();
+        crate::apply_keybindings(&self.custom_shortcuts, cx);
         cx.notify();
     }
 
@@ -2133,7 +2303,55 @@ impl RedcodeDesktop {
         self.custom_shortcuts.clear();
         self.recording_shortcut_id = None;
         self.persist_prefs();
+        crate::apply_keybindings(&self.custom_shortcuts, cx);
         cx.notify();
+    }
+
+    pub fn count_thread_search_matches(&self, cx: &App) -> usize {
+        if !self.thread_search_open {
+            return 0;
+        }
+        let needle = self
+            .thread_search_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        if needle.is_empty() {
+            return 0;
+        }
+        let is_running = self
+            .selected_session_id
+            .as_deref()
+            .is_some_and(|id| self.active_sessions.contains(id));
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let queued_compaction_ids: Vec<String> = self
+            .active_session
+            .inbox
+            .iter()
+            .filter(|item| {
+                item.kind
+                    .as_deref()
+                    .is_some_and(|k| k.eq_ignore_ascii_case("compaction"))
+            })
+            .map(|item| item.id.clone())
+            .collect();
+        let projected = crate::timeline_projection::project_canonical_timeline(
+            &self.active_session.messages,
+            &self.timeline_detail,
+            self.show_system_notices,
+            is_running,
+            &queued_compaction_ids,
+            now_ms,
+        );
+        projected
+            .entries
+            .iter()
+            .filter(|entry| crate::timeline_view::canonical_entry_matches(entry, &needle))
+            .count()
     }
 
     pub fn step_thread_search(
@@ -2162,8 +2380,7 @@ impl RedcodeDesktop {
         let current = self.composer_input.read(cx).value().to_string();
         let next = strip_draft_mention(&current, &token);
         if next != current {
-            self.composer_input
-                .update(cx, |f, cx| f.set_value(next, window, cx));
+            self.set_composer_text_and_focus(next, window, cx);
         }
         cx.notify();
     }
@@ -2250,10 +2467,7 @@ impl RedcodeDesktop {
                                 } else {
                                     format!("{} {}", existing.trim_end(), clean)
                                 };
-                                app.composer_input
-                                    .update(cx, |f, cx| f.set_value(next, window, cx));
-                                app.composer_input
-                                    .update(cx, |f, cx| f.focus(window, cx));
+                                app.set_composer_text_and_focus(next, window, cx);
                                 app.status_banner = Some("Voice transcription inserted.".into());
                             } else {
                                 app.status_banner = Some("No speech detected in recording.".into());
@@ -2476,7 +2690,16 @@ impl RedcodeDesktop {
     }
 }
 
-fn is_local_endpoint_url(url: &str) -> bool {
+fn byte_offset_to_position(text: &str, byte_offset: usize) -> Position {
+    let boundary = safe_char_boundary(text, byte_offset);
+    let prefix = &text[..boundary];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() as u32;
+    let last_line = prefix.rsplit('\n').next().unwrap_or("");
+    let character = last_line.chars().count() as u32;
+    Position::new(line, character)
+}
+
+pub(crate) fn is_local_endpoint_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     lower.contains("://127.0.0.1")
         || lower.contains("://localhost")
@@ -2525,7 +2748,22 @@ fn strip_draft_mention(draft: &str, token: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::strip_draft_mention;
+    use super::{byte_offset_to_position, strip_draft_mention};
+    use reddb_design_system_gpui::gpui::component::input::Position;
+
+    #[test]
+    fn computes_end_and_multiline_positions_in_characters() {
+        assert_eq!(byte_offset_to_position("", 0), Position::new(0, 0));
+        assert_eq!(byte_offset_to_position("hello", 5), Position::new(0, 5));
+        assert_eq!(
+            byte_offset_to_position("line1\ncafé", "line1\ncafé".len()),
+            Position::new(1, 4)
+        );
+        assert_eq!(
+            byte_offset_to_position("line1\n", "line1\n".len()),
+            Position::new(1, 0)
+        );
+    }
 
     #[test]
     fn strip_draft_mention_collapses_whitespace_and_preserves_other_tokens() {

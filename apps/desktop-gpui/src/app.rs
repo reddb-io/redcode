@@ -13,6 +13,10 @@ use crate::state::{
     ActiveSessionData, AgentsView, ConnectionState, InspectorTab, Page, SettingsSection,
     SidebarMode, SseDebugEntry, TerminalEntry, apply_sse_event, session_display_title,
 };
+use redcode_app::shell::commands::palette::{COMMON_COMMAND_IDS, COMMON_VIEW_COMMAND_IDS};
+use redcode_app::util::connection_failure::{
+    ConnectionFailureKind, FailureError, FailureInput, connection_failure,
+};
 use redcode_client::{
     AgentInfo, AutomationInfo, BranchInfo, CommandInfo, CredentialInfo, Endpoint, FormInfo,
     FsEntry, HarnessSnapshot, McpServerInfo, McpToolInfo, MemoryCaptureInfo, ModelInfo, ModelRef,
@@ -53,7 +57,9 @@ actions!(
         NewDraftSession,
         ToggleAutoApprove,
         ToggleSidebar,
-        ToggleWorkbench
+        ToggleWorkbench,
+        OpenSettings,
+        AttachFiles
     ]
 );
 
@@ -72,6 +78,7 @@ pub struct RedcodeDesktop {
     pub workspace: ApplicationWorkspace,
     pub inspector_divider: FocusHandle,
     pub terminal_focus: FocusHandle,
+    pub shortcut_recorder_focus: FocusHandle,
     pub page: Page,
     pub sidebar_open: bool,
     pub sidebar_width: Pixels,
@@ -137,7 +144,12 @@ pub struct RedcodeDesktop {
     pub timeline_scroll: ScrollHandle,
     pub timeline_pinned_bottom: bool,
     pub palette_open: bool,
+    pub settings_modal_open: bool,
+    pub popup_selected_index: usize,
+    pub popup_dismissed_text: Option<String>,
     pub starting_daemon: bool,
+    pub auto_spawn_attempted: bool,
+    pub auto_spawn_daemon: bool,
     pub connection: ConnectionState,
     pub sse_connected: bool,
     pub sse_seq: u64,
@@ -239,6 +251,7 @@ pub struct RedcodeDesktop {
     pub provider_key_input: Entity<InputState>,
     pub generation: u64,
     pub sse_task: Option<Task<()>>,
+    elapsed_tick_task: Option<AbortOnDrop>,
 }
 
 impl RedcodeDesktop {
@@ -260,16 +273,12 @@ impl RedcodeDesktop {
         let send_on_enter = prefs.send_on_enter;
         let composer_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(1, 8)
+                .auto_grow(2, 8)
                 .soft_wrap(true)
                 .submit_on_enter(send_on_enter)
-                .placeholder("Ask anything, @ to mention, / for commands")
+                .placeholder("Ask anything, @ to mention, / for actions")
         });
-        let _composer_observer = cx.observe(&composer_input, |app, input, cx| {
-            // Typing `!` alone in normal mode enters Shell mode (1:1 with suggestions/machine.ts:110).
-            if app.composer_mode == ComposerMode::Normal && input.read(cx).value() == "!" {
-                app.composer_mode = ComposerMode::Shell;
-            }
+        let _composer_observer = cx.observe(&composer_input, |_, _, cx| {
             cx.notify();
         });
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Session title"));
@@ -367,7 +376,26 @@ impl RedcodeDesktop {
         let _input_subs = vec![
             cx.subscribe_in(&composer_input, window, |app, _, event: &InputEvent, window, cx| {
                 match event {
+                    InputEvent::Change => {
+                        let val = app.composer_input.read(cx).value().to_string();
+                        // Typing `!` alone in normal mode enters Shell mode and clears `!`.
+                        if app.composer_mode == ComposerMode::Normal && val == "!" {
+                            app.composer_mode = ComposerMode::Shell;
+                            app.set_composer_text_and_focus(String::new(), window, cx);
+                            app.popup_selected_index = 0;
+                            app.popup_dismissed_text = None;
+                        } else {
+                            app.popup_selected_index = 0;
+                            if app.popup_dismissed_text.as_deref() != Some(val.as_str()) {
+                                app.popup_dismissed_text = None;
+                            }
+                        }
+                        cx.notify();
+                    }
                     InputEvent::PressEnter { secondary, shift } if !*shift => {
+                        if app.accept_active_composer_popup(window, cx) {
+                            return;
+                        }
                         if *secondary || app.send_on_enter {
                             if app.page == Page::NewSession {
                                 app.submit_new_session_draft(window, cx);
@@ -383,6 +411,12 @@ impl RedcodeDesktop {
                     }
                     InputEvent::Focus | InputEvent::Blur => cx.notify(),
                     _ => {}
+                }
+            }),
+            cx.subscribe_in(&thread_search_input, window, |app, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let total = app.count_thread_search_matches(cx);
+                    app.step_thread_search(1, total, cx);
                 }
             }),
             cx.subscribe_in(&rename_input, window, |app, _, event: &InputEvent, window, cx| {
@@ -457,6 +491,7 @@ impl RedcodeDesktop {
             workspace,
             inspector_divider: cx.focus_handle(),
             terminal_focus: cx.focus_handle(),
+            shortcut_recorder_focus: cx.focus_handle(),
             page: Page::Threads,
             sidebar_open: prefs.sidebar_open,
             sidebar_width: px(prefs.sidebar_width.clamp(210.0, 420.0)),
@@ -503,9 +538,9 @@ impl RedcodeDesktop {
             editing_queue_item_id: None,
             prompt_history: PromptHistory::default(),
             shell_history: PromptHistory::default(),
-            agent_models: BTreeMap::new(),
-            favorite_models: BTreeSet::new(),
-            recent_models: Vec::new(),
+            agent_models: prefs.agent_models,
+            favorite_models: prefs.favorite_models.into_iter().collect(),
+            recent_models: prefs.recent_models,
             recent_files: Vec::new(),
             references: Vec::new(),
             reasoning_mode: ReasoningMode::Default,
@@ -522,7 +557,12 @@ impl RedcodeDesktop {
             timeline_scroll: ScrollHandle::new(),
             timeline_pinned_bottom: true,
             palette_open: false,
+            settings_modal_open: false,
+            popup_selected_index: 0,
+            popup_dismissed_text: None,
             starting_daemon: false,
+            auto_spawn_attempted: false,
+            auto_spawn_daemon: prefs.auto_spawn_daemon,
             connection: ConnectionState::Connecting,
             sse_connected: false,
             sse_seq: 0,
@@ -620,6 +660,7 @@ impl RedcodeDesktop {
             provider_key_input,
             generation: 0,
             sse_task: None,
+            elapsed_tick_task: None,
         };
         app.refresh_all(window, cx);
         app.start_sse_loop(window, cx);
@@ -649,6 +690,10 @@ impl RedcodeDesktop {
             disabled_extensions: self.disabled_extensions.iter().cloned().collect(),
             saved_servers: self.saved_servers.clone(),
             custom_shortcuts: self.custom_shortcuts.clone(),
+            favorite_models: self.favorite_models.iter().cloned().collect(),
+            recent_models: self.recent_models.clone(),
+            agent_models: self.agent_models.clone(),
+            auto_spawn_daemon: self.auto_spawn_daemon,
             ..Default::default()
         };
         prefs.set_scheme(self.skin.scheme());
@@ -1014,6 +1059,9 @@ impl RedcodeDesktop {
         self.harnesses = None;
         self.latest_invite = None;
         self.status_banner = None;
+        self.popup_selected_index = 0;
+        self.popup_dismissed_text = None;
+        self.elapsed_tick_task = None;
         cx.notify();
         self.refresh_all(window, cx);
         self.start_sse_loop(window, cx);
@@ -1047,6 +1095,7 @@ impl RedcodeDesktop {
                         app.workers = workers;
                         app.harnesses = harnesses;
                         app.status_banner = None;
+                        app.sync_elapsed_tick(window, cx);
 
                         // Prune persisted tabs that no longer exist on the server.
                         app.open_tabs
@@ -1071,14 +1120,42 @@ impl RedcodeDesktop {
                         }
                     }
                     Ok(Err(err)) => {
-                        app.connection = ConnectionState::Disconnected(err.to_string());
-                        app.status_banner = Some(format!(
-                            "Could not reach {}. Click Start Daemon or open Settings.",
-                            app.client.endpoint().url
-                        ));
+                        app.elapsed_tick_task = None;
+                        if let Some(ref sid) = app.selected_session_id
+                            && !app.sessions.iter().any(|s| &s.id == sid)
+                        {
+                            app.selected_session_id = None;
+                        }
+                        let endpoint_url = app.client.endpoint().url.clone();
+                        let reason = format_connection_error(&err, &endpoint_url);
+                        app.connection = ConnectionState::Disconnected(reason.clone());
+                        if app.auto_spawn_daemon
+                            && !app.auto_spawn_attempted
+                            && !cfg!(test)
+                            && crate::app_actions::is_local_endpoint_url(&endpoint_url)
+                        {
+                            app.auto_spawn_attempted = true;
+                            app.start_local_daemon(window, cx);
+                        } else {
+                            app.status_banner = Some(format!(
+                                "{reason} Click Start Daemon or open Settings."
+                            ));
+                        }
                     }
                     Err(err) => {
-                        app.connection = ConnectionState::Disconnected(err.to_string());
+                        app.elapsed_tick_task = None;
+                        if let Some(ref sid) = app.selected_session_id
+                            && !app.sessions.iter().any(|s| &s.id == sid)
+                        {
+                            app.selected_session_id = None;
+                        }
+                        let classified = connection_failure(&err.to_string().into());
+                        let detail = if classified.detail.is_empty() {
+                            "Refresh task failed.".to_owned()
+                        } else {
+                            classified.detail
+                        };
+                        app.connection = ConnectionState::Disconnected(detail);
                     }
                 }
                 cx.notify();
@@ -1226,10 +1303,13 @@ impl RedcodeDesktop {
             let commands = client.list_commands(&dir).await.unwrap_or_default();
             let skills = client.list_skills(&dir).await.unwrap_or_default();
             let files = client.fs_find(&dir, "", 80).await.unwrap_or_default();
-            (agents, models, commands, skills, files)
+            let references = client.list_references(&dir).await.unwrap_or_default();
+            let providers = client.list_providers(&dir).await.unwrap_or_default();
+            (agents, models, commands, skills, files, references, providers)
         });
         cx.spawn_in(window, async move |owner, cx| {
-            if let Ok((agents, models, commands, skills, files)) = task.await {
+            if let Ok((agents, models, commands, skills, files, references, providers)) = task.await
+            {
                 let _ = owner.update_in(cx, |app, _, cx| {
                     if app.generation != generation {
                         return;
@@ -1239,6 +1319,8 @@ impl RedcodeDesktop {
                     app.commands = commands;
                     app.skills = skills;
                     app.project_files = files;
+                    app.references = references;
+                    app.providers = providers;
                     cx.notify();
                 });
             }
@@ -1261,6 +1343,7 @@ impl RedcodeDesktop {
             && let Some(prev_model) = s.model.clone()
         {
             self.agent_models.insert(prev_agent, prev_model);
+            self.persist_prefs();
         }
         let remembered = self.agent_models.get(&agent_id).cloned();
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
@@ -1313,10 +1396,12 @@ impl RedcodeDesktop {
         }
         if self.page == Page::NewSession {
             self.draft_model = Some(model);
+            self.persist_prefs();
             cx.notify();
             return;
         }
         let Some(session_id) = self.selected_session_id.clone() else {
+            self.persist_prefs();
             return;
         };
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
@@ -1325,6 +1410,7 @@ impl RedcodeDesktop {
             }
             s.model = Some(model.clone());
         }
+        self.persist_prefs();
         cx.notify();
         let client = self.client.clone();
         let generation = self.generation;
@@ -1375,8 +1461,10 @@ impl RedcodeDesktop {
             .and_then(|s| s.title.clone())
             .unwrap_or_default();
         self.renaming_session_id = Some(session_id);
-        self.rename_input
-            .update(cx, |field, cx| field.set_value(current, window, cx));
+        self.rename_input.update(cx, |field, cx| {
+            field.set_value(current, window, cx);
+            field.focus(window, cx);
+        });
         cx.notify();
     }
 
@@ -1439,6 +1527,7 @@ impl RedcodeDesktop {
                         app.sessions.retain(|s| s.id != session_id);
                         app.active_sessions.remove(&session_id);
                         app.attention_sessions.remove(&session_id);
+                        app.sync_elapsed_tick(window, cx);
                         app.close_tab(&session_id, window, cx);
                         app.status_banner = Some("Session archived.".into());
                     }
@@ -1478,6 +1567,7 @@ impl RedcodeDesktop {
                         app.sessions.retain(|s| s.id != session_id);
                         app.active_sessions.remove(&session_id);
                         app.attention_sessions.remove(&session_id);
+                        app.sync_elapsed_tick(window, cx);
                         app.close_tab(&session_id, window, cx);
                         app.status_banner = Some("Session deleted.".into());
                     }
@@ -1576,9 +1666,13 @@ impl RedcodeDesktop {
             {
                 let dir = path.display().to_string();
                 let _ = owner.update_in(cx, |app, window, cx| {
-                    app.new_session_dir_input
-                        .update(cx, |field, cx| field.set_value(dir.clone(), window, cx));
-                    app.create_session_in(Some(dir), None, window, cx);
+                    if app.page == Page::NewSession {
+                        app.select_draft_directory(dir, window, cx);
+                    } else {
+                        app.new_session_dir_input
+                            .update(cx, |field, cx| field.set_value(dir.clone(), window, cx));
+                        app.create_session_in(Some(dir), None, window, cx);
+                    }
                 });
             }
         })
@@ -1669,8 +1763,7 @@ impl RedcodeDesktop {
                 return;
             }
             self.shell_history.push(cmd.clone());
-            self.composer_input
-                .update(cx, |field, cx| field.set_value("", window, cx));
+            self.set_composer_text_and_focus(String::new(), window, cx);
             let client = self.client.clone();
             let generation = self.generation;
             let sid = session_id.clone();
@@ -1711,8 +1804,7 @@ impl RedcodeDesktop {
         let mut forced_queue = false;
         let text = if let Some(rest) = strip_queue_prefix(&raw_text, &self.commands) {
             if rest.is_empty() {
-                self.composer_input
-                    .update(cx, |field, cx| field.set_value("", window, cx));
+                self.set_composer_text_and_focus(String::new(), window, cx);
                 cx.notify();
                 return;
             }
@@ -1726,8 +1818,7 @@ impl RedcodeDesktop {
         if !forced_queue
             && let Some((cmd_name, cmd_args)) = crate::composer::parse_slash_submission(&text)
         {
-            self.composer_input
-                .update(cx, |field, cx| field.set_value("", window, cx));
+            self.set_composer_text_and_focus(String::new(), window, cx);
             match cmd_name.as_str() {
                 "goal" => {
                     self.goal_dialog_open = true;
@@ -1890,8 +1981,7 @@ impl RedcodeDesktop {
         let attachments = std::mem::take(&mut self.composer_attachments);
 
         self.active_session.sending = true;
-        self.composer_input
-            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.set_composer_text_and_focus(String::new(), window, cx);
         if !is_running {
             self.active_session.messages.push(SessionMessage::User {
                 id: format!("local-{}", self.active_session.messages.len()),
@@ -2367,31 +2457,95 @@ impl RedcodeDesktop {
         let entity = cx.entity().downgrade();
         fn make(
             entity: &WeakEntity<RedcodeDesktop>,
+            id: &'static str,
             label: &str,
             keywords: &[&str],
             f: impl Fn(&mut RedcodeDesktop, &mut Window, &mut Context<RedcodeDesktop>) + 'static,
-        ) -> MenuAction {
+        ) -> (&'static str, MenuAction) {
             let weak = entity.clone();
-            MenuAction::new(label.to_owned(), move |window, cx| {
+            let action = MenuAction::new(label.to_owned(), move |window, cx| {
                 let _ = weak.update(cx, |app, cx| f(app, window, cx));
             })
-            .keywords(keywords.iter().copied())
+            .keywords(keywords.iter().copied());
+            (id, action)
         }
 
-        let mut actions = vec![
-            make(&entity, "New Session", &["thread", "create", "chat"], |app, w, cx| {
-                app.create_session_in(None, None, w, cx);
-            }),
+        let mut tagged: Vec<(&'static str, MenuAction)> = vec![
             make(
                 &entity,
+                "session.new",
+                "New Draft Session",
+                &["new", "draft", "thread", "create", "chat"],
+                |app, w, cx| {
+                    app.open_new_session_draft(w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "workspace.new",
                 "Open Project Folder…",
-                &["folder", "directory", "project", "open"],
+                &["folder", "directory", "project", "open", "workspace"],
                 |app, w, cx| {
                     app.choose_project_folder(w, cx);
                 },
             ),
             make(
                 &entity,
+                "session.previous",
+                "Previous Session",
+                &["back", "history", "previous", "session"],
+                |app, w, cx| {
+                    app.navigate_back(w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "session.next",
+                "Next Session",
+                &["forward", "history", "next", "session"],
+                |app, w, cx| {
+                    app.navigate_forward(w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "home.open",
+                "Home Dashboard",
+                &["home", "dashboard", "overview", "usage"],
+                |app, w, cx| {
+                    app.open_home_page(w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "settings.open",
+                "Settings",
+                &["settings", "preferences", "modal", "shortcuts", "theme"],
+                |app, _, cx| {
+                    app.toggle_settings_modal(cx);
+                },
+            ),
+            make(
+                &entity,
+                "composer.attach",
+                "Attach Files",
+                &["attach", "upload", "file", "image", "composer"],
+                |app, w, cx| {
+                    app.pick_composer_attachments(w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "session.quick_new",
+                "New Session",
+                &["thread", "create", "chat"],
+                |app, w, cx| {
+                    app.create_session_in(None, None, w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "review.start",
                 "New Autonomous PR Review",
                 &["review", "pr", "audit", "read-only"],
                 |app, w, cx| {
@@ -2400,6 +2554,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "tab.reopen",
                 "Reopen Closed Tab (Ctrl+Shift+T)",
                 &["tab", "reopen", "undo"],
                 |app, w, cx| {
@@ -2408,6 +2563,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "sidebar.toggle",
                 "Toggle Sidebar",
                 &["left", "panel", "sessions"],
                 |app, _, cx| {
@@ -2416,14 +2572,16 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "review.toggle",
                 "Toggle Inspector Panel",
-                &["right", "review", "diff"],
+                &["right", "review", "diff", "workbench"],
                 |app, _, cx| {
                     app.toggle_inspector(cx);
                 },
             ),
             make(
                 &entity,
+                "inspector.review",
                 "Inspector: Review (Diff)",
                 &["diff", "git", "review"],
                 |app, w, cx| {
@@ -2433,6 +2591,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "inspector.terminal",
                 "Inspector: Terminal (PTY)",
                 &["shell", "bash", "cmd", "pty"],
                 |app, w, cx| {
@@ -2442,6 +2601,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "inspector.files",
                 "Inspector: File Explorer",
                 &["files", "tree", "fs"],
                 |app, w, cx| {
@@ -2451,6 +2611,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "goal.toggle",
                 "Open /goal Autonomous Dialog",
                 &["goal", "autonomous", "loop"],
                 |app, _, cx| {
@@ -2460,6 +2621,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "thread.search",
                 "Search in Conversation (Ctrl+F)",
                 &["find", "search", "thread"],
                 |app, _, cx| {
@@ -2469,6 +2631,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "page.workers",
                 "Go to Server & Workers",
                 &["workers", "k8s", "tunnel"],
                 |app, _, cx| {
@@ -2478,6 +2641,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "page.agents",
                 "Go to Agents & Harnesses",
                 &["acp", "claude", "codex"],
                 |app, _, cx| {
@@ -2487,6 +2651,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "page.settings",
                 "Go to Settings",
                 &["settings", "density", "motion", "theme"],
                 |app, _, cx| {
@@ -2496,17 +2661,25 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "theme.toggle",
                 "Toggle Light / Dark Theme",
                 &["scheme", "dark", "light"],
                 |app, _, cx| {
                     app.toggle_scheme(cx);
                 },
             ),
-            make(&entity, "Refresh All", &["reload", "sync"], |app, w, cx| {
-                app.refresh_all(w, cx);
-            }),
             make(
                 &entity,
+                "app.refresh",
+                "Refresh All",
+                &["reload", "sync"],
+                |app, w, cx| {
+                    app.refresh_all(w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "daemon.start",
                 "Start Local Daemon (:35555)",
                 &["daemon", "start", "serve"],
                 |app, w, cx| {
@@ -2515,6 +2688,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "permissions.auto_approve",
                 "Toggle Auto-approve Permissions",
                 &["auto", "approve", "permissions", "yolo"],
                 |app, w, cx| {
@@ -2523,6 +2697,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "session.fork",
                 "Fork Active Session",
                 &["fork", "branch", "duplicate"],
                 |app, w, cx| {
@@ -2531,6 +2706,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "timeline.system_notices",
                 "Toggle Internal System Notices",
                 &["system", "synthetic", "agents.md", "noise"],
                 |app, _, cx| {
@@ -2539,6 +2715,7 @@ impl RedcodeDesktop {
             ),
             make(
                 &entity,
+                "session.interrupt",
                 "Interrupt Active Session",
                 &["stop", "cancel"],
                 |app, w, cx| {
@@ -2546,6 +2723,29 @@ impl RedcodeDesktop {
                 },
             ),
         ];
+
+        // Order host commands according to `redcode_app::shell::commands::palette`:
+        // COMMON_COMMAND_IDS first, then featured commands, then COMMON_VIEW_COMMAND_IDS,
+        // then remaining commands.
+        let priority_of = |id: &str| -> (u8, usize) {
+            if let Some(idx) = COMMON_COMMAND_IDS.iter().position(|c| *c == id) {
+                (0, idx)
+            } else if matches!(id, "home.open" | "settings.open" | "composer.attach") {
+                let idx = match id {
+                    "home.open" => 0,
+                    "settings.open" => 1,
+                    _ => 2,
+                };
+                (1, idx)
+            } else if let Some(idx) = COMMON_VIEW_COMMAND_IDS.iter().position(|c| *c == id) {
+                (2, idx)
+            } else {
+                (3, 0)
+            }
+        };
+        tagged.sort_by_key(|(id, _)| priority_of(id));
+
+        let mut actions: Vec<MenuAction> = tagged.into_iter().map(|(_, action)| action).collect();
 
         for session in self.sessions.iter().take(12) {
             let sid = session.id.clone();
@@ -2564,14 +2764,83 @@ impl RedcodeDesktop {
         actions
     }
 
+    pub(crate) fn sync_elapsed_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_sessions.is_empty() {
+            self.elapsed_tick_task = None;
+            return;
+        }
+        if self.elapsed_tick_task.is_some() {
+            return;
+        }
+        let (tx, mut rx) = mpsc::unbounded_channel::<()>();
+        let handle = self.runtime.spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                if tx.send(()).is_err() {
+                    break;
+                }
+            }
+        });
+        self.elapsed_tick_task = Some(AbortOnDrop(handle.abort_handle()));
+        let generation = self.generation;
+        cx.spawn_in(window, async move |owner, cx| {
+            while rx.recv().await.is_some() {
+                let keep = owner
+                    .update_in(cx, |app, _, cx| {
+                        if app.generation != generation || app.active_sessions.is_empty() {
+                            app.elapsed_tick_task = None;
+                            return false;
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn start_sse_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        enum SseLifecycle {
+            Connected,
+            Event(String),
+            Disconnected,
+        }
+
         let client = self.client.clone();
         let generation = self.generation;
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::unbounded_channel::<SseLifecycle>();
 
         let stream_handle = self.runtime.spawn(async move {
             loop {
-                let _ = client.stream_events(tx.clone()).await;
+                let (raw_tx, mut raw_rx) =
+                    mpsc::unbounded_channel::<redcode_client::SseEvent>();
+                let tx_fwd = tx.clone();
+                let forwarder = tokio::spawn(async move {
+                    let mut announced_connected = false;
+                    while let Some(ev) = raw_rx.recv().await {
+                        if !announced_connected {
+                            announced_connected = true;
+                            if tx_fwd.send(SseLifecycle::Connected).is_err() {
+                                return;
+                            }
+                        }
+                        if tx_fwd.send(SseLifecycle::Event(ev.data)).is_err() {
+                            return;
+                        }
+                    }
+                });
+                let _fwd_abort = AbortOnDrop(forwarder.abort_handle());
+                let _ = client.stream_events(raw_tx).await;
+                let _ = forwarder.await;
+                if tx.send(SseLifecycle::Disconnected).is_err() {
+                    break;
+                }
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             }
         });
@@ -2579,58 +2848,79 @@ impl RedcodeDesktop {
 
         self.sse_task = Some(cx.spawn_in(window, async move |owner, cx| {
             let _abort_on_drop = abort;
-            while let Some(event) = rx.recv().await {
-                let data = event.data;
+            let mut had_disconnect = false;
+            while let Some(msg) = rx.recv().await {
                 let alive = owner.update_in(cx, |app, window, cx| {
                     if app.generation != generation {
                         return false;
                     }
-                    if !app.sse_connected {
-                        app.sse_connected = true;
-                        cx.notify();
-                    }
-                    app.record_sse_debug(&data);
-                    let selected_id = app.selected_session_id.clone();
-                    let fx = apply_sse_event(
-                        &data,
-                        selected_id.as_deref(),
-                        app.auto_approve,
-                        &mut app.sessions,
-                        &mut app.active_session.messages,
-                        &mut app.active_sessions,
-                        &mut app.attention_sessions,
-                    );
-                    if fx.scroll_to_bottom && !app.is_timeline_scrolled_up() {
-                        app.timeline_scroll.scroll_to_bottom();
-                    }
-                    if let Some((sid, rid)) = fx.auto_approve_permission {
-                        app.auto_approve_permission(sid, rid, window, cx);
-                    }
-                    if fx.reload_sessions {
-                        app.refresh_sessions_list(window, cx);
-                    }
-                    if let Some(sid) = selected_id {
-                        if fx.reload_messages {
-                            app.reload_session_messages(sid.clone(), window, cx);
+                    match msg {
+                        SseLifecycle::Connected => {
+                            let reconnected = had_disconnect;
+                            had_disconnect = false;
+                            app.sse_connected = true;
+                            if reconnected {
+                                app.refresh_all(window, cx);
+                            }
+                            cx.notify();
                         }
-                        if fx.reload_diffs {
-                            app.reload_session_diffs(sid.clone(), window, cx);
+                        SseLifecycle::Disconnected => {
+                            had_disconnect = true;
+                            if app.sse_connected {
+                                app.sse_connected = false;
+                                cx.notify();
+                            }
                         }
-                        if fx.reload_todos {
-                            app.reload_session_todos(sid.clone(), window, cx);
+                        SseLifecycle::Event(data) => {
+                            if !app.sse_connected {
+                                app.sse_connected = true;
+                                cx.notify();
+                            }
+                            app.record_sse_debug(&data);
+                            let selected_id = app.selected_session_id.clone();
+                            let fx = apply_sse_event(
+                                &data,
+                                selected_id.as_deref(),
+                                app.auto_approve,
+                                &mut app.sessions,
+                                &mut app.active_session.messages,
+                                &mut app.active_sessions,
+                                &mut app.attention_sessions,
+                            );
+                            app.sync_elapsed_tick(window, cx);
+                            if fx.scroll_to_bottom && !app.is_timeline_scrolled_up() {
+                                app.timeline_scroll.scroll_to_bottom();
+                            }
+                            if let Some((sid, rid)) = fx.auto_approve_permission {
+                                app.auto_approve_permission(sid, rid, window, cx);
+                            }
+                            if fx.reload_sessions {
+                                app.refresh_sessions_list(window, cx);
+                            }
+                            if let Some(sid) = selected_id {
+                                if fx.reload_messages {
+                                    app.reload_session_messages(sid.clone(), window, cx);
+                                }
+                                if fx.reload_diffs {
+                                    app.reload_session_diffs(sid.clone(), window, cx);
+                                }
+                                if fx.reload_todos {
+                                    app.reload_session_todos(sid.clone(), window, cx);
+                                }
+                                if fx.reload_forms {
+                                    app.reload_session_forms(sid.clone(), window, cx);
+                                }
+                                if fx.reload_permissions {
+                                    app.reload_session_permissions(sid, window, cx);
+                                }
+                            }
+                            if fx.reload_workers || fx.reload_harnesses {
+                                app.refresh_fleet(window, cx);
+                            }
+                            if fx.changed {
+                                cx.notify();
+                            }
                         }
-                        if fx.reload_forms {
-                            app.reload_session_forms(sid.clone(), window, cx);
-                        }
-                        if fx.reload_permissions {
-                            app.reload_session_permissions(sid, window, cx);
-                        }
-                    }
-                    if fx.reload_workers || fx.reload_harnesses {
-                        app.refresh_fleet(window, cx);
-                    }
-                    if fx.changed {
-                        cx.notify();
                     }
                     true
                 });
@@ -2651,7 +2941,7 @@ impl RedcodeDesktop {
         });
         cx.spawn_in(window, async move |owner, cx| {
             if let Ok((sessions, active)) = task.await {
-                let _ = owner.update_in(cx, |app, _, cx| {
+                let _ = owner.update_in(cx, |app, window, cx| {
                     if app.generation != generation {
                         return;
                     }
@@ -2660,6 +2950,7 @@ impl RedcodeDesktop {
                     }
                     if let Some(act) = active {
                         app.active_sessions = act.into_keys().collect();
+                        app.sync_elapsed_tick(window, cx);
                     }
                     cx.notify();
                 });
@@ -2845,5 +3136,42 @@ impl RedcodeDesktop {
             }
         })
         .detach();
+    }
+}
+
+fn format_connection_error(err: &redcode_client::ClientError, endpoint_url: &str) -> String {
+    let input: FailureInput = match err {
+        redcode_client::ClientError::Status { status, body } => {
+            FailureError::new(body.clone()).with_status(*status).into()
+        }
+        redcode_client::ClientError::Http(http_err) => {
+            FailureError::transport(http_err.to_string()).into()
+        }
+        redcode_client::ClientError::Decode(decode_err) => {
+            FailureError::new(decode_err.to_string()).into()
+        }
+    };
+    let classified = connection_failure(&input);
+    match classified.kind {
+        ConnectionFailureKind::Credential => {
+            "Authentication rejected — check server password in Settings.".to_owned()
+        }
+        ConnectionFailureKind::Timeout => {
+            format!("Timed out while connecting to {endpoint_url}.")
+        }
+        ConnectionFailureKind::Status => match classified.status {
+            Some(code) => format!("Server at {endpoint_url} returned HTTP {code}."),
+            None => format!("Server at {endpoint_url} returned an error status."),
+        },
+        ConnectionFailureKind::Unreachable => {
+            format!("Could not reach {endpoint_url}.")
+        }
+        ConnectionFailureKind::Unknown => {
+            if classified.detail.is_empty() {
+                format!("Could not reach {endpoint_url}.")
+            } else {
+                classified.detail
+            }
+        }
     }
 }

@@ -10,7 +10,9 @@ use crate::state::{Page, SettingsSection, truncate_chars};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
     app::PropertyPanel,
-    base::{Badge, Button, ButtonVariant, Card, Eyebrow, Heading, Text, Tone},
+    base::{
+        Badge, Button, ButtonVariant, Card, Eyebrow, Heading, Text, ToggleGroup, ToggleOption, Tone,
+    },
     gpui::{prelude::FluentBuilder as _, *},
 };
 use serde_json::Value;
@@ -303,28 +305,27 @@ impl RedcodeDesktop {
             )
             .child(roles_panel)
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(4.))
-                    .children(ReasoningMode::ALL.iter().map(|&mode| {
-                        let active = self.reasoning_mode == mode;
-                        Button::new(
-                            a,
-                            SharedString::from(format!("s1s2-mode-{}", mode.api_value())),
-                            mode.short_label(),
-                        )
-                        .variant(if active {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Secondary
-                        })
-                        .size(ControlSize::Sm)
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.set_reasoning_mode(mode, window, cx);
-                        }))
-                    })),
+                ToggleGroup::new(
+                    a,
+                    "s1s2-mode-group",
+                    "Reasoning mode",
+                    [
+                        ToggleOption::new(ReasoningMode::Default.api_value(), "Default"),
+                        ToggleOption::new(ReasoningMode::Single.api_value(), "Single"),
+                        ToggleOption::new(ReasoningMode::Observe.api_value(), "Observe"),
+                        ToggleOption::new(ReasoningMode::Dual.api_value(), "Dual"),
+                    ],
+                )
+                .value(self.reasoning_mode.api_value())
+                .on_change(cx.listener(|app, val: &SharedString, window, cx| {
+                    let mode = match val.as_ref() {
+                        "single" => ReasoningMode::Single,
+                        "observe" => ReasoningMode::Observe,
+                        "dual" => ReasoningMode::Dual,
+                        _ => ReasoningMode::Default,
+                    };
+                    app.set_reasoning_mode(mode, window, cx);
+                })),
             )
             .child(Eyebrow::new(a, "Recent System 1 Evaluations"))
             .child(

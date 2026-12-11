@@ -6,12 +6,21 @@
 //! workspace path key normalization, project display names, secret redaction,
 //! and diagnostic monitor title formatting.
 
+use redcode_app::runtime::i18n::en::lookup as i18n_lookup;
 use redcode_app::session::requests::session_permission_dock::permission_input_lines;
 use redcode_app::session_ui::components::clock::format_elapsed;
 use redcode_app::session_ui::timeline::detail::{
     TIMELINE_PRESETS, TimelineDetail, timeline_preset,
 };
-use redcode_app::settings::route::{SettingsRootTab, SettingsView};
+use redcode_app::settings::pages::{page_icon, page_label};
+use redcode_app::settings::route::{
+    SettingsProjectTab, SettingsRootOrExtensionTab, SettingsRootTab, SettingsServerTab,
+    SettingsSubtab, SettingsView,
+};
+use redcode_app::settings::search_catalog::PROJECT_SETTINGS;
+use redcode_app::settings::search_index::{
+    SettingsSearchIndexInput, SettingsSearchServer, settings_search_index,
+};
 use redcode_app::settings::search_results::{SettingsSearchResult, rank_settings};
 use redcode_app::ui::context::i18n::use_i18n;
 use redcode_app::ui::data_display::project_avatar::data::display_name as avatar_display_name;
@@ -20,13 +29,12 @@ use redcode_app::util::monitor_label::{MonitorDescriptor, monitor_label};
 use redcode_app::util::redact::redact;
 use redcode_app::workspaces::path_key::path_key;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 /// Formats an elapsed duration in milliseconds (`"12s"`, `"4m 50s"`, `"1h 3m"`)
 /// via `redcode_app::session_ui::components::clock::format_elapsed` and the
 /// canonical English `UiI18n` dictionary.
-#[allow(dead_code)]
 pub fn format_elapsed_ms(ms: i64) -> String {
     let i18n = use_i18n();
     format_elapsed(ms, &i18n)
@@ -36,7 +44,6 @@ pub fn format_elapsed_ms(ms: i64) -> String {
 /// `"balanced"`/`"compact"`, `"quiet"`, `"text-only"`) into a canonical
 /// `redcode_app::session_ui::timeline::detail::TimelineDetail`, validated via
 /// `timeline_preset`.
-#[allow(dead_code)]
 pub fn resolve_timeline_detail(preset_name: &str) -> TimelineDetail {
     let canonical_id = match preset_name.trim().to_ascii_lowercase().as_str() {
         "everything" => "everything",
@@ -60,7 +67,6 @@ pub fn resolve_timeline_detail(preset_name: &str) -> TimelineDetail {
 
 /// Formats structured permission request metadata into `(label, value)` preview
 /// rows using `redcode_app::session::requests::session_permission_dock::permission_input_lines`.
-#[allow(dead_code)]
 pub fn permission_preview_lines(
     action: &str,
     metadata: &BTreeMap<String, Value>,
@@ -94,6 +100,15 @@ pub fn permission_preview_lines(
         .collect()
 }
 
+/// Exact row-level search hit resolved via `redcode_app::settings::search_index`,
+/// `search_catalog`, and `runtime::i18n::en::lookup`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsSearchRowHit {
+    pub section_id: &'static str,
+    pub title: String,
+    pub description: String,
+}
+
 struct SettingsSectionSpec {
     id: &'static str,
     tab: SettingsRootTab,
@@ -107,8 +122,8 @@ const SETTINGS_SECTION_SPECS: [SettingsSectionSpec; 16] = [
         id: "general",
         tab: SettingsRootTab::General,
         title: "General",
-        description: "Language, timeline detail, conversation width, auto-accept permissions, and follow-up behavior.",
-        keywords: "preferences language locale timeline detail width auto-accept permissions follow-up queue steer terminal placement quit background navigation default environment",
+        description: "Language, timeline detail, conversation width, auto-accept permissions, default shell, and follow-up behavior.",
+        keywords: "preferences language locale timeline detail width auto-accept permissions follow-up queue steer terminal placement shell quit background navigation default environment pinch zoom",
     },
     SettingsSectionSpec {
         id: "appearance",
@@ -121,8 +136,8 @@ const SETTINGS_SECTION_SPECS: [SettingsSectionSpec; 16] = [
         id: "voice",
         tab: SettingsRootTab::Voice,
         title: "Voice",
-        description: "Microphone input, speech-to-text transcription, dictation, and voice synthesis.",
-        keywords: "voice mic microphone dictation transcription audio speech whisper elevenlabs tts stt recording",
+        description: "Microphone input, speech-to-text transcription, dictation, and voice providers.",
+        keywords: "voice mic microphone dictation transcription audio speech whisper elevenlabs deepgram openai batch realtime tts stt recording",
     },
     SettingsSectionSpec {
         id: "notifications",
@@ -157,14 +172,14 @@ const SETTINGS_SECTION_SPECS: [SettingsSectionSpec; 16] = [
         tab: SettingsRootTab::Providers,
         title: "Providers",
         description: "LLM provider connections, API keys, OAuth accounts, and CLI backends.",
-        keywords: "provider providers openai anthropic google gemini api key oauth cli connection auth credentials",
+        keywords: "provider providers openai anthropic google gemini api key oauth device flow cli connection auth credentials",
     },
     SettingsSectionSpec {
         id: "models",
         tab: SettingsRootTab::Models,
         title: "Models",
-        description: "Default models, reasoning effort variants, and System 1 / System 2 dual-reasoning controls.",
-        keywords: "model models reasoning effort variant s1 s2 system1 system2 dual single observe intelligence thinking context window",
+        description: "Default models, favorites, reasoning effort variants, and System 1 / System 2 dual-reasoning controls.",
+        keywords: "model models favorite star reasoning effort variant s1 s2 system1 system2 dual single observe intelligence thinking context window",
     },
     SettingsSectionSpec {
         id: "reporting",
@@ -212,43 +227,170 @@ const SETTINGS_SECTION_SPECS: [SettingsSectionSpec; 16] = [
         id: "about",
         tab: SettingsRootTab::About,
         title: "About",
-        description: "Application version, release channel updates, license, and runtime diagnostics.",
-        keywords: "about version update updates updater release channel license credits diagnostics redcode",
+        description: "Application version, release channel updates, open-source licenses, font notices, and runtime diagnostics.",
+        keywords: "about version update updates updater release channel license licenses crates fonts credits diagnostics redcode",
     },
 ];
 
+fn translate_en(key: &str) -> String {
+    i18n_lookup(key).unwrap_or(key).to_owned()
+}
+
+fn root_tab_section_id(tab: SettingsRootTab) -> &'static str {
+    tab.as_str()
+}
+
+fn settings_view_section_id(view: &SettingsView) -> Option<&'static str> {
+    match view {
+        SettingsView::Root {
+            tab,
+            subtab,
+            target,
+            ..
+        } => {
+            if let Some(t) = target.as_deref() {
+                match t {
+                    "settings-shell" => return Some("general"),
+                    "settings-websearch" => return Some("agent-tools"),
+                    "settings-https-access" | "settings-server-pairing" => return Some("servers"),
+                    _ => {}
+                }
+            }
+            if *subtab == Some(SettingsSubtab::Tools) {
+                return Some("agent-tools");
+            }
+            if *subtab == Some(SettingsSubtab::Lsps) {
+                return Some("projects");
+            }
+            match tab {
+                SettingsRootOrExtensionTab::Root(root_tab) => Some(root_tab_section_id(*root_tab)),
+                SettingsRootOrExtensionTab::Extension(_) => Some("gui-extensions"),
+            }
+        }
+        SettingsView::Server {
+            tab,
+            subtab,
+            target,
+            ..
+        } => {
+            if let Some(t) = target.as_deref() {
+                match t {
+                    "settings-shell" => return Some("general"),
+                    "settings-websearch" => return Some("agent-tools"),
+                    _ => {}
+                }
+            }
+            if *subtab == Some(SettingsSubtab::Tools) {
+                return Some("agent-tools");
+            }
+            match tab {
+                SettingsServerTab::General => Some("servers"),
+                other => Some(root_tab_section_id(other.into_root_tab())),
+            }
+        }
+        SettingsView::Project { tab, subtab, .. } => {
+            if *subtab == Some(SettingsSubtab::Lsps) {
+                return Some("projects");
+            }
+            match tab {
+                SettingsProjectTab::General => Some("projects"),
+                SettingsProjectTab::Workspaces => Some("workspaces"),
+                SettingsProjectTab::Extensions => Some("extensions"),
+            }
+        }
+    }
+}
+
 static SETTINGS_SEARCH_INDEX: LazyLock<Vec<SettingsSearchResult>> = LazyLock::new(|| {
-    SETTINGS_SECTION_SPECS
-        .iter()
-        .map(|spec| SettingsSearchResult {
-            id: spec.id.to_owned(),
+    let local_server = SettingsSearchServer {
+        key: "local".to_owned(),
+        name: "Local server".to_owned(),
+        connected: true,
+        projects: Vec::new(),
+    };
+
+    // 1. Canonical client + server settings rows built by `redcode_app::settings::search_index`.
+    let mut items = settings_search_index(SettingsSearchIndexInput {
+        servers: std::slice::from_ref(&local_server),
+        desktop: true,
+        browser: false,
+        mobile: false,
+        translate: translate_en,
+        extensions: &[],
+    });
+
+    // Drop synthetic server-entity wrapper rows so row results stay focused on real settings.
+    items.retain(|item| item.entity != Some(true));
+
+    // 2. Canonical project-scoped catalog rows (e.g., LSPs, project name/icon/color) indexed
+    // without requiring a project-name prefix so desktop users can jump straight to Projects/Workspaces.
+    for entry in PROJECT_SETTINGS {
+        let root_tab = if entry.subtab == Some(SettingsSubtab::Lsps) {
+            SettingsRootTab::Projects
+        } else {
+            match entry.tab {
+                SettingsProjectTab::General => SettingsRootTab::Projects,
+                SettingsProjectTab::Workspaces => SettingsRootTab::Workspaces,
+                SettingsProjectTab::Extensions => SettingsRootTab::Extensions,
+            }
+        };
+        items.push(SettingsSearchResult {
+            id: format!("project-catalog:{}:{}", root_tab.as_str(), entry.label),
+            title: translate_en(entry.label),
+            description: entry.description.map(translate_en).unwrap_or_default(),
+            keywords: entry.keywords.unwrap_or("").to_owned(),
+            owner: String::new(),
+            page: translate_en(entry.section.unwrap_or_else(|| page_label(root_tab))),
+            server: None,
+            project: None,
+            project_name: None,
+            project_info: None,
+            entity: None,
+            top_level: Some(entry.target.is_none() && entry.subtab.is_none()),
+            icon: Some(page_icon(root_tab).to_owned()),
+            view: SettingsView::Root {
+                tab: root_tab.into(),
+                subtab: entry.subtab,
+                target: entry.target.map(str::to_owned),
+                search_activation: None,
+            },
+        });
+    }
+
+    // 3. Canonical desktop section specs covering all 16 root pages (including desktop-specific
+    // keywords like OAuth, S1/S2 dual reasoning, Whisper, ElevenLabs, RedDB, Rift, SSH, WSL).
+    for spec in &SETTINGS_SECTION_SPECS {
+        let canonical_page = translate_en(page_label(spec.tab));
+        items.push(SettingsSearchResult {
+            id: format!("section:{}", spec.id),
             title: spec.title.to_owned(),
             keywords: spec.keywords.to_owned(),
             description: spec.description.to_owned(),
             owner: String::new(),
-            page: spec.title.to_owned(),
+            page: canonical_page,
             server: None,
             project: None,
             project_name: None,
             project_info: None,
             entity: None,
             top_level: Some(true),
-            icon: Some(spec.id.to_owned()),
+            icon: Some(page_icon(spec.tab).to_owned()),
             view: SettingsView::Root {
                 tab: spec.tab.into(),
                 subtab: None,
                 target: None,
                 search_activation: None,
             },
-        })
-        .collect()
+        });
+    }
+
+    items
 });
 
 /// Ranks the 16 canonical `SettingsSection` IDs matching `query` via
-/// `redcode_app::settings::search_results::rank_settings`.
+/// `redcode_app::settings::search_index` + `search_results::rank_settings`.
 ///
 /// An empty or whitespace-only query returns all 16 section IDs in canonical order.
-#[allow(dead_code)]
 pub fn search_settings_section_ids(query: &str) -> Vec<&'static str> {
     if query.trim().is_empty() {
         return SETTINGS_SECTION_SPECS.iter().map(|spec| spec.id).collect();
@@ -262,15 +404,56 @@ pub fn search_settings_section_ids(query: &str) -> Vec<&'static str> {
     };
 
     let ranked = rank_settings(query, &SETTINGS_SEARCH_INDEX, &origin);
-    let mut out = Vec::with_capacity(ranked.len());
+    let mut out = Vec::with_capacity(SETTINGS_SECTION_SPECS.len());
     for item in ranked {
-        if let Some(spec) = SETTINGS_SECTION_SPECS
-            .iter()
-            .find(|spec| spec.id == item.id)
-            && !out.contains(&spec.id)
+        if let Some(section_id) = settings_view_section_id(&item.view)
+            && !out.contains(&section_id)
         {
-            out.push(spec.id);
+            out.push(section_id);
         }
+    }
+    out
+}
+
+/// Returns ranked row-level settings matches for `query` using the canonical
+/// `redcode_app::settings::search_index`, `search_catalog`, and English i18n dictionary.
+pub fn search_settings_rows(query: &str) -> Vec<SettingsSearchRowHit> {
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+
+    let origin = SettingsView::Root {
+        tab: SettingsRootTab::General.into(),
+        subtab: None,
+        target: None,
+        search_activation: None,
+    };
+
+    let ranked = rank_settings(query, &SETTINGS_SEARCH_INDEX, &origin);
+    let mut seen: BTreeSet<(&'static str, String)> = BTreeSet::new();
+    let mut out = Vec::new();
+    for item in ranked {
+        let Some(section_id) = settings_view_section_id(&item.view) else {
+            continue;
+        };
+        let title = item.title.trim().to_owned();
+        if title.is_empty() {
+            continue;
+        }
+        let dedup_key = (section_id, title.to_ascii_lowercase());
+        if !seen.insert(dedup_key) {
+            continue;
+        }
+        let description = if !item.description.trim().is_empty() {
+            item.description.trim().to_owned()
+        } else {
+            item.page.trim().to_owned()
+        };
+        out.push(SettingsSearchRowHit {
+            section_id,
+            title,
+            description,
+        });
     }
     out
 }
@@ -284,28 +467,24 @@ pub fn catalog_icon_svg(name: &str) -> Option<&'static str> {
 
 /// Normalizes a workspace or project directory path into a comparable canonical key via
 /// `redcode_app::workspaces::path_key::path_key`.
-#[allow(dead_code)]
 pub fn normalize_workspace_key(path: &str) -> String {
     path_key(path)
 }
 
 /// Resolves the human-facing display name for a project/worktree via
 /// `redcode_app::ui::data_display::project_avatar::data::display_name`.
-#[allow(dead_code)]
 pub fn project_display_name(worktree: &str, name: Option<&str>) -> String {
     avatar_display_name(name, worktree)
 }
 
 /// Redacts recognized API keys, bearer tokens, URL credentials, and private keys via
 /// `redcode_app::util::redact::redact`.
-#[allow(dead_code)]
 pub fn redact_sensitive_text(input: &str) -> String {
     redact(input)
 }
 
 /// Formats a sanitized diagnostic monitor title with ANSI control sequences, URL secrets,
 /// and recognized tokens stripped via `redcode_app::util::monitor_label::monitor_label`.
-#[allow(dead_code)]
 pub fn format_monitor_title(op: &str) -> String {
     monitor_label(MonitorDescriptor {
         id: "monitor",
@@ -420,7 +599,60 @@ mod tests {
         assert!(search_settings_section_ids("ssh").contains(&"servers"));
         assert!(search_settings_section_ids("wsl").contains(&"servers"));
         assert!(search_settings_section_ids("update").contains(&"about"));
+        assert!(search_settings_section_ids("pinch").contains(&"general"));
+        assert!(search_settings_section_ids("auto-accept").contains(&"general"));
+        assert!(search_settings_section_ids("oauth").contains(&"providers"));
         assert!(search_settings_section_ids("zzz-no-such-setting-xyz").is_empty());
+    }
+
+    #[test]
+    fn searches_row_level_settings_hits_from_canonical_catalog() {
+        assert!(search_settings_rows("").is_empty());
+        assert!(search_settings_rows("   ").is_empty());
+
+        let font_hits = search_settings_rows("font");
+        assert!(
+            font_hits
+                .iter()
+                .any(|hit| hit.section_id == "appearance" && hit.title.contains("Font")),
+            "expected appearance font row hit, got {font_hits:?}"
+        );
+
+        let worktree_hits = search_settings_rows("worktree");
+        assert!(
+            worktree_hits
+                .iter()
+                .any(|hit| hit.section_id == "workspaces" || hit.section_id == "general"),
+            "expected worktree row hit, got {worktree_hits:?}"
+        );
+
+        let auto_accept_hits = search_settings_rows("auto-accept");
+        assert!(
+            auto_accept_hits
+                .iter()
+                .any(|hit| hit.section_id == "general" && hit.title.to_lowercase().contains("auto-accept")),
+            "expected auto-accept row hit, got {auto_accept_hits:?}"
+        );
+
+        let pinch_hits = search_settings_rows("pinch");
+        assert!(
+            pinch_hits
+                .iter()
+                .any(|hit| hit.section_id == "general" && hit.title.to_lowercase().contains("pinch")),
+            "expected pinch zoom row hit, got {pinch_hits:?}"
+        );
+
+        let voice_hits = search_settings_rows("voice");
+        assert!(
+            voice_hits.iter().any(|hit| hit.section_id == "voice"),
+            "expected voice row hit, got {voice_hits:?}"
+        );
+
+        let oauth_hits = search_settings_rows("oauth");
+        assert!(
+            oauth_hits.iter().any(|hit| hit.section_id == "providers"),
+            "expected oauth provider row hit, got {oauth_hits:?}"
+        );
     }
 
     #[test]

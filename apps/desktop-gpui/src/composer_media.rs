@@ -109,32 +109,70 @@ pub fn render_composer_attachment_chips(
     for (idx, tok) in draft_mentions.iter().enumerate() {
         let tok_rm = tok.clone();
         chips = chips.child(
-            Button::new(
-                a,
-                SharedString::from(format!("mention-chip-{idx}")),
-                format!("@{} ×", truncate_chars(tok, 36)),
-            )
-            .variant(ButtonVariant::Secondary)
-            .size(ControlSize::Sm)
-            .on_click(cx.listener(move |app, _, window, cx| {
-                app.remove_draft_mention(tok_rm.clone(), window, cx);
-            })),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(px(22.))
+                .px(px(8.))
+                .rounded_full()
+                .bg(p.sunken.gpui())
+                .child(
+                    Text::new(a, format!("@{}", truncate_chars(tok, 36)))
+                        .role(TextRole::Caption)
+                        .medium(true),
+                )
+                .child(
+                    KitButton::new(SharedString::from(format!("mention-chip-{idx}")))
+                        .ghost()
+                        .compact()
+                        .with_size(Size::XSmall)
+                        .size(px(16.))
+                        .p_0()
+                        .rounded_full()
+                        .text_color(p.muted.gpui())
+                        .accessibility_label(format!("Remove @{tok}"))
+                        .tooltip(format!("Remove @{tok}"))
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.remove_draft_mention(tok_rm.clone(), window, cx);
+                        }))
+                        .child(RcIcon::Close.render(px(10.))),
+                ),
         );
     }
 
     for (idx, chip) in app.composer_comments.iter().enumerate() {
         let cid = chip.id.clone();
         chips = chips.child(
-            Button::new(
-                a,
-                SharedString::from(format!("cmt-chip-{idx}")),
-                format!("Comment: {} ×", truncate_chars(&chip.label, 28)),
-            )
-            .variant(ButtonVariant::Secondary)
-            .size(ControlSize::Sm)
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remove_composer_comment(&cid, cx);
-            })),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(px(22.))
+                .px(px(8.))
+                .rounded_full()
+                .bg(p.sunken.gpui())
+                .child(
+                    Text::new(a, format!("Comment: {}", truncate_chars(&chip.label, 28)))
+                        .role(TextRole::Caption)
+                        .medium(true),
+                )
+                .child(
+                    KitButton::new(SharedString::from(format!("cmt-chip-{idx}")))
+                        .ghost()
+                        .compact()
+                        .with_size(Size::XSmall)
+                        .size(px(16.))
+                        .p_0()
+                        .rounded_full()
+                        .text_color(p.muted.gpui())
+                        .accessibility_label(format!("Remove comment {}", chip.label))
+                        .tooltip(format!("Remove comment {}", chip.label))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.remove_composer_comment(&cid, cx);
+                        }))
+                        .child(RcIcon::Close.render(px(10.))),
+                ),
         );
     }
 
@@ -155,7 +193,7 @@ pub fn render_composer_attachment_chips(
             .px(px(6.))
             .py(px(3.))
             .rounded(a.radius())
-            .bg(p.raised.gpui())
+            .bg(p.sunken.gpui())
             .border_1()
             .border_color(p.border.gpui())
             .child(
@@ -244,7 +282,7 @@ pub fn render_composer_attachment_chips(
                     .px(px(6.))
                     .py(px(4.))
                     .rounded(a.radius())
-                    .bg(p.raised.gpui())
+                    .bg(p.sunken.gpui())
                     .border_1()
                     .border_color(p.border.gpui())
                     .child(thumb)
@@ -260,7 +298,7 @@ pub fn render_composer_attachment_chips(
                     .px(px(8.))
                     .py(px(4.))
                     .rounded(a.radius())
-                    .bg(p.raised.gpui())
+                    .bg(p.sunken.gpui())
                     .border_1()
                     .border_color(p.border.gpui())
                     .child(

@@ -3,15 +3,15 @@
 
 use crate::app::RedcodeDesktop;
 use crate::daemon::format_terminal_lines;
-use crate::diff::parse_unified_patch;
+use crate::engine::format_monitor_title;
 use crate::icons::{RcIcon, icon_button, icon_button_with_count};
 use crate::state::{
     InspectorTab, compute_context_breakdown, compute_context_percent, directory_basename,
     session_display_title, truncate_chars,
 };
 use reddb_design_system_gpui::{
-    Appearance, ButtonStyle, ControlSize, TextRole,
-    app::{Diff, PropertyPanel, UsageMeter},
+    Appearance, ControlSize, TextRole,
+    app::{PropertyPanel, UsageMeter},
     base::{
         Badge, Button, ButtonVariant, Card, CardPadding, CodeBlock, EmptyState, Eyebrow, Heading,
         StatusIndicator, Text, Tone,
@@ -26,6 +26,30 @@ use reddb_design_system_gpui::{
         *,
     },
 };
+
+const PRIMARY_RAIL_TABS: [InspectorTab; 10] = [
+    InspectorTab::Review,
+    InspectorTab::Terminal,
+    InspectorTab::File,
+    InspectorTab::Context,
+    InspectorTab::Browser,
+    InspectorTab::Delivery,
+    InspectorTab::Execution,
+    InspectorTab::Creator,
+    InspectorTab::Btw,
+    InspectorTab::Debug,
+];
+
+const SECONDARY_RAIL_TABS: [InspectorTab; 8] = [
+    InspectorTab::Details,
+    InspectorTab::Design,
+    InspectorTab::Pairing,
+    InspectorTab::Import,
+    InspectorTab::Ssh,
+    InspectorTab::Wsl,
+    InspectorTab::Updater,
+    InspectorTab::Office,
+];
 
 fn extension_icon(tab: InspectorTab) -> RcIcon {
     match tab {
@@ -153,6 +177,12 @@ impl RedcodeDesktop {
                     "Terminal".into()
                 }
             }
+            InspectorTab::Delivery => {
+                "Delivery — Tasks, Artifacts, Skills, Monitors, Hooks, Automations".into()
+            }
+            InspectorTab::Execution => "Execution — Subagents, Workers, Execution".into(),
+            InspectorTab::Creator => "Creator — Visual components & plugins".into(),
+            InspectorTab::Btw => "BTW — Parallel side questions".into(),
             _ => tab.label().into(),
         }
     }
@@ -171,9 +201,8 @@ impl RedcodeDesktop {
         let count = self.extension_badge_count(tab);
         let btn = if count > 0 {
             icon_button_with_count(a, id, icon, tooltip, count, selected, on_click)
-                .into_any_element()
         } else {
-            icon_button(a, id, icon, tooltip, selected, false, on_click).into_any_element()
+            icon_button(a, id, icon, tooltip, selected, false, on_click)
         };
         div()
             .h_full()
@@ -181,7 +210,7 @@ impl RedcodeDesktop {
             .items_center()
             .border_b_2()
             .border_color(if selected {
-                p.ink.gpui()
+                p.primary.gpui()
             } else {
                 transparent_black()
             })
@@ -189,103 +218,258 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    fn render_workbench_launcher(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+    fn render_workbench_rail_item(
+        &self,
+        a: &Appearance,
+        id: impl Into<ElementId>,
+        tab: InspectorTab,
+        selected: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
         let p = a.palette();
-        let s = a.spatial();
-        let mut grid = div().flex().flex_wrap().gap(s.gap_sm());
+        let icon = extension_icon_for(tab, selected);
+        let tooltip = self.extension_tooltip(tab);
+        let count = self.extension_badge_count(tab);
+        let btn = if count > 0 {
+            icon_button_with_count(a, id, icon, tooltip, count, selected, on_click)
+        } else {
+            icon_button(a, id, icon, tooltip, selected, false, on_click)
+        };
+        div()
+            .w_full()
+            .h(px(34.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .border_l_2()
+            .border_color(if selected {
+                p.primary.gpui()
+            } else {
+                transparent_black()
+            })
+            .child(btn)
+            .into_any_element()
+    }
 
-        for tab in InspectorTab::ALL {
+    fn render_workbench_rail(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let p = a.palette();
+
+        let mut primary_col = div()
+            .id("wb-rail-primary-scroll")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(2.));
+
+        for tab in PRIMARY_RAIL_TABS {
             if self.disabled_extensions.contains(tab.id()) {
                 continue;
             }
-            let is_open = self.open_inspector_tabs.contains(&tab);
-            let can_close =
-                is_open && self.open_inspector_tabs.len() > 1 && tab != InspectorTab::Review;
+            let selected = !self.workbench_launcher_open && self.inspector_tab == tab;
+            primary_col = primary_col.child(self.render_workbench_rail_item(
+                a,
+                SharedString::from(format!("wb-tab-{}", tab.id())),
+                tab,
+                selected,
+                cx.listener(move |app, _, window, cx| {
+                    app.open_inspector_ext(tab, window, cx);
+                }),
+            ));
+        }
 
-            grid = grid.child(
-                div().w(px(210.)).min_w(px(184.)).child(
-                    Card::new(a)
-                        .id(SharedString::from(format!("wb-launch-card-{}", tab.id())))
-                        .padding(CardPadding::Sm)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(6.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .min_w_0()
-                                        .text_color(p.ink.gpui())
-                                        .child(extension_icon(tab).render(px(14.)))
-                                        .child(
-                                            Text::new(a, tab.label())
-                                                .role(TextRole::Caption)
-                                                .medium(true),
-                                        ),
-                                )
-                                .when(is_open, |row| {
-                                    row.child(
-                                        Badge::new(
-                                            a,
-                                            SharedString::from(format!(
-                                                "wb-launch-open-{}",
-                                                tab.id()
-                                            )),
-                                            "Open",
-                                        )
-                                        .tone(Tone::Success),
-                                    )
-                                }),
-                        )
-                        .child(
-                            Text::new(a, extension_summary(tab))
-                                .role(TextRole::Caption)
-                                .muted(true),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .child(
-                                    div().flex_1().min_w_0().child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("wb-launch-{}", tab.id())),
-                                            if is_open { "Focus" } else { "Open" },
-                                        )
-                                        .variant(if is_open {
-                                            ButtonVariant::Ghost
-                                        } else {
-                                            ButtonVariant::Secondary
-                                        })
-                                        .size(ControlSize::Sm)
-                                        .block(true)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.open_inspector_ext(tab, window, cx);
-                                        })),
-                                    ),
-                                )
-                                .when(can_close, |row| {
-                                    row.child(icon_button(
-                                        a,
-                                        SharedString::from(format!("wb-launch-close-{}", tab.id())),
-                                        RcIcon::Close,
-                                        format!("Close {}", tab.label()),
-                                        false,
-                                        false,
-                                        cx.listener(move |app, _, _, cx| {
-                                            app.close_inspector_ext(tab, cx);
-                                        }),
-                                    ))
-                                }),
-                        ),
-                ),
+        // If a secondary extension is currently active, pin it directly in the rail with its active indicator.
+        let active_secondary = (!self.workbench_launcher_open
+            && SECONDARY_RAIL_TABS.contains(&self.inspector_tab)
+            && !self.disabled_extensions.contains(self.inspector_tab.id()))
+        .then_some(self.inspector_tab);
+
+        if let Some(sec_tab) = active_secondary {
+            primary_col = primary_col
+                .child(div().w(px(20.)).h(px(1.)).my(px(4.)).bg(p.border.gpui()))
+                .child(self.render_workbench_rail_item(
+                    a,
+                    SharedString::from(format!("wb-tab-{}", sec_tab.id())),
+                    sec_tab,
+                    true,
+                    cx.listener(move |app, _, window, cx| {
+                        app.open_inspector_ext(sec_tab, window, cx);
+                    }),
+                ));
+        }
+
+        let launcher_active = self.workbench_launcher_open;
+        let bottom_col = div()
+            .flex_none()
+            .w_full()
+            .pt(px(4.))
+            .border_t_1()
+            .border_color(p.border.gpui())
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(34.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_l_2()
+                    .border_color(if launcher_active {
+                        p.primary.gpui()
+                    } else {
+                        transparent_black()
+                    })
+                    .child(icon_button(
+                        a,
+                        "wb-add-ext",
+                        RcIcon::Plus,
+                        "More panels",
+                        launcher_active,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.workbench_launcher_open = !app.workbench_launcher_open;
+                            cx.notify();
+                        }),
+                    )),
             );
+
+        div()
+            .id("wb-icon-rail")
+            .flex_none()
+            .w(px(40.))
+            .h_full()
+            .bg(p.sunken.gpui())
+            .border_l_1()
+            .border_color(p.border.gpui())
+            .py(px(6.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .gap(px(4.))
+            .child(primary_col)
+            .child(bottom_col)
+            .into_any_element()
+    }
+
+    fn render_launcher_card(
+        &self,
+        a: &Appearance,
+        tab: InspectorTab,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = a.palette();
+        let is_open = self.open_inspector_tabs.contains(&tab);
+        let is_active = !self.workbench_launcher_open && self.inspector_tab == tab;
+        let can_close =
+            is_open && self.open_inspector_tabs.len() > 1 && tab != InspectorTab::Review;
+        div()
+            .w(px(196.))
+            .min_w(px(168.))
+            .child(
+                Card::new(a)
+                    .id(SharedString::from(format!("wb-launch-card-{}", tab.id())))
+                    .padding(CardPadding::Sm)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .min_w_0()
+                                    .text_color(p.ink.gpui())
+                                    .child(extension_icon(tab).render(px(14.)))
+                                    .child(
+                                        Text::new(a, tab.label())
+                                            .role(TextRole::Caption)
+                                            .medium(true),
+                                    ),
+                            )
+                            .when(is_open, |row| {
+                                row.child(
+                                    Badge::new(
+                                        a,
+                                        SharedString::from(format!("wb-launch-open-{}", tab.id())),
+                                        if is_active { "Active" } else { "Open" },
+                                    )
+                                    .tone(Tone::Success),
+                                )
+                            }),
+                    )
+                    .child(
+                        Text::new(a, extension_summary(tab))
+                            .role(TextRole::Caption)
+                            .muted(true),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Button::new(
+                                        a,
+                                        SharedString::from(format!("wb-launch-{}", tab.id())),
+                                        if is_open { "Focus" } else { "Open" },
+                                    )
+                                    .variant(if is_open {
+                                        ButtonVariant::Ghost
+                                    } else {
+                                        ButtonVariant::Secondary
+                                    })
+                                    .size(ControlSize::Sm)
+                                    .block(true)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.open_inspector_ext(tab, window, cx);
+                                    })),
+                                ),
+                            )
+                            .when(can_close, |row| {
+                                row.child(icon_button(
+                                    a,
+                                    SharedString::from(format!("wb-launch-close-{}", tab.id())),
+                                    RcIcon::Close,
+                                    format!("Close {}", tab.label()),
+                                    false,
+                                    false,
+                                    cx.listener(move |app, _, _, cx| {
+                                        app.close_inspector_ext(tab, cx);
+                                    }),
+                                ))
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_workbench_launcher(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let s = a.spatial();
+        let mut secondary_grid = div().flex().flex_wrap().gap(s.gap_sm());
+        for tab in SECONDARY_RAIL_TABS {
+            if self.disabled_extensions.contains(tab.id()) {
+                continue;
+            }
+            secondary_grid = secondary_grid.child(self.render_launcher_card(a, tab, cx));
+        }
+
+        let mut primary_grid = div().flex().flex_wrap().gap(s.gap_sm());
+        for tab in PRIMARY_RAIL_TABS {
+            if self.disabled_extensions.contains(tab.id()) {
+                continue;
+            }
+            primary_grid = primary_grid.child(self.render_launcher_card(a, tab, cx));
         }
 
         div()
@@ -306,9 +490,9 @@ impl RedcodeDesktop {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(Heading::new(a, "Workbench Extensions").level(3))
+                            .child(Heading::new(a, "More Panels").level(3))
                             .child(
-                                Text::new(a, "Open any built-in RedCode panel in this workbench.")
+                                Text::new(a, "Launch secondary extensions or jump to any workbench panel.")
                                     .role(TextRole::Caption)
                                     .muted(true),
                             ),
@@ -317,7 +501,7 @@ impl RedcodeDesktop {
                         a,
                         "wb-launcher-close",
                         RcIcon::Close,
-                        "Close launcher",
+                        "Close panel launcher",
                         false,
                         false,
                         cx.listener(|app, _, _, cx| {
@@ -326,7 +510,10 @@ impl RedcodeDesktop {
                         }),
                     )),
             )
-            .child(grid)
+            .child(Eyebrow::new(a, "Secondary Extensions"))
+            .child(secondary_grid)
+            .child(Eyebrow::new(a, "Primary Panels"))
+            .child(primary_grid)
             .into_any_element()
     }
 
@@ -411,58 +598,35 @@ impl RedcodeDesktop {
         let p = a.palette();
         let s = a.spatial();
 
-        let mut tabs_row = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .overflow_hidden();
-
-        for &tab in &self.open_inspector_tabs {
-            let selected = !self.workbench_launcher_open && self.inspector_tab == tab;
-            tabs_row = tabs_row.child(self.render_workbench_icon_tab(
-                a,
-                SharedString::from(format!("wb-tab-{}", tab.id())),
-                tab,
-                selected,
-                cx.listener(move |app, _, window, cx| {
-                    app.open_inspector_ext(tab, window, cx);
-                }),
-            ));
-        }
-
-        let active_tab = self.inspector_tab;
-        if !self.workbench_launcher_open
-            && self.open_inspector_tabs.len() > 1
-            && active_tab != InspectorTab::Review
-        {
-            tabs_row = tabs_row.child(icon_button(
-                a,
-                SharedString::from(format!("wb-close-{}", active_tab.id())),
-                RcIcon::Close,
-                format!("Close {}", active_tab.label()),
-                false,
-                false,
-                cx.listener(move |app, _, _, cx| {
-                    app.close_inspector_ext(active_tab, cx);
-                }),
-            ));
-        }
-
-        tabs_row = tabs_row.child(icon_button(
-            a,
-            "wb-add-ext",
-            RcIcon::Plus,
-            "Open extension launcher",
-            self.workbench_launcher_open,
-            false,
-            cx.listener(|app, _, _, cx| {
-                app.workbench_launcher_open = !app.workbench_launcher_open;
-                cx.notify();
-            }),
-        ));
+        let header_left = if self.workbench_launcher_open {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_color(p.ink.gpui())
+                .child(RcIcon::GridPlus.render(px(14.)))
+                .child(
+                    Text::new(a, "More Panels")
+                        .role(TextRole::Caption)
+                        .medium(true),
+                )
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_color(p.ink.gpui())
+                .child(extension_icon_for(self.inspector_tab, true).render(px(14.)))
+                .child(
+                    Text::new(a, self.inspector_tab.label())
+                        .role(TextRole::Caption)
+                        .medium(true),
+                )
+        };
 
         let right_actions = div()
             .flex_none()
@@ -474,7 +638,7 @@ impl RedcodeDesktop {
                 a,
                 "wb-move-down",
                 RcIcon::ArrowDownToLine,
-                "Move active tab to bottom split",
+                "Move to bottom split",
                 self.workbench_split_open,
                 false,
                 cx.listener(|app, _, window, cx| {
@@ -485,7 +649,7 @@ impl RedcodeDesktop {
                 a,
                 "wb-split-bottom",
                 RcIcon::LayoutBottom,
-                "Toggle bottom split pane",
+                "Toggle bottom split",
                 self.workbench_split_open,
                 false,
                 cx.listener(|app, _, window, cx| {
@@ -510,11 +674,22 @@ impl RedcodeDesktop {
                 cx.listener(|app, _, _, cx| {
                     app.toggle_workbench_expanded(cx);
                 }),
+            ))
+            .child(icon_button(
+                a,
+                "wb-close-pane",
+                RcIcon::Close,
+                "Close workbench",
+                false,
+                false,
+                cx.listener(|app, _, _, cx| {
+                    app.toggle_inspector(cx);
+                }),
             ));
 
-        let tab_bar = div()
+        let header = div()
             .flex_none()
-            .h(px(44.))
+            .h(px(36.))
             .px(s.inset_sm())
             .border_b_1()
             .border_color(p.border.gpui())
@@ -523,7 +698,7 @@ impl RedcodeDesktop {
             .items_center()
             .justify_between()
             .gap(px(6.))
-            .child(tabs_row)
+            .child(header_left)
             .child(right_actions);
 
         let top_body = if self.workbench_launcher_open {
@@ -532,178 +707,35 @@ impl RedcodeDesktop {
             self.render_extension_body(self.inspector_tab, a, cx)
         };
 
-        let mut root = div()
+        let mut main_col = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(div().flex_1().min_h_0().overflow_hidden().child(top_body));
+
+        if self.workbench_split_open {
+            main_col = main_col.child(self.render_workbench_bottom_split(a, cx));
+        }
+
+        div()
             .size_full()
             .min_w_0()
             .min_h_0()
             .bg(p.canvas.gpui())
             .flex()
-            .flex_col()
-            .child(tab_bar)
-            .child(div().flex_1().min_h_0().overflow_hidden().child(top_body));
-
-        if self.workbench_split_open {
-            root = root.child(self.render_workbench_bottom_split(a, cx));
-        }
-
-        root.into_any_element()
-    }
-
-    // ---------- 1. review (legacy stub kept for reference; superseded by render_review_deep) ----------
-    #[allow(dead_code)]
-    fn render_ext_review(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        let p = a.palette();
-        let s = a.spatial();
-        let mut root = div()
-            .id("ext-review-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .p(s.inset_md())
-            .flex()
-            .flex_col()
-            .gap(s.gap_md());
-
-        if self.active_session.diffs.is_empty() {
-            return root
-                .child(
-                    EmptyState::new(a, "ext-review-empty", "No file changes in this session")
-                        .description(
-                            "Modified files from Redcode snapshots appear here with inline review comments.",
-                        ),
-                )
-                .into_any_element();
-        }
-
-        // File picker chips
-        let selected_file = self
-            .active_session
-            .selected_diff_file
-            .clone()
-            .or_else(|| self.active_session.diffs.first().map(|d| d.file.clone()));
-
-        let mut file_chips = div().flex().flex_wrap().gap(px(4.));
-        for (idx, d) in self.active_session.diffs.iter().enumerate() {
-            let f = d.file.clone();
-            let is_sel = selected_file.as_deref() == Some(f.as_str());
-            file_chips = file_chips.child(
-                a.button(
-                    SharedString::from(format!("diff-file-chip-{idx}")),
-                    format!(
-                        "{} (+{} -{})",
-                        directory_basename(&d.file),
-                        d.additions,
-                        d.deletions
-                    ),
-                    ButtonStyle::Segment { selected: is_sel },
-                    None,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.active_session.selected_diff_file = Some(f.clone());
-                    cx.notify();
-                })),
-            );
-        }
-        root = root.child(file_chips);
-
-        // Inline review comment input -> Composer
-        if let Some(target_file) = selected_file.clone() {
-            let f_add = target_file.clone();
-            root = root.child(
-                Card::new(a)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(s.gap_sm())
-                            .child(div().flex_1().min_w_0().child(a.field(
-                                "review-comment-input",
-                                &self.review_comment_input,
-                                "Review comment",
-                            )))
-                            .child(
-                                Button::new(a, "btn-add-review-comment", "Comment")
-                                    .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.add_review_comment(f_add.clone(), window, cx);
-                                    })),
-                            ),
-                    )
-                    .when(!self.active_session.review_comments.is_empty(), |card| {
-                        let mut col = div()
-                            .pt(s.gap_sm())
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.));
-                        for c in &self.active_session.review_comments {
-                            col = col.child(
-                                Text::new(a, format!("• {}: {}", c.file, c.body))
-                                    .role(TextRole::Caption),
-                            );
-                        }
-                        col = col.child(
-                            Button::new(
-                                a,
-                                "btn-send-review-comments",
-                                format!(
-                                    "Send {} comment(s) to Composer",
-                                    self.active_session.review_comments.len()
-                                ),
-                            )
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.send_review_comments_to_composer(window, cx);
-                            })),
-                        );
-                        card.child(col)
-                    }),
-            );
-        }
-
-        // Diff cards
-        for (idx, diff) in self.active_session.diffs.iter().enumerate() {
-            if let Some(ref sel) = selected_file
-                && &diff.file != sel
-            {
-                continue;
-            }
-            let (lines, _truncated) = parse_unified_patch(&diff.patch, 220);
-            let widget = Diff::new(a, lines);
-            root = root.child(
-                div()
-                    .id(SharedString::from(format!("diff-view-{idx}")))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(Text::new(a, diff.file.clone()).role(TextRole::Code))
-                            .child(
-                                Text::new(a, format!("+{} -{}", diff.additions, diff.deletions))
-                                    .role(TextRole::Caption)
-                                    .muted(true),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .rounded(a.radius())
-                            .border_1()
-                            .border_color(p.border.gpui())
-                            .overflow_hidden()
-                            .child(widget),
-                    ),
-            );
-        }
-
-        root.into_any_element()
+            .flex_row()
+            .child(main_col)
+            .child(self.render_workbench_rail(a, cx))
+            .into_any_element()
     }
 
     // ---------- 2. terminal (Multi-tab interactive WebSocket PTY + Shell fallback) ----------
     fn render_ext_terminal(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let p = a.palette();
         let s = a.spatial();
         let mut root = div()
             .id("ext-terminal-scroll")
@@ -715,7 +747,74 @@ impl RedcodeDesktop {
             .gap(s.gap_md());
 
         // Interactive WebSocket PTY tabs bar
-        let mut pty_bar = div()
+        let mut pty_tabs = div().flex().flex_wrap().items_center().gap(px(4.));
+        for pty in &self.active_session.ptys {
+            let id = pty.info.id.clone();
+            let id_close = id.clone();
+            let active = self.active_session.active_pty_id.as_deref() == Some(id.as_str());
+            let title = pty
+                .info
+                .title
+                .clone()
+                .unwrap_or_else(|| truncate_chars(&pty.info.id, 12));
+            pty_tabs = pty_tabs.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(
+                        KitButton::new(SharedString::from(format!("pty-tab-{id}")))
+                            .ghost()
+                            .compact()
+                            .with_size(Size::XSmall)
+                            .selected(active)
+                            .toggled(active)
+                            .h(px(26.))
+                            .px(px(6.))
+                            .rounded(a.radius())
+                            .when(active, |btn| btn.bg(p.selected.gpui()))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.active_session.active_pty_id = Some(id.clone());
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .child(
+                                        div()
+                                            .size(px(6.))
+                                            .flex_none()
+                                            .rounded_full()
+                                            .bg(if pty.connected {
+                                                p.success.gpui()
+                                            } else {
+                                                p.muted.gpui()
+                                            }),
+                                    )
+                                    .child(
+                                        Text::new(a, title)
+                                            .role(TextRole::Caption)
+                                            .medium(active),
+                                    ),
+                            ),
+                    )
+                    .child(icon_button(
+                        a,
+                        SharedString::from(format!("pty-close-{id_close}")),
+                        RcIcon::Close,
+                        "Close PTY session",
+                        false,
+                        false,
+                        cx.listener(move |app, _, window, cx| {
+                            app.close_pty_tab(id_close.clone(), window, cx);
+                        }),
+                    )),
+            );
+        }
+
+        let pty_bar = div()
             .flex()
             .flex_wrap()
             .items_center()
@@ -724,61 +823,22 @@ impl RedcodeDesktop {
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
-                    .gap(px(4.))
-                    .child(Eyebrow::new(a, "Interactive PTY (WebSocket)"))
-                    .child(
-                        Button::new(a, "btn-new-pty", "+ New PTY")
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.create_and_connect_pty(window, cx);
-                            })),
-                    ),
-            );
-
-        let mut pty_tabs = div().flex().flex_wrap().gap(px(4.));
-        for pty in &self.active_session.ptys {
-            let id = pty.info.id.clone();
-            let id_close = id.clone();
-            let active = self.active_session.active_pty_id.as_deref() == Some(id.as_str());
-            let title = format!(
-                "{}{}",
-                if pty.connected { "● " } else { "○ " },
-                pty.info
-                    .title
-                    .clone()
-                    .unwrap_or_else(|| truncate_chars(&pty.info.id, 12))
-            );
-            pty_tabs = pty_tabs.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(
-                        a.button(
-                            SharedString::from(format!("pty-tab-{id}")),
-                            title,
-                            ButtonStyle::Segment { selected: active },
-                            None,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.active_session.active_pty_id = Some(id.clone());
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        Button::new(a, SharedString::from(format!("pty-close-{id_close}")), "×")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.close_pty_tab(id_close.clone(), window, cx);
-                            })),
-                    ),
-            );
-        }
-        pty_bar = pty_bar.child(pty_tabs);
+                    .gap(px(6.))
+                    .child(Eyebrow::new(a, "Interactive PTY"))
+                    .child(icon_button(
+                        a,
+                        "btn-new-pty",
+                        RcIcon::Plus,
+                        "New PTY session",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.create_and_connect_pty(window, cx);
+                        }),
+                    )),
+            )
+            .child(pty_tabs);
         root = root.child(pty_bar);
 
         if let Some(active_pty) = self
@@ -795,54 +855,60 @@ impl RedcodeDesktop {
                 div()
                     .flex()
                     .items_center()
-                    .gap(s.gap_sm())
+                    .gap(px(4.))
                     .child(div().flex_1().min_w_0().child(a.field(
                         "pty-stdin-input",
                         &self.pty_input,
                         "PTY stdin",
                     )))
                     .child(
-                        Button::new(a, "btn-pty-send", "Send ↵")
+                        Button::new(a, "btn-pty-send", "Send")
                             .variant(ButtonVariant::Primary)
                             .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.send_active_pty_line(window, cx);
                             })),
                     )
-                    .child(
-                        Button::new(a, "btn-pty-ctrlc", "Ctrl+C")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                if let Some(p) = app
-                                    .active_session
-                                    .ptys
-                                    .iter()
-                                    .find(|p| p.info.id == pty_id_sig)
-                                    && let Some(tx) = p.stdin_tx.as_ref()
-                                {
-                                    let _ = tx.send("\x03".into());
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new(a, "btn-pty-ctrld", "Ctrl+D")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                if let Some(p) = app
-                                    .active_session
-                                    .ptys
-                                    .iter()
-                                    .find(|p| p.info.id == pty_id_eof)
-                                    && let Some(tx) = p.stdin_tx.as_ref()
-                                {
-                                    let _ = tx.send("\x04".into());
-                                }
-                                cx.notify();
-                            })),
-                    ),
+                    .child(icon_button(
+                        a,
+                        "btn-pty-ctrlc",
+                        RcIcon::Stop,
+                        "Send Ctrl+C (SIGINT)",
+                        false,
+                        false,
+                        cx.listener(move |app, _, _, cx| {
+                            if let Some(p) = app
+                                .active_session
+                                .ptys
+                                .iter()
+                                .find(|p| p.info.id == pty_id_sig)
+                                && let Some(tx) = p.stdin_tx.as_ref()
+                            {
+                                let _ = tx.send("\x03".into());
+                            }
+                            cx.notify();
+                        }),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "btn-pty-ctrld",
+                        RcIcon::Close,
+                        "Send Ctrl+D (EOF)",
+                        false,
+                        false,
+                        cx.listener(move |app, _, _, cx| {
+                            if let Some(p) = app
+                                .active_session
+                                .ptys
+                                .iter()
+                                .find(|p| p.info.id == pty_id_eof)
+                                && let Some(tx) = p.stdin_tx.as_ref()
+                            {
+                                let _ = tx.send("\x04".into());
+                            }
+                            cx.notify();
+                        }),
+                    )),
             );
         }
 
@@ -953,48 +1019,49 @@ impl RedcodeDesktop {
                                     .rsplit_once(['/', '\\'])
                                     .map(|(head, _)| head.to_owned())
                                     .unwrap_or_default();
-                                r.child(
-                                    Button::new(a, "fs-up", ".. Up")
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.open_fs_directory(parent.clone(), window, cx);
-                                        })),
-                                )
-                            })
-                            .child(
-                                Button::new(
+                                r.child(icon_button(
                                     a,
-                                    "fs-toggle-changes",
-                                    if self.file_tree_changes_only {
-                                        "Changes Only"
-                                    } else {
-                                        "All Files"
-                                    },
-                                )
-                                .variant(if self.file_tree_changes_only {
-                                    ButtonVariant::Primary
+                                    "fs-up",
+                                    RcIcon::ArrowUp,
+                                    "Parent directory",
+                                    false,
+                                    false,
+                                    cx.listener(move |app, _, window, cx| {
+                                        app.open_fs_directory(parent.clone(), window, cx);
+                                    }),
+                                ))
+                            })
+                            .child(icon_button(
+                                a,
+                                "fs-toggle-changes",
+                                RcIcon::Review,
+                                if self.file_tree_changes_only {
+                                    "Changes only (click to show all files)"
                                 } else {
-                                    ButtonVariant::Ghost
-                                })
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(|app, _, _, cx| {
+                                    "Filter changed files only"
+                                },
+                                self.file_tree_changes_only,
+                                false,
+                                cx.listener(|app, _, _, cx| {
                                     app.file_tree_changes_only = !app.file_tree_changes_only;
                                     cx.notify();
-                                })),
-                            )
-                            .child(
-                                Button::new(a, "fs-refresh", "Refresh")
-                                    .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.load_inspector_tab_data(
-                                            InspectorTab::File,
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                            ),
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "fs-refresh",
+                                RcIcon::Refresh,
+                                "Refresh file tree",
+                                false,
+                                false,
+                                cx.listener(|app, _, window, cx| {
+                                    app.load_inspector_tab_data(
+                                        InspectorTab::File,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            )),
                     ),
             );
 
@@ -1163,114 +1230,6 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    // ---------- 5. details (Session metadata, Artifacts, Export & Share) ----------
-    #[allow(dead_code)]
-    fn render_ext_details(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        let s = a.spatial();
-        let current = self
-            .selected_session_id
-            .as_deref()
-            .and_then(|id| self.sessions.iter().find(|s| s.id == id));
-
-        let mut root = div()
-            .id("ext-details-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .p(s.inset_md())
-            .flex()
-            .flex_col()
-            .gap(s.gap_md());
-
-        if let Some(ses) = current {
-            let model_str = ses
-                .model
-                .as_ref()
-                .and_then(|m| m.model_id.clone())
-                .unwrap_or_else(|| "default".into());
-            let props = PropertyPanel::new(a)
-                .title("Session Details")
-                .property("ID", ses.id.clone())
-                .property("Title", session_display_title(ses))
-                .property("Directory", ses.location.directory.clone())
-                .property("Agent", ses.agent.clone().unwrap_or_else(|| "build".into()))
-                .property("Model", model_str)
-                .property(
-                    "Cost",
-                    ses.cost
-                        .map(|c| format!("${c:.4}"))
-                        .unwrap_or_else(|| "$0.00".into()),
-                )
-                .property(
-                    "Share URL",
-                    ses.share
-                        .as_ref()
-                        .map(|sh| sh.url.clone())
-                        .unwrap_or_else(|| "Not shared".into()),
-                );
-            root = root.child(props).child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(s.gap_sm())
-                    .child(
-                        Button::new(a, "btn-export-session", "Export JSON")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.export_active_session(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new(a, "btn-share-session", "Share Link")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.share_active_session(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new(a, "btn-copy-sid", "Copy ID")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.copy_active_session_id(cx);
-                            })),
-                    ),
-            );
-        }
-
-        root = root.child(Eyebrow::new(a, "Published Artifacts (/artifact)"));
-        if self.active_session.artifacts.is_empty() {
-            root = root.child(
-                Text::new(a, "No artifacts published in this session.")
-                    .role(TextRole::Caption)
-                    .muted(true),
-            );
-        } else {
-            for art in &self.active_session.artifacts {
-                root = root.child(
-                    Card::new(a)
-                        .child(
-                            Text::new(
-                                a,
-                                art.title
-                                    .clone()
-                                    .or_else(|| art.name.clone())
-                                    .unwrap_or_else(|| art.id.clone()),
-                            )
-                            .role(TextRole::Body)
-                            .medium(true),
-                        )
-                        .when_some(art.path.clone(), |c, path| {
-                            c.child(Text::new(a, path).role(TextRole::Code).muted(true))
-                        }),
-                );
-            }
-        }
-
-        root.into_any_element()
-    }
-
     // ---------- 6. execution (Execution graph, Subagents, Monitors) ----------
     fn render_ext_execution(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
@@ -1386,16 +1345,21 @@ impl RedcodeDesktop {
             );
         } else {
             for (idx, m) in self.active_session.monitors.iter().enumerate() {
+                let raw_op = m
+                    .summary
+                    .as_deref()
+                    .filter(|v| !v.trim().is_empty())
+                    .or_else(|| m.name.as_deref().filter(|v| !v.trim().is_empty()))
+                    .unwrap_or(&m.id);
+                let title = format_monitor_title(raw_op);
                 root = root.child(
                     Card::new(a).child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(
-                                Text::new(a, m.name.clone().unwrap_or_else(|| m.id.clone()))
-                                    .role(TextRole::Body),
-                            )
+                            .gap(s.gap_sm())
+                            .child(Text::new(a, title).role(TextRole::Body))
                             .child(
                                 Badge::new(
                                     a,
@@ -1421,68 +1385,6 @@ impl RedcodeDesktop {
         }
 
         root.into_any_element()
-    }
-
-    // ---------- 7. delivery (Git VCS, PR Review, Worktrees) ----------
-    #[allow(dead_code)]
-    fn render_ext_delivery(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        let s = a.spatial();
-        let vcs = self.active_session.vcs.as_ref();
-        let props = PropertyPanel::new(a)
-            .title("Git & Delivery Status")
-            .property(
-                "Branch",
-                vcs.and_then(|v| v.branch.clone())
-                    .unwrap_or_else(|| "—".into()),
-            )
-            .property(
-                "Remote",
-                vcs.and_then(|v| v.remote.clone())
-                    .unwrap_or_else(|| "origin".into()),
-            )
-            .property(
-                "Working tree",
-                match vcs.and_then(|v| v.dirty) {
-                    Some(true) => "Modified",
-                    Some(false) => "Clean",
-                    None => "Unknown",
-                },
-            )
-            .property("Changed files", self.active_session.diffs.len().to_string())
-            .property("Worktrees", self.worktrees.len().to_string());
-
-        div()
-            .id("ext-delivery-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .p(s.inset_md())
-            .flex()
-            .flex_col()
-            .gap(s.gap_md())
-            .child(props)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(s.gap_sm())
-                    .child(
-                        Button::new(a, "btn-delivery-pr-review", "Run PR Review Agent")
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.create_session_in(None, Some("review"), window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new(a, "btn-delivery-refresh", "Refresh VCS")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_inspector_tab_data(InspectorTab::Delivery, window, cx);
-                            })),
-                    ),
-            )
-            .into_any_element()
     }
 
     // ---------- 8. btw (Parallel /btw side-question scratchpad) ----------
@@ -1680,7 +1582,8 @@ impl RedcodeDesktop {
 
         let sub_header = div()
             .flex_none()
-            .px(s.inset_md())
+            .h(px(36.))
+            .px(s.inset_sm())
             .border_b_1()
             .border_color(p.border.gpui())
             .flex()
@@ -1688,43 +1591,64 @@ impl RedcodeDesktop {
             .justify_between()
             .child(
                 div()
+                    .h_full()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(2.))
                     .child(
-                        a.button(
-                            "creator-sub-visual",
-                            "Visual",
-                            ButtonStyle::Segment {
-                                selected: visual_active,
-                            },
-                            None,
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.creator_subtab = 0;
-                            cx.notify();
-                        })),
+                        div()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .border_b_2()
+                            .border_color(if visual_active {
+                                p.ink.gpui()
+                            } else {
+                                transparent_black()
+                            })
+                            .child(icon_button(
+                                a,
+                                "creator-sub-visual",
+                                RcIcon::Layers,
+                                "Visual components",
+                                visual_active,
+                                false,
+                                cx.listener(|app, _, _, cx| {
+                                    app.creator_subtab = 0;
+                                    cx.notify();
+                                }),
+                            )),
                     )
                     .child(
-                        a.button(
-                            "creator-sub-plugins",
-                            "Plugins",
-                            ButtonStyle::Segment {
-                                selected: plugins_active,
-                            },
-                            None,
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.creator_subtab = 1;
-                            cx.notify();
-                        })),
+                        div()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .border_b_2()
+                            .border_color(if plugins_active {
+                                p.ink.gpui()
+                            } else {
+                                transparent_black()
+                            })
+                            .child(icon_button(
+                                a,
+                                "creator-sub-plugins",
+                                RcIcon::Extensions,
+                                "Project plugins",
+                                plugins_active,
+                                false,
+                                cx.listener(|app, _, _, cx| {
+                                    app.creator_subtab = 1;
+                                    cx.notify();
+                                }),
+                            )),
                     ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(2.))
                     .child(icon_button(
                         a,
                         "btn-refresh-creator",
@@ -1736,14 +1660,17 @@ impl RedcodeDesktop {
                             app.load_inspector_tab_data(InspectorTab::Creator, window, cx);
                         }),
                     ))
-                    .child(
-                        Button::new(a, "btn-creator-create", "+ Create")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.switch_agent("creator".into(), window, cx);
-                            })),
-                    ),
+                    .child(icon_button(
+                        a,
+                        "btn-creator-create",
+                        RcIcon::Plus,
+                        "Create with Creator agent",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.switch_agent("creator".into(), window, cx);
+                        }),
+                    )),
             );
 
         let project_bar = div()

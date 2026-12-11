@@ -2,13 +2,13 @@
 //! and icon parity with `packages/app/src/` using zero hardcoded colors.
 
 use crate::app::{
-    CycleAgent, CycleAgentReverse, EnterShellMode, ExitShellMode, InterruptSession,
-    NewDraftSession, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop, RefreshAll,
-    ReopenClosedTab, SendPrompt, SendPromptAlternate, ToggleAutoApprove, ToggleSidebar,
+    AttachFiles, CycleAgent, CycleAgentReverse, EnterShellMode, ExitShellMode, InterruptSession,
+    NewDraftSession, OpenSettings, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop,
+    RefreshAll, ReopenClosedTab, SendPrompt, SendPromptAlternate, ToggleAutoApprove, ToggleSidebar,
     ToggleThreadSearch, ToggleWorkbench,
 };
 use crate::composer::{
-    ComposerMode, ComposerPopup, agent_mode_description, agent_series_role, detect_composer_popup,
+    ComposerMode, ComposerPopup, agent_mode_description, agent_series_role,
     filter_mentions, filter_slash_commands, primary_writing_modes,
 };
 use crate::composer_media::{
@@ -31,8 +31,8 @@ use reddb_design_system_gpui::{
     Appearance, ControlSize, Scheme, TextRole,
     app::{CommandPalette, OpenCommandPalette, SidebarPanel, SplitView},
     base::{
-        Alert, Badge, Button, ButtonVariant, Card, EmptyState, Eyebrow, StatusIndicator, Text,
-        Tone,
+        Alert, Badge, Button, ButtonVariant, Card, Dialog, DialogSize, EmptyState, Eyebrow,
+        StatusIndicator, Text, Tone,
     },
     gpui::{
         component::{
@@ -50,6 +50,7 @@ impl Render for RedcodeDesktop {
         let a = self.skin.clone();
         let palette_actions = self.build_palette_actions(cx);
         let palette_entity = cx.entity().downgrade();
+        let settings_modal_entity = cx.entity().downgrade();
         let titlebar = self.render_titlebar(&a, cx);
         let body = self.render_application_workspace(&a, window, cx);
 
@@ -93,9 +94,18 @@ impl Render for RedcodeDesktop {
             .on_action(cx.listener(|app, _: &ReopenClosedTab, window, cx| {
                 app.reopen_closed_tab(window, cx);
             }))
-            .on_action(cx.listener(|app, _: &ToggleThreadSearch, _, cx| {
+            .on_action(cx.listener(|app, _: &OpenSettings, _, cx| {
+                app.toggle_settings_modal(cx);
+            }))
+            .on_action(cx.listener(|app, _: &AttachFiles, window, cx| {
+                app.pick_composer_attachments(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ToggleThreadSearch, window, cx| {
                 app.thread_search_open = !app.thread_search_open;
-                if !app.thread_search_open {
+                if app.thread_search_open {
+                    app.thread_search_input
+                        .update(cx, |st, cx| st.focus(window, cx));
+                } else {
                     app.thread_search_match_index = 0;
                 }
                 cx.notify();
@@ -111,7 +121,17 @@ impl Render for RedcodeDesktop {
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &InterruptSession, window, cx| {
-                if app.palette_open {
+                if app.settings_modal_open {
+                    app.settings_modal_open = false;
+                    cx.notify();
+                } else if app.recording_shortcut_id.is_some() {
+                    app.recording_shortcut_id = None;
+                    cx.notify();
+                } else if app.renaming_session_id.is_some() {
+                    app.cancel_rename_session(cx);
+                } else if app.active_composer_popup(cx).is_some() {
+                    app.dismiss_composer_popup(cx);
+                } else if app.palette_open {
                     app.palette_open = false;
                     cx.notify();
                 } else if app.intelligence_dialog_open {
@@ -157,6 +177,26 @@ impl Render for RedcodeDesktop {
                     },
                 )
                 .placeholder("Type a command or jump to a session…"),
+            )
+            .child(
+                Dialog::new(&a, "redcode-settings-modal", "Settings")
+                    .size(DialogSize::Wide)
+                    .open(self.settings_modal_open)
+                    .on_open_change(move |open, _, cx| {
+                        let open = *open;
+                        let _ = settings_modal_entity.update(cx, |app, cx| {
+                            app.settings_modal_open = open;
+                            cx.notify();
+                        });
+                    })
+                    .when(self.settings_modal_open, |dlg| {
+                        dlg.content(
+                            div()
+                                .w_full()
+                                .h(px(620.))
+                                .child(self.render_full_settings_page(&a, cx)),
+                        )
+                    }),
             )
     }
 }
@@ -321,43 +361,7 @@ impl RedcodeDesktop {
             );
         }
 
-        let active_tab_move = if self.page == Page::Threads && tab_ids.len() > 1 {
-            self.selected_session_id
-                .as_deref()
-                .and_then(|sid| tab_ids.iter().position(|id| id == sid))
-                .map(|pos| (tab_ids[pos].clone(), pos, tab_ids.len()))
-        } else {
-            None
-        };
-
         tab_strip = tab_strip
-            .when_some(active_tab_move, |row, (sid, pos, len)| {
-                let sid_left = sid.clone();
-                let sid_right = sid;
-                row.child(div().mx(px(2.)).w(px(1.)).h(px(14.)).bg(p.border.gpui()))
-                    .child(icon_button(
-                        a,
-                        "tb-tab-move-left",
-                        RcIcon::ArrowLeft,
-                        "Move tab left",
-                        false,
-                        pos == 0,
-                        cx.listener(move |app, _, _, cx| {
-                            app.move_open_tab(sid_left.clone(), -1, cx);
-                        }),
-                    ))
-                    .child(icon_button(
-                        a,
-                        "tb-tab-move-right",
-                        RcIcon::ArrowRight,
-                        "Move tab right",
-                        false,
-                        pos + 1 >= len,
-                        cx.listener(move |app, _, _, cx| {
-                            app.move_open_tab(sid_right.clone(), 1, cx);
-                        }),
-                    ))
-            })
             .child(icon_button(
                 a,
                 "tb-new-session",
@@ -473,6 +477,17 @@ impl RedcodeDesktop {
                         false,
                         cx.listener(|app, _, _, cx| {
                             app.toggle_scheme(cx);
+                        }),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "tb-settings",
+                        RcIcon::Settings,
+                        "Settings (Ctrl+,)",
+                        self.settings_modal_open,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.toggle_settings_modal(cx);
                         }),
                     )),
             )
@@ -813,6 +828,63 @@ impl RedcodeDesktop {
                 let content = if self.selected_session_id.is_some() {
                     self.render_thread_with_inspector(a, window, cx)
                 } else {
+                    let empty_state = if let ConnectionState::Disconnected(ref reason) = self.connection {
+                        let desc = if reason.trim().is_empty() {
+                            "Unable to reach the RedCode daemon. Start the local daemon, retry connecting, or adjust server settings."
+                                .to_owned()
+                        } else {
+                            format!(
+                                "Unable to reach the RedCode daemon ({}). Start the local daemon, retry connecting, or adjust server settings.",
+                                truncate_chars(reason.trim(), 120)
+                            )
+                        };
+                        EmptyState::new(a, "workspace-daemon-offline", "RedCode Daemon Offline")
+                            .description(desc)
+                            .action(
+                                Button::new(
+                                    a,
+                                    "offline-start-daemon",
+                                    if self.starting_daemon {
+                                        "Starting…"
+                                    } else {
+                                        "Start Local Daemon"
+                                    },
+                                )
+                                .variant(ButtonVariant::Primary)
+                                .size(ControlSize::Sm)
+                                .disabled(self.starting_daemon)
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.start_local_daemon(window, cx);
+                                })),
+                            )
+                            .action(
+                                Button::new(a, "offline-retry-connection", "Retry Connection")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.refresh_all(window, cx);
+                                    })),
+                            )
+                            .action(
+                                Button::new(a, "offline-server-settings", "Server Settings")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.select_settings_section(
+                                            SettingsSection::Servers,
+                                            window,
+                                            cx,
+                                        );
+                                        app.settings_modal_open = true;
+                                        cx.notify();
+                                    })),
+                            )
+                    } else {
+                        EmptyState::new(a, "workspace-empty-sessions", "No session open")
+                            .description(
+                                "Pick a session from the sidebar, press +, or open a project folder.",
+                            )
+                    };
                     div()
                         .size_full()
                         .bg(a.palette().sunken.gpui())
@@ -828,14 +900,11 @@ impl RedcodeDesktop {
                                 .items_center()
                                 .justify_center()
                                 .child(
-                                    EmptyState::new(
-                                        a,
-                                        "workspace-empty-sessions",
-                                        "No session open",
-                                    )
-                                    .description(
-                                        "Pick a session from the sidebar, press +, or open a project folder.",
-                                    ),
+                                    div()
+                                        .w_full()
+                                        .max_w(px(520.))
+                                        .px(a.spatial().inset_lg())
+                                        .child(empty_state),
                                 ),
                         )
                         .into_any_element()
@@ -898,8 +967,14 @@ impl RedcodeDesktop {
                 "Search in conversation (Ctrl+F)",
                 self.thread_search_open,
                 false,
-                cx.listener(|app, _, _, cx| {
+                cx.listener(|app, _, window, cx| {
                     app.thread_search_open = !app.thread_search_open;
+                    if app.thread_search_open {
+                        app.thread_search_input
+                            .update(cx, |st, cx| st.focus(window, cx));
+                    } else {
+                        app.thread_search_match_index = 0;
+                    }
                     cx.notify();
                 }),
             ))
@@ -1747,6 +1822,9 @@ impl RedcodeDesktop {
         let review_active = self.inspector_open
             && !self.workbench_launcher_open
             && self.inspector_tab == InspectorTab::Review;
+        let context_active = self.inspector_open
+            && !self.workbench_launcher_open
+            && self.inspector_tab == InspectorTab::Context;
         let browser_active = self.inspector_open
             && !self.workbench_launcher_open
             && self.inspector_tab == InspectorTab::Browser;
@@ -1781,7 +1859,7 @@ impl RedcodeDesktop {
                             .child(icon_button(
                                 a,
                                 "hdr-project-btn",
-                                RcIcon::Monitor,
+                                RcIcon::Folder,
                                 format!("Open folder: {}", session.location.directory),
                                 false,
                                 false,
@@ -1865,41 +1943,6 @@ impl RedcodeDesktop {
                                 row.child(
                                     StatusIndicator::new(a, "Waiting approval").tone(Tone::Warning),
                                 )
-                            })
-                            .when(!is_running && !has_pending_requests, |row| {
-                                row.child(
-                                    KitButton::new("hdr-install-plugin")
-                                        .outline()
-                                        .compact()
-                                        .with_size(Size::XSmall)
-                                        .h(px(24.))
-                                        .px(px(8.))
-                                        .rounded(a.radius())
-                                        .bg(p.raised.gpui())
-                                        .border_color(p.border.gpui())
-                                        .text_color(p.ink.gpui())
-                                        .tooltip("Browse and install Creator plugins")
-                                        .on_click(cx.listener(|app, _, window, cx| {
-                                            app.creator_subtab = 1;
-                                            app.open_inspector_ext(
-                                                InspectorTab::Creator,
-                                                window,
-                                                cx,
-                                            );
-                                        }))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(5.))
-                                                .child(RcIcon::Extensions.render(px(12.)))
-                                                .child(
-                                                    Text::new(a, "Install plugin")
-                                                        .role(TextRole::Caption)
-                                                        .medium(true),
-                                                ),
-                                        ),
-                                )
                             }),
                     )
                     .child(
@@ -1937,12 +1980,83 @@ impl RedcodeDesktop {
                                 "Search in conversation (Ctrl+F)",
                                 self.thread_search_open,
                                 false,
-                                cx.listener(|app, _, _, cx| {
+                                cx.listener(|app, _, window, cx| {
                                     app.thread_search_open = !app.thread_search_open;
-                                    if !app.thread_search_open {
+                                    if app.thread_search_open {
+                                        app.thread_search_input
+                                            .update(cx, |st, cx| st.focus(window, cx));
+                                    } else {
                                         app.thread_search_match_index = 0;
                                     }
                                     cx.notify();
+                                }),
+                            ))
+                            .child(div().mx(px(3.)).w(px(1.)).h(px(16.)).bg(p.border.gpui()))
+                            .child(icon_button_with_count(
+                                a,
+                                "tb-review",
+                                if review_active {
+                                    RcIcon::ReviewActive
+                                } else {
+                                    RcIcon::Review
+                                },
+                                "Toggle review & changes",
+                                diff_count,
+                                review_active,
+                                cx.listener(|app, _, window, cx| {
+                                    app.toggle_inspector_ext(InspectorTab::Review, window, cx);
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "tb-term",
+                                if term_active {
+                                    RcIcon::TerminalActive
+                                } else {
+                                    RcIcon::Terminal
+                                },
+                                "Toggle terminal",
+                                term_active,
+                                false,
+                                cx.listener(|app, _, window, cx| {
+                                    app.toggle_inspector_ext(InspectorTab::Terminal, window, cx);
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "tb-files",
+                                if file_active {
+                                    RcIcon::FileTreeActive
+                                } else {
+                                    RcIcon::FileTree
+                                },
+                                "Toggle file tree",
+                                file_active,
+                                false,
+                                cx.listener(|app, _, window, cx| {
+                                    app.toggle_inspector_ext(InspectorTab::File, window, cx);
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "tb-context",
+                                RcIcon::Layers,
+                                "Toggle context window",
+                                context_active,
+                                false,
+                                cx.listener(|app, _, window, cx| {
+                                    app.toggle_inspector_ext(InspectorTab::Context, window, cx);
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "tb-browser",
+                                RcIcon::Globe,
+                                "Toggle browser panel",
+                                browser_active,
+                                false,
+                                cx.listener(|app, _, window, cx| {
+                                    app.toggle_inspector_ext(InspectorTab::Browser, window, cx);
                                 }),
                             ))
                             .child(icon_button(
@@ -1965,62 +2079,6 @@ impl RedcodeDesktop {
                                 false,
                                 cx.listener(|app, _, window, cx| {
                                     app.toggle_inspector_ext(InspectorTab::Creator, window, cx);
-                                }),
-                            ))
-                            .child(icon_button(
-                                a,
-                                "tb-term",
-                                if term_active {
-                                    RcIcon::TerminalActive
-                                } else {
-                                    RcIcon::Terminal
-                                },
-                                "Toggle terminal",
-                                term_active,
-                                false,
-                                cx.listener(|app, _, window, cx| {
-                                    app.toggle_inspector_ext(InspectorTab::Terminal, window, cx);
-                                }),
-                            ))
-                            .child(icon_button_with_count(
-                                a,
-                                "tb-review",
-                                if review_active {
-                                    RcIcon::ReviewActive
-                                } else {
-                                    RcIcon::Review
-                                },
-                                "Toggle review & changes",
-                                diff_count,
-                                review_active,
-                                cx.listener(|app, _, window, cx| {
-                                    app.toggle_inspector_ext(InspectorTab::Review, window, cx);
-                                }),
-                            ))
-                            .child(icon_button(
-                                a,
-                                "tb-browser",
-                                RcIcon::Globe,
-                                "Toggle browser panel",
-                                browser_active,
-                                false,
-                                cx.listener(|app, _, window, cx| {
-                                    app.toggle_inspector_ext(InspectorTab::Browser, window, cx);
-                                }),
-                            ))
-                            .child(icon_button(
-                                a,
-                                "tb-files",
-                                if file_active {
-                                    RcIcon::FileTreeActive
-                                } else {
-                                    RcIcon::FileTree
-                                },
-                                "Toggle file tree",
-                                file_active,
-                                false,
-                                cx.listener(|app, _, window, cx| {
-                                    app.toggle_inspector_ext(InspectorTab::File, window, cx);
                                 }),
                             ))
                             .child(div().mx(px(3.)).w(px(1.)).h(px(16.)).bg(p.border.gpui()))
@@ -2373,7 +2431,7 @@ impl RedcodeDesktop {
         };
 
         let draft_now = self.composer_input.read(cx).value().to_string();
-        let active_popup = detect_composer_popup(&draft_now, self.composer_mode);
+        let active_popup = self.active_composer_popup(cx);
         let is_shell_mode = self.composer_mode == ComposerMode::Shell;
         let draft_mentions = if is_shell_mode {
             Vec::new()
@@ -2426,11 +2484,7 @@ impl RedcodeDesktop {
                 move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
                         app.composer_mode = ComposerMode::Normal;
-                        app.composer_input
-                            .update(cx, |f, cx| f.set_value("/", window, cx));
-                        app.composer_input
-                            .update(cx, |f, cx| f.focus(window, cx));
-                        cx.notify();
+                        app.set_composer_text_and_focus("/".to_owned(), window, cx);
                     });
                 }
             }),
@@ -2445,11 +2499,7 @@ impl RedcodeDesktop {
                         } else {
                             format!("{cur} @")
                         };
-                        app.composer_input
-                            .update(cx, |f, cx| f.set_value(next, window, cx));
-                        app.composer_input
-                            .update(cx, |f, cx| f.focus(window, cx));
-                        cx.notify();
+                        app.set_composer_text_and_focus(next, window, cx);
                     });
                 }
             }),
@@ -2545,11 +2595,22 @@ impl RedcodeDesktop {
                     })
                     .child({
                         let drop_border = p.primary.gpui();
+                        let font_family = if is_shell_mode {
+                            a.mono_family()
+                        } else {
+                            a.sans_family()
+                        };
+                        let text_size = a.text_size(if is_shell_mode {
+                            TextRole::Code
+                        } else {
+                            TextRole::Body
+                        });
+                        let paste_weak = cx.entity().downgrade();
                         div()
                             .id("composer-drop-zone")
                             .w_full()
-                            .rounded(px(18.))
-                            .bg(p.sunken.gpui())
+                            .rounded(px(16.))
+                            .bg(p.raised.gpui())
                             .border_1()
                             .border_color(composer_border)
                             .drag_over::<ExternalPaths>(move |style, _, _, _| {
@@ -2558,8 +2619,9 @@ impl RedcodeDesktop {
                             .on_drop(cx.listener(|app, paths: &ExternalPaths, window, cx| {
                                 app.handle_dropped_paths(paths.paths().to_vec(), window, cx);
                             }))
-                            .px(px(14.))
-                            .pt(px(11.))
+                            .capture_key_down(cx.listener(Self::handle_composer_key_down))
+                            .px(px(12.))
+                            .pt(px(8.))
                             .pb(px(8.))
                             .flex()
                             .flex_col()
@@ -2595,21 +2657,14 @@ impl RedcodeDesktop {
                             .child(
                                 div()
                                     .id("composer-editor-hitbox")
-                                    .min_h(px(36.))
-                                    .px(px(2.))
-                                    .py(px(2.))
-                                    .cursor_text()
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.composer_input
-                                            .update(cx, |st, cx| st.focus(window, cx));
-                                    }))
+                                    .w_full()
                                     .flex()
                                     .items_start()
                                     .gap(px(6.))
                                     .when(is_shell_mode, |row| {
                                         row.child(
                                             div()
-                                                .pt(px(2.))
+                                                .pt(px(4.))
                                                 .text_size(a.text_size(TextRole::Code))
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(p.primary.gpui())
@@ -2619,6 +2674,7 @@ impl RedcodeDesktop {
                                     .child(
                                         div().flex_1().min_w_0().child(
                                             Textarea::new(&self.composer_input)
+                                                .with_size(Size::Small)
                                                 .aria_label(if is_shell_mode {
                                                     "Shell command input"
                                                 } else {
@@ -2626,15 +2682,19 @@ impl RedcodeDesktop {
                                                 })
                                                 .appearance(false)
                                                 .bordered(false)
-                                                .px_0()
-                                                .py(px(2.))
-                                                .min_h(px(36.))
+                                                .on_paste(move |item, window, cx| {
+                                                    paste_weak
+                                                        .update(cx, |app, cx| {
+                                                            app.handle_composer_paste(
+                                                                item, window, cx,
+                                                            )
+                                                        })
+                                                        .unwrap_or(false)
+                                                })
                                                 .w_full()
-                                                .text_size(a.text_size(if is_shell_mode {
-                                                    TextRole::Code
-                                                } else {
-                                                    TextRole::Body
-                                                })),
+                                                .font_family(font_family)
+                                                .text_size(text_size)
+                                                .text_color(p.ink.gpui()),
                                         ),
                                     ),
                             )
@@ -2770,62 +2830,11 @@ impl RedcodeDesktop {
                                                 },
                                             )
                                             .when(!is_shell_mode, |row| {
-                                                row.child(
-                                                    KitButton::new("composer-auto-approve")
-                                                        .ghost()
-                                                        .compact()
-                                                        .with_size(Size::XSmall)
-                                                        .selected(self.auto_approve)
-                                                        .toggled(self.auto_approve)
-                                                        .h(px(24.))
-                                                        .px(px(6.))
-                                                        .rounded(a.radius())
-                                                        .text_color(if self.auto_approve {
-                                                            p.ink.gpui()
-                                                        } else {
-                                                            p.muted.gpui()
-                                                        })
-                                                        .when(self.auto_approve, |btn| {
-                                                            btn.bg(p.selected.gpui())
-                                                        })
-                                                        .accessibility_label(if self.auto_approve {
-                                                            "Auto-approve enabled"
-                                                        } else {
-                                                            "Ask before running tools"
-                                                        })
-                                                        .tooltip(
-                                                            "Toggle auto-approve (Ctrl+Shift+A)",
-                                                        )
-                                                        .on_click(cx.listener(
-                                                            |app, _, window, cx| {
-                                                                app.toggle_auto_approve(window, cx);
-                                                            },
-                                                        ))
-                                                        .child(
-                                                            div()
-                                                                .flex()
-                                                                .items_center()
-                                                                .gap(px(4.))
-                                                                .child(RcIcon::Shield.render(px(13.)))
-                                                                .child(
-                                                                    Text::new(
-                                                                        a,
-                                                                        if self.auto_approve {
-                                                                            "Auto"
-                                                                        } else {
-                                                                            "Ask"
-                                                                        },
-                                                                    )
-                                                                    .role(TextRole::Caption)
-                                                                    .medium(self.auto_approve)
-                                                                    .muted(!self.auto_approve),
-                                                                )
-                                                                .child(
-                                                                    RcIcon::ChevronDown
-                                                                        .render(px(10.)),
-                                                                ),
-                                                        ),
-                                                )
+                                                row.child(self.render_permission_dropdown(
+                                                    a,
+                                                    "composer-auto-approve",
+                                                    cx,
+                                                ))
                                                 .child(render_voice_capture_control(
                                                     self, a, now_ms, cx,
                                                 ))
@@ -3032,7 +3041,112 @@ impl RedcodeDesktop {
         container.into_any_element()
     }
 
-    fn render_composer_popup(
+    pub(crate) fn handle_composer_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mods = &event.keystroke.modifiers;
+        if mods.control || mods.alt || mods.platform {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        if self.active_composer_popup(cx).is_some() {
+            match key {
+                "up" if !mods.shift => {
+                    self.move_composer_popup_selection(-1, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                "down" if !mods.shift => {
+                    self.move_composer_popup_selection(1, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                "tab" if !mods.shift => {
+                    if self.accept_active_composer_popup(window, cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                "escape" => {
+                    self.dismiss_composer_popup(cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if self.composer_mode == ComposerMode::Shell
+            && key == "backspace"
+            && !mods.shift
+            && self.composer_input.read(cx).value().is_empty()
+        {
+            self.exit_shell_mode(cx);
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
+    pub(crate) fn render_permission_dropdown(
+        &self,
+        a: &Appearance,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let weak = cx.entity().downgrade();
+        let ask_label = if !self.auto_approve {
+            "✓ Ask before running tools"
+        } else {
+            "Ask before running tools"
+        };
+        let auto_label = if self.auto_approve {
+            "✓ Auto-approve tool permissions"
+        } else {
+            "Auto-approve tool permissions"
+        };
+        let items = vec![
+            GhostMenuItem::new(ask_label, {
+                let w = weak.clone();
+                move |window, cx| {
+                    let _ = w.update(cx, |app, cx| {
+                        if app.auto_approve {
+                            app.toggle_auto_approve(window, cx);
+                        }
+                    });
+                }
+            }),
+            GhostMenuItem::new(auto_label, {
+                let w = weak;
+                move |window, cx| {
+                    let _ = w.update(cx, |app, cx| {
+                        if !app.auto_approve {
+                            app.toggle_auto_approve(window, cx);
+                        }
+                    });
+                }
+            }),
+        ];
+        ghost_chip_dropdown(
+            a,
+            id,
+            None,
+            Some(RcIcon::Shield),
+            if self.auto_approve { "Auto" } else { "Ask" },
+            true,
+            self.auto_approve,
+            "Tool permissions (Ctrl+Shift+A)",
+            Anchor::BottomRight,
+            items,
+        )
+    }
+
+    pub(crate) fn render_composer_popup(
         &self,
         a: &Appearance,
         popup: ComposerPopup,
@@ -3054,7 +3168,24 @@ impl RedcodeDesktop {
         match popup {
             ComposerPopup::SlashCommands { query } => {
                 let items = filter_slash_commands(&self.commands, &query);
-                panel = panel.child(Eyebrow::new(a, "Slash Commands (/)"));
+                let selected_idx = if items.is_empty() {
+                    0
+                } else {
+                    self.popup_selected_index.min(items.len() - 1)
+                };
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(s.gap_sm())
+                        .child(Eyebrow::new(a, "Slash Commands (/)"))
+                        .child(
+                            Text::new(a, "↑↓ navigate · Tab/Enter select · Esc dismiss")
+                                .role(TextRole::Caption)
+                                .muted(true),
+                        ),
+                );
                 if items.is_empty() {
                     panel = panel.child(
                         Text::new(a, "No matching commands")
@@ -3064,15 +3195,19 @@ impl RedcodeDesktop {
                 } else {
                     for (idx, cmd) in items.into_iter().enumerate() {
                         let name = cmd.name.clone();
+                        let is_selected = idx == selected_idx;
                         panel = panel.child(
                             KitButton::new(SharedString::from(format!("slash-opt-{idx}")))
                                 .ghost()
                                 .compact()
                                 .with_size(Size::XSmall)
+                                .selected(is_selected)
+                                .toggled(is_selected)
                                 .w_full()
                                 .h(px(26.))
                                 .px(px(6.))
                                 .rounded(a.radius())
+                                .when(is_selected, |btn| btn.bg(p.selected.gpui()))
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     app.apply_slash_completion(name.clone(), window, cx);
                                 }))
@@ -3108,7 +3243,24 @@ impl RedcodeDesktop {
                     &self.recent_files,
                     &self.project_files,
                 );
-                panel = panel.child(Eyebrow::new(a, "Context Mentions (@)"));
+                let selected_idx = if items.is_empty() {
+                    0
+                } else {
+                    self.popup_selected_index.min(items.len() - 1)
+                };
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(s.gap_sm())
+                        .child(Eyebrow::new(a, "Context Mentions (@)"))
+                        .child(
+                            Text::new(a, "↑↓ navigate · Tab/Enter select · Esc dismiss")
+                                .role(TextRole::Caption)
+                                .muted(true),
+                        ),
+                );
                 if items.is_empty() {
                     panel = panel.child(
                         Text::new(a, "No matching files, agents, or skills")
@@ -3118,15 +3270,19 @@ impl RedcodeDesktop {
                 } else {
                     for (idx, m) in items.into_iter().enumerate() {
                         let ins = m.insert_text.clone();
+                        let is_selected = idx == selected_idx;
                         panel = panel.child(
                             KitButton::new(SharedString::from(format!("mention-opt-{idx}")))
                                 .ghost()
                                 .compact()
                                 .with_size(Size::XSmall)
+                                .selected(is_selected)
+                                .toggled(is_selected)
                                 .w_full()
                                 .h(px(26.))
                                 .px(px(6.))
                                 .rounded(a.radius())
+                                .when(is_selected, |btn| btn.bg(p.selected.gpui()))
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     app.apply_mention_item(ins.clone(), window, cx);
                                 }))
@@ -3391,7 +3547,7 @@ impl RedcodeDesktop {
     }
 }
 
-fn extract_draft_mentions(draft: &str) -> Vec<String> {
+pub(crate) fn extract_draft_mentions(draft: &str) -> Vec<String> {
     let mut mentions = Vec::new();
     for word in draft.split_whitespace() {
         if let Some(raw) = word.strip_prefix('@')

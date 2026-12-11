@@ -1,7 +1,8 @@
 //! Local `redcode serve --service` detached launcher & readiness probe for `redcode-desktop`.
 
 use redcode_client::{Endpoint, RedcodeClient, discover_local_service};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
@@ -12,56 +13,106 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 
-/// Spawns `redcode serve --service` in the background (detached from the GPUI desktop process).
-pub fn spawn_local_daemon() -> Result<(), String> {
-    let mut cmd = build_daemon_command();
-    cmd.stdin(Stdio::null())
+/// Resolves the `redcode` CLI executable in priority order:
+/// 1. `REDCODE_BIN` environment variable
+/// 2. Sibling `redcode.exe` / `redcode` next to the current desktop executable
+/// 3. First matching executable on `PATH`
+fn resolve_daemon_binary() -> Result<PathBuf, String> {
+    if let Ok(bin) = std::env::var("REDCODE_BIN") {
+        let trimmed = bin.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed));
+        }
+    }
+
+    let names: &[&str] = if cfg!(windows) {
+        &["redcode.exe", "redcode"]
+    } else {
+        &["redcode"]
+    };
+
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for name in names {
+            let sibling = dir.join(name);
+            if sibling.is_file() {
+                return Ok(sibling);
+            }
+        }
+    }
+
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            for name in names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+
+    Err(
+        "Could not locate the `redcode` binary. Set REDCODE_BIN, place `redcode` next to the desktop executable, or add it to PATH."
+            .to_owned(),
+    )
+}
+
+fn spawn_local_daemon_child() -> Result<Child, String> {
+    let binary = resolve_daemon_binary()?;
+    let mut cmd = Command::new(&binary);
+    cmd.args(["serve", "--service"])
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
     }
-    cmd.spawn()
-        .map(|_| ())
-        .map_err(|err| format!("Could not launch `redcode serve --service`: {err}"))
+    cmd.spawn().map_err(|err| {
+        format!(
+            "Could not launch `{}` (`serve --service`): {err}",
+            binary.display()
+        )
+    })
 }
 
-fn build_daemon_command() -> Command {
-    if let Ok(bin) = std::env::var("REDCODE_BIN")
-        && !bin.trim().is_empty()
-    {
-        let mut cmd = Command::new(bin);
-        cmd.args(["serve", "--service"]);
-        return cmd;
-    }
+/// Spawns `redcode serve --service` in the background (detached from the GPUI desktop process).
+#[allow(dead_code)]
+pub fn spawn_local_daemon() -> Result<(), String> {
+    spawn_local_daemon_child().map(|_| ())
+}
 
-    #[cfg(windows)]
-    {
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", "redcode", "serve", "--service"]);
-        cmd
-    }
-
-    #[cfg(not(windows))]
-    {
-        let mut cmd = Command::new("redcode");
-        cmd.args(["serve", "--service"]);
-        cmd
+async fn probe_local_daemon() -> Option<Endpoint> {
+    let candidate = discover_local_service()
+        .map(|(_, reg)| Endpoint::from_registration(&reg))
+        .unwrap_or_else(|| Endpoint::new("http://127.0.0.1:35555", None));
+    let client = RedcodeClient::new(candidate.clone());
+    if client.server_info().await.is_ok() {
+        Some(candidate)
+    } else {
+        None
     }
 }
 
 /// Spawns the local daemon and polls `service.json` + `/api/info` until ready or `timeout` elapses.
 pub async fn start_and_wait_local_daemon(timeout: Duration) -> Result<Endpoint, String> {
-    spawn_local_daemon()?;
+    let mut child = spawn_local_daemon_child()?;
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        let candidate = discover_local_service()
-            .map(|(_, reg)| Endpoint::from_registration(&reg))
-            .unwrap_or_else(|| Endpoint::new("http://127.0.0.1:35555", None));
-        let client = RedcodeClient::new(candidate.clone());
-        if client.server_info().await.is_ok() {
-            return Ok(candidate);
+        if let Ok(Some(status)) = child.try_wait() {
+            if status.success()
+                && let Some(ready) = probe_local_daemon().await
+            {
+                return Ok(ready);
+            }
+            return Err(format!(
+                "`redcode serve --service` exited early ({status})."
+            ));
+        }
+        if let Some(ready) = probe_local_daemon().await {
+            return Ok(ready);
         }
         tokio::time::sleep(Duration::from_millis(350)).await;
     }

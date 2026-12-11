@@ -11,19 +11,21 @@ use crate::state::{
     AgentsView, ConnectionState, Page, format_relative_age, monogram, online_worker_count,
     session_display_title, truncate_chars,
 };
+use redcode_app::session::search::looks_like_session_id;
 use redcode_client::SessionInfo;
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
     app::PageHeading,
     base::{
         Badge, Button, ButtonVariant, Card, CardPadding, EmptyState, EmptyStateSize, Eyebrow,
-        StatusIndicator, Text, Tone,
+        StatusIndicator, Text, ToggleGroup, ToggleOption, Tone,
     },
     data::{KpiCard, MetricStrip},
     gpui::{
         component::{
             Sizable as _, Size,
             button::{Button as KitButton, ButtonVariants as _},
+            input::{InputEvent, InputState},
         },
         prelude::FluentBuilder as _,
         *,
@@ -31,6 +33,84 @@ use reddb_design_system_gpui::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+struct HomeSearchMirror {
+    input: Entity<InputState>,
+    _subs: [Subscription; 2],
+}
+
+#[derive(IntoElement)]
+struct HomeSessionSearchBar {
+    appearance: Appearance,
+    shared_filter: Entity<InputState>,
+}
+
+impl RenderOnce for HomeSessionSearchBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shared = self.shared_filter.clone();
+        let mirror = window.use_keyed_state("home-session-search-mirror", cx, |window, cx| {
+            let initial = shared.read(cx).value().to_string();
+            let input = cx.new(|cx| {
+                let st = InputState::new(window, cx)
+                    .placeholder("Search sessions by title, directory, or ses_… ID");
+                if initial.is_empty() {
+                    st
+                } else {
+                    st.default_value(initial)
+                }
+            });
+            let shared_out = shared.clone();
+            let sub_to_shared = cx.subscribe_in(
+                &input,
+                window,
+                move |_, src, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let next = src.read(cx).value().to_string();
+                        if shared_out.read(cx).value().as_ref() != next {
+                            shared_out.update(cx, |dst, cx| dst.set_value(next, window, cx));
+                        }
+                    }
+                },
+            );
+            let input_in = input.clone();
+            let sub_from_shared = cx.subscribe_in(
+                &shared,
+                window,
+                move |_, src, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let next = src.read(cx).value().to_string();
+                        if input_in.read(cx).value().as_ref() != next {
+                            input_in.update(cx, |dst, cx| dst.set_value(next, window, cx));
+                        }
+                    }
+                },
+            );
+            HomeSearchMirror {
+                input,
+                _subs: [sub_to_shared, sub_from_shared],
+            }
+        });
+
+        let local_input = mirror.read(cx).input.clone();
+        let shared_val = self.shared_filter.read(cx).value().to_string();
+        if local_input.read(cx).value().as_ref() != shared_val {
+            let local_sync = local_input.clone();
+            window.defer(cx, move |window, cx| {
+                local_sync.update(cx, |dst, cx| {
+                    if dst.value().as_ref() != shared_val {
+                        dst.set_value(shared_val, window, cx);
+                    }
+                });
+            });
+        }
+
+        self.appearance.field(
+            "home-session-search-input",
+            &local_input,
+            "Search sessions by title, directory, or session ID",
+        )
+    }
+}
 
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -129,11 +209,46 @@ impl RedcodeDesktop {
             })
             .unwrap_or_else(|| "All projects".into());
 
-        // Filter sessions by project scope + drilldown
+        let search_query = self
+            .session_filter_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        let is_session_id_query = looks_like_session_id(&search_query);
+        let search_lc = search_query.to_lowercase();
+
+        // Filter sessions by search query (title, directory, project, or exact ses_... ID),
+        // project scope, and drilldown.
         let filtered_sessions: Vec<&SessionInfo> = self
             .sessions
             .iter()
             .filter(|ses| {
+                if !search_query.is_empty() {
+                    if is_session_id_query {
+                        if !ses.id.eq_ignore_ascii_case(&search_query) {
+                            return false;
+                        }
+                    } else {
+                        let proj_key = normalize_workspace_key(&ses.location.directory);
+                        let proj = project_display_name(
+                            &ses.location.directory,
+                            project_names.get(&proj_key).map(String::as_str),
+                        );
+                        let title = session_display_title(ses);
+                        let matches_query = title.to_lowercase().contains(&search_lc)
+                            || ses.location.directory.to_lowercase().contains(&search_lc)
+                            || proj.to_lowercase().contains(&search_lc)
+                            || ses.id.to_lowercase().contains(&search_lc)
+                            || ses
+                                .agent
+                                .as_deref()
+                                .is_some_and(|ag| ag.to_lowercase().contains(&search_lc));
+                        if !matches_query {
+                            return false;
+                        }
+                    }
+                }
                 if let Some(scope_key) = active_scope_key.as_deref()
                     && normalize_workspace_key(&ses.location.directory) != scope_key
                 {
@@ -210,49 +325,36 @@ impl RedcodeDesktop {
                 format!("${total_cost:.2}"),
             ));
 
+        let status_drilldown = ToggleGroup::new(
+            a,
+            "home-drill-status",
+            "Session status",
+            [
+                ToggleOption::new("all", format!("All ({})", self.sessions.len())),
+                ToggleOption::new("running", format!("Running ({running_count})")),
+                ToggleOption::new("attention", format!("Needs me ({attention_count})")),
+            ],
+        )
+        .value(match self.home_drilldown.as_deref() {
+            Some("running") => "running",
+            Some("attention") => "attention",
+            _ => "all",
+        })
+        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+            app.home_drilldown = match val.as_ref() {
+                "running" => Some("running".into()),
+                "attention" => Some("attention".into()),
+                _ => None,
+            };
+            cx.notify();
+        }));
+
         let mut drill_row = div()
             .flex()
             .flex_wrap()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                Button::new(a, "home-drill-running", format!("Running ({running_count})"))
-                    .variant(if self.home_drilldown.as_deref() == Some("running") {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Secondary
-                    })
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if app.home_drilldown.as_deref() == Some("running") {
-                            app.home_drilldown = None;
-                        } else {
-                            app.home_drilldown = Some("running".into());
-                        }
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new(
-                    a,
-                    "home-drill-attention",
-                    format!("Needs me ({attention_count})"),
-                )
-                .variant(if self.home_drilldown.as_deref() == Some("attention") {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                })
-                .size(ControlSize::Sm)
-                .on_click(cx.listener(|app, _, _, cx| {
-                    if app.home_drilldown.as_deref() == Some("attention") {
-                        app.home_drilldown = None;
-                    } else {
-                        app.home_drilldown = Some("attention".into());
-                    }
-                    cx.notify();
-                })),
-            );
+            .items_end()
+            .gap(s.gap_sm())
+            .child(status_drilldown);
         for (idx, (mid, cnt)) in top_models.iter().enumerate() {
             let m_click = mid.clone();
             let active = self.home_drilldown.as_deref() == Some(mid.as_str());
@@ -522,12 +624,14 @@ impl RedcodeDesktop {
             sessions_col = sessions_col.child(bucket_card);
         }
 
-        let has_filters = self.home_drilldown.is_some() || self.home_project_scope.is_some();
+        let has_filters = self.home_drilldown.is_some()
+            || self.home_project_scope.is_some()
+            || !search_query.is_empty();
         let sessions_body = if filtered_sessions.is_empty() {
             let mut empty = EmptyState::new(a, "home-sessions-empty", "No matching sessions")
                 .size(EmptyStateSize::Small)
                 .description(if has_filters {
-                    "Clear the active project scope or drilldown filter, or start a new session."
+                    "Clear the active search query, project scope, or drilldown filter, or start a new session."
                 } else {
                     "Start a new session or open a project folder to begin working with RedCode."
                 })
@@ -544,9 +648,11 @@ impl RedcodeDesktop {
                     Button::new(a, "home-empty-reset-filters", "Reset filters")
                         .variant(ButtonVariant::Secondary)
                         .size(ControlSize::Sm)
-                        .on_click(cx.listener(|app, _, _, cx| {
+                        .on_click(cx.listener(|app, _, window, cx| {
                             app.home_drilldown = None;
                             app.home_project_scope = None;
+                            app.session_filter_input
+                                .update(cx, |f, cx| f.set_value("", window, cx));
                             cx.notify();
                         })),
                 );
@@ -555,6 +661,40 @@ impl RedcodeDesktop {
         } else {
             sessions_col.into_any_element()
         };
+
+        let search_row = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(s.gap_sm())
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(p.muted.gpui())
+                    .child(RcIcon::Search.render(px(14.))),
+            )
+            .child(div().flex_1().min_w_0().child(HomeSessionSearchBar {
+                appearance: a.clone(),
+                shared_filter: self.session_filter_input.clone(),
+            }))
+            .when(is_session_id_query, |row| {
+                row.child(Badge::new(a, "home-search-id-badge", "Session ID").tone(Tone::Info))
+            })
+            .when(!search_query.is_empty(), |row| {
+                row.child(icon_button(
+                    a,
+                    "home-search-clear",
+                    RcIcon::Close,
+                    "Clear session search",
+                    false,
+                    false,
+                    cx.listener(|app, _, window, cx| {
+                        app.session_filter_input
+                            .update(cx, |f, cx| f.set_value("", window, cx));
+                        cx.notify();
+                    }),
+                ))
+            });
 
         div()
             .id("home-dashboard-frame")
@@ -613,7 +753,18 @@ impl RedcodeDesktop {
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.open_new_session_draft(window, cx);
                                     })),
-                            ),
+                            )
+                            .action(icon_button(
+                                a,
+                                "home-open-settings",
+                                RcIcon::Settings,
+                                "Settings (Ctrl+,)",
+                                false,
+                                false,
+                                cx.listener(|app, _, _, cx| {
+                                    app.toggle_settings_modal(cx);
+                                }),
+                            )),
                     )
                     // Activity section
                     .child(
@@ -663,6 +814,7 @@ impl RedcodeDesktop {
                                 a,
                                 format!("Sessions ({})", filtered_sessions.len()),
                             ))
+                            .child(search_row)
                             .child(sessions_body),
                     ),
             )

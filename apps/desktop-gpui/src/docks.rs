@@ -3,21 +3,105 @@
 
 use crate::app::RedcodeDesktop;
 use crate::forms::{extract_checkpoint_details, option_is_recommended};
-use crate::icons::RcIcon;
+use crate::icons::{RcIcon, icon_button};
 use crate::state::{session_display_title, session_tree_ids, truncate_chars};
 use redcode_client::{FormField, FormInfo, PermissionReply, PermissionRequest};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
-    app::ApprovalPrompt,
+    app::{ApprovalPrompt, ListRow},
     base::{
         Alert, Badge, Button, ButtonVariant, Card, CardPadding, Eyebrow, Heading, StatusIndicator,
         Switch, Text, Tone,
     },
     gpui::{prelude::FluentBuilder as _, *},
 };
-use serde_json::json;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 impl RedcodeDesktop {
+    #[allow(clippy::too_many_arguments)]
+    fn submit_inline_form_reply(
+        &mut self,
+        session_id: String,
+        form_id: String,
+        answers: BTreeMap<String, Value>,
+        success_banner: Option<&'static str>,
+        error_prefix: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let fid = form_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.reply_form(&sid, &fid, &answers).await });
+
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(Ok(())) => {
+                        app.status_banner = success_banner.map(str::to_owned);
+                        app.reload_active_session(session_id, window, cx);
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("{error_prefix}: {err}"));
+                    }
+                    Err(err) => {
+                        app.status_banner = Some(format!("{error_prefix} (task error): {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn cancel_inline_form(
+        &mut self,
+        session_id: String,
+        form_id: String,
+        error_prefix: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let fid = form_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.cancel_form(&sid, &fid, None).await });
+
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(Ok(())) => {
+                        app.status_banner = None;
+                        app.reload_active_session(session_id, window, cx);
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("{error_prefix}: {err}"));
+                    }
+                    Err(err) => {
+                        app.status_banner = Some(format!("{error_prefix} (task error): {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Renders inline Subagent child-session cards directly in the timeline whenever
     /// the active session has delegated work to child sessions.
     pub fn render_subagent_timeline_strip(
@@ -36,8 +120,56 @@ impl RedcodeDesktop {
         if children.is_empty() {
             return div().into_any_element();
         }
-        let s = a.spatial();
-        let mut strip = div()
+
+        let mut card = Card::new(a)
+            .id("tl-subagents-card")
+            .padding(CardPadding::Sm);
+
+        for child in &children {
+            let cid = child.id.clone();
+            let cid_btn = cid.clone();
+            let cid_row = cid.clone();
+            let running = self.active_sessions.contains(&cid);
+            card = card.child(
+                ListRow::new(
+                    a,
+                    SharedString::from(format!("tl-sub-row-{cid}")),
+                    truncate_chars(&session_display_title(child), 46),
+                )
+                .subtitle(
+                    child
+                        .agent
+                        .clone()
+                        .unwrap_or_else(|| "subagent".into()),
+                )
+                .leading(
+                    StatusIndicator::new(a, if running { "Running" } else { "Done" }).tone(
+                        if running {
+                            Tone::Success
+                        } else {
+                            Tone::Neutral
+                        },
+                    ),
+                )
+                .trailing(icon_button(
+                    a,
+                    SharedString::from(format!("tl-open-sub-{cid}")),
+                    RcIcon::ArrowRight,
+                    "Open subagent tab",
+                    false,
+                    false,
+                    cx.listener(move |app, _, window, cx| {
+                        cx.stop_propagation();
+                        app.select_session(cid_btn.clone(), window, cx);
+                    }),
+                ))
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.select_session(cid_row.clone(), window, cx);
+                })),
+            );
+        }
+
+        div()
             .w_full()
             .flex()
             .flex_col()
@@ -45,72 +177,9 @@ impl RedcodeDesktop {
             .child(Eyebrow::new(
                 a,
                 format!("Subagents ({})", children.len()),
-            ));
-
-        for child in children {
-            let cid = child.id.clone();
-            let running = self.active_sessions.contains(&cid);
-            strip = strip.child(
-                Card::new(a).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(s.gap_sm())
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .gap(s.gap_sm())
-                                .child(
-                                    StatusIndicator::new(
-                                        a,
-                                        if running { "Running" } else { "Done" },
-                                    )
-                                    .tone(if running {
-                                        Tone::Success
-                                    } else {
-                                        Tone::Neutral
-                                    }),
-                                )
-                                .child(
-                                    Text::new(
-                                        a,
-                                        truncate_chars(&session_display_title(child), 46),
-                                    )
-                                    .role(TextRole::Caption)
-                                    .medium(true),
-                                )
-                                .child(
-                                    Text::new(
-                                        a,
-                                        child
-                                            .agent
-                                            .clone()
-                                            .unwrap_or_else(|| "subagent".into()),
-                                    )
-                                    .role(TextRole::Caption)
-                                    .muted(true),
-                                ),
-                        )
-                        .child(
-                            Button::new(
-                                a,
-                                SharedString::from(format!("tl-open-sub-{cid}")),
-                                "Open Tab →",
-                            )
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.select_session(cid.clone(), window, cx);
-                            })),
-                        ),
-                ),
-            );
-        }
-        strip.into_any_element()
+            ))
+            .child(card)
+            .into_any_element()
     }
 
     /// Renders all 7 Human-in-the-Loop docks above the composer (including BFS bubbling from
@@ -184,8 +253,9 @@ impl RedcodeDesktop {
                 }
             }
 
+            let mut perm_group = div().w_full().flex().flex_col().gap(px(4.));
             if is_protected {
-                stack = stack.child(
+                perm_group = perm_group.child(
                     Alert::new(
                         a,
                         SharedString::from(format!("perm-prot-{}", perm.id)),
@@ -195,57 +265,67 @@ impl RedcodeDesktop {
                 );
             }
 
-            stack = stack.child(
-                ApprovalPrompt::new(
-                    a,
-                    SharedString::from(format!("perm-dock-{}", perm.id)),
-                    format!("Permission · {}", perm.action),
-                    summary,
-                )
-                .tone(if is_protected {
-                    Tone::Danger
-                } else {
-                    Tone::Warning
-                })
-                .on_approve(cx.listener(move |app, _, window, cx| {
-                    app.reply_permission_for_session(
-                        sid.clone(),
-                        rid_once.clone(),
-                        PermissionReply::Once,
-                        window,
-                        cx,
-                    );
-                }))
-                .on_deny(cx.listener(move |app, _, window, cx| {
-                    app.reply_permission_for_session(
-                        sid_reject.clone(),
-                        rid_reject.clone(),
-                        PermissionReply::Reject,
-                        window,
-                        cx,
-                    );
-                })),
-            );
-            stack = stack.child(
-                div().flex().justify_end().child(
-                    Button::new(
-                        a,
-                        SharedString::from(format!("perm-always-{}", perm.id)),
-                        "Always allow for this rule",
+            perm_group = perm_group.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_end()
+                    .gap(s.gap_sm())
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            ApprovalPrompt::new(
+                                a,
+                                SharedString::from(format!("perm-dock-{}", perm.id)),
+                                format!("Permission · {}", perm.action),
+                                summary,
+                            )
+                            .tone(if is_protected {
+                                Tone::Danger
+                            } else {
+                                Tone::Warning
+                            })
+                            .on_approve(cx.listener(move |app, _, window, cx| {
+                                app.reply_permission_for_session(
+                                    sid.clone(),
+                                    rid_once.clone(),
+                                    PermissionReply::Once,
+                                    window,
+                                    cx,
+                                );
+                            }))
+                            .on_deny(cx.listener(move |app, _, window, cx| {
+                                app.reply_permission_for_session(
+                                    sid_reject.clone(),
+                                    rid_reject.clone(),
+                                    PermissionReply::Reject,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                        ),
                     )
-                    .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.reply_permission_for_session(
-                            sid_always.clone(),
-                            rid_always.clone(),
-                            PermissionReply::Always,
-                            window,
-                            cx,
-                        );
-                    })),
-                ),
+                    .child(
+                        div().flex_none().pb(px(2.)).child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("perm-always-{}", perm.id)),
+                                "Always allow",
+                            )
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.reply_permission_for_session(
+                                    sid_always.clone(),
+                                    rid_always.clone(),
+                                    PermissionReply::Always,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                        ),
+                    ),
             );
+            stack = stack.child(perm_group);
         }
 
         // Merge active session forms + bubbled descendant subagent forms
@@ -346,13 +426,13 @@ impl RedcodeDesktop {
                             .on_click(cx.listener(move |app, _, window, cx| {
                                 app.vault_secret_input
                                     .update(cx, |f, cx| f.set_value("", window, cx));
-                                let client = app.client.clone();
-                                let sid = sid_decline.clone();
-                                let fid = fid_decline.clone();
-                                app.runtime.spawn(async move {
-                                    let _ = client.cancel_form(&sid, &fid, None).await;
-                                });
-                                app.reload_active_session(sid_decline.clone(), window, cx);
+                                app.cancel_inline_form(
+                                    sid_decline.clone(),
+                                    fid_decline.clone(),
+                                    "Failed to decline vault request",
+                                    window,
+                                    cx,
+                                );
                             })),
                         )
                         .child(
@@ -369,18 +449,22 @@ impl RedcodeDesktop {
                                 app.vault_secret_input
                                     .update(cx, |f, cx| f.set_value("", window, cx));
                                 if value.trim().is_empty() {
+                                    app.status_banner =
+                                        Some("Enter a secret value before storing.".into());
+                                    cx.notify();
                                     return;
                                 }
-                                let mut ans = std::collections::BTreeMap::new();
+                                let mut ans = BTreeMap::new();
                                 ans.insert(field_key.clone(), json!(value));
-                                let client = app.client.clone();
-                                let sid = sid_store.clone();
-                                let fid = fid_store.clone();
-                                app.runtime.spawn(async move {
-                                    let _ = client.reply_form(&sid, &fid, &ans).await;
-                                });
-                                app.status_banner = Some("Secret delivered to vault.".into());
-                                app.reload_active_session(sid_store.clone(), window, cx);
+                                app.submit_inline_form_reply(
+                                    sid_store.clone(),
+                                    fid_store.clone(),
+                                    ans,
+                                    Some("Secret delivered to vault."),
+                                    "Failed to store vault secret",
+                                    window,
+                                    cx,
+                                );
                             })),
                         ),
                 )
@@ -407,15 +491,17 @@ impl RedcodeDesktop {
                     .variant(ButtonVariant::Secondary)
                     .size(ControlSize::Sm)
                     .on_click(cx.listener(move |app, _, window, cx| {
-                        let mut ans = std::collections::BTreeMap::new();
+                        let mut ans = BTreeMap::new();
                         ans.insert("provider".into(), json!(pid.clone()));
-                        let client = app.client.clone();
-                        let sid = sid_p.clone();
-                        let fid = fid_p.clone();
-                        app.runtime.spawn(async move {
-                            let _ = client.reply_form(&sid, &fid, &ans).await;
-                        });
-                        app.reload_active_session(sid_p.clone(), window, cx);
+                        app.submit_inline_form_reply(
+                            sid_p.clone(),
+                            fid_p.clone(),
+                            ans,
+                            None,
+                            "Failed to select web search provider",
+                            window,
+                            cx,
+                        );
                     })),
                 );
             }
@@ -446,15 +532,17 @@ impl RedcodeDesktop {
                             .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
                             .on_click(cx.listener(move |app, _, window, cx| {
-                                let mut ans = std::collections::BTreeMap::new();
+                                let mut ans = BTreeMap::new();
                                 ans.insert("choice".into(), json!("disable"));
-                                let client = app.client.clone();
-                                let sid = sid_disable.clone();
-                                let fid = fid_disable.clone();
-                                app.runtime.spawn(async move {
-                                    let _ = client.reply_form(&sid, &fid, &ans).await;
-                                });
-                                app.reload_active_session(sid_disable.clone(), window, cx);
+                                app.submit_inline_form_reply(
+                                    sid_disable.clone(),
+                                    fid_disable.clone(),
+                                    ans,
+                                    None,
+                                    "Failed to update web search consent",
+                                    window,
+                                    cx,
+                                );
                             })),
                         )
                         .child(
@@ -466,15 +554,17 @@ impl RedcodeDesktop {
                             .variant(ButtonVariant::Primary)
                             .size(ControlSize::Sm)
                             .on_click(cx.listener(move |app, _, window, cx| {
-                                let mut ans = std::collections::BTreeMap::new();
+                                let mut ans = BTreeMap::new();
                                 ans.insert("choice".into(), json!("allow"));
-                                let client = app.client.clone();
-                                let sid = sid_allow.clone();
-                                let fid = fid_allow.clone();
-                                app.runtime.spawn(async move {
-                                    let _ = client.reply_form(&sid, &fid, &ans).await;
-                                });
-                                app.reload_active_session(sid_allow.clone(), window, cx);
+                                app.submit_inline_form_reply(
+                                    sid_allow.clone(),
+                                    fid_allow.clone(),
+                                    ans,
+                                    None,
+                                    "Failed to update web search consent",
+                                    window,
+                                    cx,
+                                );
                             })),
                         ),
                 )
@@ -515,21 +605,28 @@ impl RedcodeDesktop {
                                     Tone::Info
                                 }),
                             )
-                            .child(
-                                Button::new(
-                                    a,
-                                    SharedString::from(format!("form-min-{}", form.id)),
-                                    if minimized { "Restore" } else { "Minimize" },
-                                )
-                                .variant(ButtonVariant::Ghost)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(move |app, _, _, cx| {
+                            .child(icon_button(
+                                a,
+                                SharedString::from(format!("form-min-{}", form.id)),
+                                if minimized {
+                                    RcIcon::ChevronRight
+                                } else {
+                                    RcIcon::ChevronDown
+                                },
+                                if minimized {
+                                    "Expand card"
+                                } else {
+                                    "Collapse card"
+                                },
+                                false,
+                                false,
+                                cx.listener(move |app, _, _, cx| {
                                     if !app.minimized_forms.remove(&fid_min) {
                                         app.minimized_forms.insert(fid_min.clone());
                                     }
                                     cx.notify();
-                                })),
-                            ),
+                                }),
+                            )),
                     ),
             )
             .child(Heading::new(a, form.title.clone()).level(4));

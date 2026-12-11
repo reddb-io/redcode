@@ -2,14 +2,28 @@
 //! from `packages/app/src/settings/pages.ts` + Multi-Server Registry + MCP Management.
 
 use crate::app::RedcodeDesktop;
-use crate::icons::RcIcon;
-use crate::state::{ConnectionState, InspectorTab, SettingsSection};
+use crate::icons::{RcIcon, icon_button};
+use crate::new_session::DraftWorkspaceTarget;
+use crate::state::{
+    ConnectionState, InspectorTab, SettingsSection, directory_basename, truncate_chars,
+};
+use crate::voice::{VoiceCaptureState, format_recording_elapsed};
+use redcode_app::schema::voice::{VoiceMode, VoiceProvider};
+use redcode_app::settings::about::notices::{crates::CRATES, fonts::FONTS, notices::NOTICES};
+use redcode_app::settings::general::behavior::{
+    ShellOption, ShellSelectOption, create_shell_options,
+};
+use redcode_app::settings::keybinds::controller::{GROUPS as KEYBIND_GROUPS, KeybindGroup};
+use redcode_app::settings::voice::{MSG_MICROPHONE_DEFAULT, default_model_for_provider};
+use redcode_app::shell::commands::keys::format_keybind_for_platform;
+use redcode_client::PromptDelivery;
 use reddb_design_system_gpui::{
     Appearance, ControlSize, Density, MotionLevel, Scheme, TextRole,
     app::{PageHeading, PropertyPanel, SettingsRow, SidebarNavigation},
     base::{
-        Alert, Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, Heading,
-        StatusIndicator, Switch, Text, Tone,
+        Alert, Badge, Button, ButtonVariant, Card, CodeBlock, Disclosure, Divider, EmptyState,
+        Eyebrow, Heading, Kbd, KbdSize, StatusIndicator, Switch, Text, ToggleGroup, ToggleOption,
+        Tone,
     },
     gpui::{
         component::{
@@ -20,9 +34,11 @@ use reddb_design_system_gpui::{
         *,
     },
 };
+use serde_json::{Value, json};
 
 struct ShortcutSpec {
     id: &'static str,
+    group: KeybindGroup,
     label: &'static str,
     description: &'static str,
     default_combo: &'static str,
@@ -30,84 +46,322 @@ struct ShortcutSpec {
 
 const SHORTCUT_SPECS: &[ShortcutSpec] = &[
     ShortcutSpec {
-        id: "send_prompt",
-        label: "Send Prompt / Slash Command",
-        description: "Submit the active composer prompt or slash command.",
-        default_combo: "Ctrl+Enter",
-    },
-    ShortcutSpec {
         id: "command_palette",
+        group: KeybindGroup::General,
         label: "Command Palette",
         description: "Open quick command and session switcher.",
         default_combo: "Ctrl+K",
     },
     ShortcutSpec {
+        id: "open_settings",
+        group: KeybindGroup::General,
+        label: "Open Settings",
+        description: "Open the full application settings workspace.",
+        default_combo: "Ctrl+,",
+    },
+    ShortcutSpec {
+        id: "refresh_all",
+        group: KeybindGroup::General,
+        label: "Refresh Daemon State",
+        description: "Reload sessions, diffs, and daemon status.",
+        default_combo: "Ctrl+R",
+    },
+    ShortcutSpec {
         id: "new_session",
+        group: KeybindGroup::Session,
         label: "New Draft Session",
         description: "Open the new session draft workspace.",
         default_combo: "Ctrl+N",
     },
     ShortcutSpec {
         id: "thread_search",
+        group: KeybindGroup::Session,
         label: "Search in Conversation",
         description: "Find messages inside the active session timeline.",
         default_combo: "Ctrl+F",
     },
     ShortcutSpec {
+        id: "toggle_auto_approve",
+        group: KeybindGroup::Session,
+        label: "Toggle Auto-approve Permissions",
+        description: "Switch between automatic and manual tool approvals.",
+        default_combo: "Ctrl+Shift+A",
+    },
+    ShortcutSpec {
+        id: "interrupt_session",
+        group: KeybindGroup::Session,
+        label: "Interrupt Running Session",
+        description: "Cancel active generation or close open dialogs.",
+        default_combo: "Esc",
+    },
+    ShortcutSpec {
         id: "toggle_sidebar",
+        group: KeybindGroup::Navigation,
         label: "Toggle Sidebar",
         description: "Show or hide the left sessions navigation rail.",
         default_combo: "Ctrl+B",
     },
     ShortcutSpec {
         id: "toggle_workbench",
+        group: KeybindGroup::Navigation,
         label: "Toggle Right Workbench",
         description: "Show or hide the right-hand extension inspector.",
         default_combo: "Ctrl+Shift+R",
     },
     ShortcutSpec {
-        id: "refresh_all",
-        label: "Refresh Daemon State",
-        description: "Reload sessions, diffs, and daemon status.",
-        default_combo: "Ctrl+R",
-    },
-    ShortcutSpec {
         id: "reopen_closed_tab",
+        group: KeybindGroup::Navigation,
         label: "Reopen Closed Tab",
         description: "Restore the most recently closed session tab.",
         default_combo: "Ctrl+Shift+T",
     },
     ShortcutSpec {
-        id: "toggle_auto_approve",
-        label: "Toggle Auto-approve Permissions",
-        description: "Switch between automatic and manual tool approvals.",
-        default_combo: "Ctrl+Shift+A",
-    },
-    ShortcutSpec {
         id: "cycle_agent",
+        group: KeybindGroup::ModelAndAgent,
         label: "Cycle Active Agent",
         description: "Switch to the next available agent writing mode.",
         default_combo: "Ctrl+.",
     },
     ShortcutSpec {
-        id: "interrupt_session",
-        label: "Interrupt Running Session",
-        description: "Cancel active generation or close open dialogs.",
-        default_combo: "Esc",
+        id: "send_prompt",
+        group: KeybindGroup::Prompt,
+        label: "Send Prompt / Slash Command",
+        description: "Submit the active composer prompt or slash command.",
+        default_combo: "Ctrl+Enter",
+    },
+    ShortcutSpec {
+        id: "attach_files",
+        group: KeybindGroup::Prompt,
+        label: "Attach Files to Prompt",
+        description: "Open the file picker to attach files or images to the composer.",
+        default_combo: "Ctrl+U",
     },
     ShortcutSpec {
         id: "prompt_history_prev",
+        group: KeybindGroup::Prompt,
         label: "Prompt History Previous",
         description: "Recall the previous submitted prompt in composer.",
         default_combo: "Alt+Up",
     },
     ShortcutSpec {
         id: "prompt_history_next",
+        group: KeybindGroup::Prompt,
         label: "Prompt History Next",
         description: "Step forward in composer prompt history.",
         default_combo: "Alt+Down",
     },
 ];
+
+fn normalize_combo_for_platform_formatter(combo: &str) -> String {
+    let mut parts = Vec::new();
+    for raw in combo.split('+') {
+        let token = raw.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let mapped = match token.to_ascii_lowercase().as_str() {
+            "," => "comma".to_owned(),
+            "esc" => "escape".to_owned(),
+            "up" => "arrowup".to_owned(),
+            "down" => "arrowdown".to_owned(),
+            "left" => "arrowleft".to_owned(),
+            "right" => "arrowright".to_owned(),
+            other => other.to_owned(),
+        };
+        parts.push(mapped);
+    }
+    parts.join("+")
+}
+
+fn format_shortcut_for_platform(combo: &str) -> String {
+    let normalized = normalize_combo_for_platform_formatter(combo);
+    let formatted = format_keybind_for_platform(&normalized, cfg!(target_os = "macos"), None);
+    if formatted.is_empty() {
+        combo.to_owned()
+    } else {
+        formatted
+    }
+}
+
+fn combo_to_keystroke(combo: &str) -> Keystroke {
+    let mut modifiers = Modifiers::default();
+    let mut key = String::new();
+    for raw in combo.split('+') {
+        let token = raw.trim();
+        if token.is_empty() {
+            continue;
+        }
+        match token.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => modifiers.control = true,
+            "cmd" | "command" | "meta" | "platform" | "super" => modifiers.platform = true,
+            "mod" => {
+                if cfg!(target_os = "macos") {
+                    modifiers.platform = true;
+                } else {
+                    modifiers.control = true;
+                }
+            }
+            "alt" | "option" => modifiers.alt = true,
+            "shift" => modifiers.shift = true,
+            "esc" | "escape" => key = "escape".to_owned(),
+            "enter" | "return" => key = "enter".to_owned(),
+            "comma" => key = ",".to_owned(),
+            "plus" => key = "+".to_owned(),
+            "space" => key = "space".to_owned(),
+            "up" | "arrowup" => key = "up".to_owned(),
+            "down" | "arrowdown" => key = "down".to_owned(),
+            "left" | "arrowleft" => key = "left".to_owned(),
+            "right" | "arrowright" => key = "right".to_owned(),
+            other => key = other.to_owned(),
+        }
+    }
+    if key.is_empty() {
+        key = combo.trim().to_ascii_lowercase();
+    }
+    Keystroke {
+        modifiers,
+        key,
+        key_char: None,
+    }
+}
+
+fn section_from_id(id: &str) -> Option<SettingsSection> {
+    SettingsSection::ALL
+        .iter()
+        .copied()
+        .find(|s| s.id().eq_ignore_ascii_case(id))
+}
+
+const VOICE_PROVIDERS: [VoiceProvider; 5] = [
+    VoiceProvider::Openai,
+    VoiceProvider::Openrouter,
+    VoiceProvider::Elevenlabs,
+    VoiceProvider::Deepgram,
+    VoiceProvider::OpenaiCompatible,
+];
+
+fn voice_provider_id(provider: VoiceProvider) -> &'static str {
+    match provider {
+        VoiceProvider::Openai => "openai",
+        VoiceProvider::Openrouter => "openrouter",
+        VoiceProvider::Elevenlabs => "elevenlabs",
+        VoiceProvider::Deepgram => "deepgram",
+        VoiceProvider::OpenaiCompatible => "openai-compatible",
+    }
+}
+
+fn voice_provider_label(provider: VoiceProvider) -> &'static str {
+    match provider {
+        VoiceProvider::Openai => "OpenAI",
+        VoiceProvider::Openrouter => "OpenRouter",
+        VoiceProvider::Elevenlabs => "ElevenLabs",
+        VoiceProvider::Deepgram => "Deepgram",
+        VoiceProvider::OpenaiCompatible => "Custom",
+    }
+}
+
+fn voice_provider_from_id(id: &str) -> VoiceProvider {
+    match id {
+        "openrouter" => VoiceProvider::Openrouter,
+        "elevenlabs" => VoiceProvider::Elevenlabs,
+        "deepgram" => VoiceProvider::Deepgram,
+        "openai-compatible" => VoiceProvider::OpenaiCompatible,
+        _ => VoiceProvider::Openai,
+    }
+}
+
+fn active_voice_provider(config: Option<&Value>) -> VoiceProvider {
+    config
+        .and_then(|v| v.get("voice"))
+        .and_then(|v| v.get("provider"))
+        .and_then(Value::as_str)
+        .map(voice_provider_from_id)
+        .unwrap_or(VoiceProvider::Openai)
+}
+
+fn active_voice_mode(config: Option<&Value>) -> VoiceMode {
+    match config
+        .and_then(|v| v.get("voice"))
+        .and_then(|v| v.get("mode"))
+        .and_then(Value::as_str)
+    {
+        Some("realtime") => VoiceMode::Realtime,
+        _ => VoiceMode::Batch,
+    }
+}
+
+fn update_voice_config(config: &mut Option<Value>, provider: VoiceProvider, mode: VoiceMode) {
+    let root = config.get_or_insert_with(|| json!({}));
+    if !root.is_object() {
+        *root = json!({});
+    }
+    let mode_str = match mode {
+        VoiceMode::Batch => "batch",
+        VoiceMode::Realtime => "realtime",
+    };
+    if let Some(obj) = root.as_object_mut() {
+        obj.insert(
+            "voice".to_owned(),
+            json!({
+                "provider": voice_provider_id(provider),
+                "mode": mode_str,
+                "model": default_model_for_provider(provider),
+            }),
+        );
+    }
+}
+
+fn resolve_default_shell_options(config: Option<&Value>) -> (Vec<ShellSelectOption>, String) {
+    let detected: Vec<ShellOption> = if cfg!(windows) {
+        vec![
+            ShellOption {
+                path: "pwsh.exe".to_owned(),
+                name: "pwsh".to_owned(),
+                acceptable: true,
+            },
+            ShellOption {
+                path: "powershell.exe".to_owned(),
+                name: "powershell".to_owned(),
+                acceptable: true,
+            },
+            ShellOption {
+                path: "cmd.exe".to_owned(),
+                name: "cmd".to_owned(),
+                acceptable: false,
+            },
+            ShellOption {
+                path: "bash.exe".to_owned(),
+                name: "bash".to_owned(),
+                acceptable: true,
+            },
+        ]
+    } else {
+        vec![
+            ShellOption {
+                path: "/bin/zsh".to_owned(),
+                name: "zsh".to_owned(),
+                acceptable: true,
+            },
+            ShellOption {
+                path: "/bin/bash".to_owned(),
+                name: "bash".to_owned(),
+                acceptable: true,
+            },
+            ShellOption {
+                path: "/bin/sh".to_owned(),
+                name: "sh".to_owned(),
+                acceptable: false,
+            },
+        ]
+    };
+    let current = config
+        .and_then(|v| v.get("shell"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let options = create_shell_options(&detected, current);
+    (options, current.unwrap_or("").to_owned())
+}
 
 fn format_keystroke(ks: &Keystroke) -> Option<String> {
     let raw = ks.key.trim();
@@ -266,15 +520,19 @@ impl RedcodeDesktop {
             .trim()
             .to_lowercase();
 
+        let row_hits = if needle.is_empty() {
+            Vec::new()
+        } else {
+            crate::engine::search_settings_rows(&needle)
+        };
+
         let visible_sections: Vec<SettingsSection> = if needle.is_empty() {
             SettingsSection::ALL.to_vec()
         } else {
             let ranked_ids = crate::engine::search_settings_section_ids(&needle);
             let mut matched: Vec<SettingsSection> = Vec::new();
             for id in ranked_ids {
-                if let Some(&sec) = SettingsSection::ALL
-                    .iter()
-                    .find(|s| s.id().eq_ignore_ascii_case(id))
+                if let Some(sec) = section_from_id(id)
                     && !matched.contains(&sec)
                 {
                     matched.push(sec);
@@ -302,8 +560,17 @@ impl RedcodeDesktop {
         };
 
         let nav_height = a.control_height(Some(ControlSize::Sm));
-        let mut nav_list = SidebarNavigation::new(a, "settings-nav-list")
-            .title(format!("Settings ({})", visible_sections.len()));
+        let nav_title = if needle.is_empty() {
+            format!("Settings ({})", visible_sections.len())
+        } else {
+            format!(
+                "Settings ({} · {} match{})",
+                visible_sections.len(),
+                row_hits.len(),
+                if row_hits.len() == 1 { "" } else { "es" }
+            )
+        };
+        let mut nav_list = SidebarNavigation::new(a, "settings-nav-list").title(nav_title);
 
         if visible_sections.is_empty() {
             nav_list = nav_list.child(EmptyState::new(
@@ -356,9 +623,79 @@ impl RedcodeDesktop {
             }
         }
 
+        let mut deep_matches = div()
+            .px(s.inset_sm())
+            .pb(s.inset_sm())
+            .flex()
+            .flex_col()
+            .gap(px(4.));
+        if !row_hits.is_empty() {
+            deep_matches = deep_matches
+                .child(Divider::new(a, "settings-row-hits-div"))
+                .child(Eyebrow::new(
+                    a,
+                    format!("Row Matches ({})", row_hits.len()),
+                ));
+            for (idx, hit) in row_hits.iter().take(10).enumerate() {
+                if let Some(target_sec) = section_from_id(hit.section_id) {
+                    let is_active = active_section == target_sec;
+                    let subtitle = if hit.description.is_empty() {
+                        target_sec.label().to_owned()
+                    } else {
+                        format!(
+                            "{} · {}",
+                            target_sec.label(),
+                            truncate_chars(&hit.description, 36)
+                        )
+                    };
+                    deep_matches = deep_matches.child(
+                        KitButton::new(SharedString::from(format!("set-hit-{idx}")))
+                            .accessibility_label(format!(
+                                "{} in {}",
+                                hit.title,
+                                target_sec.label()
+                            ))
+                            .ghost()
+                            .compact()
+                            .selected(is_active)
+                            .w_full()
+                            .px(s.inset_sm())
+                            .py(px(5.))
+                            .rounded(a.radius())
+                            .bg(if is_active {
+                                p.selected.gpui()
+                            } else {
+                                transparent_black()
+                            })
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.select_settings_section(target_sec, window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .items_start()
+                                    .gap(px(1.))
+                                    .child(
+                                        Text::new(a, truncate_chars(&hit.title, 28))
+                                            .role(TextRole::Caption)
+                                            .medium(true),
+                                    )
+                                    .child(
+                                        Text::new(a, truncate_chars(&subtitle, 32))
+                                            .role(TextRole::Caption)
+                                            .muted(true),
+                                    ),
+                            ),
+                    );
+                }
+            }
+        }
+
         let nav = div()
             .id("settings-nav-scroll")
-            .w(px(230.))
+            .w(px(244.))
             .flex_none()
             .h_full()
             .overflow_y_scroll()
@@ -371,13 +708,32 @@ impl RedcodeDesktop {
                 div()
                     .px(s.inset_sm())
                     .pt(s.inset_sm())
-                    .child(a.field(
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(div().flex_1().min_w_0().child(a.field(
                         "settings-search-field",
                         &self.settings_search_input,
                         "Search settings",
-                    )),
+                    )))
+                    .when(!needle.is_empty(), |row| {
+                        row.child(icon_button(
+                            a,
+                            "settings-search-clear",
+                            RcIcon::Close,
+                            "Clear settings search",
+                            false,
+                            false,
+                            cx.listener(|app, _, window, cx| {
+                                app.settings_search_input
+                                    .update(cx, |f, cx| f.set_value("", window, cx));
+                                cx.notify();
+                            }),
+                        ))
+                    }),
             )
-            .child(nav_list);
+            .child(nav_list)
+            .when(!row_hits.is_empty(), |col| col.child(deep_matches));
 
         let detail = match active_section {
             SettingsSection::General => self.render_set_general(a, cx),
@@ -425,35 +781,89 @@ impl RedcodeDesktop {
             "balanced" => "compact",
             other => other,
         };
-        let mut timeline_detail_row = div().flex().flex_wrap().gap(px(4.));
-        for (preset, label) in [
-            ("everything", "Everything"),
-            ("detailed", "Detailed"),
-            ("compact", "Compact"),
-            ("quiet", "Quiet"),
-            ("text-only", "Text only"),
-        ] {
-            let active = active_preset == preset;
-            let preset_owned = preset.to_owned();
-            timeline_detail_row = timeline_detail_row.child(
-                Button::new(
-                    a,
-                    SharedString::from(format!("set-gen-td-{preset}")),
-                    label,
-                )
-                .variant(if active {
-                    ButtonVariant::Primary
+        let timeline_detail_toggle = ToggleGroup::new(
+            a,
+            "set-gen-timeline-detail",
+            "Preset",
+            [
+                ToggleOption::new("everything", "Everything"),
+                ToggleOption::new("detailed", "Detailed"),
+                ToggleOption::new("compact", "Compact"),
+                ToggleOption::new("quiet", "Quiet"),
+                ToggleOption::new("text-only", "Text only"),
+            ],
+        )
+        .value(active_preset)
+        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+            app.timeline_detail = val.to_string();
+            app.persist_prefs();
+            cx.notify();
+        }));
+
+        let delivery_value = match self.delivery_mode {
+            PromptDelivery::Queue => "queue",
+            PromptDelivery::Steer => "steer",
+        };
+        let delivery_toggle = ToggleGroup::new(
+            a,
+            "set-gen-delivery-mode",
+            "Delivery",
+            [
+                ToggleOption::new("queue", "Queue"),
+                ToggleOption::new("steer", "Steer"),
+            ],
+        )
+        .value(delivery_value)
+        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+            app.delivery_mode = match val.as_ref() {
+                "steer" => PromptDelivery::Steer,
+                _ => PromptDelivery::Queue,
+            };
+            cx.notify();
+        }));
+
+        let (shell_options, current_shell) =
+            resolve_default_shell_options(self.server_config.as_ref());
+        let shell_selected = if current_shell.is_empty() {
+            "auto".to_owned()
+        } else {
+            current_shell
+        };
+        let shell_toggle = ToggleGroup::new(
+            a,
+            "set-gen-default-shell",
+            "Shell",
+            shell_options.iter().map(|opt| {
+                let (value, label) = if opt.id == "auto" {
+                    ("auto".to_owned(), "Auto".to_owned())
+                } else if opt.terminal_only {
+                    (opt.value.clone(), format!("{} (Terminal)", opt.name))
                 } else {
-                    ButtonVariant::Secondary
-                })
-                .size(ControlSize::Sm)
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.timeline_detail = preset_owned.clone();
-                    app.persist_prefs();
-                    cx.notify();
-                })),
-            );
-        }
+                    (opt.value.clone(), opt.name.clone())
+                };
+                ToggleOption::new(value, label)
+            }),
+        )
+        .value(shell_selected)
+        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+            let root = app.server_config.get_or_insert_with(|| json!({}));
+            if !root.is_object() {
+                *root = json!({});
+            }
+            if let Some(obj) = root.as_object_mut() {
+                if val.as_ref() == "auto" || val.is_empty() {
+                    obj.remove("shell");
+                } else {
+                    obj.insert("shell".to_owned(), Value::String(val.to_string()));
+                }
+            }
+            app.status_banner = Some(if val.as_ref() == "auto" || val.is_empty() {
+                "Default shell set to Auto (system default).".into()
+            } else {
+                format!("Default shell preference set to `{val}`.")
+            });
+            cx.notify();
+        }));
 
         div()
             .flex()
@@ -464,7 +874,9 @@ impl RedcodeDesktop {
                 Card::new(a)
                     .child(
                         SettingsRow::new(a, "Composer Submit Shortcut")
-                            .description("Choose between Ctrl+Enter (safe multiline) or Enter to send.")
+                            .description(
+                                "Choose between Ctrl+Enter (safe multiline) or Enter to send.",
+                            )
                             .control(
                                 Switch::new(
                                     a,
@@ -488,6 +900,13 @@ impl RedcodeDesktop {
                             ),
                     )
                     .child(
+                        SettingsRow::new(a, "Default Follow-Up Delivery")
+                            .description(
+                                "Choose whether messages sent while a turn is running queue or steer immediately.",
+                            )
+                            .control(delivery_toggle),
+                    )
+                    .child(
                         SettingsRow::new(a, "Auto-approve Permissions")
                             .description("Automatically approve incoming tool permission requests.")
                             .control(
@@ -506,7 +925,9 @@ impl RedcodeDesktop {
                     )
                     .child(
                         SettingsRow::new(a, "Internal System Notices")
-                            .description("Show Synthetic / Loaded AGENTS.md reminders in timeline.")
+                            .description(
+                                "Show Synthetic / Loaded AGENTS.md reminders in timeline.",
+                            )
                             .control(
                                 Switch::new(
                                     a,
@@ -530,7 +951,14 @@ impl RedcodeDesktop {
                             .description(
                                 "Control how much reasoning and tool activity appears in the timeline.",
                             )
-                            .control(timeline_detail_row),
+                            .control(timeline_detail_toggle),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Default Shell")
+                            .description(
+                                "Shell used by integrated terminals and agent shell tools.",
+                            )
+                            .control(shell_toggle),
                     ),
             )
             .into_any_element()
@@ -539,108 +967,108 @@ impl RedcodeDesktop {
     // ---------- 2. appearance ----------
     fn render_set_appearance(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let cur_scheme = self.skin.scheme();
-        let cur_density = self.skin.density();
-        let cur_motion = self.skin.motion();
+        let scheme_val = match self.skin.scheme() {
+            Scheme::Dark => "dark",
+            Scheme::Light => "light",
+        };
+        let scheme_toggle = ToggleGroup::new(
+            a,
+            "set-app-scheme",
+            "Scheme",
+            [
+                ToggleOption::new("dark", "Dark"),
+                ToggleOption::new("light", "Light"),
+            ],
+        )
+        .value(scheme_val)
+        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+            let target = match val.as_ref() {
+                "light" => Scheme::Light,
+                _ => Scheme::Dark,
+            };
+            if app.skin.scheme() != target {
+                app.toggle_scheme(cx);
+            }
+        }));
 
-        let scheme_row = div()
-            .flex()
-            .gap(px(4.))
-            .child(
-                Button::new(a, "set-scheme-dark", "Dark")
-                    .variant(if cur_scheme == Scheme::Dark {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Secondary
-                    })
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if app.skin.scheme() != Scheme::Dark {
-                            app.toggle_scheme(cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new(a, "set-scheme-light", "Light")
-                    .variant(if cur_scheme == Scheme::Light {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Secondary
-                    })
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if app.skin.scheme() != Scheme::Light {
-                            app.toggle_scheme(cx);
-                        }
-                    })),
-            );
+        let density_val = match self.skin.density() {
+            Density::Tiny => "tiny",
+            Density::Compact => "compact",
+            Density::Comfortable => "comfortable",
+            Density::Spacious => "spacious",
+        };
+        let density_toggle = ToggleGroup::new(
+            a,
+            "set-app-density",
+            "Density",
+            [
+                ToggleOption::new("tiny", "Tiny"),
+                ToggleOption::new("compact", "Compact"),
+                ToggleOption::new("comfortable", "Comfortable"),
+                ToggleOption::new("spacious", "Spacious"),
+            ],
+        )
+        .value(density_val)
+        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+            let next = match val.as_ref() {
+                "tiny" => Density::Tiny,
+                "compact" => Density::Compact,
+                "spacious" => Density::Spacious,
+                _ => Density::Comfortable,
+            };
+            app.set_density(next, cx);
+        }));
 
-        let mut density_row = div().flex().flex_wrap().gap(px(4.));
-        for (id, label, d) in [
-            ("tiny", "Tiny", Density::Tiny),
-            ("compact", "Compact", Density::Compact),
-            ("comfortable", "Comfortable", Density::Comfortable),
-            ("spacious", "Spacious", Density::Spacious),
-        ] {
-            density_row = density_row.child(
-                Button::new(a, SharedString::from(format!("set-dens-{id}")), label)
-                    .variant(if cur_density == d {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Secondary
-                    })
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(move |app, _, _, cx| app.set_density(d, cx))),
-            );
-        }
-
-        let mut motion_row = div().flex().flex_wrap().gap(px(4.));
-        for (id, label, m) in [
-            ("calm", "Calm", MotionLevel::Calm),
-            ("tactile", "Tactile", MotionLevel::Tactile),
-            ("expressive", "Expressive", MotionLevel::Expressive),
-            ("playful", "Playful", MotionLevel::Playful),
-        ] {
-            motion_row = motion_row.child(
-                Button::new(a, SharedString::from(format!("set-mot-{id}")), label)
-                    .variant(if cur_motion == m {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Secondary
-                    })
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(move |app, _, _, cx| app.set_motion(m, cx))),
-            );
-        }
+        let motion_val = match self.skin.motion() {
+            MotionLevel::Calm => "calm",
+            MotionLevel::Tactile => "tactile",
+            MotionLevel::Expressive => "expressive",
+            MotionLevel::Playful => "playful",
+        };
+        let motion_toggle = ToggleGroup::new(
+            a,
+            "set-app-motion",
+            "Motion",
+            [
+                ToggleOption::new("calm", "Calm"),
+                ToggleOption::new("tactile", "Tactile"),
+                ToggleOption::new("expressive", "Expressive"),
+                ToggleOption::new("playful", "Playful"),
+            ],
+        )
+        .value(motion_val)
+        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+            let next = match val.as_ref() {
+                "calm" => MotionLevel::Calm,
+                "expressive" => MotionLevel::Expressive,
+                "playful" => MotionLevel::Playful,
+                _ => MotionLevel::Tactile,
+            };
+            app.set_motion(next, cx);
+        }));
 
         let active_preset = match self.timeline_detail.as_str() {
             "balanced" => "compact",
             other => other,
         };
-        let mut detail_row = div().flex().flex_wrap().gap(px(4.));
-        for (preset, label) in [
-            ("everything", "Everything"),
-            ("detailed", "Detailed"),
-            ("compact", "Compact"),
-            ("quiet", "Quiet"),
-            ("text-only", "Text only"),
-        ] {
-            let m_owned = preset.to_owned();
-            detail_row = detail_row.child(
-                Button::new(a, SharedString::from(format!("set-td-{preset}")), label)
-                    .variant(if active_preset == preset {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Secondary
-                    })
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.timeline_detail = m_owned.clone();
-                        app.persist_prefs();
-                        cx.notify();
-                    })),
-            );
-        }
+        let detail_toggle = ToggleGroup::new(
+            a,
+            "set-app-timeline-detail",
+            "Detail",
+            [
+                ToggleOption::new("everything", "Everything"),
+                ToggleOption::new("detailed", "Detailed"),
+                ToggleOption::new("compact", "Compact"),
+                ToggleOption::new("quiet", "Quiet"),
+                ToggleOption::new("text-only", "Text only"),
+            ],
+        )
+        .value(active_preset)
+        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+            app.timeline_detail = val.to_string();
+            app.persist_prefs();
+            cx.notify();
+        }));
 
         div()
             .flex()
@@ -649,14 +1077,26 @@ impl RedcodeDesktop {
             .child(PageHeading::new(a, "Appearance & Design System").eyebrow("SETTINGS"))
             .child(
                 Card::new(a)
-                    .child(SettingsRow::new(a, "Color Scheme").control(scheme_row))
+                    .child(
+                        SettingsRow::new(a, "Color Scheme")
+                            .description("Switch between Dark and Light palette tokens.")
+                            .control(scheme_toggle),
+                    )
                     .child(
                         SettingsRow::new(a, "Interface Density")
                             .description("Live @reddb-io/design-system spatial density tokens.")
-                            .control(density_row),
+                            .control(density_toggle),
                     )
-                    .child(SettingsRow::new(a, "Motion Level").control(motion_row))
-                    .child(SettingsRow::new(a, "Timeline Detail").control(detail_row)),
+                    .child(
+                        SettingsRow::new(a, "Motion Level")
+                            .description("Control animation expressiveness across surfaces.")
+                            .control(motion_toggle),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Timeline Detail")
+                            .description("Choose how much reasoning and tool output appears inline.")
+                            .control(detail_toggle),
+                    ),
             )
             .into_any_element()
     }
@@ -664,33 +1104,189 @@ impl RedcodeDesktop {
     // ---------- 3. voice ----------
     fn render_set_voice(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
+        let provider = active_voice_provider(self.server_config.as_ref());
+        let mode = active_voice_mode(self.server_config.as_ref());
+        let default_model = default_model_for_provider(provider);
+
+        let provider_toggle = ToggleGroup::new(
+            a,
+            "set-voice-provider",
+            "Provider",
+            VOICE_PROVIDERS
+                .iter()
+                .copied()
+                .map(|p| ToggleOption::new(voice_provider_id(p), voice_provider_label(p))),
+        )
+        .value(voice_provider_id(provider))
+        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+            let next_provider = voice_provider_from_id(val.as_ref());
+            update_voice_config(&mut app.server_config, next_provider, VoiceMode::Batch);
+            app.status_banner = Some(format!(
+                "Voice provider set to {} (default model: {}).",
+                voice_provider_label(next_provider),
+                default_model_for_provider(next_provider)
+            ));
+            cx.notify();
+        }));
+
+        let mode_val = match mode {
+            VoiceMode::Batch => "batch",
+            VoiceMode::Realtime => "realtime",
+        };
+        let mode_toggle = ToggleGroup::new(
+            a,
+            "set-voice-mode",
+            "Mode",
+            [
+                ToggleOption::new("batch", "Batch"),
+                ToggleOption::new("realtime", "Realtime"),
+            ],
+        )
+        .value(mode_val)
+        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+            let current_provider = active_voice_provider(app.server_config.as_ref());
+            let next_mode = match val.as_ref() {
+                "realtime" => VoiceMode::Realtime,
+                _ => VoiceMode::Batch,
+            };
+            update_voice_config(&mut app.server_config, current_provider, next_mode);
+            cx.notify();
+        }));
+
+        let (mic_status_label, mic_status_tone, is_recording, is_transcribing) =
+            match &self.voice_state {
+                VoiceCaptureState::Idle => (
+                    format!("{MSG_MICROPHONE_DEFAULT} · Ready (16 kHz PCM16)"),
+                    Tone::Success,
+                    false,
+                    false,
+                ),
+                VoiceCaptureState::Recording { started_epoch_ms } => {
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(*started_epoch_ms);
+                    let elapsed = format_recording_elapsed(*started_epoch_ms, now_ms);
+                    (
+                        format!("{MSG_MICROPHONE_DEFAULT} · Recording ({elapsed})"),
+                        Tone::Danger,
+                        true,
+                        false,
+                    )
+                }
+                VoiceCaptureState::Transcribing => (
+                    format!("{MSG_MICROPHONE_DEFAULT} · Transcribing audio…"),
+                    Tone::Info,
+                    false,
+                    true,
+                ),
+                VoiceCaptureState::Error(err) => (
+                    format!("{MSG_MICROPHONE_DEFAULT} · {err}"),
+                    Tone::Warning,
+                    false,
+                    false,
+                ),
+            };
+
         div()
             .flex()
             .flex_col()
             .gap(s.gap_md())
-            .child(PageHeading::new(a, "Voice & Transcription").eyebrow("SETTINGS"))
             .child(
-                Card::new(a).child(
-                    SettingsRow::new(a, "Voice Dictation")
-                        .description("Enable server-backed /api/voice transcription in composer.")
-                        .control(
-                            Switch::new(
-                                a,
-                                "set-voice-toggle",
-                                if self.voice_enabled {
-                                    "Enabled"
-                                } else {
-                                    "Disabled"
-                                },
-                                self.voice_enabled,
+                PageHeading::new(a, "Voice & Transcription")
+                    .eyebrow("SETTINGS")
+                    .description("Configure microphone capture, speech-to-text provider, and realtime vs batch transcription."),
+            )
+            .child(
+                Card::new(a)
+                    .child(
+                        SettingsRow::new(a, "Voice Dictation")
+                            .description(
+                                "Enable server-backed /api/voice transcription in the composer.",
                             )
-                            .on_change(cx.listener(|app, checked: &bool, _, cx| {
-                                app.voice_enabled = *checked;
-                                app.persist_prefs();
-                                cx.notify();
-                            })),
-                        ),
-                ),
+                            .control(
+                                Switch::new(
+                                    a,
+                                    "set-voice-toggle",
+                                    if self.voice_enabled {
+                                        "Enabled"
+                                    } else {
+                                        "Disabled"
+                                    },
+                                    self.voice_enabled,
+                                )
+                                .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                    app.voice_enabled = *checked;
+                                    app.persist_prefs();
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Transcription Provider")
+                            .description(format!("Default model: {default_model}"))
+                            .control(provider_toggle),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Default Transcription Model")
+                            .description(
+                                "Canonical model selected automatically for the active voice provider.",
+                            )
+                            .control(
+                                Badge::new(a, "set-voice-default-model", default_model)
+                                    .tone(Tone::Info),
+                            ),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Transcription Mode")
+                            .description(
+                                "Batch uploads 16 kHz WAV audio on stop; Realtime streams audio live when supported.",
+                            )
+                            .control(mode_toggle),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Microphone Input")
+                            .description(format!("Active device: {MSG_MICROPHONE_DEFAULT}"))
+                            .control(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(s.gap_sm())
+                                    .child(
+                                        StatusIndicator::new(a, mic_status_label)
+                                            .tone(mic_status_tone),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            "set-voice-test-rec",
+                                            if is_recording {
+                                                "Stop & Transcribe"
+                                            } else if is_transcribing {
+                                                "Transcribing…"
+                                            } else {
+                                                "Test Voice Recording"
+                                            },
+                                        )
+                                        .variant(if is_recording {
+                                            ButtonVariant::Primary
+                                        } else {
+                                            ButtonVariant::Secondary
+                                        })
+                                        .tone(if is_recording {
+                                            Tone::Danger
+                                        } else {
+                                            Tone::Neutral
+                                        })
+                                        .size(ControlSize::Sm)
+                                        .disabled(is_transcribing)
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.toggle_voice_recording(window, cx);
+                                        })),
+                                    ),
+                            ),
+                    ),
             )
             .into_any_element()
     }
@@ -747,6 +1343,8 @@ impl RedcodeDesktop {
     fn render_set_shortcuts(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
         let mut root = div()
+            .id("settings-shortcuts-root")
+            .track_focus(&self.shortcut_recorder_focus)
             .flex()
             .flex_col()
             .gap(s.gap_md())
@@ -810,107 +1408,126 @@ impl RedcodeDesktop {
             );
         }
 
-        let mut card = Card::new(a);
-        for spec in SHORTCUT_SPECS {
-            let is_recording = self.recording_shortcut_id.as_deref() == Some(spec.id);
-            let is_custom = self.custom_shortcuts.contains_key(spec.id);
-            let combo = effective_shortcut_combo(spec, &self.custom_shortcuts);
-            let conflict = shortcut_conflict_label(spec.id, &self.custom_shortcuts);
-
-            let mut controls = div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_end()
-                .gap(px(6.));
-
-            if let Some(conflict_label) = conflict {
-                controls = controls.child(
-                    Badge::new(
-                        a,
-                        SharedString::from(format!("sc-conflict-{}", spec.id)),
-                        format!("Conflicts with {conflict_label}"),
-                    )
-                    .tone(Tone::Warning),
-                );
+        for group in KEYBIND_GROUPS {
+            let group_specs: Vec<&ShortcutSpec> = SHORTCUT_SPECS
+                .iter()
+                .filter(|spec| spec.group == group)
+                .collect();
+            if group_specs.is_empty() {
+                continue;
             }
+            let mut card = Card::new(a);
+            for spec in group_specs {
+                let is_recording = self.recording_shortcut_id.as_deref() == Some(spec.id);
+                let is_custom = self.custom_shortcuts.contains_key(spec.id);
+                let combo = effective_shortcut_combo(spec, &self.custom_shortcuts);
+                let formatted = format_shortcut_for_platform(combo);
+                let stroke = combo_to_keystroke(combo);
+                let conflict = shortcut_conflict_label(spec.id, &self.custom_shortcuts);
 
-            if is_recording {
-                let capture_id = spec.id.to_owned();
-                controls = controls.child(
-                    div()
-                        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
-                            handle_shortcut_key_event(app, &capture_id, event, cx);
-                        }))
-                        .child(
+                let mut controls = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(6.));
+
+                if let Some(conflict_label) = conflict {
+                    controls = controls.child(
+                        Badge::new(
+                            a,
+                            SharedString::from(format!("sc-conflict-{}", spec.id)),
+                            format!("Conflicts with {conflict_label}"),
+                        )
+                        .tone(Tone::Warning),
+                    );
+                }
+
+                if is_recording {
+                    let capture_id = spec.id.to_owned();
+                    controls = controls.child(
+                        div()
+                            .on_key_down(cx.listener(move |app, event: &KeyDownEvent, _, cx| {
+                                handle_shortcut_key_event(app, &capture_id, event, cx);
+                            }))
+                            .child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("sc-rec-{}", spec.id)),
+                                    "Press keys… (Esc cancels, Backspace clears)",
+                                )
+                                .variant(ButtonVariant::Primary)
+                                .tone(Tone::Info)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.cancel_recording_shortcut(cx);
+                                })),
+                            ),
+                    );
+                } else {
+                    controls = controls.child(
+                        Kbd::new(
+                            a,
+                            SharedString::from(format!("sc-kbd-{}", spec.id)),
+                            stroke,
+                        )
+                        .size(KbdSize::Medium)
+                        .label(formatted),
+                    );
+
+                    if is_custom {
+                        controls = controls.child(
+                            Badge::new(
+                                a,
+                                SharedString::from(format!("sc-custom-{}", spec.id)),
+                                "Custom",
+                            )
+                            .tone(Tone::Info),
+                        );
+                        let clear_id = spec.id.to_owned();
+                        controls = controls.child(
                             Button::new(
                                 a,
-                                SharedString::from(format!("sc-rec-{}", spec.id)),
-                                "Press keys… (Esc cancels, Backspace clears)",
+                                SharedString::from(format!("sc-clear-{}", spec.id)),
+                                "Reset",
                             )
-                            .variant(ButtonVariant::Primary)
-                            .tone(Tone::Info)
+                            .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.cancel_recording_shortcut(cx);
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.set_custom_shortcut(clear_id.clone(), None, cx);
                             })),
-                        ),
-                );
-            } else {
-                controls = controls.child(
-                    Badge::new(
-                        a,
-                        SharedString::from(format!("sc-combo-{}", spec.id)),
-                        combo.to_owned(),
-                    )
-                    .tone(if conflict.is_some() {
-                        Tone::Warning
-                    } else if is_custom {
-                        Tone::Info
-                    } else {
-                        Tone::Neutral
-                    }),
-                );
+                        );
+                    }
 
-                if is_custom {
-                    let clear_id = spec.id.to_owned();
+                    let rec_id = spec.id.to_owned();
                     controls = controls.child(
                         Button::new(
                             a,
-                            SharedString::from(format!("sc-clear-{}", spec.id)),
-                            "Reset",
+                            SharedString::from(format!("sc-rec-{}", spec.id)),
+                            "Record",
                         )
-                        .variant(ButtonVariant::Ghost)
+                        .variant(ButtonVariant::Secondary)
                         .size(ControlSize::Sm)
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.set_custom_shortcut(clear_id.clone(), None, cx);
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.start_recording_shortcut(rec_id.clone(), cx);
+                            app.shortcut_recorder_focus.focus(window, cx);
                         })),
                     );
                 }
 
-                let rec_id = spec.id.to_owned();
-                controls = controls.child(
-                    Button::new(
-                        a,
-                        SharedString::from(format!("sc-rec-{}", spec.id)),
-                        "Record",
-                    )
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.start_recording_shortcut(rec_id.clone(), cx);
-                    })),
+                card = card.child(
+                    SettingsRow::new(a, spec.label)
+                        .description(spec.description)
+                        .control(controls),
                 );
             }
 
-            card = card.child(
-                SettingsRow::new(a, spec.label)
-                    .description(spec.description)
-                    .control(controls),
-            );
+            root = root
+                .child(Eyebrow::new(a, group.as_str()))
+                .child(card);
         }
 
-        root.child(card).into_any_element()
+        root.into_any_element()
     }
 
     // ---------- 6. projects & LSP ----------
@@ -977,40 +1594,206 @@ impl RedcodeDesktop {
     // ---------- 7. workspaces ----------
     fn render_set_workspaces(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        div()
+        let target_val = match self.draft_workspace {
+            DraftWorkspaceTarget::Local => "local",
+            DraftWorkspaceTarget::CreateWorktree | DraftWorkspaceTarget::ExistingWorktree(_) => {
+                "worktree"
+            }
+        };
+        let target_toggle = ToggleGroup::new(
+            a,
+            "set-ws-default-target",
+            "Destination",
+            [
+                ToggleOption::new("local", "Local"),
+                ToggleOption::new("worktree", "Worktree"),
+            ],
+        )
+        .value(target_val)
+        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
+            app.draft_workspace = match val.as_ref() {
+                "worktree" => {
+                    app.load_draft_branches(window, cx);
+                    DraftWorkspaceTarget::CreateWorktree
+                }
+                _ => DraftWorkspaceTarget::Local,
+            };
+            cx.notify();
+        }));
+
+        let mut root = div()
             .flex()
             .flex_col()
             .gap(s.gap_md())
-            .child(PageHeading::new(a, "Workspaces & Worktrees").eyebrow("SETTINGS"))
             .child(
-                Card::new(a).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            Text::new(
-                                a,
-                                format!("{} tracked worktree(s) in current project.", self.worktrees.len()),
+                PageHeading::new(a, "Workspaces & Worktrees")
+                    .eyebrow("SETTINGS")
+                    .description(format!(
+                        "{} tracked worktree(s) in current project.",
+                        self.worktrees.len()
+                    ))
+                    .action(
+                        Button::new(a, "set-ws-refresh", "Refresh")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_settings_section_data(
+                                    SettingsSection::Workspaces,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .action(
+                        Button::new(a, "set-ws-open-hub", "Open in Agents Hub")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.page = crate::state::Page::Harnesses;
+                                app.select_agents_view(
+                                    crate::state::AgentsView::Worktrees,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
+            )
+            .child(
+                Card::new(a)
+                    .child(
+                        SettingsRow::new(a, "Default Session Environment")
+                            .description(
+                                "Start new sessions directly in your local checkout or in an isolated Git worktree.",
                             )
-                            .role(TextRole::Body),
-                        )
-                        .child(
-                            Button::new(a, "set-ws-open-hub", "Manage in Agents → Worktrees")
+                            .control(target_toggle),
+                    )
+                    .child(Divider::new(a, "set-ws-create-div"))
+                    .child(Eyebrow::new(a, "Create Isolated Worktree"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(div().flex_1().min_w_0().child(a.field(
+                                "set-ws-worktree-input",
+                                &self.worktree_name_input,
+                                "Worktree branch or name",
+                            )))
+                            .child(
+                                Button::new(a, "set-ws-worktree-create", "Create Worktree")
+                                    .variant(ButtonVariant::Primary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.create_worktree_from_input(window, cx);
+                                    })),
+                            ),
+                    ),
+            );
+
+        if self.worktrees.is_empty() {
+            root = root.child(
+                EmptyState::new(a, "set-ws-empty", "No tracked worktrees")
+                    .description("Create an isolated Git worktree above or click Refresh."),
+            );
+        } else {
+            root = root.child(Eyebrow::new(
+                a,
+                format!("Tracked Worktrees ({})", self.worktrees.len()),
+            ));
+            for (idx, wt) in self.worktrees.iter().enumerate() {
+                let wt_path = wt.path.clone();
+                let wt_label = directory_basename(&wt.path);
+                let branch_label = wt
+                    .branch
+                    .clone()
+                    .filter(|b| !b.trim().is_empty())
+                    .unwrap_or_else(|| "detached".to_owned());
+                root = root.child(
+                    Card::new(a).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                Text::new(a, wt_label)
+                                                    .role(TextRole::Body)
+                                                    .medium(true),
+                                            )
+                                            .child(
+                                                Badge::new(
+                                                    a,
+                                                    SharedString::from(format!("ws-branch-{idx}")),
+                                                    branch_label,
+                                                )
+                                                .tone(Tone::Info),
+                                            )
+                                            .when(wt.primary == Some(true), |row| {
+                                                row.child(
+                                                    Badge::new(
+                                                        a,
+                                                        SharedString::from(format!(
+                                                            "ws-primary-{idx}"
+                                                        )),
+                                                        "Primary",
+                                                    )
+                                                    .tone(Tone::Success),
+                                                )
+                                            })
+                                            .when_some(wt.dirty, |row, dirty| {
+                                                row.child(
+                                                    Badge::new(
+                                                        a,
+                                                        SharedString::from(format!(
+                                                            "ws-dirty-{idx}"
+                                                        )),
+                                                        if dirty { "Dirty" } else { "Clean" },
+                                                    )
+                                                    .tone(if dirty {
+                                                        Tone::Warning
+                                                    } else {
+                                                        Tone::Neutral
+                                                    }),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        Text::new(a, wt.path.clone())
+                                            .role(TextRole::Code)
+                                            .muted(true),
+                                    ),
+                            )
+                            .child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("ws-new-ses-{idx}")),
+                                    "New Session",
+                                )
                                 .variant(ButtonVariant::Secondary)
                                 .size(ControlSize::Sm)
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.page = crate::state::Page::Harnesses;
-                                    app.select_agents_view(
-                                        crate::state::AgentsView::Worktrees,
-                                        window,
-                                        cx,
-                                    );
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.create_session_in(Some(wt_path.clone()), None, window, cx);
                                 })),
-                        ),
-                ),
-            )
-            .into_any_element()
+                            ),
+                    ),
+                );
+            }
+        }
+
+        root.into_any_element()
     }
 
     // ---------- 8. providers ----------
@@ -1134,15 +1917,21 @@ impl RedcodeDesktop {
                 PageHeading::new(a, "Model Catalog")
                     .eyebrow("SETTINGS")
                     .description(format!(
-                        "{} models loaded from daemon (/api/model).",
-                        self.models.len()
+                        "{} models loaded from daemon (/api/model) · {} favorite(s).",
+                        self.models.len(),
+                        self.favorite_models.len()
                     )),
             )
             .child(self.render_s1s2_models_config(a, cx));
 
-        for (idx, m) in self.models.iter().take(40).enumerate() {
+        let mut ordered_models: Vec<&redcode_client::ModelInfo> = self.models.iter().collect();
+        ordered_models.sort_by_key(|m| u8::from(!self.favorite_models.contains(&m.id)));
+
+        for (idx, m) in ordered_models.into_iter().take(40).enumerate() {
             let pid = m.provider_id.clone();
             let mid = m.id.clone();
+            let fav_mid = m.id.clone();
+            let is_fav = self.favorite_models.contains(&m.id);
             root = root.child(
                 Card::new(a).child(
                     div()
@@ -1152,38 +1941,86 @@ impl RedcodeDesktop {
                         .gap(s.gap_sm())
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .flex()
-                                .flex_col()
-                                .child(Text::new(a, m.name.clone()).role(TextRole::Body).medium(true))
+                                .items_center()
+                                .gap(s.gap_sm())
+                                .child(icon_button(
+                                    a,
+                                    SharedString::from(format!("set-mod-fav-{idx}")),
+                                    if is_fav {
+                                        RcIcon::StarFilled
+                                    } else {
+                                        RcIcon::Star
+                                    },
+                                    if is_fav {
+                                        "Remove from favorite models"
+                                    } else {
+                                        "Add to favorite models"
+                                    },
+                                    is_fav,
+                                    false,
+                                    cx.listener(move |app, _, _, cx| {
+                                        app.toggle_favorite_model(fav_mid.clone(), cx);
+                                    }),
+                                ))
                                 .child(
-                                    Text::new(
-                                        a,
-                                        format!(
-                                            "{}/{} · {}k ctx",
-                                            m.provider_id,
-                                            m.id,
-                                            m.limit.context / 1000
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            Text::new(a, m.name.clone())
+                                                .role(TextRole::Body)
+                                                .medium(true),
+                                        )
+                                        .child(
+                                            Text::new(a, m.id.clone())
+                                                .role(TextRole::Code)
+                                                .muted(true),
                                         ),
-                                    )
-                                    .role(TextRole::Caption)
-                                    .muted(true),
                                 ),
                         )
                         .child(
-                            Button::new(
-                                a,
-                                SharedString::from(format!("set-use-mod-{idx}")),
-                                "Use in Session",
-                            )
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.switch_model(
-                                    redcode_client::ModelRef::new(pid.clone(), mid.clone(), None),
-                                    window,
-                                    cx,
-                                );
-                            })),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    Badge::new(
+                                        a,
+                                        SharedString::from(format!("set-mod-prov-{idx}")),
+                                        m.provider_id.clone(),
+                                    )
+                                    .tone(Tone::Neutral),
+                                )
+                                .child(
+                                    Text::new(a, format!("{}k ctx", m.limit.context / 1000))
+                                        .role(TextRole::Code)
+                                        .muted(true),
+                                )
+                                .child(
+                                    Button::new(
+                                        a,
+                                        SharedString::from(format!("set-use-mod-{idx}")),
+                                        "Use",
+                                    )
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.switch_model(
+                                            redcode_client::ModelRef::new(
+                                                pid.clone(),
+                                                mid.clone(),
+                                                None,
+                                            ),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                                ),
                         ),
                 ),
             );
@@ -1681,6 +2518,23 @@ impl RedcodeDesktop {
     // ---------- 16. about ----------
     fn render_set_about(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
+        let crates_summary = CRATES
+            .iter()
+            .map(|k| format!("{} v{} ({})", k.name, k.version, k.license))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let software_notices = NOTICES
+            .iter()
+            .map(|n| format!("{} — {}\n{}", n.name, n.license, n.notice))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let fonts_summary = FONTS
+            .families
+            .iter()
+            .map(|f| format!("{} — {}", f.name, f.copyright.join(" · ")))
+            .collect::<Vec<_>>()
+            .join("\n");
+
         let mut root = div()
             .flex()
             .flex_col()
@@ -1694,7 +2548,71 @@ impl RedcodeDesktop {
                     .property("GUI Extensions", "18 built-in")
                     .property("Agents Views", "12 built-in")
                     .property("Settings Pages", "16 built-in")
+                    .property(
+                        "Open-Source Crates",
+                        format!("{} bundled crate notices", CRATES.len()),
+                    )
+                    .property(
+                        "Bundled Fonts",
+                        format!("{} SIL OFL 1.1 font families", FONTS.families.len()),
+                    )
                     .property("Daemon Endpoint", self.client.endpoint().url.clone()),
+            )
+            .child(
+                Disclosure::new(
+                    a,
+                    "about-crates-disclosure",
+                    format!(
+                        "Open-Source Licenses & Crates ({} crates · {} notices)",
+                        CRATES.len(),
+                        NOTICES.len()
+                    ),
+                )
+                .content(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(s.gap_sm())
+                        .child(Eyebrow::new(a, "Third-Party Software Notices"))
+                        .child(CodeBlock::new(
+                            a,
+                            "about-software-notices",
+                            software_notices,
+                        ))
+                        .child(Eyebrow::new(
+                            a,
+                            format!("Bundled Rust Crates ({})", CRATES.len()),
+                        ))
+                        .child(CodeBlock::new(
+                            a,
+                            "about-crates-list",
+                            crates_summary.chars().take(4000).collect::<String>(),
+                        )),
+                ),
+            )
+            .child(
+                Disclosure::new(
+                    a,
+                    "about-fonts-disclosure",
+                    format!(
+                        "Font Notices ({} families · SIL Open Font License 1.1)",
+                        FONTS.families.len()
+                    ),
+                )
+                .content(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(s.gap_sm())
+                        .child(Eyebrow::new(a, "Included Font Families"))
+                        .child(CodeBlock::new(a, "about-fonts-families", fonts_summary))
+                        .child(Eyebrow::new(a, "SIL Open Font License 1.1"))
+                        .child(CodeBlock::new(
+                            a,
+                            "about-fonts-ofl",
+                            FONTS.license.chars().take(3000).collect::<String>(),
+                        )),
+                ),
             )
             .child(
                 Button::new(a, "set-about-ref", "Load System Info (/api/system)")
@@ -1770,5 +2688,60 @@ mod tests {
             shortcut_conflict_label("thread_search", &custom),
             Some("Command Palette")
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn converts_shortcut_combos_to_keystrokes_and_platform_labels() {
+        let open_settings = SHORTCUT_SPECS
+            .iter()
+            .find(|s| s.id == "open_settings")
+            .expect("open_settings shortcut present");
+        assert_eq!(open_settings.default_combo, "Ctrl+,");
+        assert_eq!(open_settings.group, KeybindGroup::General);
+
+        let attach_files = SHORTCUT_SPECS
+            .iter()
+            .find(|s| s.id == "attach_files")
+            .expect("attach_files shortcut present");
+        assert_eq!(attach_files.default_combo, "Ctrl+U");
+        assert_eq!(attach_files.group, KeybindGroup::Prompt);
+
+        let ks_comma = combo_to_keystroke("Ctrl+,");
+        assert!(ks_comma.modifiers.control);
+        assert_eq!(ks_comma.key, ",");
+
+        let formatted_comma = format_shortcut_for_platform("Ctrl+,");
+        assert!(formatted_comma.contains(','));
+
+        let ks_alt_up = combo_to_keystroke("Alt+Up");
+        assert!(ks_alt_up.modifiers.alt);
+        assert_eq!(ks_alt_up.key, "up");
+        assert!(format_shortcut_for_platform("Alt+Up").contains('↑'));
+    }
+
+    #[::core::prelude::v1::test]
+    fn resolves_voice_provider_defaults_and_shell_options() {
+        let mut cfg = None;
+        assert_eq!(active_voice_provider(cfg.as_ref()), VoiceProvider::Openai);
+        assert_eq!(active_voice_mode(cfg.as_ref()), VoiceMode::Batch);
+
+        update_voice_config(&mut cfg, VoiceProvider::Elevenlabs, VoiceMode::Realtime);
+        assert_eq!(
+            active_voice_provider(cfg.as_ref()),
+            VoiceProvider::Elevenlabs
+        );
+        assert_eq!(active_voice_mode(cfg.as_ref()), VoiceMode::Realtime);
+        assert_eq!(
+            cfg.as_ref()
+                .and_then(|v| v.get("voice"))
+                .and_then(|v| v.get("model"))
+                .and_then(Value::as_str),
+            Some(default_model_for_provider(VoiceProvider::Elevenlabs))
+        );
+
+        let (shells, current) = resolve_default_shell_options(cfg.as_ref());
+        assert_eq!(current, "");
+        assert_eq!(shells.first().map(|s| s.id.as_str()), Some("auto"));
+        assert!(shells.len() >= 3);
     }
 }

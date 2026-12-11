@@ -142,8 +142,24 @@ fn compaction_status_badge(status: &str) -> (&'static str, Tone) {
     }
 }
 
+fn canonical_entry_key(entry: &CanonicalTimelineEntry) -> String {
+    match entry {
+        CanonicalTimelineEntry::User { id, .. } => format!("user-{id}"),
+        CanonicalTimelineEntry::Shell { id, .. } => format!("shell-{id}"),
+        CanonicalTimelineEntry::Notice { id, .. } => format!("notice-{id}"),
+        CanonicalTimelineEntry::TurnDivider { id } => format!("divider-{id}"),
+        CanonicalTimelineEntry::Thinking { id, .. } => format!("thinking-{id}"),
+        CanonicalTimelineEntry::WorkSummary { id, .. } => format!("work-{id}"),
+        CanonicalTimelineEntry::AssistantReply { id, .. } => format!("reply-{id}"),
+        CanonicalTimelineEntry::Error { id, .. } => format!("error-{id}"),
+        CanonicalTimelineEntry::Retry { id, .. } => format!("retry-{id}"),
+        CanonicalTimelineEntry::Compaction { id, .. } => format!("compaction-{id}"),
+        CanonicalTimelineEntry::TurnChanges { id, .. } => format!("changes-{id}"),
+    }
+}
+
 /// Renders any of the 11 `CanonicalTimelineEntry` variants with canonical DS controls and
-/// applies the active search match highlight border when `is_active_match` is true.
+/// applies a stable entry ID plus active search match highlight when `is_active_match` is true.
 #[allow(clippy::too_many_arguments)]
 pub fn render_canonical_timeline_entry(
     app: &RedcodeDesktop,
@@ -158,6 +174,7 @@ pub fn render_canonical_timeline_entry(
     let p = a.palette();
     let s = a.spatial();
     let needle_lc = search_needle.trim().to_lowercase();
+    let entry_id = SharedString::from(format!("tl-entry-{}", canonical_entry_key(&entry)));
 
     let inner: AnyElement = match entry {
         CanonicalTimelineEntry::User { id, text } => {
@@ -804,11 +821,16 @@ pub fn render_canonical_timeline_entry(
     };
 
     div()
+        .id(entry_id)
         .w_full()
         .when(is_active_match, |row| {
-            row.border_l_2()
+            row.rounded(a.radius())
+                .bg(p.selected.gpui())
+                .border_1()
+                .border_l_2()
                 .border_color(p.primary.gpui())
-                .pl(px(8.))
+                .px(s.inset_sm())
+                .py(px(6.))
         })
         .child(inner)
         .into_any_element()

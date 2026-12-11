@@ -5,13 +5,18 @@
 
 use crate::app::RedcodeDesktop;
 use crate::composer::{
-    ComposerMode, ReasoningMode, agent_mode_description, agent_series_role, primary_writing_modes,
+    ComposerMode, agent_mode_description, agent_series_role, primary_writing_modes,
+};
+use crate::composer_media::{
+    render_composer_attachment_chips, render_drop_zone_banner, render_voice_capture_control,
 };
 use crate::engine::{normalize_workspace_key, project_display_name};
 use crate::icons::{
-    GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown, icon_button,
+    GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown, ghost_chip_dropdown_with_suffix,
+    ghost_icon_dropdown,
 };
 use crate::state::{Page, SettingsSection, truncate_chars};
+use crate::view::extract_draft_mentions;
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
     base::{Badge, Button, ButtonVariant, Card, Heading, Text, Tone},
@@ -228,6 +233,19 @@ impl RedcodeDesktop {
             .collect();
 
         // Model selector for draft
+        let active_variant = self
+            .draft_model
+            .as_ref()
+            .and_then(|m| m.variant.clone())
+            .or_else(|| {
+                self.agent_models
+                    .get(&agent)
+                    .and_then(|m| m.variant.clone())
+            });
+        let effort_suffix = active_variant
+            .as_deref()
+            .map(capitalize_first)
+            .map(SharedString::from);
         let model_label = self
             .draft_model
             .as_ref()
@@ -260,24 +278,49 @@ impl RedcodeDesktop {
             })
             .collect();
 
-        // Reasoning mode selector for draft
-        let reasoning_actions: Vec<GhostMenuItem> = ReasoningMode::ALL
-            .iter()
-            .map(|&mode| {
+        // Unified `+` Add Menu matching thread composer
+        let draft_add_actions = vec![
+            GhostMenuItem::new("Images & files… (Ctrl+U)", {
                 let w = weak.clone();
-                let mark = if self.reasoning_mode == mode {
-                    "✓ "
-                } else {
-                    ""
-                };
-                GhostMenuItem::new(format!("{mark}{}", mode.menu_label()), move |_, cx| {
+                move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
-                        app.reasoning_mode = mode;
-                        cx.notify();
+                        app.pick_composer_attachments(window, cx);
                     });
-                })
-            })
-            .collect();
+                }
+            }),
+            GhostMenuItem::new("Commands (/)", {
+                let w = weak.clone();
+                move |window, cx| {
+                    let _ = w.update(cx, |app, cx| {
+                        app.composer_mode = ComposerMode::Normal;
+                        app.set_composer_text_and_focus("/".to_owned(), window, cx);
+                    });
+                }
+            }),
+            GhostMenuItem::new("Context (@)", {
+                let w = weak.clone();
+                move |window, cx| {
+                    let _ = w.update(cx, |app, cx| {
+                        app.composer_mode = ComposerMode::Normal;
+                        let cur = app.composer_input.read(cx).value().to_string();
+                        let next = if cur.is_empty() || cur.ends_with(char::is_whitespace) {
+                            format!("{cur}@")
+                        } else {
+                            format!("{cur} @")
+                        };
+                        app.set_composer_text_and_focus(next, window, cx);
+                    });
+                }
+            }),
+            GhostMenuItem::new("Shell command (!) (Ctrl+Shift+X)", {
+                let w = weak.clone();
+                move |window, cx| {
+                    let _ = w.update(cx, |app, cx| {
+                        app.enter_shell_mode(window, cx);
+                    });
+                }
+            }),
+        ];
 
         let preparing_banner = self.preparing_worktree.then(|| {
             Card::new(a).child(
@@ -299,35 +342,25 @@ impl RedcodeDesktop {
             )
         });
 
-        // 5-mode quick pill strip built on canonical DS KitButton
-        let mut mode_strip = div().flex().flex_wrap().items_center().gap(px(6.));
+        // 5-mode sleek borderless ghost pill strip built on canonical DS KitButton
+        let mut mode_strip = div().flex().flex_wrap().items_center().gap(px(4.));
         for (id, name) in modes.iter().take(6) {
             let selected = id == &agent;
             let dot_color = a.series_color(agent_series_role(id)).gpui();
             let id_click = id.clone();
             mode_strip = mode_strip.child(
                 KitButton::new(SharedString::from(format!("draft-mode-{id}")))
-                    .outline()
+                    .ghost()
                     .compact()
                     .with_size(Size::XSmall)
                     .selected(selected)
                     .toggled(selected)
                     .accessibility_label(format!("{name} mode: {}", agent_mode_description(id)))
                     .tooltip(agent_mode_description(id))
-                    .h(px(28.))
+                    .h(px(26.))
                     .px(px(10.))
-                    .rounded(a.radius())
-                    .border_1()
-                    .border_color(if selected {
-                        dot_color
-                    } else {
-                        p.border.gpui()
-                    })
-                    .bg(if selected {
-                        p.selected.gpui()
-                    } else {
-                        p.raised.gpui()
-                    })
+                    .rounded_full()
+                    .when(selected, |btn| btn.bg(p.selected.gpui()))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.draft_agent = id_click.clone();
                         cx.notify();
@@ -337,7 +370,7 @@ impl RedcodeDesktop {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(div().size(px(7.)).flex_none().rounded_full().bg(dot_color))
+                            .child(div().size(px(6.)).flex_none().rounded_full().bg(dot_color))
                             .child(
                                 Text::new(a, name.clone())
                                     .role(TextRole::Caption)
@@ -349,10 +382,38 @@ impl RedcodeDesktop {
         }
 
         let is_shell_mode = self.composer_mode == ComposerMode::Shell;
-        let has_draft = !self.composer_input.read(cx).value().trim().is_empty()
+        let draft_now = self.composer_input.read(cx).value().to_string();
+        let active_popup = self.active_composer_popup(cx);
+        let draft_mentions = if is_shell_mode {
+            Vec::new()
+        } else {
+            extract_draft_mentions(&draft_now)
+        };
+        let has_draft = !draft_now.trim().is_empty()
             || !self.composer_comments.is_empty()
             || !self.composer_attachments.is_empty();
         let no_providers = self.providers.is_empty();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let drop_border = p.primary.gpui();
+        let pill_border = if is_shell_mode {
+            p.primary.gpui()
+        } else {
+            tinted_border
+        };
+        let font_family = if is_shell_mode {
+            a.mono_family()
+        } else {
+            a.sans_family()
+        };
+        let text_size = a.text_size(if is_shell_mode {
+            TextRole::Code
+        } else {
+            TextRole::Body
+        });
+        let paste_weak = cx.entity().downgrade();
 
         div()
             .id("new-session-page")
@@ -419,38 +480,63 @@ impl RedcodeDesktop {
                             )
                             .child(mode_strip)
                             .children(preparing_banner)
+                            .when_some(active_popup, |col, popup| {
+                                col.child(self.render_composer_popup(a, popup, cx))
+                            })
                             .child(
                                 div()
+                                    .id("draft-composer-drop-zone")
                                     .w_full()
-                                    .rounded(px(18.))
-                                    .bg(p.sunken.gpui())
+                                    .rounded(px(16.))
+                                    .bg(p.raised.gpui())
                                     .border_1()
-                                    .border_color(tinted_border)
-                                    .px(px(14.))
-                                    .pt(px(11.))
+                                    .border_color(pill_border)
+                                    .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                                        style.border_color(drop_border).border_2()
+                                    })
+                                    .on_drop(cx.listener(
+                                        |app, paths: &ExternalPaths, window, cx| {
+                                            app.handle_dropped_paths(
+                                                paths.paths().to_vec(),
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .capture_key_down(cx.listener(Self::handle_composer_key_down))
+                                    .px(px(12.))
+                                    .pt(px(8.))
                                     .pb(px(8.))
                                     .flex()
                                     .flex_col()
                                     .gap(px(6.))
+                                    .when(self.composer_drag_over, |box_div| {
+                                        box_div.child(render_drop_zone_banner(a))
+                                    })
+                                    .when_some(
+                                        if is_shell_mode {
+                                            None
+                                        } else {
+                                            render_composer_attachment_chips(
+                                                self,
+                                                a,
+                                                &draft_mentions,
+                                                cx,
+                                            )
+                                        },
+                                        |box_div, chips| box_div.child(chips),
+                                    )
                                     .child(
                                         div()
                                             .id("draft-composer-editor-box")
-                                            .min_h(px(36.))
-                                            .px(px(2.))
-                                            .py(px(2.))
-                                            .cursor_text()
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.composer_input.update(cx, |st, cx| {
-                                                    st.focus(window, cx);
-                                                });
-                                            }))
+                                            .w_full()
                                             .flex()
                                             .items_start()
                                             .gap(px(6.))
                                             .when(is_shell_mode, |row| {
                                                 row.child(
                                                     div()
-                                                        .pt(px(2.))
+                                                        .pt(px(4.))
                                                         .text_size(a.text_size(TextRole::Code))
                                                         .font_weight(FontWeight::BOLD)
                                                         .text_color(p.primary.gpui())
@@ -460,6 +546,7 @@ impl RedcodeDesktop {
                                             .child(
                                                 div().flex_1().min_w_0().child(
                                                     Textarea::new(&self.composer_input)
+                                                        .with_size(Size::Small)
                                                         .aria_label(if is_shell_mode {
                                                             "Shell command input"
                                                         } else {
@@ -467,15 +554,19 @@ impl RedcodeDesktop {
                                                         })
                                                         .appearance(false)
                                                         .bordered(false)
-                                                        .px_0()
-                                                        .py(px(2.))
-                                                        .min_h(px(36.))
+                                                        .on_paste(move |item, window, cx| {
+                                                            paste_weak
+                                                                .update(cx, |app, cx| {
+                                                                    app.handle_composer_paste(
+                                                                        item, window, cx,
+                                                                    )
+                                                                })
+                                                                .unwrap_or(false)
+                                                        })
                                                         .w_full()
-                                                        .text_size(a.text_size(if is_shell_mode {
-                                                            TextRole::Code
-                                                        } else {
-                                                            TextRole::Body
-                                                        })),
+                                                        .font_family(font_family)
+                                                        .text_size(text_size)
+                                                        .text_color(p.ink.gpui()),
                                                 ),
                                             ),
                                     )
@@ -486,23 +577,38 @@ impl RedcodeDesktop {
                                             .items_center()
                                             .justify_between()
                                             .gap(px(4.))
-                                            .child(
+                                            .child(if is_shell_mode {
                                                 div()
                                                     .flex()
                                                     .items_center()
+                                                    .gap(px(6.))
+                                                    .child(
+                                                        Badge::new(
+                                                            a,
+                                                            "draft-shell-mode-badge",
+                                                            "Shell (!)",
+                                                        )
+                                                        .tone(Tone::Warning),
+                                                    )
+                                                    .child(
+                                                        Text::new(a, "Enter runs · Esc exits")
+                                                            .role(TextRole::Caption)
+                                                            .muted(true),
+                                                    )
+                                            } else {
+                                                div()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .items_center()
                                                     .gap(px(2.))
-                                                    .child(icon_button(
+                                                    .overflow_hidden()
+                                                    .child(ghost_icon_dropdown(
                                                         a,
-                                                        "draft-attach-btn",
+                                                        "draft-add-menu",
                                                         RcIcon::Plus,
-                                                        "Attach files",
-                                                        false,
-                                                        false,
-                                                        cx.listener(|app, _, window, cx| {
-                                                            app.pick_composer_attachments(
-                                                                window, cx,
-                                                            );
-                                                        }),
+                                                        "Add files, commands (/), context (@), or shell (!)",
+                                                        Anchor::BottomLeft,
+                                                        draft_add_actions,
                                                     ))
                                                     .child(ghost_chip_dropdown(
                                                         a,
@@ -517,12 +623,16 @@ impl RedcodeDesktop {
                                                         mode_actions,
                                                     ))
                                                     .when(!model_actions.is_empty(), |r| {
-                                                        r.child(ghost_chip_dropdown(
+                                                        r.child(ghost_chip_dropdown_with_suffix(
                                                             a,
                                                             "draft-model-dd",
                                                             None,
-                                                            Some(RcIcon::Sparkles),
+                                                            Some((
+                                                                RcIcon::Sparkles,
+                                                                Some(mode_color),
+                                                            )),
                                                             truncate_chars(&model_label, 22),
+                                                            effort_suffix.clone(),
                                                             true,
                                                             true,
                                                             "Choose model",
@@ -530,55 +640,80 @@ impl RedcodeDesktop {
                                                             model_actions,
                                                         ))
                                                     })
-                                                    .child(ghost_chip_dropdown(
-                                                        a,
-                                                        "draft-reasoning-dd",
-                                                        None,
-                                                        Some(RcIcon::Brain),
-                                                        self.reasoning_mode.short_label(),
-                                                        true,
-                                                        false,
-                                                        "System 1 / System 2 reasoning mode",
-                                                        Anchor::BottomLeft,
-                                                        reasoning_actions,
-                                                    )),
-                                            )
-                                            .child({
-                                                let launch_btn = KitButton::new("btn-draft-launch")
-                                                    .primary()
-                                                    .compact()
-                                                    .with_size(Size::Size(px(28.)))
-                                                    .size(px(28.))
-                                                    .p_0()
-                                                    .rounded(px(999.))
-                                                    .rounded_full()
-                                                    .disabled(self.preparing_worktree)
-                                                    .accessibility_label(
-                                                        "Create session and send prompt",
+                                                    .child(
+                                                        self.render_reasoning_footer_control(a, cx),
                                                     )
-                                                    .tooltip(
-                                                        "Create session & send prompt (Enter)",
-                                                    )
-                                                    .on_click(cx.listener(
-                                                        |app, _, window, cx| {
-                                                            app.submit_new_session_draft(
-                                                                window, cx,
-                                                            );
-                                                        },
-                                                    ))
-                                                    .child(RcIcon::ArrowUp.render(px(15.)));
-                                                if has_draft {
-                                                    launch_btn
-                                                        .bg(p.primary.gpui())
-                                                        .border_color(p.primary.gpui())
-                                                        .text_color(p.on_primary.gpui())
-                                                } else {
-                                                    launch_btn
-                                                        .bg(p.ink.gpui())
-                                                        .border_color(p.ink.gpui())
-                                                        .text_color(p.canvas.gpui())
-                                                }
-                                            }),
+                                            })
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(3.))
+                                                    .when(is_shell_mode, |row| {
+                                                        row.child(
+                                                            Button::new(
+                                                                a,
+                                                                "btn-draft-exit-shell",
+                                                                "Esc",
+                                                            )
+                                                            .variant(ButtonVariant::Ghost)
+                                                            .size(ControlSize::Sm)
+                                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                                app.exit_shell_mode(cx);
+                                                            })),
+                                                        )
+                                                    })
+                                                    .when(!is_shell_mode, |row| {
+                                                        row.child(self.render_permission_dropdown(
+                                                            a,
+                                                            "draft-permission-dd",
+                                                            cx,
+                                                        ))
+                                                        .child(render_voice_capture_control(
+                                                            self, a, now_ms, cx,
+                                                        ))
+                                                    })
+                                                    .child({
+                                                        let launch_btn =
+                                                            KitButton::new("btn-draft-launch")
+                                                                .primary()
+                                                                .compact()
+                                                                .with_size(Size::Size(px(28.)))
+                                                                .size(px(28.))
+                                                                .p_0()
+                                                                .rounded(px(999.))
+                                                                .rounded_full()
+                                                                .disabled(self.preparing_worktree)
+                                                                .accessibility_label(
+                                                                    "Create session and send prompt",
+                                                                )
+                                                                .tooltip(
+                                                                    "Create session & send prompt (Enter)",
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    |app, _, window, cx| {
+                                                                        app.submit_new_session_draft(
+                                                                            window, cx,
+                                                                        );
+                                                                    },
+                                                                ))
+                                                                .child(
+                                                                    RcIcon::ArrowUp.render(px(15.)),
+                                                                );
+                                                        if has_draft {
+                                                            launch_btn
+                                                                .bg(p.primary.gpui())
+                                                                .border_color(p.primary.gpui())
+                                                                .text_color(p.on_primary.gpui())
+                                                        } else {
+                                                            launch_btn
+                                                                .bg(p.ink.gpui())
+                                                                .border_color(p.ink.gpui())
+                                                                .text_color(p.canvas.gpui())
+                                                        }
+                                                    }),
+                                            ),
                                     ),
                             )
                             // Project + Workspace + Branch bar directly below composer (1:1 with new-session/view.react.tsx)

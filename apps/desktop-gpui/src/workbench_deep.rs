@@ -9,7 +9,8 @@
 use crate::app::RedcodeDesktop;
 use crate::diff::parse_unified_patch;
 use crate::icons::{
-    GhostMenuItem, RcIcon, ghost_chip_dropdown, ghost_icon_dropdown, icon_button,
+    GhostMenuItem, RcIcon, ghost_chip_dropdown, ghost_chip_dropdown_with_suffix,
+    ghost_icon_dropdown, icon_button,
 };
 use crate::markdown::render_markdown_body;
 use crate::state::{
@@ -309,27 +310,39 @@ impl RedcodeDesktop {
         let p = a.palette();
         let s = a.spatial();
 
-        let mut icon_strip = div().flex().items_center().gap(px(2.));
+        let mut icon_strip = div().h_full().flex().items_center().gap(px(2.));
         for sub in DeliverySubtab::ALL {
             let active = self.delivery_subtab == sub;
-            icon_strip = icon_strip.child(icon_button(
-                a,
-                SharedString::from(format!("deliv-sub-{}", sub.label())),
-                sub.icon(),
-                sub.label(),
-                active,
-                false,
-                cx.listener(move |app, _, window, cx| {
-                    app.delivery_subtab = sub;
-                    app.load_delivery_deep_data(window, cx);
-                    cx.notify();
-                }),
-            ));
+            icon_strip = icon_strip.child(
+                div()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .border_b_2()
+                    .border_color(if active {
+                        p.ink.gpui()
+                    } else {
+                        transparent_black()
+                    })
+                    .child(icon_button(
+                        a,
+                        SharedString::from(format!("deliv-sub-{}", sub.label())),
+                        sub.icon(),
+                        sub.label(),
+                        active,
+                        false,
+                        cx.listener(move |app, _, window, cx| {
+                            app.delivery_subtab = sub;
+                            app.load_delivery_deep_data(window, cx);
+                            cx.notify();
+                        }),
+                    )),
+            );
         }
         let tab_strip = div()
             .flex_none()
+            .h(px(36.))
             .px(s.inset_sm())
-            .py(px(4.))
             .border_b_1()
             .border_color(p.border.gpui())
             .flex()
@@ -952,23 +965,31 @@ impl RedcodeDesktop {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .child(
-                        Switch::new(
-                            a,
-                            "rev-split-toggle",
-                            if self.review_split_mode {
-                                "Split"
-                            } else {
-                                "Unified"
-                            },
-                            self.review_split_mode,
-                        )
-                        .on_change(cx.listener(|app, checked: &bool, _, cx| {
-                            app.review_split_mode = *checked;
+                    .gap(px(2.))
+                    .child(icon_button(
+                        a,
+                        "rev-mode-unified",
+                        RcIcon::DiffUnified,
+                        "Unified diff",
+                        !self.review_split_mode,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.review_split_mode = false;
                             cx.notify();
-                        })),
-                    )
+                        }),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "rev-mode-split",
+                        RcIcon::DiffSplit,
+                        "Split side-by-side diff",
+                        self.review_split_mode,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.review_split_mode = true;
+                            cx.notify();
+                        }),
+                    ))
                     .child(icon_button(
                         a,
                         "rev-refresh-btn",
@@ -1027,43 +1048,120 @@ impl RedcodeDesktop {
                 .into_any_element();
         }
 
-        let selected_file = self
+        let selected_idx = self
             .active_session
             .selected_diff_file
-            .clone()
-            .or_else(|| self.active_session.diffs.first().map(|d| d.file.clone()));
+            .as_deref()
+            .and_then(|sel| self.active_session.diffs.iter().position(|d| d.file == sel))
+            .unwrap_or(0);
+        let diff_item = &self.active_session.diffs[selected_idx];
+        let total_files = self.active_session.diffs.len();
 
-        let mut file_chips = div().flex().flex_wrap().gap(px(4.));
-        for (idx, d) in self.active_session.diffs.iter().enumerate() {
-            let f = d.file.clone();
-            let is_sel = selected_file.as_deref() == Some(f.as_str());
-            file_chips = file_chips.child(
-                Button::new(
-                    a,
-                    SharedString::from(format!("rev-file-{idx}")),
-                    format!(
-                        "{} (+{} -{})",
-                        directory_basename(&d.file),
-                        d.additions,
-                        d.deletions
-                    ),
-                )
-                .variant(if is_sel {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
+        let file_weak = cx.entity().downgrade();
+        let file_items: Vec<GhostMenuItem> = self
+            .active_session
+            .diffs
+            .iter()
+            .enumerate()
+            .map(|(idx, d)| {
+                let w = file_weak.clone();
+                let f = d.file.clone();
+                let mark = if idx == selected_idx { "✓ " } else { "" };
+                let label = format!(
+                    "{mark}{} (+{} -{})",
+                    redact_text_preview(&d.file),
+                    d.additions,
+                    d.deletions
+                );
+                GhostMenuItem::new(label, move |_, cx| {
+                    let _ = w.update(cx, |app, cx| {
+                        app.active_session.selected_diff_file = Some(f.clone());
+                        cx.notify();
+                    });
                 })
-                .size(ControlSize::Sm)
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.active_session.selected_diff_file = Some(f.clone());
-                    cx.notify();
-                })),
-            );
-        }
-        root = root.child(file_chips);
+            })
+            .collect();
 
-        if let Some(sel) = selected_file.as_deref()
-            && let Some(diff_item) = self.active_session.diffs.iter().find(|d| d.file == sel)
+        let file_picker = ghost_chip_dropdown_with_suffix(
+            a,
+            "rev-file-picker",
+            None,
+            Some((RcIcon::FileCode, None)),
+            directory_basename(&diff_item.file),
+            Some(SharedString::from(format!(
+                "+{} -{} · {} {}",
+                diff_item.additions,
+                diff_item.deletions,
+                total_files,
+                if total_files == 1 { "file" } else { "files" }
+            ))),
+            true,
+            true,
+            "Select changed file",
+            Anchor::TopLeft,
+            file_items,
+        );
+
+        let prev_file = (total_files > 1).then(|| {
+            let idx = if selected_idx == 0 {
+                total_files - 1
+            } else {
+                selected_idx - 1
+            };
+            self.active_session.diffs[idx].file.clone()
+        });
+        let next_file = (total_files > 1).then(|| {
+            let idx = (selected_idx + 1) % total_files;
+            self.active_session.diffs[idx].file.clone()
+        });
+
+        root = root.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(s.gap_sm())
+                .child(file_picker)
+                .when(total_files > 1, |row| {
+                    let prev = prev_file.clone();
+                    let next = next_file.clone();
+                    row.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(icon_button(
+                                a,
+                                "rev-file-prev",
+                                RcIcon::ArrowLeft,
+                                "Previous changed file",
+                                false,
+                                false,
+                                cx.listener(move |app, _, _, cx| {
+                                    if let Some(f) = prev.clone() {
+                                        app.active_session.selected_diff_file = Some(f);
+                                        cx.notify();
+                                    }
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "rev-file-next",
+                                RcIcon::ArrowRight,
+                                "Next changed file",
+                                false,
+                                false,
+                                cx.listener(move |app, _, _, cx| {
+                                    if let Some(f) = next.clone() {
+                                        app.active_session.selected_diff_file = Some(f);
+                                        cx.notify();
+                                    }
+                                }),
+                            )),
+                    )
+                }),
+        );
+
         {
             let file_for_comment = diff_item.file.clone();
             let had_secret = contains_secret(&diff_item.patch);
@@ -1158,6 +1256,26 @@ impl RedcodeDesktop {
                             })),
                     ),
             );
+
+            if !self.active_session.review_comments.is_empty() {
+                root = root.child(
+                    div().flex().justify_end().child(
+                        Button::new(
+                            a,
+                            "btn-rev-send-comments",
+                            format!(
+                                "Send {} review comment(s) to Composer",
+                                self.active_session.review_comments.len()
+                            ),
+                        )
+                        .variant(ButtonVariant::Secondary)
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.send_review_comments_to_composer(window, cx);
+                        })),
+                    ),
+                );
+            }
         }
 
         div()
@@ -1336,9 +1454,8 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    /// Compact icon-only Open-in-App SplitButton (`[📁 ⌄]`) matching `gui-extensions/src/file/open-in-app.tsx`.
+    /// Compact borderless icon-only Open-in-App SplitButton matching `gui-extensions/src/file/open-in-app.tsx`.
     pub fn render_open_in_app_menu(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        let p = a.palette();
         let dir = self.active_directory(cx);
         let weak = cx.entity().downgrade();
         let apps: &[(&str, &str)] = &[
@@ -1373,10 +1490,6 @@ impl RedcodeDesktop {
         div()
             .flex()
             .items_center()
-            .rounded(a.radius())
-            .border_1()
-            .border_color(p.border.gpui())
-            .bg(p.raised.gpui())
             .child(icon_button(
                 a,
                 "wb-open-folder-default",
@@ -1388,7 +1501,6 @@ impl RedcodeDesktop {
                     app.open_active_directory_in_os(cx);
                 }),
             ))
-            .child(div().w(px(1.)).h(px(16.)).bg(p.border.gpui()))
             .child(ghost_icon_dropdown(
                 a,
                 "wb-open-in-app-dd",
@@ -1541,7 +1653,18 @@ impl RedcodeDesktop {
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.share_active_session(window, cx);
                             })),
-                    ),
+                    )
+                    .child(icon_button(
+                        a,
+                        "btn-det-copy-sid",
+                        RcIcon::Copy,
+                        "Copy session ID",
+                        false,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.copy_active_session_id(cx);
+                        }),
+                    )),
             );
         }
 

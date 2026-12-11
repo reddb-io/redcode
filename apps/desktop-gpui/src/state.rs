@@ -1,5 +1,14 @@
 //! Pure UI state, endpoint discovery, timeline turn projection, and formatting helpers.
 
+use redcode_app::gui_extensions::{
+    browser as ext_browser, btw as ext_btw, context as ext_context, creator as ext_creator,
+    debug as ext_debug, delivery as ext_delivery, design as ext_design, details as ext_details,
+    execution as ext_execution, file as ext_file, import as ext_import,
+    microsoft_office as ext_office, review as ext_review, ssh as ext_ssh,
+    terminal as ext_terminal, updater as ext_updater,
+};
+use redcode_app::session::search::looks_like_session_id;
+use redcode_app::util::session_title_fallback::display_label as fallback_session_display_label;
 use redcode_client::{
     ArtifactInfo, AssistantContent, CreatorComponentInfo, CreatorPluginInfo, DesignInfo, Endpoint,
     FileDiffInfo, ForeignSessionInfo, ForeignSourceInfo, FormInfo, FsEntry, GoalState,
@@ -78,24 +87,24 @@ impl InspectorTab {
 
     pub fn id(self) -> &'static str {
         match self {
-            Self::Review => "review",
-            Self::Terminal => "terminal",
-            Self::File => "file",
-            Self::Context => "context",
-            Self::Details => "details",
-            Self::Execution => "execution",
-            Self::Delivery => "delivery",
-            Self::Btw => "btw",
-            Self::Debug => "debug",
-            Self::Creator => "creator",
-            Self::Design => "design",
-            Self::Browser => "browser",
+            Self::Review => ext_review::EXTENSION_ID,
+            Self::Terminal => ext_terminal::EXTENSION_ID,
+            Self::File => ext_file::EXTENSION_ID,
+            Self::Context => ext_context::EXTENSION_ID,
+            Self::Details => ext_details::EXTENSION_ID,
+            Self::Execution => ext_execution::EXTENSION_ID,
+            Self::Delivery => ext_delivery::EXTENSION_ID,
+            Self::Btw => ext_btw::EXTENSION_ID,
+            Self::Debug => ext_debug::EXTENSION_ID,
+            Self::Creator => ext_creator::EXTENSION_ID,
+            Self::Design => ext_design::EXTENSION_ID,
+            Self::Browser => ext_browser::EXTENSION_ID,
             Self::Pairing => "pairing",
-            Self::Import => "import",
-            Self::Ssh => "ssh",
+            Self::Import => ext_import::EXTENSION_ID,
+            Self::Ssh => ext_ssh::EXTENSION_ID,
             Self::Wsl => "wsl",
-            Self::Updater => "updater",
-            Self::Office => "microsoft-office",
+            Self::Updater => ext_updater::EXTENSION_ID,
+            Self::Office => ext_office::EXTENSION_ID,
         }
     }
 
@@ -147,24 +156,24 @@ impl InspectorTab {
 
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
-            "review" | "changes" => Some(Self::Review),
-            "terminal" => Some(Self::Terminal),
-            "file" | "files" => Some(Self::File),
-            "context" => Some(Self::Context),
-            "details" => Some(Self::Details),
-            "execution" => Some(Self::Execution),
-            "delivery" => Some(Self::Delivery),
-            "btw" => Some(Self::Btw),
-            "debug" => Some(Self::Debug),
-            "creator" => Some(Self::Creator),
-            "design" => Some(Self::Design),
-            "browser" => Some(Self::Browser),
+            ext_review::EXTENSION_ID | "changes" => Some(Self::Review),
+            ext_terminal::EXTENSION_ID => Some(Self::Terminal),
+            ext_file::EXTENSION_ID | "files" => Some(Self::File),
+            ext_context::EXTENSION_ID | "usage" => Some(Self::Context),
+            ext_details::EXTENSION_ID | "summary" => Some(Self::Details),
+            ext_execution::EXTENSION_ID => Some(Self::Execution),
+            ext_delivery::EXTENSION_ID => Some(Self::Delivery),
+            ext_btw::EXTENSION_ID => Some(Self::Btw),
+            ext_debug::EXTENSION_ID => Some(Self::Debug),
+            ext_creator::EXTENSION_ID => Some(Self::Creator),
+            ext_design::EXTENSION_ID => Some(Self::Design),
+            ext_browser::EXTENSION_ID => Some(Self::Browser),
             "pairing" => Some(Self::Pairing),
-            "import" => Some(Self::Import),
-            "ssh" => Some(Self::Ssh),
+            ext_import::EXTENSION_ID => Some(Self::Import),
+            ext_ssh::EXTENSION_ID => Some(Self::Ssh),
             "wsl" => Some(Self::Wsl),
-            "updater" => Some(Self::Updater),
-            "microsoft-office" | "office" => Some(Self::Office),
+            ext_updater::EXTENSION_ID => Some(Self::Updater),
+            ext_office::EXTENSION_ID | "office" => Some(Self::Office),
             _ => None,
         }
     }
@@ -469,13 +478,6 @@ pub struct TodoSummary {
     pub cancelled: usize,
 }
 
-#[cfg(test)]
-#[derive(Clone, Debug, Default)]
-pub struct ProjectedTimeline {
-    pub entries: Vec<TimelineEntry>,
-    pub hidden_system_count: usize,
-}
-
 /// Side effects requested by the pure incremental SSE reducer so the UI never refetches
 /// the whole conversation on every streamed token delta.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -507,32 +509,6 @@ pub struct ToolStep {
     pub name: String,
     pub status: String,
     pub detail: Option<String>,
-}
-
-/// Projected editorial conversation entry so consecutive tool-only assistant messages collapse
-/// into a single quiet `Worked · ...` summary just like RedCode Desktop.
-#[cfg(test)]
-#[allow(dead_code)]
-#[derive(Clone, Debug)]
-pub enum TimelineEntry {
-    User {
-        id: String,
-        text: String,
-    },
-    WorkSummary {
-        id: String,
-        summary: String,
-        failed_count: usize,
-        steps: Vec<ToolStep>,
-    },
-    AssistantReply {
-        id: String,
-        text: String,
-        footer: String,
-    },
-    SystemNote {
-        text: String,
-    },
 }
 
 /// Resolves the initial Redcode daemon endpoint from CLI `--url`, env vars, local `service.json`,
@@ -601,11 +577,14 @@ pub fn session_ancestors<'a>(
 }
 
 pub fn session_display_title(session: &SessionInfo) -> String {
-    if let Some(title) = session.title.as_deref() {
-        let trimmed = title.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
+    let trimmed = session
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty());
+    let label = fallback_session_display_label(trimmed, session.parent_id.as_deref());
+    if !label.trim().is_empty() {
+        return label;
     }
     let short = session.id.chars().take(10).collect::<String>();
     format!("New session · {short}")
@@ -664,230 +643,6 @@ pub fn format_relative_age(epoch_ms: Option<u64>) -> String {
     }
 }
 
-#[cfg(test)]
-pub fn format_duration_ms(ms: u64) -> String {
-    let secs = ms / 1000;
-    if secs < 1 {
-        return format!("{ms}ms");
-    }
-    if secs < 60 {
-        return format!("{secs}s");
-    }
-    let mins = secs / 60;
-    let rem = secs % 60;
-    if rem == 0 {
-        format!("{mins}m")
-    } else {
-        format!("{mins}m {rem}s")
-    }
-}
-
-/// Projects raw server messages into a calm editorial timeline: consecutive tool runs across
-/// assistant steps collapse into a single expandable `WorkSummary` line right above the reply,
-/// and internal `Synthetic` / instruction-loaded / todo-reminder notices are hidden unless toggled.
-#[cfg(test)]
-pub fn project_timeline(
-    messages: &[SessionMessage],
-    show_system_notices: bool,
-) -> ProjectedTimeline {
-    let mut entries = Vec::new();
-    let mut hidden_system_count = 0usize;
-    let mut pending_steps: Vec<ToolStep> = Vec::new();
-    let mut pending_first_id: Option<String> = None;
-    let mut pending_start_ms: Option<u64> = None;
-    let mut pending_end_ms: Option<u64> = None;
-
-    let flush_work = |entries: &mut Vec<TimelineEntry>,
-                      steps: &mut Vec<ToolStep>,
-                      first_id: &mut Option<String>,
-                      start_ms: &mut Option<u64>,
-                      end_ms: &mut Option<u64>| {
-        if steps.is_empty() {
-            return;
-        }
-        let id = first_id.take().unwrap_or_else(|| "work".into());
-        let failed = steps.iter().filter(|s| s.status == "error").count();
-        let duration_label = match (*start_ms, *end_ms) {
-            (Some(s), Some(e)) if e > s => Some(format_duration_ms(e - s)),
-            _ => None,
-        };
-        let summary = summarize_tool_steps(steps, duration_label.as_deref());
-        entries.push(TimelineEntry::WorkSummary {
-            id,
-            summary,
-            failed_count: failed,
-            steps: std::mem::take(steps),
-        });
-        *start_ms = None;
-        *end_ms = None;
-    };
-
-    for msg in messages {
-        match msg {
-            SessionMessage::User { id, text } => {
-                flush_work(
-                    &mut entries,
-                    &mut pending_steps,
-                    &mut pending_first_id,
-                    &mut pending_start_ms,
-                    &mut pending_end_ms,
-                );
-                entries.push(TimelineEntry::User {
-                    id: id.clone(),
-                    text: text.clone(),
-                });
-            }
-            SessionMessage::Assistant {
-                id,
-                agent,
-                model,
-                cost: _,
-                time,
-                content,
-                ..
-            } => {
-                let mut text_parts = Vec::new();
-                for block in content {
-                    match block {
-                        AssistantContent::Text { text } if !text.trim().is_empty() => {
-                            text_parts.push(text.as_str());
-                        }
-                        AssistantContent::Tool { name, state, .. } => {
-                            let status = block.tool_status().unwrap_or("running").to_owned();
-                            let detail = extract_tool_detail(name, state);
-                            if pending_first_id.is_none() {
-                                pending_first_id = Some(id.clone());
-                            }
-                            if let Some(t) = time {
-                                if pending_start_ms.is_none() {
-                                    pending_start_ms = t.created;
-                                }
-                                if t.completed.is_some() {
-                                    pending_end_ms = t.completed;
-                                }
-                            }
-                            pending_steps.push(ToolStep {
-                                name: name.clone(),
-                                status,
-                                detail,
-                            });
-                        }
-                        _ => {}
-                    }
-                }
-                if !text_parts.is_empty() {
-                    flush_work(
-                        &mut entries,
-                        &mut pending_steps,
-                        &mut pending_first_id,
-                        &mut pending_start_ms,
-                        &mut pending_end_ms,
-                    );
-                    let mut footer_bits = Vec::new();
-                    footer_bits.push(agent.clone().unwrap_or_else(|| "Assistant".into()));
-                    if let Some(m) = model.as_ref().and_then(|m| m.model_id.as_deref()) {
-                        let label = match model.as_ref().and_then(|m| m.variant.as_deref()) {
-                            Some(v) if !v.is_empty() => format!("{m} ({v})"),
-                            _ => m.to_owned(),
-                        };
-                        footer_bits.push(label);
-                    }
-                    if let Some(t) = time
-                        && let (Some(c), Some(done)) = (t.created, t.completed)
-                        && done > c
-                    {
-                        footer_bits.push(format_duration_ms(done - c));
-                    }
-                    entries.push(TimelineEntry::AssistantReply {
-                        id: id.clone(),
-                        text: text_parts.join("\n\n"),
-                        footer: footer_bits.join(" · "),
-                    });
-                }
-            }
-            SessionMessage::Shell {
-                id,
-                command,
-                status,
-                ..
-            } => {
-                if pending_first_id.is_none() {
-                    pending_first_id = Some(id.clone());
-                }
-                pending_steps.push(ToolStep {
-                    name: "shell".into(),
-                    status: status.clone().unwrap_or_else(|| "completed".into()),
-                    detail: Some(truncate_chars(command, 64)),
-                });
-            }
-            SessionMessage::Synthetic {
-                id: _,
-                text,
-                description,
-                ..
-            } => {
-                let summary = description.clone().unwrap_or_else(|| text.clone());
-                if !summary.trim().is_empty() {
-                    if show_system_notices {
-                        entries.push(TimelineEntry::SystemNote {
-                            text: truncate_chars(&summary, 140),
-                        });
-                    } else {
-                        hidden_system_count += 1;
-                    }
-                }
-            }
-            SessionMessage::System {
-                id: _,
-                text,
-                description,
-                ..
-            } => {
-                let summary = description.clone().unwrap_or_else(|| text.clone());
-                let trimmed = summary.trim();
-                if !trimmed.is_empty() {
-                    if is_internal_noise_notice(trimmed) && !show_system_notices {
-                        hidden_system_count += 1;
-                    } else {
-                        entries.push(TimelineEntry::SystemNote {
-                            text: truncate_chars(trimmed, 140),
-                        });
-                    }
-                }
-            }
-            SessionMessage::AgentSwitched { .. }
-            | SessionMessage::ModelSwitched { .. }
-            | SessionMessage::LocationSwitched { .. }
-            | SessionMessage::Skill { .. }
-            | SessionMessage::Compaction { .. }
-            | SessionMessage::Idle { .. }
-            | SessionMessage::Other => {}
-        }
-    }
-
-    flush_work(
-        &mut entries,
-        &mut pending_steps,
-        &mut pending_first_id,
-        &mut pending_start_ms,
-        &mut pending_end_ms,
-    );
-
-    ProjectedTimeline {
-        entries,
-        hidden_system_count,
-    }
-}
-
-#[cfg(test)]
-fn is_internal_noise_notice(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    lower.starts_with("loaded ") && (lower.contains("agents.md") || lower.contains("claude.md"))
-        || lower.contains("unfinished todo items")
-        || lower.contains("continue working instead of giving a final response")
-        || lower.starts_with("<system-reminder>")
-}
-
 pub fn summarize_todos(todos: &[TodoInfo]) -> TodoSummary {
     let mut out = TodoSummary {
         total: todos.len(),
@@ -931,88 +686,32 @@ pub fn compute_context_percent(session: &SessionInfo, models: &[ModelInfo]) -> O
     Some(pct.clamp(0.0, 100.0) as u32)
 }
 
-#[cfg(test)]
-fn extract_tool_detail(name: &str, state: &serde_json::Value) -> Option<String> {
-    let input = state.get("input")?;
-    for key in ["command", "file_path", "path", "pattern", "query", "title"] {
-        if let Some(s) = input.get(key).and_then(|v| v.as_str()) {
-            let trimmed = s.trim();
-            if !trimmed.is_empty() {
-                return Some(truncate_chars(trimmed, 68));
-            }
-        }
-    }
-    let _ = name;
-    None
-}
-
-#[cfg(test)]
-fn summarize_tool_steps(steps: &[ToolStep], duration: Option<&str>) -> String {
-    let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
-    for step in steps {
-        let entry = counts.entry(step.name.as_str()).or_insert((0, 0));
-        entry.0 += 1;
-        if step.status == "error" {
-            entry.1 += 1;
-        }
-    }
-    let mut parts: Vec<String> = Vec::new();
-    let mut ranked: Vec<(&str, usize, usize)> = counts
-        .into_iter()
-        .map(|(k, (total, errs))| (k, total, errs))
-        .collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-
-    for (name, total, errs) in ranked.into_iter().take(3) {
-        let label = match name {
-            "shell" | "bash" => {
-                if total == 1 {
-                    "Ran 1 command".to_owned()
-                } else {
-                    format!("Ran {total} commands")
-                }
-            }
-            "read" | "read_file" => format!("read {total}"),
-            "patch" | "edit" | "write" => format!("edited {total}"),
-            "glob" | "grep" | "search" => format!("searched {total}"),
-            other => format!("{total} {other}"),
-        };
-        if errs > 0 {
-            parts.push(format!("{label} ({errs} failed)"));
-        } else {
-            parts.push(label);
-        }
-    }
-
-    let prefix = match duration {
-        Some(d) => format!("Worked for {d}"),
-        None => format!(
-            "Worked ({} step{})",
-            steps.len(),
-            if steps.len() == 1 { "" } else { "s" }
-        ),
-    };
-    if parts.is_empty() {
-        prefix
-    } else {
-        format!("{prefix} · {}", parts.join(", "))
-    }
-}
-
 pub fn group_sessions_by_project(sessions: &[SessionInfo], filter: &str) -> Vec<ProjectGroup> {
-    let needle = filter.trim().to_lowercase();
+    let trimmed_filter = filter.trim();
+    let needle = trimmed_filter.to_lowercase();
+    let exact_session_id = looks_like_session_id(trimmed_filter);
     let mut map: BTreeMap<String, Vec<SessionInfo>> = BTreeMap::new();
     for session in sessions {
         if !needle.is_empty() {
-            let title = session_display_title(session).to_lowercase();
-            let dir = session.location.directory.to_lowercase();
-            if !title.contains(&needle) && !dir.contains(&needle) {
-                continue;
+            if exact_session_id {
+                if session.id != trimmed_filter {
+                    continue;
+                }
+            } else {
+                let title = session_display_title(session).to_lowercase();
+                let dir = session.location.directory.to_lowercase();
+                let norm_dir = crate::engine::normalize_workspace_key(&session.location.directory)
+                    .to_lowercase();
+                if !title.contains(&needle)
+                    && !dir.contains(&needle)
+                    && !norm_dir.contains(&needle)
+                {
+                    continue;
+                }
             }
         }
-        map.entry(session.location.directory.clone())
-            .or_default()
-            .push(session.clone());
+        let key = crate::engine::normalize_workspace_key(&session.location.directory);
+        map.entry(key).or_default().push(session.clone());
     }
     let mut groups: Vec<ProjectGroup> = map
         .into_iter()
@@ -1027,7 +726,12 @@ pub fn group_sessions_by_project(sessions: &[SessionInfo], filter: &str) -> Vec<
             }
         })
         .collect();
-    groups.sort_by(|a, b| b.sessions.len().cmp(&a.sessions.len()).then_with(|| a.label.cmp(&b.label)));
+    groups.sort_by(|a, b| {
+        b.sessions
+            .len()
+            .cmp(&a.sessions.len())
+            .then_with(|| a.label.cmp(&b.label))
+    });
     groups
 }
 
@@ -1533,13 +1237,12 @@ fn update_tool_status(content: &mut [AssistantContent], tool_id: &str, status: &
 mod tests {
     use super::*;
     use redcode_client::{SessionLocation, TunnelKind, WorkerRegistration, WorkerStatus};
-    use serde_json::json;
 
     #[test]
-    fn groups_sessions_by_directory_with_clean_basenames() {
+    fn groups_sessions_by_normalized_directory_and_supports_exact_session_id_search() {
         let sessions = vec![
             SessionInfo {
-                id: "ses_1".into(),
+                id: "ses_01JXYZABCDEF1234567890".into(),
                 title: Some("Fix ACP".into()),
                 location: SessionLocation {
                     directory: r"C:\Users\filip\redcode".into(),
@@ -1558,7 +1261,7 @@ mod tests {
                 id: "ses_2".into(),
                 title: None,
                 location: SessionLocation {
-                    directory: r"C:\Users\filip\redcode".into(),
+                    directory: "C:/Users/filip/redcode/".into(),
                     workspace_id: None,
                 },
                 agent: Some("review".into()),
@@ -1594,101 +1297,58 @@ mod tests {
         assert_eq!(groups[0].sessions.len(), 2);
         assert_eq!(groups[1].label, "cluster");
         assert_eq!(session_display_title(&sessions[0]), "Fix ACP");
+        assert_eq!(session_display_title(&sessions[1]), "New session");
 
         let filtered = group_sessions_by_project(&sessions, "k8s");
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].label, "cluster");
+
+        let by_exact_id = group_sessions_by_project(&sessions, "ses_01JXYZABCDEF1234567890");
+        assert_eq!(by_exact_id.len(), 1);
+        assert_eq!(by_exact_id[0].sessions.len(), 1);
+        assert_eq!(by_exact_id[0].sessions[0].id, "ses_01JXYZABCDEF1234567890");
+
+        let missing_id = group_sessions_by_project(&sessions, "ses_99ZZZZZZZZZZZZZZZZZZ");
+        assert!(missing_id.is_empty());
     }
 
     #[test]
-    fn collapses_consecutive_tool_calls_into_one_work_summary() {
-        let messages = vec![
-            SessionMessage::User {
-                id: "m1".into(),
-                text: "Check plugin".into(),
-            },
-            SessionMessage::Assistant {
-                id: "m2".into(),
-                agent: Some("creator".into()),
-                model: None,
-                cost: None,
-                time: None,
-                content: vec![
-                    AssistantContent::Tool {
-                        id: "c1".into(),
-                        name: "shell".into(),
-                        state: json!({ "status": "completed", "input": { "command": "cargo test" } }),
-                    },
-                    AssistantContent::Tool {
-                        id: "c2".into(),
-                        name: "shell".into(),
-                        state: json!({ "status": "error", "input": { "command": "curl :8787" } }),
-                    },
-                ],
-                error: None,
-                retry: None,
-                snapshot: None,
-            },
-            SessionMessage::Assistant {
-                id: "m3".into(),
-                agent: Some("creator".into()),
-                model: None,
-                cost: None,
-                time: None,
-                content: vec![AssistantContent::Text {
-                    text: "Found two versions.".into(),
-                }],
-                error: None,
-                retry: None,
-                snapshot: None,
-            },
-        ];
-
-        let projected = project_timeline(&messages, false);
-        assert_eq!(projected.entries.len(), 3);
-        assert_eq!(projected.hidden_system_count, 0);
-        match &projected.entries[1] {
-            TimelineEntry::WorkSummary {
-                summary,
-                failed_count,
-                steps,
-                ..
-            } => {
-                assert_eq!(*failed_count, 1);
-                assert_eq!(steps.len(), 2);
-                assert!(summary.contains("Ran 2 commands (1 failed)"));
-            }
-            other => panic!("expected WorkSummary, got {other:?}"),
+    fn resolves_canonical_inspector_tab_ids_and_legacy_aliases() {
+        for &tab in &InspectorTab::ALL {
+            assert_eq!(InspectorTab::from_id(tab.id()), Some(tab));
         }
+        assert_eq!(InspectorTab::from_id("usage"), Some(InspectorTab::Context));
+        assert_eq!(InspectorTab::from_id("summary"), Some(InspectorTab::Details));
+        assert_eq!(InspectorTab::from_id("changes"), Some(InspectorTab::Review));
+        assert_eq!(InspectorTab::from_id("files"), Some(InspectorTab::File));
+        assert_eq!(InspectorTab::from_id("office"), Some(InspectorTab::Office));
+        assert_eq!(InspectorTab::from_id("unknown-tab"), None);
     }
 
     #[test]
-    fn suppresses_synthetic_and_internal_notices_by_default() {
-        let messages = vec![
-            SessionMessage::Synthetic {
-                id: "s1".into(),
-                text: "You still have unfinished todo items. Continue working.".into(),
-                description: None,
-                metadata: None,
+    fn collapses_timestamped_session_fallback_titles_via_redcode_app() {
+        let base = SessionInfo {
+            id: "ses_1234567890".into(),
+            title: Some("New session - 2026-07-30T18:45:03.662Z".into()),
+            location: SessionLocation {
+                directory: "/repo".into(),
+                workspace_id: None,
             },
-            SessionMessage::System {
-                id: "s2".into(),
-                text: "Loaded C:\\Users\\filip\\AGENTS.md".into(),
-                description: None,
-                metadata: None,
-            },
-            SessionMessage::User {
-                id: "u1".into(),
-                text: "Hello".into(),
-            },
-        ];
-        let hidden = project_timeline(&messages, false);
-        assert_eq!(hidden.entries.len(), 1);
-        assert_eq!(hidden.hidden_system_count, 2);
+            agent: None,
+            model: None,
+            cost: None,
+            tokens: None,
+            outcome: None,
+            time: None,
+            share: None,
+            parent_id: None,
+        };
+        assert_eq!(session_display_title(&base), "New session");
 
-        let shown = project_timeline(&messages, true);
-        assert_eq!(shown.entries.len(), 3);
-        assert_eq!(shown.hidden_system_count, 0);
+        let mut child = base.clone();
+        child.title = None;
+        child.parent_id = Some("ses_parent".into());
+        assert_eq!(session_display_title(&child), "Child session");
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //!  Infrastructure: servers, hosts, memory).
 
 use crate::app::RedcodeDesktop;
-use crate::icons::RcIcon;
+use crate::icons::{RcIcon, icon_button};
 use crate::state::{
     AgentsView, build_tunnel_connect_command, directory_basename, harness_driver_label,
     online_worker_count, session_display_title, truncate_chars, tunnel_worker_count,
@@ -22,8 +22,8 @@ use reddb_design_system_gpui::{
         SidebarNavigation, TaskCard, TaskList, UsageMeter,
     },
     base::{
-        Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, Heading, Progress,
-        StatusIndicator, Switch, Text, Tone,
+        Badge, Button, ButtonVariant, Card, CardPadding, CodeBlock, EmptyState, Eyebrow, Heading,
+        Progress, StatusIndicator, Switch, Text, Tone,
     },
     data::{BarCategory, BarChart, KpiCard, MetricStrip},
     gpui::{
@@ -366,14 +366,17 @@ impl RedcodeDesktop {
                 PageHeading::new(a, "Sessions Fleet")
                     .eyebrow("EXECUTION")
                     .description("All active, waiting, and recent agent sessions across projects.")
-                    .action(
-                        Button::new(a, "btn-refresh-sessions", "Refresh")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(AgentsView::Sessions, window, cx);
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-sessions",
+                        RcIcon::Refresh,
+                        "Refresh sessions",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(AgentsView::Sessions, window, cx);
+                        }),
+                    )),
             )
             .child(
                 MetricStrip::new(a, "fleet-metrics", "Fleet metrics")
@@ -453,7 +456,7 @@ impl RedcodeDesktop {
                 };
 
                 root = root.child(
-                    Card::new(a).child(
+                    Card::new(a).padding(CardPadding::Sm).child(
                         div()
                             .flex()
                             .items_center()
@@ -476,7 +479,7 @@ impl RedcodeDesktop {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(6.))
+                                    .gap(px(4.))
                                     .child(
                                         Pill::new(
                                             a,
@@ -504,30 +507,28 @@ impl RedcodeDesktop {
                                             .tone(Tone::Success),
                                         )
                                     })
-                                    .child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("fl-open-{sid}")),
-                                            "Open",
-                                        )
-                                        .variant(ButtonVariant::Secondary)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                    .child(icon_button(
+                                        a,
+                                        SharedString::from(format!("fl-open-{sid}")),
+                                        RcIcon::ArrowRight,
+                                        "Open session",
+                                        false,
+                                        false,
+                                        cx.listener(move |app, _, window, cx| {
                                             app.select_session(sid.clone(), window, cx);
-                                        })),
-                                    )
-                                    .child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("fl-arch-{sid_arch}")),
-                                            "Archive",
-                                        )
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                        }),
+                                    ))
+                                    .child(icon_button(
+                                        a,
+                                        SharedString::from(format!("fl-arch-{sid_arch}")),
+                                        RcIcon::Trash,
+                                        "Archive session",
+                                        false,
+                                        false,
+                                        cx.listener(move |app, _, window, cx| {
                                             app.archive_session(sid_arch.clone(), window, cx);
-                                        })),
-                                    ),
+                                        }),
+                                    )),
                             ),
                     ),
                 );
@@ -554,7 +555,7 @@ impl RedcodeDesktop {
                     _ => Tone::Info,
                 };
                 root = root.child(
-                    Card::new(a).child(
+                    Card::new(a).padding(CardPadding::Sm).child(
                         div()
                             .flex()
                             .items_center()
@@ -669,14 +670,17 @@ impl RedcodeDesktop {
                     .description(
                         "Persisted session task graph, blockers, and delegated assignments.",
                     )
-                    .action(
-                        Button::new(a, "btn-refresh-tasks", "Refresh Task Graph")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(AgentsView::Tasks, window, cx);
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-tasks",
+                        RcIcon::Refresh,
+                        "Refresh task graph",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(AgentsView::Tasks, window, cx);
+                        }),
+                    )),
             );
 
         if total_tasks == 0 && self.task_graph.is_none() {
@@ -794,14 +798,17 @@ impl RedcodeDesktop {
                     .description(
                         "Recurring scheduled agent prompts (including autonomous PR review loops).",
                     )
-                    .action(
-                        Button::new(a, "btn-refresh-auto", "Refresh")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(AgentsView::Automations, window, cx);
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-auto",
+                        RcIcon::Refresh,
+                        "Refresh automations",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(AgentsView::Automations, window, cx);
+                        }),
+                    )),
             )
             .child(
                 Card::new(a)
@@ -852,7 +859,7 @@ impl RedcodeDesktop {
                     _ => Tone::Info,
                 };
                 root = root.child(
-                    Card::new(a).child(
+                    Card::new(a).padding(CardPadding::Sm).child(
                         div()
                             .flex()
                             .items_center()
@@ -911,14 +918,17 @@ impl RedcodeDesktop {
                     .description(
                         "Every pending permission, checkpoint, and decision form across sessions.",
                     )
-                    .action(
-                        Button::new(a, "btn-refresh-inbox", "Refresh Inbox")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(AgentsView::Inbox, window, cx);
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-inbox",
+                        RcIcon::Refresh,
+                        "Refresh inbox",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(AgentsView::Inbox, window, cx);
+                        }),
+                    )),
             )
             .child(
                 MetricStrip::new(a, "inbox-metrics", "Pending approvals")
@@ -1060,18 +1070,17 @@ impl RedcodeDesktop {
                                             );
                                         })),
                                     )
-                                    .child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("ibx-go-{}", perm.id)),
-                                            "Open Session",
-                                        )
-                                        .variant(ButtonVariant::Secondary)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                    .child(icon_button(
+                                        a,
+                                        SharedString::from(format!("ibx-go-{}", perm.id)),
+                                        RcIcon::ArrowRight,
+                                        "Open session",
+                                        false,
+                                        false,
+                                        cx.listener(move |app, _, window, cx| {
                                             app.select_session(sid_open.clone(), window, cx);
-                                        })),
-                                    ),
+                                        }),
+                                    )),
                             ),
                     ),
                 );
@@ -1145,14 +1154,17 @@ impl RedcodeDesktop {
                     .description(
                         "Probe providers, verify authentication, and control active harness runs.",
                     )
-                    .action(
-                        Button::new(a, "btn-refresh-harness", "Refresh")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(AgentsView::Harness, window, cx);
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-harness",
+                        RcIcon::Refresh,
+                        "Refresh harnesses",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(AgentsView::Harness, window, cx);
+                        }),
+                    )),
             )
             .child(self.render_harness_launch_card(a, cx));
 
@@ -1385,14 +1397,17 @@ impl RedcodeDesktop {
                 PageHeading::new(a, "Usage & Cost Analytics")
                     .eyebrow("EXECUTION")
                     .description("Real-time session spend, token volume, and daemon statistics.")
-                    .action(
-                        Button::new(a, "btn-refresh-usage", "Refresh Server Stats")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(AgentsView::Usage, window, cx);
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-usage",
+                        RcIcon::Refresh,
+                        "Refresh server stats",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(AgentsView::Usage, window, cx);
+                        }),
+                    )),
             )
             .child(
                 MetricStrip::new(a, "usage-metrics", "Usage summary")
@@ -1483,18 +1498,21 @@ impl RedcodeDesktop {
                     .description(
                         "Per-project setup recipes and redacted environment variable snapshots.",
                     )
-                    .action(
-                        Button::new(a, "btn-refresh-penv", "Refresh")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(
-                                    AgentsView::ProjectEnvironments,
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-penv",
+                        RcIcon::Refresh,
+                        "Refresh project environments",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(
+                                AgentsView::ProjectEnvironments,
+                                window,
+                                cx,
+                            );
+                        }),
+                    )),
             );
 
         if let Some(ref envs) = self.project_envs {
@@ -1537,14 +1555,17 @@ impl RedcodeDesktop {
                     .description(
                         "Container and host environments registered for remote offload (secrets redacted).",
                     )
-                    .action(
-                        Button::new(a, "btn-refresh-wenv", "Refresh")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(AgentsView::Environments, window, cx);
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-wenv",
+                        RcIcon::Refresh,
+                        "Refresh worker environments",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(AgentsView::Environments, window, cx);
+                        }),
+                    )),
             );
 
         if let Some(ref envs) = self.worker_envs {
@@ -1581,14 +1602,17 @@ impl RedcodeDesktop {
                 PageHeading::new(a, "Git Worktrees")
                     .eyebrow("WORKSPACES")
                     .description("Create and switch isolated Git worktrees for parallel agents.")
-                    .action(
-                        Button::new(a, "btn-refresh-wt", "Refresh")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(AgentsView::Worktrees, window, cx);
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-wt",
+                        RcIcon::Refresh,
+                        "Refresh worktrees",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(AgentsView::Worktrees, window, cx);
+                        }),
+                    )),
             )
             .child(
                 Card::new(a).child(
@@ -1627,7 +1651,7 @@ impl RedcodeDesktop {
                     .map(sanitize_text)
                     .unwrap_or_else(|| sanitize_text(&directory_basename(&wt.path)));
                 root = root.child(
-                    Card::new(a).child(
+                    Card::new(a).padding(CardPadding::Sm).child(
                         div()
                             .flex()
                             .items_center()
@@ -1654,7 +1678,7 @@ impl RedcodeDesktop {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(6.))
+                                    .gap(px(4.))
                                     .when(wt.primary == Some(true), |row| {
                                         row.child(Pill::new(a, "Primary").tone(Tone::Info))
                                     })
@@ -1668,23 +1692,22 @@ impl RedcodeDesktop {
                                                 }),
                                         )
                                     })
-                                    .child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("wt-open-{idx}")),
-                                            "New Session Here",
-                                        )
-                                        .variant(ButtonVariant::Secondary)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                    .child(icon_button(
+                                        a,
+                                        SharedString::from(format!("wt-open-{idx}")),
+                                        RcIcon::ArrowRight,
+                                        "Open new session in worktree",
+                                        false,
+                                        false,
+                                        cx.listener(move |app, _, window, cx| {
                                             app.create_session_in(
                                                 Some(path.clone()),
                                                 None,
                                                 window,
                                                 cx,
                                             );
-                                        })),
-                                    ),
+                                        }),
+                                    )),
                             ),
                     ),
                 );
@@ -1711,14 +1734,17 @@ impl RedcodeDesktop {
                     .description(
                         "Offload builds, tests, and reviews across local slots and Raspberry Pi / K8s nodes.",
                     )
-                    .action(
-                        Button::new(a, "btn-refresh-servers", "Refresh")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(AgentsView::Servers, window, cx);
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-servers",
+                        RcIcon::Refresh,
+                        "Refresh workers",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(AgentsView::Servers, window, cx);
+                        }),
+                    )),
             )
             .child(
                 MetricStrip::new(a, "workers-metrics", "Worker pool")
@@ -1763,19 +1789,31 @@ impl RedcodeDesktop {
                             .justify_between()
                             .gap(s.gap_sm())
                             .child(Eyebrow::new(a, "Ready-to-run Worker Command (Redacted Preview)"))
-                            .child(Pill::new(a, expiry_pill).tone(Tone::Info)),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(Pill::new(a, expiry_pill).tone(Tone::Info))
+                                    .child(icon_button(
+                                        a,
+                                        "hub-copy-inv",
+                                        RcIcon::Copy,
+                                        "Copy worker command",
+                                        false,
+                                        false,
+                                        cx.listener(move |app, _, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                copy_cmd.clone(),
+                                            ));
+                                            app.status_banner =
+                                                Some("Worker command copied.".into());
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
                     )
-                    .child(CodeBlock::new(a, "hub-tunnel-cmd", redacted_preview).language("shell"))
-                    .child(
-                        Button::new(a, "hub-copy-inv", "Copy Command")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy_cmd.clone()));
-                                app.status_banner = Some("Worker command copied.".into());
-                                cx.notify();
-                            })),
-                    ),
+                    .child(CodeBlock::new(a, "hub-tunnel-cmd", redacted_preview).language("shell")),
             );
         }
 
@@ -1790,7 +1828,7 @@ impl RedcodeDesktop {
                 let wid = sanitize_text(w.worker.id());
                 let address = sanitize_text(&w.worker.display_address());
                 root = root.child(
-                    Card::new(a).child(
+                    Card::new(a).padding(CardPadding::Sm).child(
                         div()
                             .flex()
                             .items_center()
@@ -1869,14 +1907,17 @@ impl RedcodeDesktop {
                 PageHeading::new(a, "Host Resources (CPU & RAM)")
                     .eyebrow("INFRASTRUCTURE")
                     .description("Live host resource utilization from GET /api/resources.")
-                    .action(
-                        Button::new(a, "btn-refresh-hosts", "Refresh Resources")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(AgentsView::Hosts, window, cx);
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-hosts",
+                        RcIcon::Refresh,
+                        "Refresh host resources",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(AgentsView::Hosts, window, cx);
+                        }),
+                    )),
             );
 
         if let Some(ref res) = self.host_resources {
@@ -1958,14 +1999,17 @@ impl RedcodeDesktop {
                                 app.start_memory_capture_action(window, cx);
                             })),
                     )
-                    .action(
-                        Button::new(a, "btn-refresh-mem", "Refresh")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_agents_view_data(AgentsView::Memory, window, cx);
-                            })),
-                    ),
+                    .action(icon_button(
+                        a,
+                        "btn-refresh-mem",
+                        RcIcon::Refresh,
+                        "Refresh memory diagnostics",
+                        false,
+                        false,
+                        cx.listener(|app, _, window, cx| {
+                            app.load_agents_view_data(AgentsView::Memory, window, cx);
+                        }),
+                    )),
             );
 
         if self.memory_snapshot.is_none() && self.memory_captures.is_empty() {
@@ -2001,7 +2045,7 @@ impl RedcodeDesktop {
             };
 
             root = root.child(
-                Card::new(a).child(
+                Card::new(a).padding(CardPadding::Sm).child(
                     div()
                         .flex()
                         .items_center()
