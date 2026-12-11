@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn synced_controls_use_reddb_geometry_and_native_actions_in_every_appearance() {
         let text = gpui::platform::current_platform(true).text_system();
-        let mut app = HeadlessAppContext::with_asset_source(text, Arc::new(gpui::assets::Assets));
+        let mut app = HeadlessAppContext::with_asset_source(text, Arc::new(reddb_design_system_gpui::Assets));
         let (handle, view) = app.update(|cx| {
             let appearance = Appearance::initialize(cx, Scheme::Light);
             open_window(

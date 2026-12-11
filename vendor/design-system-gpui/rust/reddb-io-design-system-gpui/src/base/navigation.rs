@@ -176,10 +176,10 @@ impl RenderOnce for Tabs {
                     }),
             );
             if active {
-                panel = Some(
+                panel = Some(super::motion::slide_reveal(
                     appearance
                         .text(TextRole::Body)
-                        .id((id, "panel"))
+                        .id((id.clone(), "panel"))
                         .test_support()
                         .role(Role::TabPanel)
                         .aria_label(item.label)
@@ -187,7 +187,11 @@ impl RenderOnce for Tabs {
                         .flex_1()
                         .py(appearance.control_inset())
                         .child(item.panel),
-                );
+                    (id, "panel-reveal"),
+                    appearance,
+                    px(0.),
+                    px(4.),
+                ));
             }
         }
         div()
@@ -393,8 +397,10 @@ pub(super) fn nav_control<
             control.opacity(0.5).cursor_not_allowed()
         })
         .when(!disabled, |control| {
+            let tactile = appearance.motion_spec().press_scale < 0.999;
             control
                 .cursor_pointer()
+                .when(tactile, |control| control.active(|style| style.top(px(1.))))
                 .when(!selected, |control| {
                     control.hover(move |style| style.bg(hover))
                 })

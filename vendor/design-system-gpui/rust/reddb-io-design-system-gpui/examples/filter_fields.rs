@@ -135,7 +135,7 @@ mod tests {
         }
         let mut app = HeadlessAppContext::with_asset_source(
             gpui::platform::current_platform(true).text_system(),
-            Arc::new(gpui::assets::Assets),
+            Arc::new(reddb_design_system_gpui::Assets),
         );
         let (handle, _) = app.update(|cx| {
             let a = Appearance::initialize(cx, Scheme::Dark);
@@ -184,7 +184,7 @@ mod tests {
     fn validation_wrap_and_focus_follow_the_field() {
         let mut app = HeadlessAppContext::with_asset_source(
             gpui::platform::current_platform(true).text_system(),
-            Arc::new(gpui::assets::Assets),
+            Arc::new(reddb_design_system_gpui::Assets),
         );
         for width in [900., 260.] {
             let (handle, view) = app.update(|cx| {

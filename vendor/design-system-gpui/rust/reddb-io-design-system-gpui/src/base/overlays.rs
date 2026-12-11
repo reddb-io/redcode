@@ -1,4 +1,4 @@
-use super::{label_size, navigation::nav_control};
+use super::{label_size, motion::surface_pop, navigation::nav_control};
 use crate::{Appearance, ButtonStyle, TextRole};
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, ElementId, Entity, FocusHandle, Focusable as _,
@@ -238,6 +238,7 @@ impl RenderOnce for Popover {
                     .focus_trap((self.id.clone(), "panel"), &focus)
                     .into_any_element()
             };
+            let dialog = surface_pop(div().child(dialog), (self.id.clone(), "pop"), appearance);
             deferred(
                 Positioner::side(bounds)
                     .placement(self.placement)
@@ -407,7 +408,7 @@ impl RenderOnce for Tooltip {
                     .offset(appearance.spacing().gap())
                     .margin(appearance.spacing().gap())
                     .on_position(move |position| popup_bounds.set(Some(position.bounds)))
-                    .child(
+                    .child(surface_pop(
                         overlay(appearance, cx)
                             .id((self.id.clone(), "hint"))
                             .test_support()
@@ -420,7 +421,9 @@ impl RenderOnce for Tooltip {
                             .px(appearance.control_inset())
                             .text_size(appearance.text_size(TextRole::Caption))
                             .child(self.description.clone()),
-                    ),
+                        (self.id.clone(), "hint-pop"),
+                        appearance,
+                    )),
             )
             .with_priority(POPUP_PRIORITY * 2)
         });

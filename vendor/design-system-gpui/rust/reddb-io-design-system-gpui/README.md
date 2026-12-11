@@ -10,10 +10,25 @@ Use `"framework": "gpui"` no manifesto e declare `base`, `app` ou `data`. A opç
 
 ```toml
 [dependencies]
-reddb-io-design-system-gpui = { path = "vendor/design-system/rust/reddb-io-design-system-gpui" }
+reddb-io-design-system-gpui = { path = "vendor/design-system/rust/reddb-io-design-system-gpui", features = ["gpui-fast"] }
 ```
 
-Execute `reddb_design_system_gpui::run` para carregar o tema, as fontes, as marcas e os recursos do GPUI Kit antes de abrir a primeira janela.
+> **Performance:** ative sempre `features = ["gpui-fast"]` em aplicações desktop de produção para ligar o cache retido de sub-views e as otimizações de layout/renderização do GPUI Fast.
+
+Execute `reddb_design_system_gpui::run` para carregar o tema, as fontes, as marcas e os recursos estáticos (`reddb_design_system_gpui::Assets`) antes de abrir a primeira janela. Se a aplicação tiver ícones SVG próprios, registre-os compondo `Assets::with_custom(MeusIcones)` em `gpui::application().with_assets(...)`.
+
+## Arquitetura de Alta Performance (120fps em Rust/GPUI)
+
+O GPUI executa layout, hit-testing e pintura na **thread principal de UI** (assim como o Zed a 120fps), enquanto I/O, rede e parsing pesado ficam em background (Tokio / `cx.background_executor()`). Para manter o app liso no Windows, macOS e Linux:
+
+1. **Quebre a janela em sub-views `Entity` independentes:** nunca renderize TitleBar, Sidebar, Thread/Workspace, Composer e Inspector dentro de uma única `Entity` monolítica. Com `features = ["gpui-fast"]`, cada `Entity` mantém cache retido e só o painel que realmente mudou re-renderiza ao chamar `cx.notify()`.
+2. **Nunca use `cx.observe(&input, |_, _, cx| cx.notify())` na root view:** `InputState`/`TextareaState` notifica em cada piscar do cursor e troca de foco. Mantenha inputs em sub-views pequenas e reaja apenas aos `InputEvent` relevantes com `cx.subscribe_in`.
+3. **Zero I/O síncrono na UI thread:** nunca chame `std::fs::write`/`read` (ex.: salvar preferências) dentro de `render()` ou callbacks de drag/resize do `SplitView`. Envie para uma task assíncrona com debounce no Tokio.
+4. **Ícones estáticos com zero alocação por frame:** use `Assets::with_custom(...)` + `Icon::default().path("...")` em vez de `Icon::default().data(bytes)` / `svg().data(bytes)` (que aloca `Arc<[u8]>`, calcula hash dos bytes e formata chave de cache a cada frame).
+5. **Virtualize listas acima de ~40 itens:** use `uniform_list` ou `list`. Dentro de `SidebarPanel`, habilite `.virtualized(true)` para que o painel limite a viewport com `overflow_hidden()` em vez de aninhar `overflow_y_scroll()`.
+6. **Zero clones de coleções em `render()`:** leia timelines, mensagens e tabelas a partir de `Arc<[T]>` em vez de clonar `Vec<T>` a cada frame.
+7. **Cores e hover pelo tema do DS:** nunca escreva `rgb(0x...)`/`rgba(0x...)` nem encadeie `.hover(...)` diretamente em `gpui_kit::component::button::Button` (`KitButton::render` já registra `.hover(...)` e entra em pânico em debug builds). Use `base::Button` e `appearance.palette()`.
+8. **Valide automaticamente:** execute `npx ds-lint src` no diretório Rust do consumidor e mantenha o benchmark headless em `--release` abaixo de **4 ms/frame** (e **< 1 ms/frame** ao digitar/passar o mouse).
 
 Para uma aplicação Cargo nova, use o [exemplo Base](examples/quickstart.rs) como `src/main.rs` e execute `cargo run` na raiz da aplicação. Assim, o `Cargo.lock` e os artefatos de compilação ficam na aplicação, e o diretório vendorizado continua pronto para o próximo Sync.
 

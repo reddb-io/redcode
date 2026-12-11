@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     base::Disableable as _,
     component::{
-        Icon, Sizable as _, Size,
+        Sizable as _, Size,
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
     },
     div,
@@ -160,8 +160,7 @@ impl Snackbar {
         variant: ButtonStyle,
         cx: &App,
     ) -> Button {
-        Self::graphical_button(a, id, label, variant, cx)
-            .icon(Icon::default().data(include_bytes!("../../assets/icons/eye.svg")))
+        Self::graphical_button(a, id, label, variant, cx).icon(crate::IconName::eye())
     }
 
     /// A circular, named action that can show any decorative element or short initials.
@@ -347,6 +346,7 @@ impl Snackbar {
         );
         let distance = self.appearance.spacing().row() + self.appearance.spacing().cell_inset();
         let inset = self.appearance.spacing().cell_inset();
+        let slide_ms = self.appearance.motion_spec().slide_duration_ms;
         let pill = configure(self.element()).test_support();
         let frame = move |pill, progress: f32| {
             let remaining = if leaving {
@@ -358,14 +358,15 @@ impl Snackbar {
         };
         let content = match progress {
             Some(t) => frame(pill, t).into_any_element(),
+            None if slide_ms == 0 => frame(pill, 1.).into_any_element(),
             None => pill
                 .with_animation(
                     transition,
-                    Animation::new(if leaving {
-                        Self::TRANSITION
+                    Animation::new(Duration::from_millis(u64::from(if leaving {
+                        (slide_ms * 3 / 4).max(1)
                     } else {
-                        Self::ENTRANCE
-                    }),
+                        slide_ms
+                    }))),
                     frame,
                 )
                 .into_any_element(),

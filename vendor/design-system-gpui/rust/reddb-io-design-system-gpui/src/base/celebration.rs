@@ -1,8 +1,10 @@
 use super::{Tone, feedback};
 use crate::{Appearance, MotionLevel};
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, Styled as _, Window, div, px,
+    Animation, AnimationExt as _, AnyElement, App, IntoElement, ParentElement, RenderOnce,
+    Styled as _, Window, div, px,
 };
+use std::time::Duration;
 
 /// Semantic positive-feedback celebration intensity (ADR 0064).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -40,10 +42,9 @@ pub fn compute_sparks(
         CelebrationIntensity::Celebrate => 24.0,
     };
     let motion_scale = match motion {
-        MotionLevel::Calm => 0.0_f32,
-        MotionLevel::Tactile => 0.7,
+        MotionLevel::Calm | MotionLevel::Tactile => 0.0_f32,
         MotionLevel::Expressive => 1.0,
-        MotionLevel::Playful => 1.35,
+        MotionLevel::Playful => 1.45,
     };
     let count = (base_count * motion_scale).round().max(0.0) as usize;
     let radius_base = match intensity {
@@ -128,13 +129,7 @@ impl RenderOnce for Celebration {
         let ring_color = feedback::colors(a, self.tone).border;
         let mut root = div().relative().flex().items_center().justify_center().children(self.children);
 
-        if self.active {
-            let mut overlay = div()
-                .absolute()
-                .inset_0()
-                .rounded(a.panel_radius())
-                .border_2()
-                .border_color(ring_color.gpui());
+        if self.active && a.motion() != MotionLevel::Calm {
             let sparks = compute_sparks(self.intensity, a.motion(), self.seed);
             let palette = [
                 p.primary,
@@ -142,18 +137,41 @@ impl RenderOnce for Celebration {
                 feedback::colors(a, Tone::Info).foreground,
                 feedback::colors(a, Tone::Warning).foreground,
             ];
-            for sp in sparks {
-                let color = palette[sp.color_index % palette.len()];
-                overlay = overlay.child(
-                    div()
-                        .absolute()
-                        .left(px(sp.dx))
-                        .top(px(sp.dy))
-                        .w(px(sp.size))
-                        .h(px(sp.size))
-                        .rounded_full()
-                        .bg(color.gpui()),
+            let duration_ms = match self.intensity {
+                CelebrationIntensity::Celebrate => 680_u64,
+                _ => 520_u64,
+            };
+            let ring = div()
+                .absolute()
+                .inset_0()
+                .rounded(a.panel_radius())
+                .border_2()
+                .border_color(ring_color.gpui())
+                .with_animation(
+                    ("celebration-ring", self.seed),
+                    Animation::new(Duration::from_millis(520)),
+                    |el, progress| el.opacity((1.0 - progress).max(0.0)),
                 );
+            let mut overlay = div().absolute().inset_0().child(ring);
+            for (index, sp) in sparks.into_iter().enumerate() {
+                let color = palette[sp.color_index % palette.len()];
+                let spark = div()
+                    .absolute()
+                    .w(px(sp.size))
+                    .h(px(sp.size))
+                    .rounded_full()
+                    .bg(color.gpui())
+                    .with_animation(
+                        ("celebration-spark", self.seed.wrapping_mul(64) + index),
+                        Animation::new(Duration::from_millis(duration_ms)),
+                        move |el, progress| {
+                            let ease = 1.0 - (1.0 - progress).powi(3);
+                            el.left(px(sp.dx * ease))
+                                .top(px(sp.dy * ease))
+                                .opacity((1.0 - progress * progress).max(0.0))
+                        },
+                    );
+                overlay = overlay.child(spark);
             }
             root = root.child(overlay);
         }
@@ -177,6 +195,6 @@ mod tests {
         let expressive =
             compute_sparks(CelebrationIntensity::Spark, MotionLevel::Expressive, 1).len();
         let playful = compute_sparks(CelebrationIntensity::Spark, MotionLevel::Playful, 1).len();
-        assert!(tactile > 0 && tactile < expressive && expressive < playful);
+        assert!(tactile == 0 && expressive > 0 && expressive < playful);
     }
 }

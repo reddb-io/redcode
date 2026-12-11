@@ -990,3 +990,308 @@ impl RenderOnce for ToolActivity {
             .child(right)
     }
 }
+
+/// One selectable sub-option inside a ConfigPicker cascading lateral flyout.
+#[derive(Clone, Debug)]
+pub struct ConfigPickerSubOption {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub description: Option<SharedString>,
+    pub badge: Option<SharedString>,
+}
+
+impl ConfigPickerSubOption {
+    pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            description: None,
+            badge: None,
+        }
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn badge(mut self, badge: impl Into<SharedString>) -> Self {
+        self.badge = Some(badge.into());
+        self
+    }
+}
+
+/// One primary row inside a ConfigPicker menu.
+#[derive(Clone, Debug)]
+pub struct ConfigPickerItem {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub detail: Option<SharedString>,
+    pub badge: Option<SharedString>,
+    pub icon_text: Option<SharedString>,
+    pub sub_heading: Option<SharedString>,
+    pub sub_options: Vec<ConfigPickerSubOption>,
+}
+
+impl ConfigPickerItem {
+    pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            detail: None,
+            badge: None,
+            icon_text: None,
+            sub_heading: None,
+            sub_options: Vec::new(),
+        }
+    }
+
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn badge(mut self, badge: impl Into<SharedString>) -> Self {
+        self.badge = Some(badge.into());
+        self
+    }
+
+    pub fn icon_text(mut self, icon_text: impl Into<SharedString>) -> Self {
+        self.icon_text = Some(icon_text.into());
+        self
+    }
+
+    pub fn sub_options(
+        mut self,
+        heading: impl Into<SharedString>,
+        options: Vec<ConfigPickerSubOption>,
+    ) -> Self {
+        self.sub_heading = Some(heading.into());
+        self.sub_options = options;
+        self
+    }
+}
+
+/// One quota/usage metric displayed in the ConfigPicker footer flyout.
+#[derive(Clone, Debug)]
+pub struct ConfigPickerMetric {
+    pub label: SharedString,
+    pub subtitle: Option<SharedString>,
+    pub value_text: SharedString,
+    pub percent: f32,
+}
+
+/// Group of usage metrics displayed inside a ConfigPicker footer panel.
+#[derive(Clone, Debug)]
+pub struct ConfigPickerMetricGroup {
+    pub heading: SharedString,
+    pub metrics: Vec<ConfigPickerMetric>,
+}
+
+/// Footer usage/status entry attached to a ConfigPicker menu.
+#[derive(Clone, Debug)]
+pub struct ConfigPickerFooterPanel {
+    pub label: SharedString,
+    pub heading: Option<SharedString>,
+    pub groups: Vec<ConfigPickerMetricGroup>,
+}
+
+/// Compact trigger opening a searchable cascading flyout picker (e.g. Provider -> Model -> Effort + Usage).
+#[derive(IntoElement)]
+pub struct ConfigPicker {
+    appearance: Appearance,
+    id: ElementId,
+    label: SharedString,
+    heading: Option<SharedString>,
+    items: Vec<ConfigPickerItem>,
+    value: Option<SharedString>,
+    sub_value: Option<SharedString>,
+    open: bool,
+    searchable: bool,
+    footer_panel: Option<ConfigPickerFooterPanel>,
+    on_toggle: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_select: Option<Rc<dyn Fn(SharedString, Option<SharedString>, &mut Window, &mut App)>>,
+}
+
+impl ConfigPicker {
+    pub fn new(
+        appearance: &Appearance,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        items: Vec<ConfigPickerItem>,
+    ) -> Self {
+        Self {
+            appearance: appearance.clone(),
+            id: id.into(),
+            label: label.into(),
+            heading: None,
+            items,
+            value: None,
+            sub_value: None,
+            open: false,
+            searchable: true,
+            footer_panel: None,
+            on_toggle: None,
+            on_select: None,
+        }
+    }
+
+    pub fn heading(mut self, heading: impl Into<SharedString>) -> Self {
+        self.heading = Some(heading.into());
+        self
+    }
+
+    pub fn value(mut self, value: impl Into<SharedString>) -> Self {
+        self.value = Some(value.into());
+        self
+    }
+
+    pub fn sub_value(mut self, sub_value: impl Into<SharedString>) -> Self {
+        self.sub_value = Some(sub_value.into());
+        self
+    }
+
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    pub fn searchable(mut self, searchable: bool) -> Self {
+        self.searchable = searchable;
+        self
+    }
+
+    pub fn footer_panel(mut self, panel: ConfigPickerFooterPanel) -> Self {
+        self.footer_panel = Some(panel);
+        self
+    }
+
+    pub fn on_toggle(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_toggle = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_select(
+        mut self,
+        handler: impl Fn(SharedString, Option<SharedString>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for ConfigPicker {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let a = &self.appearance;
+        let s = a.spatial();
+        let active_item = self
+            .value
+            .as_ref()
+            .and_then(|v| self.items.iter().find(|i| &i.id == v));
+        let trigger_text: SharedString = match active_item {
+            Some(item) => {
+                let detail = self
+                    .sub_value
+                    .as_ref()
+                    .and_then(|sv| item.sub_options.iter().find(|so| &so.id == sv))
+                    .map(|so| so.label.clone())
+                    .or_else(|| item.detail.clone());
+                match (item.icon_text.as_ref(), detail) {
+                    (Some(ic), Some(d)) => format!("{ic} {} {d} ⌄", item.label).into(),
+                    (Some(ic), None) => format!("{ic} {} ⌄", item.label).into(),
+                    (None, Some(d)) => format!("{} {d} ⌄", item.label).into(),
+                    (None, None) => format!("{} ⌄", item.label).into(),
+                }
+            }
+            None => format!("{} ⌄", self.label).into(),
+        };
+
+        let mut trigger = Button::new(a, (self.id.clone(), "trigger"), trigger_text)
+            .variant(ButtonVariant::Ghost)
+            .size(ControlSize::Sm);
+        if let Some(cb) = self.on_toggle {
+            trigger = trigger.on_click(move |ev, win, cx| cb(ev, win, cx));
+        }
+
+        let mut root = div()
+            .id(self.id.clone())
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(s.gap_sm())
+            .child(trigger);
+
+        if self.open {
+            let mut panel = div()
+                .w(px(288.0))
+                .p(s.gap_sm())
+                .rounded(a.panel_radius())
+                .border_1()
+                .border_color(a.palette().border.gpui())
+                .bg(a.palette().raised.gpui())
+                .flex()
+                .flex_col()
+                .gap(s.gap_sm());
+            if let Some(h) = self.heading {
+                panel = panel.child(Text::new(a, h).role(TextRole::Caption).muted(true));
+            }
+            let on_select = self.on_select;
+            for item in self.items {
+                let selected = self.value.as_ref() == Some(&item.id);
+                let item_id = item.id.clone();
+                let default_sub = item.sub_options.first().map(|so| so.id.clone());
+                let mut row = div()
+                    .id((self.id.clone(), item.id.clone()))
+                    .px(s.inset_sm())
+                    .py(s.gap_sm())
+                    .rounded(a.radius())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(s.gap_sm())
+                    .cursor_pointer()
+                    .child(Text::new(a, item.label.clone()).role(TextRole::Caption).medium(selected))
+                    .child(
+                        Text::new(
+                            a,
+                            if selected {
+                                "✓"
+                            } else if !item.sub_options.is_empty() {
+                                "›"
+                            } else {
+                                ""
+                            },
+                        )
+                        .role(TextRole::Caption)
+                        .muted(!selected),
+                    );
+                if let Some(cb) = on_select.clone() {
+                    row = row.on_click(move |_, win, cx| {
+                        cb(item_id.clone(), default_sub.clone(), win, cx);
+                    });
+                }
+                panel = panel.child(row);
+            }
+            if let Some(footer) = self.footer_panel {
+                panel = panel.child(
+                    div()
+                        .pt(s.gap_sm())
+                        .border_t_1()
+                        .border_color(a.palette().border.gpui())
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(Text::new(a, footer.label).role(TextRole::Caption))
+                        .child(Text::new(a, "›").role(TextRole::Caption).muted(true)),
+                );
+            }
+            root = root.child(panel);
+        }
+        root
+    }
+}

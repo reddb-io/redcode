@@ -30,11 +30,12 @@ pub use primitives::{
     PhaseSummary, Pill, SettingsRow, TelemetryRow, UsageMeter,
 };
 pub use shells::{
-    ApplicationShell, BottomNavigation, Menubar, MultiColumnLayout, NavItem, PlaybackControls,
-    ShortcutHelp, SidebarLayout, SidebarNavigation, SpeedDial,
+    ApplicationShell, BottomNavigation, Menubar, MultiColumnLayout, NavItem, PageFrame,
+    PageFrameLayout, PlaybackControls, ShortcutHelp, SidebarLayout, SidebarNavigation, SpeedDial,
 };
 pub use workspace_views::{
-    ActivityFeed, ActivityItem, ApprovalPrompt, CategoryFilter, ChangeReview, ChatMessage, Diff,
-    DiffLine, EntityInspector, EntityJourney, Filter, PromptComposer, PropertyPanel, TaskCard,
-    TaskList, ToolActivity,
+    ActivityFeed, ActivityItem, ApprovalPrompt, CategoryFilter, ChangeReview, ChatMessage,
+    ConfigPicker, ConfigPickerFooterPanel, ConfigPickerItem, ConfigPickerMetric,
+    ConfigPickerMetricGroup, ConfigPickerSubOption, Diff, DiffLine, EntityInspector, EntityJourney,
+    Filter, PromptComposer, PropertyPanel, TaskCard, TaskList, ToolActivity,
 };

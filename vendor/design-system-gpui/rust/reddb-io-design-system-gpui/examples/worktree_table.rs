@@ -296,7 +296,7 @@ mod tests {
     fn staged_filters_update_the_whole_dashboard() {
         let mut app = HeadlessAppContext::with_asset_source(
             gpui::platform::current_platform(true).text_system(),
-            Arc::new(gpui::assets::Assets),
+            Arc::new(reddb_design_system_gpui::Assets),
         );
         for width in [300., 880.] {
             let (handle, view) = app.update(|cx| {

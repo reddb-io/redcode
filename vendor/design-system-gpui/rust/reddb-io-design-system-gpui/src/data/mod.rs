@@ -8,6 +8,7 @@ mod table;
 mod table_explorer;
 mod tree;
 
+pub use crate::table::TableDividers;
 pub use crate::{SeriesRole, Table, TableCell, TableError};
 pub use charts::{
     BarCategory, BarChart, ChartCurve, ChartSize, Histogram, Sparkline, SparklineVariant,
@@ -17,6 +18,7 @@ pub use json_tree::{JsonTree, JsonTreeError};
 pub use kpi_card::{KpiCard, KpiPolarity};
 pub use table::{
     DataColumn, DataTable, DataTableEdit, DataTableEvent, DataTableQuery, SortDirection,
+    TableActionItem, TableActionTone, TableBulkBarPosition,
 };
 pub use table_explorer::{ExplorerError, ExplorerRecord, TableExplorer};
 pub use tree::{TreeNode, TreeView};
@@ -33,10 +35,34 @@ pub use dashboard_filters::DashboardFilters;
 mod dashboard_period;
 pub use dashboard_period::{DashboardPeriod, DashboardPeriodFilter, HourCycle, PeriodPreset, PERIOD_PRESETS};
 
+mod charts_dense;
 mod charts_ext;
+mod dashboard;
 mod diagrams;
 mod explorers;
 mod viewers;
+mod viz_frame;
+mod viz_sync;
+
+pub use charts_dense::{
+    BulletChart, BulletItem, DumbbellChart, DumbbellItem, FlameGraph, FlameNode, FunnelChart,
+    FunnelStage, HorizonChart, HorizonSeries, PercentileFan, PercentilePoint, SmallMultipleSeries,
+    SmallMultiples, StateTimeline, StateTimelineRow, StateTimelineSegment,
+};
+pub use dashboard::{ChartColor, ChartColorPreset, DashboardGrid, DashboardToolbar, GaugeChart};
+
+pub use viz_frame::{
+    CompactUnit, MinMaxAvgBucket, RingStream, TooltipPlacement, VizAnnotationTone,
+    VizDensityProfile, VizDensityTier, VizEventAnnotation, VizFrame, VizFrameSurface,
+    VizInteraction, VizLegendPlacement, VizMotionLevel, VizMotionPolicy, VizReferenceLine,
+    VizScaleMode, VizState, VizThresholdBand, VizTooltip, VizTooltipRow, YAxisHysteresis,
+    compute_tooltip_placement, downsample_minmax_avg, format_compact_number,
+    solve_label_collisions, viz_motion_policy,
+};
+pub use viz_sync::{
+    VizComparisonDelta, VizPinnedPoint, VizSyncGroup, VizSyncState, compute_comparison_delta,
+    viz_density_profile,
+};
 
 pub use charts_ext::{
     Candle, Candlestick, ChartSlice, CompositeChart, DonutChart, Gantt, GanttTask, GeoMap,

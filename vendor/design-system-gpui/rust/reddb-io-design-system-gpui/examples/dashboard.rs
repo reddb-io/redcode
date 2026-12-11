@@ -266,7 +266,7 @@ mod tests {
     fn charts_and_kpis_compose_in_both_schemes_and_all_densities() {
         let text = gpui_kit::platform::current_platform(true).text_system();
         let mut app =
-            HeadlessAppContext::with_asset_source(text, Arc::new(gpui_kit::assets::Assets));
+            HeadlessAppContext::with_asset_source(text, Arc::new(reddb_design_system_gpui::Assets));
         let (handle, view) = app.update(|cx| {
             let appearance = Appearance::initialize(cx, Scheme::Light);
             open_window(

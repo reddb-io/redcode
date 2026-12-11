@@ -150,8 +150,11 @@ impl WorkspaceTabs {
                     )
                     .when_some(self.focus.get(&id), |tab, focus| {
                         let click_focus = focus.clone();
+                        let tactile = a.motion_spec().press_scale < 0.999;
                         tab.track_focus(&focus.clone().tab_index(0).tab_stop(tab_stop == Some(id)))
+                            .relative()
                             .cursor_pointer()
+                            .when(tactile, |tab| tab.active(|style| style.top(px(1.))))
                             .on_click(move |_, window, cx| {
                                 click_focus.focus(window, cx);
                                 select(WorkspaceTabEvent::Select(id), window, cx);

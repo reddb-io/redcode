@@ -1,8 +1,9 @@
 use super::{label_size, roving::RovingFocus};
 use crate::{Appearance, Color, IconName, TextRole};
 use gpui::{
-    App, Axis, BoxShadow, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
+    Animation, AnimationExt as _, App, Axis, BoxShadow, Div, ElementId, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
+    Styled, Window,
     base::{
         Checkbox as NativeCheckbox, Radio as NativeRadio, RadioGroup as NativeRadioGroup,
         Switch as NativeSwitch,
@@ -12,7 +13,7 @@ use gpui::{
     px,
 };
 use gpui_kit as gpui;
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 pub use gpui::base::CheckboxState;
 
@@ -94,11 +95,17 @@ impl ChoiceStyle {
         if disabled {
             row.cursor_not_allowed()
         } else {
-            row.cursor_pointer().focus_visible(|style| {
+            let tactile = appearance.motion_spec().press_scale < 0.999;
+            let row = row.relative().cursor_pointer().focus_visible(|style| {
                 style.shadow(vec![
                     BoxShadow::new(px(0.), px(0.), self.focus).spread_radius(px(2.)),
                 ])
-            })
+            });
+            if tactile {
+                row.active(|style| style.top(px(1.)))
+            } else {
+                row
+            }
         }
     }
 
@@ -235,14 +242,46 @@ impl Switch {
 impl RenderOnce for Switch {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let style = ChoiceStyle::new(&self.appearance);
+        let pad = ((style.track - style.thumb) / 2. - px(1.)).max(px(0.));
+        let track_width = style.track * 1.75;
+        let travel = (track_width - style.thumb - pad * 2. - px(2.)).max(px(0.));
+        let press_ms = self.appearance.motion_spec().press_duration_ms;
+        let checked = self.checked;
+        let thumb_base = div().size(style.thumb).rounded_full().bg(if checked {
+            style.on_primary
+        } else {
+            style.muted
+        });
+        let thumb = if press_ms == 0 {
+            thumb_base.into_any_element()
+        } else {
+            thumb_base
+                .with_animation(
+                    (
+                        self.id.clone(),
+                        if checked { "thumb-on" } else { "thumb-off" },
+                    ),
+                    Animation::new(Duration::from_millis(u64::from(press_ms))),
+                    move |el, progress| {
+                        let remaining = (1.0 - progress).powi(3);
+                        let offset = if checked {
+                            -travel * remaining
+                        } else {
+                            travel * remaining
+                        };
+                        el.relative().left(offset)
+                    },
+                )
+                .into_any_element()
+        };
         let track = div()
             .flex()
             .items_center()
             .when(self.checked, |track| track.justify_end())
             .flex_shrink_0()
             .h(style.track)
-            .w(style.track * 1.75)
-            .px(((style.track - style.thumb) / 2. - px(1.)).max(px(0.)))
+            .w(track_width)
+            .px(pad)
             .rounded_full()
             .border_1()
             .border_color(if self.checked {
@@ -256,11 +295,7 @@ impl RenderOnce for Switch {
                 style.off_track
             })
             .when(self.disabled, |track| track.opacity(0.5))
-            .child(div().size(style.thumb).rounded_full().bg(if self.checked {
-                style.on_primary
-            } else {
-                style.muted
-            }));
+            .child(thumb);
         style
             .row(
                 NativeSwitch::new(self.id)

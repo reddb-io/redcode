@@ -1,14 +1,15 @@
 use crate::base::roving::RovingFocus;
-use crate::{Appearance, TextRole};
+use crate::{Appearance, Density, TextRole};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::{Icon, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Axis, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
-    Window, accesskit::Toggled, div, px, transparent_black,
+    Animation, AnimationExt as _, AnyElement, App, Axis, ElementId, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, accesskit::Toggled, div, px,
+    transparent_black,
 };
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 /// One destination in the application rail.
 pub struct SidebarRailItem {
@@ -47,6 +48,7 @@ pub struct SidebarRail {
     id: ElementId,
     label: SharedString,
     width: Pixels,
+    tile_aspect: f32,
     focus: RovingFocus,
     scroll: ScrollHandle,
 }
@@ -57,9 +59,18 @@ impl SidebarRail {
             id: id.into(),
             label: label.into(),
             width,
+            tile_aspect: 4.0 / 3.0,
             focus: RovingFocus::default(),
             scroll: ScrollHandle::new(),
         }
+    }
+
+    /// Sets the uniform width-to-height proportion for labelled tiles (default `4/3`).
+    pub fn tile_aspect(mut self, ratio: f32) -> Self {
+        if ratio.is_finite() && ratio > 0.0 {
+            self.tile_aspect = ratio;
+        }
+        self
     }
 
     pub fn render(
@@ -84,16 +95,51 @@ impl SidebarRail {
         let on_select = Rc::new(on_select);
         let p = a.palette();
         let s = a.spacing();
+        let sp = a.spatial();
+        let tiny = a.density() == Density::Tiny;
+        let compact = a.density() == Density::Compact;
         let focus_color = a.workspace_colors().focus.gpui();
-        let item_inset = s.gap() / 2.;
+        let item_inset = if tiny {
+            sp.inset_sm()
+        } else if compact {
+            sp.gap_sm()
+        } else {
+            s.gap() / 2.
+        };
         let item_outline = px(2.);
-        // The content column sets both tile dimensions, independent of the destination's label.
         let gutter = item_inset * 2. + px(1.);
-        let content_height =
-            a.text_line_height(TextRole::Caption) * 2. + a.text_size(TextRole::Body) + item_inset;
-        let min_height = content_height + s.gap() * 2. + item_outline * 2.;
-        let tile_width = (self.width - gutter).max(min_height / 0.9);
-        let tile_height = tile_width * 0.9;
+        // In Tiny density, hide text labels and collapse tiles to compact icon-only
+        // controls (full label remains on the tooltip and accessible name).
+        // In Compact density, use sleek tight proportions (~62px rail, ~56×52px tiles,
+        // scaled caption label) matching the Web compact rail.
+        let label_size = if compact {
+            a.text_size(TextRole::Caption) * 0.85
+        } else {
+            a.text_size(TextRole::Caption)
+        };
+        let label_line_height = if compact {
+            label_size * 1.15
+        } else {
+            a.text_line_height(TextRole::Caption)
+        };
+        let content_height = label_line_height * 2. + a.text_size(TextRole::Body) + item_inset;
+        let labelled_height =
+            content_height + (if compact { sp.gap_sm() } else { s.gap() }) * 2. + item_outline * 2.;
+        let compact_tile = sp.control_height_lg().max(sp.target_min());
+        let tile_width = if tiny {
+            compact_tile
+        } else if compact {
+            (sp.control_height_md() * 2. + sp.gap_md() - gutter).max(sp.control_height_md() * 1.75)
+        } else {
+            (self.width - gutter).max(sp.control_height_md() * 2.)
+        };
+        let tile_height = if tiny {
+            compact_tile
+        } else if compact {
+            (tile_width / 1.08).max(labelled_height)
+        } else {
+            (tile_width / self.tile_aspect).max(labelled_height)
+        };
         let label_width = tile_width - item_inset * 2. - item_outline * 2.;
         let children: Vec<_> = items
             .into_iter()
@@ -157,9 +203,7 @@ impl SidebarRail {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(item_inset)
-                    .px(item_inset)
-                    .py(s.gap())
+                    .when(!tiny, |el| el.gap(item_inset).px(item_inset).py(s.gap()))
                     .rounded(a.radius())
                     .border_2()
                     .border_color(transparent_black())
@@ -169,8 +213,8 @@ impl SidebarRail {
                             div()
                                 .absolute()
                                 .inset_s(px(0.), cx)
-                                .top(item_inset)
-                                .bottom(item_inset)
+                                .top(if tiny { px(2.) } else { item_inset })
+                                .bottom(if tiny { px(2.) } else { item_inset })
                                 .w(item_outline)
                                 .rounded_full()
                                 .bg(p.ink.gpui()),
@@ -178,21 +222,27 @@ impl SidebarRail {
                     })
                     .when(item.disabled, |item| item.opacity(0.5))
                     .child(item.icon)
-                    .child(
-                        a.text(TextRole::Caption)
-                            .font_weight(FontWeight::MEDIUM)
-                            .w(label_width)
-                            .text_center()
-                            .whitespace_normal()
-                            .text_ellipsis()
-                            .line_clamp(2)
-                            .child(item.label),
-                    )
+                    .when(!tiny, |el| {
+                        el.child(
+                            a.text(TextRole::Caption)
+                                .text_size(label_size)
+                                .line_height(label_line_height)
+                                .font_weight(FontWeight::MEDIUM)
+                                .w(label_width)
+                                .text_center()
+                                .whitespace_normal()
+                                .text_ellipsis()
+                                .line_clamp(2)
+                                .child(item.label),
+                        )
+                    })
                     .children(badge)
                     .when_some(focus.target(id), |item, (handle, _)| {
                         let click_focus = handle.clone();
+                        let tactile = a.motion_spec().press_scale < 0.999;
                         item.track_focus(handle)
                             .cursor_pointer()
+                            .when(tactile, |item| item.active(|style| style.top(px(1.))))
                             .tooltip(move |window, cx| {
                                 Tooltip::new(tooltip.clone()).build(window, cx)
                             })
@@ -219,7 +269,7 @@ impl SidebarRail {
             .flex_none()
             .flex()
             .flex_col()
-            .gap(a.system.tokens.trail_gap(a.density()))
+            .gap(if tiny { sp.gap_lg() } else { a.system.tokens.trail_gap(a.density()) })
             .px(item_inset)
             .py(s.layout_gap())
             .bg(p.sunken.gpui())
@@ -254,6 +304,7 @@ pub struct SidebarPanel {
     controls: Option<AnyElement>,
     body: AnyElement,
     footer: Option<AnyElement>,
+    virtualized: bool,
 }
 
 impl SidebarPanel {
@@ -269,7 +320,16 @@ impl SidebarPanel {
             controls: None,
             body: body.into_any_element(),
             footer: None,
+            virtualized: false,
         }
+    }
+
+    /// Marks the body as self-scrolling (e.g. `uniform_list` or `list`) so the
+    /// panel bounds the viewport with `overflow_hidden()` instead of wrapping it
+    /// in an outer `overflow_y_scroll()` container that defeats virtualization.
+    pub fn virtualized(mut self, virtualized: bool) -> Self {
+        self.virtualized = virtualized;
+        self
     }
 
     pub fn header(mut self, content: impl IntoElement) -> Self {
@@ -287,18 +347,20 @@ impl SidebarPanel {
         self
     }
 
-    /// A virtualized body can manage its own scrolling inside the bounded region.
+    /// A virtualized body can manage its own scrolling inside the bounded region
+    /// when `.virtualized(true)` is set.
     pub fn render(self, a: &Appearance) -> AnyElement {
         let body = div()
             .id("sidebar-body")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .when(self.virtualized, |el| el.overflow_hidden())
+            .when(!self.virtualized, |el| el.overflow_y_scroll())
             .aria_label(self.label.clone())
             .role(Role::Group)
             .child(self.body);
-        div()
-            .id(self.id)
+        let panel = div()
+            .id(self.id.clone())
             .test_support()
             .role(Role::Group)
             .aria_label(self.label)
@@ -310,7 +372,23 @@ impl SidebarPanel {
             .children(self.header)
             .children(self.controls)
             .child(body)
-            .children(self.footer)
-            .into_any_element()
+            .children(self.footer);
+        let slide_ms = a.motion_spec().slide_duration_ms;
+        if slide_ms == 0 {
+            panel.into_any_element()
+        } else {
+            panel
+                .with_animation(
+                    (self.id, "panel-slide"),
+                    Animation::new(Duration::from_millis(u64::from(slide_ms))),
+                    |el, progress| {
+                        let remaining = (1.0 - progress).powi(3);
+                        el.relative()
+                            .left(px(-24.) * remaining)
+                            .opacity((1.0 - remaining * 0.6).clamp(0.0, 1.0))
+                    },
+                )
+                .into_any_element()
+        }
     }
 }

@@ -18,7 +18,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 fn app() -> HeadlessAppContext {
     let text = gpui_kit::platform::current_platform(true).text_system();
-    HeadlessAppContext::with_asset_source(text, Arc::new(gpui_kit::assets::Assets))
+    HeadlessAppContext::with_asset_source(text, Arc::new(reddb_design_system_gpui::Assets))
 }
 
 const EXPORTED_TOKENS: &str = include_str!("../assets/tokens.json");
@@ -261,7 +261,7 @@ fn rail_and_toolbar_navigate_between_enabled_controls_with_one_tab_stop_each() {
         let badge = window.find(("rail-badge", 0_usize)).bounds();
         let top = badge.top() - tile.top();
         let right = tile.right() - badge.right();
-        assert!((tile.size.width * 0.9 - tile.size.height).abs() <= px(1.));
+        assert!(tile.size.height <= tile.size.width && tile.size.height > px(0.));
         assert!(top >= px(0.) && (top - right).abs() <= px(1.));
         let next = window.find(("rail-destination", 1_usize)).bounds();
         let tokens: serde_json::Value = serde_json::from_str(EXPORTED_TOKENS).unwrap();

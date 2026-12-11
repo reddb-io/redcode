@@ -7,7 +7,7 @@ use crate::composer::{
 use crate::daemon::start_and_wait_local_daemon;
 use crate::forms::FormDraft;
 use crate::new_session::DraftWorkspaceTarget;
-use crate::persistence::{DesktopPrefs, SavedServer, save_prefs};
+use crate::persistence::{DesktopPrefs, SavedServer, save_prefs_async};
 use crate::workbench_deep::{DeliverySubtab, ReviewDiffMode};
 use crate::state::{
     ActiveSessionData, AgentsView, ConnectionState, InspectorTab, Page, ProjectGroup,
@@ -368,11 +368,8 @@ pub struct RedcodeDesktop {
     pub _input_subs: Vec<Subscription>,
     pub rename_input: Entity<InputState>,
     pub session_filter_input: Entity<InputState>,
-    pub _filter_observer: Subscription,
     pub thread_search_input: Entity<InputState>,
-    pub _thread_search_observer: Subscription,
     pub settings_search_input: Entity<InputState>,
-    pub _settings_search_observer: Subscription,
     pub goal_input: Entity<InputState>,
     pub review_comment_input: Entity<InputState>,
     pub pty_input: Entity<InputState>,
@@ -452,19 +449,10 @@ impl RedcodeDesktop {
         let session_filter_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Filter sessions")
         });
-        let _filter_observer = cx.observe(&session_filter_input, |app, _, cx| {
-            app.notify_sidebar(cx);
-        });
         let thread_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search in conversation…"));
-        let _thread_search_observer = cx.observe(&thread_search_input, |app, _, cx| {
-            app.thread_search_match_index = 0;
-            app.notify_thread(cx);
-        });
         let settings_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search settings…"));
-        let _settings_search_observer =
-            cx.observe(&settings_search_input, |_, _, cx| cx.notify());
         let goal_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Describe the autonomous /goal objective…")
         });
@@ -592,10 +580,27 @@ impl RedcodeDesktop {
                     _ => {}
                 }
             }),
+            cx.subscribe_in(&session_filter_input, window, |app, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    app.notify_sidebar(cx);
+                }
+            }),
             cx.subscribe_in(&thread_search_input, window, |app, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    let total = app.count_thread_search_matches(cx);
-                    app.step_thread_search(1, total, cx);
+                match event {
+                    InputEvent::Change => {
+                        app.thread_search_match_index = 0;
+                        app.notify_thread(cx);
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        let total = app.count_thread_search_matches(cx);
+                        app.step_thread_search(1, total, cx);
+                    }
+                    _ => {}
+                }
+            }),
+            cx.subscribe_in(&settings_search_input, window, |_, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
                 }
             }),
             cx.subscribe_in(&rename_input, window, |app, _, event: &InputEvent, window, cx| {
@@ -814,11 +819,8 @@ impl RedcodeDesktop {
             _input_subs,
             rename_input,
             session_filter_input,
-            _filter_observer,
             thread_search_input,
-            _thread_search_observer,
             settings_search_input,
-            _settings_search_observer,
             goal_input,
             review_comment_input,
             pty_input,
@@ -945,7 +947,7 @@ impl RedcodeDesktop {
         // Debounced background disk write so UI drags/resizes never block the GPUI main thread.
         let handle = self.runtime.spawn(async move {
             tokio::time::sleep(Duration::from_millis(350)).await;
-            let _ = tokio::task::spawn_blocking(move || save_prefs(&prefs)).await;
+            save_prefs_async(&prefs).await;
         });
         self.persist_prefs_task = Some(AbortOnDrop(handle.abort_handle()));
     }

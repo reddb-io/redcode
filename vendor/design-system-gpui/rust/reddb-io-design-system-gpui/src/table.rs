@@ -87,6 +87,18 @@ impl Error for TableError {}
 ///
 /// Keep a table and its rows in the view when its data is stable. Use a colocated
 /// [UniformListScrollHandle] when the caller needs to control vertical scrolling.
+/// Row and column divider treatment mirroring Web `TableDividers`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TableDividers {
+    /// Negative-space rows with no visible horizontal or vertical hairlines.
+    None,
+    /// Clean horizontal row hairlines with no vertical column dividers.
+    #[default]
+    Horizontal,
+    /// Full horizontal and vertical cell gridlines for dense SQL/spreadsheet views.
+    Grid,
+}
+
 pub struct Table {
     id: ElementId,
     label: SharedString,
@@ -94,6 +106,7 @@ pub struct Table {
     rows: Rc<[Vec<TableCell>]>,
     numbered: bool,
     striped: bool,
+    dividers: TableDividers,
     selected_row: Option<usize>,
     offset: usize,
     total: usize,
@@ -131,13 +144,20 @@ impl Table {
             rows: rows.into(),
             numbered: false,
             striped: false,
+            dividers: TableDividers::Horizontal,
             scroll: None,
         })
     }
 
-    /// Alternate the background of displayed body rows. Disabled by default.
+    /// Alternate the background of displayed body rows with a subtle tint. Disabled by default.
     pub fn striped(mut self, striped: bool) -> Self {
         self.striped = striped;
+        self
+    }
+
+    /// Controls horizontal/vertical divider visibility (`None`, `Horizontal`, `Grid`).
+    pub fn dividers(mut self, dividers: TableDividers) -> Self {
+        self.dividers = dividers;
         self
     }
 
@@ -282,8 +302,9 @@ impl Table {
             .measure_colors(appearance.scheme())
             .muted_surface
             .gpui()
-            .opacity(0.5);
+            .opacity(0.22);
         let striped = self.striped;
+        let dividers = self.dividers;
         let offset = self.offset;
         let hover = palette.hover.gpui();
         let selection = palette.selected.gpui();
@@ -319,8 +340,9 @@ impl Table {
                         } else {
                             canvas
                         })
-                        .border_b_1()
-                        .border_color(border)
+                        .when(dividers != TableDividers::None, |r| {
+                            r.border_b_1().border_color(border)
+                        })
                         .when(selected_row == Some(index), |row| {
                             row.bg(selection).aria_selected(true)
                         })

@@ -39,7 +39,7 @@ use app::{
     RefreshAll, ReopenClosedTab, SendPrompt, SendPromptAlternate, ToggleAutoApprove, ToggleSidebar,
     ToggleThreadSearch, ToggleWorkbench,
 };
-use persistence::load_prefs;
+use persistence::load_prefs_async;
 use redcode_app::shell::commands::keys::{Keybind, parse_keybind_for_platform};
 use reddb_design_system_gpui::app::OpenCommandPalette;
 use reddb_design_system_gpui::gpui::component::TitleBar;
@@ -389,71 +389,78 @@ impl Render for BareDsTestWindow {
 fn main() -> Result<()> {
     let bare_ds_test = has_cli_flag("--bare-ds-test");
     let endpoint = resolve_initial_endpoint(parse_cli_url());
-    let prefs = load_prefs();
-    let initial_scheme = prefs.parsed_scheme();
-    let initial_density = prefs.parsed_density();
-    let initial_motion = prefs.parsed_motion();
-
-    if bare_ds_test {
-        reddb_design_system_gpui::run(initial_scheme, move |cx, skin| {
-            let skin = skin
-                .region(Some(initial_density))
-                .with_motion(initial_motion);
-            let bounds = Bounds::centered(None, size(px(1080.), px(720.)), cx);
-            if let Err(error) = reddb_design_system_gpui::gpui::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(480.), px(360.))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("DS Bare Resize Test".into()),
-                        ..TitleBar::title_bar_options()
-                    }),
-                    ..TitleBar::window_options()
-                },
-                cx,
-                |_, cx| cx.new(|cx| BareDsTestWindow::new(skin, cx)),
-            ) {
-                eprintln!("Could not open Bare DS Test window: {error}");
-                cx.quit();
-            }
-            cx.activate(true);
-        });
-        return Ok(());
-    }
-
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?,
     );
+    let prefs = runtime.block_on(load_prefs_async());
+    let initial_scheme = prefs.parsed_scheme();
+    let initial_density = prefs.parsed_density();
+    let initial_motion = prefs.parsed_motion();
 
-    reddb_design_system_gpui::run(initial_scheme, move |cx, skin| {
-        let skin = skin
-            .region(Some(initial_density))
-            .with_motion(initial_motion);
-        apply_keybindings(&prefs.custom_shortcuts, cx);
+    if bare_ds_test {
+        reddb_design_system_gpui::gpui::application()
+            .with_assets(reddb_design_system_gpui::Assets::with_custom(
+                icons::RedcodeAssets,
+            ))
+            .run(move |cx| {
+                let skin = reddb_design_system_gpui::Appearance::initialize(cx, initial_scheme)
+                    .region(Some(initial_density))
+                    .with_motion(initial_motion);
+                let bounds = Bounds::centered(None, size(px(1080.), px(720.)), cx);
+                if let Err(error) = reddb_design_system_gpui::gpui::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        window_min_size: Some(size(px(480.), px(360.))),
+                        titlebar: Some(TitlebarOptions {
+                            title: Some("DS Bare Resize Test".into()),
+                            ..TitleBar::title_bar_options()
+                        }),
+                        ..TitleBar::window_options()
+                    },
+                    cx,
+                    |_, cx| cx.new(|cx| BareDsTestWindow::new(skin, cx)),
+                ) {
+                    eprintln!("Could not open Bare DS Test window: {error}");
+                    cx.quit();
+                }
+                cx.activate(true);
+            });
+        return Ok(());
+    }
 
-        let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
-        if let Err(error) = reddb_design_system_gpui::gpui::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(920.), px(640.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Redcode".into()),
-                    ..TitleBar::title_bar_options()
-                }),
-                ..TitleBar::window_options()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| RedcodeDesktop::new(skin, runtime, endpoint, prefs, window, cx))
-            },
-        ) {
-            eprintln!("Could not open Redcode Desktop (GPUI): {error}");
-            cx.quit();
-        }
-        cx.activate(true);
-    });
+    reddb_design_system_gpui::gpui::application()
+        .with_assets(reddb_design_system_gpui::Assets::with_custom(
+            icons::RedcodeAssets,
+        ))
+        .run(move |cx| {
+            let skin = reddb_design_system_gpui::Appearance::initialize(cx, initial_scheme)
+                .region(Some(initial_density))
+                .with_motion(initial_motion);
+            apply_keybindings(&prefs.custom_shortcuts, cx);
+
+            let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
+            if let Err(error) = reddb_design_system_gpui::gpui::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(920.), px(640.))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Redcode".into()),
+                        ..TitleBar::title_bar_options()
+                    }),
+                    ..TitleBar::window_options()
+                },
+                cx,
+                |window, cx| {
+                    cx.new(|cx| RedcodeDesktop::new(skin, runtime, endpoint, prefs, window, cx))
+                },
+            ) {
+                eprintln!("Could not open Redcode Desktop (GPUI): {error}");
+                cx.quit();
+            }
+            cx.activate(true);
+        });
 
     Ok(())
 }

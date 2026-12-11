@@ -3,7 +3,7 @@ use crate::{Appearance, ControlSize, TextRole};
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div,
+    TestSupportExt as _, Window, div, px,
 };
 use std::rc::Rc;
 
@@ -110,13 +110,13 @@ impl RenderOnce for Notification {
 
         if let Some(dismiss) = self.on_dismiss {
             row = row.child(
-                Button::new(a, (self.id, "dismiss"), "Dismiss")
+                Button::new(a, (self.id.clone(), "dismiss"), "Dismiss")
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Sm)
                     .on_click(move |ev, win, cx| dismiss(ev, win, cx)),
             );
         }
-        row
+        super::motion::slide_reveal(row, (self.id, "enter"), a, px(0.), px(10.))
     }
 }
 

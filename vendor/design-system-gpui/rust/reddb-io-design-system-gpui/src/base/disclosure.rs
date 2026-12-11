@@ -5,7 +5,7 @@ use gpui_kit::{
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
     base::{Button, Collapsible},
-    div,
+    div, px,
 };
 use std::rc::Rc;
 
@@ -131,10 +131,10 @@ impl RenderOnce for Disclosure {
             .border_color(rule)
             .rounded(appearance.radius())
             .child(trigger)
-            .content(
+            .content(super::motion::slide_reveal(
                 appearance
                     .text(TextRole::Body)
-                    .id((self.id, "panel"))
+                    .id((self.id.clone(), "panel"))
                     .test_support()
                     .role(Role::Region)
                     .aria_label(self.label)
@@ -143,6 +143,10 @@ impl RenderOnce for Disclosure {
                     .border_t_1()
                     .border_color(rule)
                     .children(self.content),
-            )
+                (self.id, "panel-reveal"),
+                appearance,
+                px(0.),
+                px(-4.),
+            ))
     }
 }

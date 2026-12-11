@@ -28,6 +28,8 @@ pub struct KpiCard {
     description: Option<SharedString>,
     sparkline: Option<Sparkline>,
     action: Option<AnyElement>,
+    compact: bool,
+    progress: Option<f32>,
 }
 
 impl KpiCard {
@@ -49,7 +51,21 @@ impl KpiCard {
             description: None,
             sparkline: None,
             action: None,
+            compact: false,
+            progress: None,
         }
+    }
+
+    /// Switches to a compact wallboard/NOC layout with inline delta and tighter insets.
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    /// Adds a hairline bottom SLA/target progress meter (`0.0..=100.0`).
+    pub fn progress(mut self, pct: f32) -> Self {
+        self.progress = pct.is_finite().then(|| pct.clamp(0.0, 100.0));
+        self
     }
 
     /// Adds a signed change and its comparison period. Non-finite changes are omitted.
@@ -109,12 +125,26 @@ impl RenderOnce for KpiCard {
                     .child(self.label),
             )
             .child(
-                a.text(TextRole::Title)
+                a.text(if self.compact { TextRole::Heading } else { TextRole::Title })
                     .id("kpi-value")
                     .test_support()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.value),
             );
+        let progress_bar = self.progress.map(|pct| {
+            div()
+                .w_full()
+                .h(gpui_kit::px(2.0))
+                .rounded_full()
+                .bg(palette.sunken.gpui())
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(pct / 100.0))
+                        .bg(a.series_color(crate::SeriesRole::One).gpui()),
+                )
+        });
         let context = self.delta.map(|(delta, comparison)| {
             let (change, meaning, color) =
                 delta_presentation(a, delta, &self.delta_suffix, self.polarity);
@@ -139,49 +169,54 @@ impl RenderOnce for KpiCard {
                         .child(comparison),
                 )
         });
-        div()
-            .id(self.id)
-            .test_support()
-            .role(Role::Group)
-            .aria_label(name)
-            .w_full()
-            .h_full()
-            .min_w_0()
-            .px(a.control_inset())
-            .py(spacing.gap())
-            .gap(gap)
-            .border_1()
-            .border_color(palette.border.gpui())
-            .bg(palette.raised.gpui())
-            .rounded(a.panel_radius())
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .items_start()
-                    .gap(spacing.gap())
-                    .child(reading)
-                    .children(
-                        self.sparkline
-                            .map(|chart| div().w(relative(0.32)).min_w_0().child(chart)),
-                    ),
-            )
-            .child(
-                div()
-                    .min_h(a.text_line_height(TextRole::Caption))
-                    .flex()
-                    .flex_col()
-                    .gap(gap)
-                    .children(context)
-                    .children(self.description.map(|description| {
-                        a.text(TextRole::Caption)
-                            .text_color(palette.muted.gpui())
-                            .child(description)
-                    })),
-            )
-            .children(self.action)
+        crate::base::motion::with_hover_lift(
+            div()
+                .id(self.id)
+                .test_support()
+                .role(Role::Group)
+                .aria_label(name)
+                .w_full()
+                .h_full()
+                .min_w_0()
+                .px(a.control_inset())
+                .py(spacing.gap())
+                .gap(gap)
+                .border_1()
+                .border_color(palette.border.gpui())
+                .bg(palette.raised.gpui())
+                .rounded(a.panel_radius())
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_start()
+                        .gap(spacing.gap())
+                        .child(reading)
+                        .children(
+                            self.sparkline
+                                .map(|chart| div().w(relative(0.32)).min_w_0().child(chart)),
+                        ),
+                )
+                .child(
+                    div()
+                        .min_h(a.text_line_height(TextRole::Caption))
+                        .flex()
+                        .flex_col()
+                        .gap(gap)
+                        .children(context)
+                        .children(self.description.map(|description| {
+                            a.text(TextRole::Caption)
+                                .text_color(palette.muted.gpui())
+                                .child(description)
+                        })),
+                )
+                .children(self.action)
+                .children(progress_bar),
+            a,
+            false,
+        )
     }
 }
 

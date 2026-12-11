@@ -158,31 +158,33 @@ pub fn default_prefs_path() -> Option<PathBuf> {
     Some(home.join(".red").join("code").join("desktop-gpui.json"))
 }
 
-pub fn load_prefs_from(path: &Path) -> DesktopPrefs {
-    std::fs::read_to_string(path)
+pub async fn load_prefs_from_async(path: &Path) -> DesktopPrefs {
+    tokio::fs::read_to_string(path)
+        .await
         .ok()
         .and_then(|raw| serde_json::from_str::<DesktopPrefs>(&raw).ok())
         .unwrap_or_default()
 }
 
-pub fn load_prefs() -> DesktopPrefs {
-    default_prefs_path()
-        .map(|p| load_prefs_from(&p))
-        .unwrap_or_default()
+pub async fn load_prefs_async() -> DesktopPrefs {
+    match default_prefs_path() {
+        Some(path) => load_prefs_from_async(&path).await,
+        None => DesktopPrefs::default(),
+    }
 }
 
-pub fn save_prefs_to(path: &Path, prefs: &DesktopPrefs) -> std::io::Result<()> {
+pub async fn save_prefs_to_async(path: &Path, prefs: &DesktopPrefs) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        tokio::fs::create_dir_all(parent).await?;
     }
     let json = serde_json::to_string_pretty(prefs)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
-    std::fs::write(path, json)
+    tokio::fs::write(path, json).await
 }
 
-pub fn save_prefs(prefs: &DesktopPrefs) {
+pub async fn save_prefs_async(prefs: &DesktopPrefs) {
     if let Some(path) = default_prefs_path() {
-        let _ = save_prefs_to(&path, prefs);
+        let _ = save_prefs_to_async(&path, prefs).await;
     }
 }
 
@@ -190,14 +192,14 @@ pub fn save_prefs(prefs: &DesktopPrefs) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn round_trips_desktop_preferences_on_disk() {
+    #[tokio::test]
+    async fn round_trips_desktop_preferences_on_disk() {
         let dir = std::env::temp_dir().join(format!(
             "redcode-gpui-prefs-test-{}",
             std::process::id()
         ));
         let file = dir.join("desktop-gpui.json");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
 
         let mut prefs = DesktopPrefs::default();
         prefs.set_scheme(Scheme::Light);
@@ -217,13 +219,13 @@ mod tests {
         );
         prefs.auto_spawn_daemon = false;
 
-        save_prefs_to(&file, &prefs).expect("save prefs");
-        let loaded = load_prefs_from(&file);
+        save_prefs_to_async(&file, &prefs).await.expect("save prefs");
+        let loaded = load_prefs_from_async(&file).await;
         assert_eq!(loaded, prefs);
         assert_eq!(loaded.parsed_scheme(), Scheme::Light);
         assert_eq!(loaded.parsed_density(), Density::Tiny);
         assert_eq!(loaded.parsed_motion(), MotionLevel::Expressive);
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 }

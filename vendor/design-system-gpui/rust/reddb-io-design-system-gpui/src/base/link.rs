@@ -233,7 +233,8 @@ impl RenderOnce for LinkPreview {
                     let inset = appearance.spacing().cell_inset();
                     let margin = appearance.spacing().gap();
                     let viewport = window.viewport_size();
-                    div().id(surface_id).child(
+                    let pop_id: ElementId = (panel_id.0.clone(), "panel-pop").into();
+                    div().id(surface_id).child(super::motion::surface_pop(
                         overlay(&appearance, cx)
                             .id(panel_id)
                             .test_support()
@@ -245,7 +246,9 @@ impl RenderOnce for LinkPreview {
                             .rounded(appearance.panel_radius())
                             .overflow_y_scroll()
                             .child(self.content),
-                    )
+                        pop_id,
+                        &appearance,
+                    ))
                 })
                 .into_any_element()
         };

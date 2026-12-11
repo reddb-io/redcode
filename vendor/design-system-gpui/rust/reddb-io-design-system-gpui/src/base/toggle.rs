@@ -76,8 +76,10 @@ impl ToggleButton {
             })
             .when(!self.disabled, |button| {
                 let hover = palette.hover.gpui();
+                let tactile = appearance.motion_spec().press_scale < 0.999;
                 button
                     .cursor_pointer()
+                    .when(tactile, |button| button.active(|style| style.top(px(1.))))
                     .when(!self.pressed, |button| {
                         button.hover(move |style| style.bg(hover))
                     })

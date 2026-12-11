@@ -3,7 +3,7 @@ use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window, base::ElementExt as _, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _,
 };
 
 /// Density-based gap between terms, details and consecutive items.
@@ -53,10 +53,11 @@ pub struct DescriptionList {
     label: SharedString,
     items: Vec<DescriptionListItem>,
     gap: DescriptionListGap,
+    dividers: bool,
 }
 
 impl DescriptionList {
-    /// Creates a named description list using medium spacing.
+    /// Creates a named description list using medium spacing and subtle row dividers.
     pub fn new(
         appearance: &Appearance,
         id: impl Into<ElementId>,
@@ -69,6 +70,7 @@ impl DescriptionList {
             label: label.into(),
             items: items.into_iter().collect(),
             gap: DescriptionListGap::Medium,
+            dividers: true,
         }
     }
 
@@ -77,22 +79,31 @@ impl DescriptionList {
         self.gap = gap;
         self
     }
+
+    /// Toggles subtle hairline separators between consecutive rows (defaults to `true`).
+    pub fn dividers(mut self, dividers: bool) -> Self {
+        self.dividers = dividers;
+        self
+    }
 }
 
 impl RenderOnce for DescriptionList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let appearance = &self.appearance;
         let tokens = &appearance.system.tokens;
-        let density = appearance.density();
-        let gap = match self.gap {
-            DescriptionListGap::Small => px(tokens.choice_spacing(density).gap),
-            DescriptionListGap::Medium => appearance.spacing().gap(),
-            DescriptionListGap::Large => tokens.trail_gap(density),
+        let spatial = appearance.spatial();
+        let row_pad = match self.gap {
+            DescriptionListGap::Small => spatial.gap_md(),
+            DescriptionListGap::Medium => spatial.inset_sm(),
+            DescriptionListGap::Large => spatial.inset_md(),
         };
+        let col_gap = spatial.gap_lg();
         let palette = appearance.palette();
         let breakpoint = tokens.description_list_breakpoint();
         let layout = window.use_keyed_state((self.id.clone(), "columns"), cx, |_, _| false);
         let columns = *layout.read(cx);
+        let dividers = self.dividers;
+        let total = self.items.len();
         div()
             .id(self.id)
             .test_support()
@@ -102,7 +113,7 @@ impl RenderOnce for DescriptionList {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(gap)
+            .when(!dividers, |list| list.gap(row_pad))
             .font_family(appearance.sans_family())
             .text_size(appearance.text_size(TextRole::Body))
             .on_prepaint(move |bounds, _, cx| {
@@ -114,14 +125,15 @@ impl RenderOnce for DescriptionList {
                     });
                 }
             })
-            .children(self.items.into_iter().map(|item| {
+            .children(self.items.into_iter().enumerate().map(|(idx, item)| {
                 let term = div()
                     .id((item.id.clone(), "term"))
                     .test_support()
                     .role(Role::Term)
                     .aria_label(item.term.clone())
+                    .text_size(super::label_size(appearance))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.ink.gpui())
+                    .text_color(palette.muted.gpui())
                     .min_w_0()
                     .child(item.term);
                 let detail = div()
@@ -129,7 +141,8 @@ impl RenderOnce for DescriptionList {
                     .test_support()
                     .role(Role::Definition)
                     .aria_label(item.detail.clone())
-                    .text_color(palette.muted.gpui())
+                    .text_size(appearance.text_size(TextRole::Body))
+                    .text_color(palette.ink.gpui())
                     .min_w_0()
                     .when(columns, |detail| detail.col_span(2))
                     .child(
@@ -141,8 +154,12 @@ impl RenderOnce for DescriptionList {
                     .role(Role::Group)
                     .min_w_0()
                     .grid()
-                    .gap(gap)
+                    .gap(col_gap)
                     .grid_cols(if columns { 3 } else { 1 })
+                    .when(dividers && idx > 0, |row| {
+                        row.border_t_1().border_color(palette.border.gpui()).pt(row_pad)
+                    })
+                    .when(dividers && idx + 1 < total, |row| row.pb(row_pad))
                     .child(term)
                     .child(detail)
             }))

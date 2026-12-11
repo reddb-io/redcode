@@ -242,6 +242,46 @@ impl QrCode {
     }
 }
 
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::{LazyLock, RwLock};
+
+static QR_SVG_ASSETS: LazyLock<RwLock<HashMap<String, Vec<u8>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// Looks up a previously encoded QR SVG asset served via `RedcodeAssets`.
+pub fn load_qr_svg_asset(path: &str) -> Option<Vec<u8>> {
+    if !path.starts_with("redcode/qr/") {
+        return None;
+    }
+    QR_SVG_ASSETS
+        .read()
+        .ok()
+        .and_then(|map| map.get(path).cloned())
+}
+
+fn cached_qr_svg_path(payload: &str, size_px: usize) -> Result<SharedString, String> {
+    let mut hasher = DefaultHasher::new();
+    payload.hash(&mut hasher);
+    size_px.hash(&mut hasher);
+    let path = format!("redcode/qr/{:016x}-{size_px}.svg", hasher.finish());
+    if let Ok(map) = QR_SVG_ASSETS.read()
+        && map.contains_key(&path)
+    {
+        return Ok(SharedString::from(path));
+    }
+    let qr = QrCode::encode(payload)?;
+    let svg_bytes = qr.to_svg_bytes(size_px);
+    if let Ok(mut map) = QR_SVG_ASSETS.write() {
+        if map.len() >= 32 {
+            map.clear();
+        }
+        map.insert(path.clone(), svg_bytes);
+    }
+    Ok(SharedString::from(path))
+}
+
 /// Renders a scannable QR Code inside a `@reddb-io/design-system` `Card`, strictly tinted via
 /// `Appearance::palette()` (`p.canvas` quiet-zone surface + `p.ink` vector modules).
 pub fn render_qr_card(
@@ -253,43 +293,40 @@ pub fn render_qr_card(
     let p = a.palette();
     let s = a.spatial();
 
-    match QrCode::encode(payload) {
-        Ok(qr) => {
-            let svg_bytes = qr.to_svg_bytes(168);
-            Card::new(a)
-                .id(id)
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(s.gap_sm())
-                        .child(
-                            div()
-                                .p(s.inset_sm())
-                                .rounded(a.radius())
-                                .border_1()
-                                .border_color(p.border.gpui())
-                                .bg(p.canvas.gpui())
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::default()
-                                        .data(&svg_bytes)
-                                        .with_size(px(168.))
-                                        .text_color(p.ink.gpui()),
-                                ),
-                        )
-                        .child(
-                            Text::new(a, caption.to_owned())
-                                .role(TextRole::Caption)
-                                .muted(true),
-                        ),
-                )
-                .into_any_element()
-        }
+    match cached_qr_svg_path(payload, 168) {
+        Ok(asset_path) => Card::new(a)
+            .id(id)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(s.gap_sm())
+                    .child(
+                        div()
+                            .p(s.inset_sm())
+                            .rounded(a.radius())
+                            .border_1()
+                            .border_color(p.border.gpui())
+                            .bg(p.canvas.gpui())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::default()
+                                    .path(asset_path)
+                                    .with_size(px(168.))
+                                    .text_color(p.ink.gpui()),
+                            ),
+                    )
+                    .child(
+                        Text::new(a, caption.to_owned())
+                            .role(TextRole::Caption)
+                            .muted(true),
+                    ),
+            )
+            .into_any_element(),
         Err(err) => Card::new(a)
             .child(
                 Alert::new(a, id, format!("QR code unavailable: {err}"))

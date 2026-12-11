@@ -702,3 +702,168 @@ impl RenderOnce for PlaybackControls {
             )
     }
 }
+
+/// Canonical page archetype governing max-width, vertical rhythm, and optional aside rail.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PageFrameLayout {
+    #[default]
+    Settings,
+    List,
+    Dashboard,
+    Detail,
+}
+
+/// Canonical application page container matching Svelte & React `PageFrame`.
+#[derive(IntoElement)]
+pub struct PageFrame {
+    appearance: Appearance,
+    title: SharedString,
+    description: Option<SharedString>,
+    layout: PageFrameLayout,
+    context: Option<AnyElement>,
+    actions: Option<AnyElement>,
+    aside: Option<AnyElement>,
+    children: Vec<AnyElement>,
+}
+
+impl PageFrame {
+    pub fn new(appearance: &Appearance, title: impl Into<SharedString>) -> Self {
+        Self {
+            appearance: appearance.clone(),
+            title: title.into(),
+            description: None,
+            layout: PageFrameLayout::Settings,
+            context: None,
+            actions: None,
+            aside: None,
+            children: Vec::new(),
+        }
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn layout(mut self, layout: PageFrameLayout) -> Self {
+        self.layout = layout;
+        self
+    }
+
+    pub fn context(mut self, element: impl IntoElement) -> Self {
+        self.context = Some(element.into_any_element());
+        self
+    }
+
+    pub fn actions(mut self, element: impl IntoElement) -> Self {
+        self.actions = Some(element.into_any_element());
+        self
+    }
+
+    pub fn aside(mut self, element: impl IntoElement) -> Self {
+        self.aside = Some(element.into_any_element());
+        self
+    }
+}
+
+impl ParentElement for PageFrame {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for PageFrame {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let a = &self.appearance;
+        let p = a.palette();
+        let s = a.spatial();
+
+        let (pad_x, pad_y, section_gap, max_w) = match self.layout {
+            PageFrameLayout::Settings => (s.inset_md(), s.inset_lg(), s.layout_gap_md(), Some(px(896.0))),
+            PageFrameLayout::List | PageFrameLayout::Detail => {
+                (s.inset_md(), s.inset_lg(), s.layout_gap_md(), Some(px(1152.0)))
+            }
+            PageFrameLayout::Dashboard => (s.inset_sm(), s.inset_md(), s.layout_gap_sm(), None),
+        };
+
+        let mut heading_col = div().flex_1().min_w_0().flex().flex_col().gap(s.gap_sm());
+        if let Some(ctx) = self.context {
+            heading_col = heading_col.child(ctx);
+        }
+        heading_col = heading_col.child(Text::new(a, self.title).role(TextRole::Title));
+        if let Some(desc) = self.description {
+            heading_col = heading_col.child(Text::new(a, desc).role(TextRole::Body).muted(true));
+        }
+
+        let mut header_row = div()
+            .w_full()
+            .pb(s.inset_md())
+            .border_b_1()
+            .border_color(p.border.gpui())
+            .flex()
+            .flex_row()
+            .items_start()
+            .justify_between()
+            .gap(s.gap_md())
+            .child(heading_col);
+        if let Some(actions) = self.actions {
+            header_row = header_row.child(div().flex_none().flex().flex_row().items_center().gap(s.gap_sm()).child(actions));
+        }
+
+        let body = if let Some(aside) = self.aside {
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(section_gap)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(section_gap)
+                        .children(self.children),
+                )
+                .child(
+                    div()
+                        .w(px(320.0))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap(section_gap)
+                        .child(aside),
+                )
+        } else {
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(section_gap)
+                .children(self.children)
+        };
+
+        let mut inner = div()
+            .w_full()
+            .min_w_0()
+            .mx_auto()
+            .flex()
+            .flex_col()
+            .gap(section_gap)
+            .child(header_row)
+            .child(body);
+        if let Some(w) = max_w {
+            inner = inner.max_w(w);
+        }
+
+        div()
+            .w_full()
+            .min_w_0()
+            .px(pad_x)
+            .py(pad_y)
+            .child(inner)
+    }
+}

@@ -30,7 +30,7 @@ use std::sync::Arc;
 use redcode_client::{ModelRef, PromptDelivery, SessionMessage};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, Scheme, TextRole,
-    app::{CommandPalette, OpenCommandPalette, SplitView},
+    app::{CommandPalette, OpenCommandPalette, SidebarPanel, SplitView},
     base::{
         Alert, Badge, Button, ButtonVariant, Card, Dialog, DialogSize, EmptyState, Eyebrow,
         StatusIndicator, Text, Tone,
@@ -1772,24 +1772,11 @@ impl RedcodeDesktop {
             .into_any_element()
         };
 
-        div()
-            .id("sessions-sidebar-panel")
-            .size_full()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .bg(p.sunken.gpui())
-            .child(header)
-            .child(controls)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_hidden()
-                    .child(body_el),
-            )
-            .into_any_element()
+        SidebarPanel::new("sessions-sidebar-panel", "Sessions", body_el)
+            .virtualized(true)
+            .header(header)
+            .controls(controls)
+            .render(a)
     }
 
     fn render_thread_with_inspector(

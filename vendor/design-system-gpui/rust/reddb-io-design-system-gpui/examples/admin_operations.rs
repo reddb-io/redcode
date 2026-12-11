@@ -364,7 +364,7 @@ mod tests {
     fn minute_precision_edits_the_applied_interval() {
         let mut app = HeadlessAppContext::with_asset_source(
             gpui::platform::current_platform(true).text_system(),
-            Arc::new(gpui::assets::Assets),
+            Arc::new(reddb_design_system_gpui::Assets),
         );
         let (handle, field) = app.update(|cx| {
             let a = Appearance::initialize(cx, Scheme::Dark).region(Some(Density::Tiny));
@@ -457,7 +457,7 @@ mod tests {
         use reddb_design_system_gpui::data::PeriodPreset;
         let mut app = HeadlessAppContext::with_asset_source(
             gpui::platform::current_platform(true).text_system(),
-            Arc::new(gpui::assets::Assets),
+            Arc::new(reddb_design_system_gpui::Assets),
         );
         let (handle, field) = app.update(|cx| {
             let a = Appearance::initialize(cx, Scheme::Dark).region(Some(Density::Tiny));
@@ -506,7 +506,7 @@ mod tests {
     fn choosing_and_clearing_update_only_the_supported_reports() {
         let mut app = HeadlessAppContext::with_asset_source(
             gpui::platform::current_platform(true).text_system(),
-            Arc::new(gpui::assets::Assets),
+            Arc::new(reddb_design_system_gpui::Assets),
         );
         let (handle, view) = app.update(|cx| {
             let a = Appearance::initialize(cx, Scheme::Dark)

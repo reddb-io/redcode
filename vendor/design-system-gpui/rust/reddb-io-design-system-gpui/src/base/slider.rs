@@ -132,7 +132,23 @@ impl Slider {
             .rounded_full()
             .bg(color)
             .when(!self.disabled, |thumb| {
+                let motion = appearance.motion_spec();
+                let tactile = motion.press_scale < 0.999;
+                let glow = color.opacity((motion.glow_opacity * 1.4).max(0.22).min(0.6));
                 thumb
+                    .when(tactile, |thumb| {
+                        thumb
+                            .hover(move |style| {
+                                style.shadow(vec![
+                                    BoxShadow::new(px(0.), px(0.), glow).spread_radius(px(2.)),
+                                ])
+                            })
+                            .active(move |style| {
+                                style.shadow(vec![
+                                    BoxShadow::new(px(0.), px(0.), glow).spread_radius(px(3.)),
+                                ])
+                            })
+                    })
                     .focus_visible(move |style| {
                         style.shadow(vec![
                             BoxShadow::new(px(0.), px(0.), ring).spread_radius(px(2.)),

@@ -14,6 +14,7 @@ use reddb_design_system_gpui::{
         *,
     },
 };
+use std::borrow::Cow;
 use std::rc::Rc;
 
 /// Official RedCode UI icon identifiers matching `packages/ui/src/icons/catalog.ts`
@@ -161,8 +162,248 @@ impl RcIcon {
         }
     }
 
+    pub const ALL: [Self; 66] = [
+        Self::Home,
+        Self::Server,
+        Self::Activity,
+        Self::Settings,
+        Self::Help,
+        Self::LayoutLeft,
+        Self::LayoutLeftFull,
+        Self::ArrowLeft,
+        Self::ArrowRight,
+        Self::ArrowUp,
+        Self::ArrowDownToLine,
+        Self::Plus,
+        Self::Close,
+        Self::Search,
+        Self::Folder,
+        Self::FolderAdd,
+        Self::Monitor,
+        Self::BranchOut,
+        Self::Copy,
+        Self::Terminal,
+        Self::TerminalActive,
+        Self::Review,
+        Self::ReviewActive,
+        Self::Globe,
+        Self::FileTree,
+        Self::FileTreeActive,
+        Self::SidebarRight,
+        Self::LayoutRightFull,
+        Self::LayoutRightPartial,
+        Self::LayoutBottom,
+        Self::Stop,
+        Self::Microphone,
+        Self::Shield,
+        Self::Models,
+        Self::Refresh,
+        Self::Theme,
+        Self::ChevronDown,
+        Self::ChevronRight,
+        Self::GridPlus,
+        Self::Extensions,
+        Self::Sliders,
+        Self::Check,
+        Self::Brain,
+        Self::Worktree,
+        Self::Star,
+        Self::StarFilled,
+        Self::Undo,
+        Self::Trash,
+        Self::Lock,
+        Self::Warning,
+        Self::CircleCheck,
+        Self::ArrowUndoDown,
+        Self::Console,
+        Self::Sparkles,
+        Self::MoreHorizontal,
+        Self::DiffSplit,
+        Self::DiffUnified,
+        Self::Layers,
+        Self::Clock,
+        Self::FileCode,
+        Self::Wrench,
+        Self::Bell,
+        Self::Keyboard,
+        Self::Info,
+        Self::Cpu,
+        Self::Flask,
+    ];
+
+    pub const fn asset_path(self) -> &'static str {
+        match self {
+            Self::Home => "redcode/icons/home.svg",
+            Self::Server => "redcode/icons/server.svg",
+            Self::Activity => "redcode/icons/activity.svg",
+            Self::Settings => "redcode/icons/settings.svg",
+            Self::Help => "redcode/icons/help.svg",
+            Self::LayoutLeft => "redcode/icons/layout-left.svg",
+            Self::LayoutLeftFull => "redcode/icons/layout-left-full.svg",
+            Self::ArrowLeft => "redcode/icons/arrow-left.svg",
+            Self::ArrowRight => "redcode/icons/arrow-right.svg",
+            Self::ArrowUp => "redcode/icons/arrow-up.svg",
+            Self::ArrowDownToLine => "redcode/icons/arrow-down-to-line.svg",
+            Self::Plus => "redcode/icons/plus.svg",
+            Self::Close => "redcode/icons/close.svg",
+            Self::Search => "redcode/icons/search.svg",
+            Self::Folder => "redcode/icons/folder.svg",
+            Self::FolderAdd => "redcode/icons/folder-add.svg",
+            Self::Monitor => "redcode/icons/monitor.svg",
+            Self::BranchOut => "redcode/icons/branch-out.svg",
+            Self::Copy => "redcode/icons/copy.svg",
+            Self::Terminal => "redcode/icons/terminal.svg",
+            Self::TerminalActive => "redcode/icons/terminal-active.svg",
+            Self::Review => "redcode/icons/review.svg",
+            Self::ReviewActive => "redcode/icons/review-active.svg",
+            Self::Globe => "redcode/icons/globe.svg",
+            Self::FileTree => "redcode/icons/file-tree.svg",
+            Self::FileTreeActive => "redcode/icons/file-tree-active.svg",
+            Self::SidebarRight => "redcode/icons/sidebar-right.svg",
+            Self::LayoutRightFull => "redcode/icons/layout-right-full.svg",
+            Self::LayoutRightPartial => "redcode/icons/layout-right-partial.svg",
+            Self::LayoutBottom => "redcode/icons/layout-bottom.svg",
+            Self::Stop => "redcode/icons/stop.svg",
+            Self::Microphone => "redcode/icons/microphone.svg",
+            Self::Shield => "redcode/icons/shield.svg",
+            Self::Models => "redcode/icons/models.svg",
+            Self::Refresh => "redcode/icons/refresh.svg",
+            Self::Theme => "redcode/icons/theme.svg",
+            Self::ChevronDown => "redcode/icons/chevron-down.svg",
+            Self::ChevronRight => "redcode/icons/chevron-right.svg",
+            Self::GridPlus => "redcode/icons/grid-plus.svg",
+            Self::Extensions => "redcode/icons/extensions.svg",
+            Self::Sliders => "redcode/icons/sliders.svg",
+            Self::Check => "redcode/icons/check.svg",
+            Self::Brain => "redcode/icons/brain.svg",
+            Self::Worktree => "redcode/icons/worktree.svg",
+            Self::Star => "redcode/icons/star.svg",
+            Self::StarFilled => "redcode/icons/star-filled.svg",
+            Self::Undo => "redcode/icons/undo.svg",
+            Self::Trash => "redcode/icons/trash.svg",
+            Self::Lock => "redcode/icons/lock.svg",
+            Self::Warning => "redcode/icons/warning.svg",
+            Self::CircleCheck => "redcode/icons/circle-check.svg",
+            Self::ArrowUndoDown => "redcode/icons/arrow-undo-down.svg",
+            Self::Console => "redcode/icons/console.svg",
+            Self::Sparkles => "redcode/icons/sparkles.svg",
+            Self::MoreHorizontal => "redcode/icons/more-horizontal.svg",
+            Self::DiffSplit => "redcode/icons/diff-split.svg",
+            Self::DiffUnified => "redcode/icons/diff-unified.svg",
+            Self::Layers => "redcode/icons/layers.svg",
+            Self::Clock => "redcode/icons/clock.svg",
+            Self::FileCode => "redcode/icons/file-code.svg",
+            Self::Wrench => "redcode/icons/wrench.svg",
+            Self::Bell => "redcode/icons/bell.svg",
+            Self::Keyboard => "redcode/icons/keyboard.svg",
+            Self::Info => "redcode/icons/info.svg",
+            Self::Cpu => "redcode/icons/cpu.svg",
+            Self::Flask => "redcode/icons/flask.svg",
+        }
+    }
+
+    pub fn from_asset_path(path: &str) -> Option<Self> {
+        let name = path.strip_prefix("redcode/icons/")?;
+        Some(match name {
+            "home.svg" => Self::Home,
+            "server.svg" => Self::Server,
+            "activity.svg" => Self::Activity,
+            "settings.svg" => Self::Settings,
+            "help.svg" => Self::Help,
+            "layout-left.svg" => Self::LayoutLeft,
+            "layout-left-full.svg" => Self::LayoutLeftFull,
+            "arrow-left.svg" => Self::ArrowLeft,
+            "arrow-right.svg" => Self::ArrowRight,
+            "arrow-up.svg" => Self::ArrowUp,
+            "arrow-down-to-line.svg" => Self::ArrowDownToLine,
+            "plus.svg" => Self::Plus,
+            "close.svg" => Self::Close,
+            "search.svg" => Self::Search,
+            "folder.svg" => Self::Folder,
+            "folder-add.svg" => Self::FolderAdd,
+            "monitor.svg" => Self::Monitor,
+            "branch-out.svg" => Self::BranchOut,
+            "copy.svg" => Self::Copy,
+            "terminal.svg" => Self::Terminal,
+            "terminal-active.svg" => Self::TerminalActive,
+            "review.svg" => Self::Review,
+            "review-active.svg" => Self::ReviewActive,
+            "globe.svg" => Self::Globe,
+            "file-tree.svg" => Self::FileTree,
+            "file-tree-active.svg" => Self::FileTreeActive,
+            "sidebar-right.svg" => Self::SidebarRight,
+            "layout-right-full.svg" => Self::LayoutRightFull,
+            "layout-right-partial.svg" => Self::LayoutRightPartial,
+            "layout-bottom.svg" => Self::LayoutBottom,
+            "stop.svg" => Self::Stop,
+            "microphone.svg" => Self::Microphone,
+            "shield.svg" => Self::Shield,
+            "models.svg" => Self::Models,
+            "refresh.svg" => Self::Refresh,
+            "theme.svg" => Self::Theme,
+            "chevron-down.svg" => Self::ChevronDown,
+            "chevron-right.svg" => Self::ChevronRight,
+            "grid-plus.svg" => Self::GridPlus,
+            "extensions.svg" => Self::Extensions,
+            "sliders.svg" => Self::Sliders,
+            "check.svg" => Self::Check,
+            "brain.svg" => Self::Brain,
+            "worktree.svg" => Self::Worktree,
+            "star.svg" => Self::Star,
+            "star-filled.svg" => Self::StarFilled,
+            "undo.svg" => Self::Undo,
+            "trash.svg" => Self::Trash,
+            "lock.svg" => Self::Lock,
+            "warning.svg" => Self::Warning,
+            "circle-check.svg" => Self::CircleCheck,
+            "arrow-undo-down.svg" => Self::ArrowUndoDown,
+            "console.svg" => Self::Console,
+            "sparkles.svg" => Self::Sparkles,
+            "more-horizontal.svg" => Self::MoreHorizontal,
+            "diff-split.svg" => Self::DiffSplit,
+            "diff-unified.svg" => Self::DiffUnified,
+            "layers.svg" => Self::Layers,
+            "clock.svg" => Self::Clock,
+            "file-code.svg" => Self::FileCode,
+            "wrench.svg" => Self::Wrench,
+            "bell.svg" => Self::Bell,
+            "keyboard.svg" => Self::Keyboard,
+            "info.svg" => Self::Info,
+            "cpu.svg" => Self::Cpu,
+            "flask.svg" => Self::Flask,
+            _ => return None,
+        })
+    }
+
     pub fn render(self, size: Pixels) -> Icon {
-        Icon::default().data(self.svg_bytes()).with_size(size)
+        Icon::default().path(self.asset_path()).with_size(size)
+    }
+}
+
+/// Zero-allocation static `AssetSource` serving all RedCode SVG icons (`redcode/icons/*.svg`)
+/// plus cached pairing QR SVGs (`redcode/qr/*.svg`). Composed ahead of `reddb_design_system_gpui::Assets`
+/// via `reddb_design_system_gpui::Assets::with_custom(RedcodeAssets)`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RedcodeAssets;
+
+impl AssetSource for RedcodeAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(icon) = RcIcon::from_asset_path(path) {
+            return Ok(Some(Cow::Borrowed(icon.svg_bytes())));
+        }
+        if let Some(bytes) = crate::qrcode::load_qr_svg_asset(path) {
+            return Ok(Some(Cow::Owned(bytes)));
+        }
+        Ok(None)
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Ok(RcIcon::ALL
+            .iter()
+            .map(|icon| icon.asset_path())
+            .filter(|p| p.starts_with(path))
+            .map(SharedString::from)
+            .collect())
     }
 }
 

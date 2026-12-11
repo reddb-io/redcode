@@ -1,15 +1,15 @@
 use super::{Tone, feedback, label_size};
-use crate::{Appearance, ControlSize};
+use crate::{Appearance, ControlSize, TextRole};
 use gpui_kit::{
-    App, ClickEvent, ElementId, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled, Window,
+    App, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled, Window,
     component::{
         Disableable, Icon, Sizable, Size,
         button::{Button as KitButton, ButtonVariants as _},
     },
     div,
     prelude::FluentBuilder as _,
-    transparent_black,
+    px, transparent_black,
 };
 use std::rc::Rc;
 
@@ -105,15 +105,27 @@ impl RenderOnce for Button {
         let height = a.control_height(self.size);
         let inset = a.inset_for(self.size);
         let palette = a.palette();
-        let font_size = label_size(a);
+        let font_size = if self.size == Some(ControlSize::Sm) {
+            a.text_size(TextRole::Caption)
+        } else {
+            label_size(a)
+        };
+
+        let motion = a.motion_spec();
+        let has_tactile_press = motion.press_scale < 0.999;
 
         let content = div()
+            .id((self.id.clone(), "content"))
+            .relative()
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
             .gap(s.gap_sm())
             .when(self.block, |row| row.w_full())
+            .when(!self.disabled && has_tactile_press, |row| {
+                row.active(|style| style.top(px(1.)))
+            })
             .when_some(self.icon, |row, icon| row.child(icon))
             .child(
                 div()
@@ -123,8 +135,12 @@ impl RenderOnce for Button {
                     .child(self.label.clone()),
             );
 
+        // NOTE: Do NOT call `.hover(...)` directly on `KitButton` — `KitButton::render`
+        // registers its own `.hover(...)` unconditionally (from theme tokens) and
+        // `gpui::Interactivity::hover` asserts `hover_style.is_none()` in debug builds.
         let mut button = KitButton::new(self.id)
             .accessibility_label(self.label)
+            .relative()
             .with_size(Size::Size(height))
             .h(height)
             .min_w(s.target_min())
@@ -178,7 +194,6 @@ impl RenderOnce for Button {
                 .ghost()
                 .border_1()
                 .border_color(transparent_black())
-                .bg(transparent_black())
                 .text_color(palette.muted.gpui()),
             (ButtonVariant::Ghost, tone) => {
                 let c = feedback::colors(a, tone);
@@ -186,7 +201,6 @@ impl RenderOnce for Button {
                     .ghost()
                     .border_1()
                     .border_color(transparent_black())
-                    .bg(transparent_black())
                     .text_color(c.foreground.gpui())
             }
         }

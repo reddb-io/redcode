@@ -199,6 +199,7 @@ impl RedcodeDesktop {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut paths: Vec<std::path::PathBuf> = Vec::new();
+        let mut pending_images: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
@@ -210,14 +211,7 @@ impl RedcodeDesktop {
                     let ext = img.format().extension();
                     let file_path = std::env::temp_dir()
                         .join(format!("redcode-paste-{now_ms}-{}-{idx}.{ext}", img.id()));
-                    match std::fs::write(&file_path, img.bytes()) {
-                        Ok(()) => paths.push(file_path),
-                        Err(err) => {
-                            self.status_banner = Some(format!("Could not save pasted image: {err}"));
-                            cx.notify();
-                            return true;
-                        }
-                    }
+                    pending_images.push((file_path, img.bytes().to_vec()));
                 }
                 ClipboardEntry::ExternalPaths(ext_paths) if !ext_paths.paths().is_empty() => {
                     paths.extend(ext_paths.paths().iter().cloned());
@@ -226,10 +220,49 @@ impl RedcodeDesktop {
             }
         }
 
-        if paths.is_empty() {
+        if paths.is_empty() && pending_images.is_empty() {
             return false;
         }
-        self.handle_dropped_paths(paths, window, cx);
+        if !paths.is_empty() {
+            self.handle_dropped_paths(paths, window, cx);
+        }
+        if !pending_images.is_empty() {
+            let generation = self.generation;
+            let task = self.runtime.spawn(async move {
+                let mut saved = Vec::with_capacity(pending_images.len());
+                for (path, bytes) in pending_images {
+                    tokio::fs::write(&path, bytes)
+                        .await
+                        .map_err(|err| err.to_string())?;
+                    saved.push(path);
+                }
+                Ok::<Vec<std::path::PathBuf>, String>(saved)
+            });
+            cx.spawn_in(window, async move |owner, cx| {
+                let res = task.await;
+                let _ = owner.update_in(cx, |app, window, cx| {
+                    if app.generation != generation {
+                        return;
+                    }
+                    match res {
+                        Ok(Ok(saved_paths)) => {
+                            app.handle_dropped_paths(saved_paths, window, cx);
+                        }
+                        Ok(Err(err)) => {
+                            app.status_banner =
+                                Some(format!("Could not save pasted image: {err}"));
+                            cx.notify();
+                        }
+                        Err(err) => {
+                            app.status_banner =
+                                Some(format!("Pasted image save task stopped: {err}"));
+                            cx.notify();
+                        }
+                    }
+                });
+            })
+            .detach();
+        }
         true
     }
 
@@ -2612,9 +2645,8 @@ impl RedcodeDesktop {
             let base_url = endpoint_url.clone();
 
             let task = self.runtime.spawn(async move {
-                let bytes = tokio::task::spawn_blocking(move || std::fs::read(&path))
+                let bytes = tokio::fs::read(&path)
                     .await
-                    .map_err(|e| format!("Failed joining file read task: {e}"))?
                     .map_err(|e| format!("Failed reading file: {e}"))?;
                 let tmp = client
                     .server_tmp_path(&dir_c)

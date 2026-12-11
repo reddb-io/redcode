@@ -1,5 +1,5 @@
 use crate::base::Pagination;
-use crate::table::{GridGesture, GridNavigation, GridPosition, NUMBER_WIDTH, min_cell_width};
+use crate::table::{GridGesture, GridNavigation, GridPosition, NUMBER_WIDTH, TableDividers, min_cell_width};
 use crate::{Appearance, Table, TableCell, TableError, TextRole};
 use gpui_kit::{
     App, Div, ElementId, FocusHandle, InteractiveElement, ParentElement, ScrollHandle,
@@ -84,6 +84,73 @@ pub enum SortDirection {
     Descending,
 }
 
+/// Placement for the multi-select bulk action dock.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TableBulkBarPosition {
+    #[default]
+    Inline,
+    Floating,
+}
+
+/// Semantic tone for table and row menu actions.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TableActionTone {
+    #[default]
+    Default,
+    Danger,
+}
+
+/// Portable action item shared between table-level dropdown menus and per-row context menus.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TableActionItem {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub section: Option<SharedString>,
+    pub shortcut: Option<SharedString>,
+    pub tone: TableActionTone,
+    pub href: Option<SharedString>,
+    pub disabled: bool,
+}
+
+impl TableActionItem {
+    pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            section: None,
+            shortcut: None,
+            tone: TableActionTone::Default,
+            href: None,
+            disabled: false,
+        }
+    }
+
+    pub fn section(mut self, section: impl Into<SharedString>) -> Self {
+        self.section = Some(section.into());
+        self
+    }
+
+    pub fn shortcut(mut self, shortcut: impl Into<SharedString>) -> Self {
+        self.shortcut = Some(shortcut.into());
+        self
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.tone = TableActionTone::Danger;
+        self
+    }
+
+    pub fn href(mut self, href: impl Into<SharedString>) -> Self {
+        self.href = Some(href.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
 /// A keyboard or pointer interaction. Apply it to its originating table.
 pub struct DataTableEvent(GridGesture);
 
@@ -112,15 +179,23 @@ pub struct DataTable {
     columns: Vec<DataColumn>,
     rows: Vec<Vec<SharedString>>,
     filters: Vec<String>,
+    facets: Vec<(usize, Vec<String>)>,
     search: String,
     column_order: Vec<usize>,
     visible_columns: Vec<usize>,
     visible_rows: Vec<usize>,
     sort: Option<(usize, SortDirection)>,
+    group_by: Option<usize>,
     cursor: Option<GridPosition>,
     selected_row: Option<usize>,
+    selected_rows: Vec<usize>,
+    expanded_rows: Vec<usize>,
     numbered: bool,
     striped: bool,
+    dividers: TableDividers,
+    bulk_bar_position: TableBulkBarPosition,
+    table_actions: Vec<TableActionItem>,
+    row_href: Option<Rc<dyn Fn(usize) -> Option<SharedString>>>,
     page: usize,
     page_size: Option<usize>,
     server_total: Option<usize>,
@@ -152,6 +227,7 @@ impl DataTable {
             id,
             label,
             filters: vec![String::new(); columns.len()],
+            facets: Vec::new(),
             search: String::new(),
             column_order: (0..columns.len()).collect(),
             visible_columns: (0..columns.len()).collect(),
@@ -159,10 +235,17 @@ impl DataTable {
             rows,
             visible_rows: Vec::new(),
             sort: None,
+            group_by: None,
             cursor: None,
             selected_row: None,
+            selected_rows: Vec::new(),
+            expanded_rows: Vec::new(),
             numbered: false,
             striped: false,
+            dividers: TableDividers::Horizontal,
+            bulk_bar_position: TableBulkBarPosition::Inline,
+            table_actions: Vec::new(),
+            row_href: None,
             page: 1,
             page_size: None,
             server_total: None,
@@ -176,11 +259,127 @@ impl DataTable {
         Ok(grid)
     }
 
-    /// Alternate the background of displayed body rows. Disabled by default.
+    /// Alternate the background of displayed body rows with a subtle tint. Disabled by default.
     pub fn striped(mut self, striped: bool) -> Self {
         self.striped = striped;
         self.table = self.table.striped(striped);
         self
+    }
+
+    /// Controls horizontal/vertical divider visibility (`None`, `Horizontal`, `Grid`).
+    pub fn dividers(mut self, dividers: TableDividers) -> Self {
+        self.dividers = dividers;
+        self.table = self.table.dividers(dividers);
+        self
+    }
+
+    /// Configures inline vs floating bulk action dock placement.
+    pub fn bulk_bar_position(mut self, position: TableBulkBarPosition) -> Self {
+        self.bulk_bar_position = position;
+        self
+    }
+
+    /// Returns the configured bulk action bar position.
+    pub fn bulk_bar_placement(&self) -> TableBulkBarPosition {
+        self.bulk_bar_position
+    }
+
+    /// Attaches table-level dropdown menu actions.
+    pub fn with_table_actions(mut self, actions: Vec<TableActionItem>) -> Self {
+        self.table_actions = actions;
+        self
+    }
+
+    /// Returns table-level dropdown actions.
+    pub fn table_actions(&self) -> &[TableActionItem] {
+        &self.table_actions
+    }
+
+    /// Attaches a detail-page URL resolver for each source row index.
+    pub fn with_row_href(
+        mut self,
+        resolver: impl Fn(usize) -> Option<SharedString> + 'static,
+    ) -> Self {
+        self.row_href = Some(Rc::new(resolver));
+        self
+    }
+
+    /// Resolves the dedicated page URL for `source_row`, when configured.
+    pub fn row_href(&self, source_row: usize) -> Option<SharedString> {
+        self.row_href.as_ref().and_then(|f| f(source_row))
+    }
+
+    /// Groups rows by a source column index.
+    pub fn with_group_by(mut self, column: Option<usize>) -> Self {
+        self.set_group_by(column);
+        self
+    }
+
+    /// Updates the active grouping column.
+    pub fn set_group_by(&mut self, column: Option<usize>) {
+        self.group_by = column.filter(|&col| col < self.columns.len());
+        self.rebuild();
+    }
+
+    /// Applies multi-value facet filtering on a column (AND across facets, OR within one facet).
+    pub fn set_facet_filter(&mut self, column: usize, values: Vec<String>) {
+        if column >= self.columns.len() {
+            return;
+        }
+        self.facets.retain(|(col, _)| *col != column);
+        if !values.is_empty() {
+            self.facets.push((column, values));
+        }
+        self.page = 1;
+        self.refresh_query();
+    }
+
+    /// Clears all active faceted filters.
+    pub fn clear_facets(&mut self) {
+        if !self.facets.is_empty() {
+            self.facets.clear();
+            self.page = 1;
+            self.refresh_query();
+        }
+    }
+
+    /// Toggles multi-row selection for a source row index.
+    pub fn toggle_row_selected(&mut self, source_row: usize) {
+        if source_row >= self.rows.len() {
+            return;
+        }
+        if let Some(pos) = self.selected_rows.iter().position(|&r| r == source_row) {
+            self.selected_rows.remove(pos);
+        } else {
+            self.selected_rows.push(source_row);
+        }
+    }
+
+    /// Returns currently checked source row indices.
+    pub fn selected_rows(&self) -> &[usize] {
+        &self.selected_rows
+    }
+
+    /// Clears all checked rows.
+    pub fn clear_selected_rows(&mut self) {
+        self.selected_rows.clear();
+    }
+
+    /// Toggles inline expansion for a source row index.
+    pub fn toggle_row_expanded(&mut self, source_row: usize) {
+        if source_row >= self.rows.len() {
+            return;
+        }
+        if let Some(pos) = self.expanded_rows.iter().position(|&r| r == source_row) {
+            self.expanded_rows.remove(pos);
+        } else {
+            self.expanded_rows.push(source_row);
+        }
+    }
+
+    /// Returns currently expanded source row indices.
+    pub fn expanded_rows(&self) -> &[usize] {
+        &self.expanded_rows
     }
 
     /// Allows interactive sorting only on these local column keys.
@@ -611,6 +810,26 @@ impl DataTable {
                         }
                     });
                 }
+                "x" => {
+                    if let Some(source) = cursor
+                        .row
+                        .and_then(|row| self.visible_rows.get(row))
+                        .copied()
+                    {
+                        self.toggle_row_selected(source);
+                    }
+                    return;
+                }
+                "e" => {
+                    if let Some(source) = cursor
+                        .row
+                        .and_then(|row| self.visible_rows.get(row))
+                        .copied()
+                    {
+                        self.toggle_row_expanded(source);
+                    }
+                    return;
+                }
                 "enter" | "space" => sort = cursor.row.is_none(),
                 _ => return,
             },
@@ -682,9 +901,20 @@ impl DataTable {
                         && row.iter().zip(&self.filters).all(|(value, filter)| {
                             filter.is_empty() || value.to_lowercase().contains(filter)
                         })
+                        && self.facets.iter().all(|(col, allowed)| {
+                            row.get(*col)
+                                .is_some_and(|val| allowed.iter().any(|item| item == val.as_str()))
+                        })
             })
             .map(|(index, _)| index)
             .collect();
+        if self.server_total.is_none()
+            && let Some(group_col) = self.group_by
+        {
+            let rows = &self.rows;
+            self.visible_rows
+                .sort_by(|&left, &right| rows[left][group_col].cmp(&rows[right][group_col]));
+        }
         if self.server_total.is_none()
             && let Some((column, direction)) = self.sort
         {
@@ -760,6 +990,7 @@ impl DataTable {
         let table = Table::new(self.id.clone(), self.label.clone(), columns, rows)
             .expect("projected rows match the visible columns")
             .striped(self.striped)
+            .dividers(self.dividers)
             .with_page_range(offset, self.total)
             .track_scroll(&self.vertical);
         self.table = if self.numbered {

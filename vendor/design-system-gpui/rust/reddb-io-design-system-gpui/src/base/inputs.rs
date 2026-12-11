@@ -137,11 +137,45 @@ impl RenderOnce for Textarea {
     }
 }
 
+/// Editing scope for `Form` (`Field` per-field inline edit or `Form` batch edit).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FormEditMode {
+    #[default]
+    Field,
+    Form,
+}
+
+/// Alignment for the built-in `Form` batch-editing action bar.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FormActionsAlign {
+    Start,
+    #[default]
+    End,
+}
+
+/// Maximum readable width for fields inside a `Form` while keeping the action bar full-width.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FormMeasure {
+    #[default]
+    Full,
+    Prose,
+    Content,
+}
+
 /// Vertical form container spacing rows at `layout_gap_md` per ADR 0024.
 #[derive(IntoElement)]
 pub struct Form {
     appearance: Appearance,
     id: Option<ElementId>,
+    edit_mode: Option<FormEditMode>,
+    editing: bool,
+    show_actions: bool,
+    actions_align: FormActionsAlign,
+    measure: FormMeasure,
+    dividers: bool,
+    on_edit: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_save: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_cancel: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     children: Vec<AnyElement>,
 }
 
@@ -150,12 +184,66 @@ impl Form {
         Self {
             appearance: appearance.clone(),
             id: None,
+            edit_mode: None,
+            editing: false,
+            show_actions: true,
+            actions_align: FormActionsAlign::End,
+            measure: FormMeasure::Full,
+            dividers: false,
+            on_edit: None,
+            on_save: None,
+            on_cancel: None,
             children: Vec::new(),
         }
     }
 
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    pub fn edit_mode(mut self, mode: FormEditMode) -> Self {
+        self.edit_mode = Some(mode);
+        self
+    }
+
+    pub fn editing(mut self, editing: bool) -> Self {
+        self.editing = editing;
+        self
+    }
+
+    pub fn show_actions(mut self, show: bool) -> Self {
+        self.show_actions = show;
+        self
+    }
+
+    pub fn actions_align(mut self, align: FormActionsAlign) -> Self {
+        self.actions_align = align;
+        self
+    }
+
+    pub fn measure(mut self, measure: FormMeasure) -> Self {
+        self.measure = measure;
+        self
+    }
+
+    pub fn dividers(mut self, dividers: bool) -> Self {
+        self.dividers = dividers;
+        self
+    }
+
+    pub fn on_edit(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_edit = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_save(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_save = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_cancel(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_cancel = Some(Rc::new(handler));
         self
     }
 }
@@ -168,13 +256,115 @@ impl ParentElement for Form {
 
 impl RenderOnce for Form {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let form = div()
+        let a = &self.appearance;
+        let s = a.spatial();
+        let dividers = self.dividers;
+        let border_color = a.palette().border.gpui();
+        let row_pad = s.inset_md();
+        let total = self.children.len();
+        let rendered_children: Vec<AnyElement> = if dividers {
+            self.children
+                .into_iter()
+                .enumerate()
+                .map(|(idx, child)| {
+                    let mut row = div().w_full().min_w_0().child(child);
+                    if idx > 0 {
+                        row = row.border_t_1().border_color(border_color).pt(row_pad);
+                    }
+                    if idx + 1 < total {
+                        row = row.pb(row_pad);
+                    }
+                    row.into_any_element()
+                })
+                .collect()
+        } else {
+            self.children
+        };
+
+        let field_gap = if dividers { px(0.0) } else { s.layout_gap_md() };
+        let mut form = div()
             .w_full()
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(self.appearance.spatial().layout_gap_md())
-            .children(self.children);
+            .gap(s.layout_gap_md());
+
+        form = match self.measure {
+            FormMeasure::Full => form.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(field_gap)
+                    .children(rendered_children),
+            ),
+            FormMeasure::Prose => form.child(
+                div()
+                    .w_full()
+                    .max_w(px(624.0))
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(field_gap)
+                    .children(rendered_children),
+            ),
+            FormMeasure::Content => form.child(
+                div()
+                    .w_full()
+                    .max_w(px(768.0))
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(field_gap)
+                    .children(rendered_children),
+            ),
+        };
+
+        if self.edit_mode == Some(FormEditMode::Form) && self.show_actions {
+            let base_id = self.id.clone().unwrap_or_else(|| ElementId::Name("form".into()));
+            let mut bar = div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(s.gap_sm())
+                .px(s.inset_md())
+                .py(s.inset_sm())
+                .rounded(a.radius())
+                .bg(a.palette().sunken.gpui())
+                .border_1()
+                .border_color(a.palette().border.gpui());
+            bar = match self.actions_align {
+                FormActionsAlign::Start => bar.justify_start(),
+                FormActionsAlign::End => bar.justify_end(),
+            };
+            if self.editing {
+                let mut cancel = Button::new(a, (base_id.clone(), "cancel"), "Cancel")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Sm);
+                if let Some(handler) = self.on_cancel {
+                    cancel = cancel.on_click(move |ev, win, cx| handler(ev, win, cx));
+                }
+                let mut save = Button::new(a, (base_id, "save"), "Save changes")
+                    .variant(ButtonVariant::Primary)
+                    .size(ControlSize::Sm);
+                if let Some(handler) = self.on_save {
+                    save = save.on_click(move |ev, win, cx| handler(ev, win, cx));
+                }
+                bar = bar.child(cancel).child(save);
+            } else {
+                let mut edit = Button::new(a, (base_id, "edit"), "✎ Edit")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Sm);
+                if let Some(handler) = self.on_edit {
+                    edit = edit.on_click(move |ev, win, cx| handler(ev, win, cx));
+                }
+                bar = bar.child(edit);
+            }
+            form = form.child(bar);
+        }
+
         if let Some(id) = self.id {
             form.id(id).test_support().role(Role::Form).into_any_element()
         } else {
@@ -183,17 +373,50 @@ impl RenderOnce for Form {
     }
 }
 
-/// Read-only committed value with explicit Edit mode toggle (DESIGN.md "Saved and editable values").
+/// Presentation style for `InlineEdit` (compact `Text`, `Input`, or click-to-edit closed `Field`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum InlineEditPresentation {
+    #[default]
+    Text,
+    Input,
+    Field,
+}
+
+/// Arrangement of label/description vs value for `InlineEdit`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum InlineEditLayout {
+    #[default]
+    Stacked,
+    Row,
+}
+
+/// Confirmation button style while editing (`Text` Save/Cancel or compact `Icons` ✓/×/🗑).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum InlineEditActionStyle {
+    #[default]
+    Text,
+    Icons,
+}
+
+/// Read-only committed value with explicit Edit mode toggle or click-to-edit closed field (DESIGN.md "Saved and editable values").
 #[derive(IntoElement)]
 pub struct InlineEdit {
     appearance: Appearance,
     id: ElementId,
     label: SharedString,
+    description: Option<SharedString>,
     value: SharedString,
+    empty_label: Option<SharedString>,
+    suffix: Option<SharedString>,
+    presentation: InlineEditPresentation,
+    layout: InlineEditLayout,
+    action_style: InlineEditActionStyle,
+    clearable: bool,
     editing: bool,
     on_edit: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     on_save: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     on_cancel: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_clear: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     editor: Option<AnyElement>,
 }
 
@@ -208,13 +431,61 @@ impl InlineEdit {
             appearance: appearance.clone(),
             id: id.into(),
             label: label.into(),
+            description: None,
             value: value.into(),
+            empty_label: None,
+            suffix: None,
+            presentation: InlineEditPresentation::Text,
+            layout: InlineEditLayout::Stacked,
+            action_style: InlineEditActionStyle::Text,
+            clearable: false,
             editing: false,
             on_edit: None,
             on_save: None,
             on_cancel: None,
+            on_clear: None,
             editor: None,
         }
+    }
+
+    pub fn action_style(mut self, style: InlineEditActionStyle) -> Self {
+        self.action_style = style;
+        self
+    }
+
+    pub fn clearable(mut self, clearable: bool) -> Self {
+        self.clearable = clearable;
+        self
+    }
+
+    pub fn on_clear(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_clear = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn presentation(mut self, presentation: InlineEditPresentation) -> Self {
+        self.presentation = presentation;
+        self
+    }
+
+    pub fn layout(mut self, layout: InlineEditLayout) -> Self {
+        self.layout = layout;
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn suffix(mut self, suffix: impl Into<SharedString>) -> Self {
+        self.suffix = Some(suffix.into());
+        self
+    }
+
+    pub fn empty_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.empty_label = Some(label.into());
+        self
     }
 
     pub fn editing(mut self, editing: bool) -> Self {
@@ -247,44 +518,193 @@ impl RenderOnce for InlineEdit {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let a = &self.appearance;
         let s = a.spatial();
-        let mut row = div()
-            .id(self.id.clone())
-            .test_support()
-            .role(Role::Group)
-            .aria_label(self.label)
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(s.gap_sm());
-        if self.editing {
+        let palette = a.palette();
+        let border_color = palette.border.gpui();
+        let hover_bg = palette.hover.gpui();
+        let muted_fg = palette.muted.gpui();
+        let control = if self.editing {
+            let mut row = div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(s.gap_sm());
             if let Some(editor) = self.editor {
                 row = row.child(div().flex_1().min_w_0().child(editor));
             }
-            let mut save = Button::new(a, (self.id.clone(), "save"), "Save")
+            let save_text = if self.action_style == InlineEditActionStyle::Icons { "✓" } else { "Save" };
+            let cancel_text = if self.action_style == InlineEditActionStyle::Icons { "×" } else { "Cancel" };
+            let clear_text = if self.action_style == InlineEditActionStyle::Icons { "🗑" } else { "Clear" };
+            let mut save = Button::new(a, (self.id.clone(), "save"), save_text)
                 .variant(ButtonVariant::Primary)
                 .size(ControlSize::Sm);
             if let Some(handler) = self.on_save {
                 save = save.on_click(move |ev, win, cx| handler(ev, win, cx));
             }
-            let mut cancel = Button::new(a, (self.id, "cancel"), "Cancel")
+            let mut cancel = Button::new(a, (self.id.clone(), "cancel"), cancel_text)
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm);
             if let Some(handler) = self.on_cancel {
                 cancel = cancel.on_click(move |ev, win, cx| handler(ev, win, cx));
             }
-            row.child(save).child(cancel)
+            let mut row = row.child(save).child(cancel);
+            if self.clearable {
+                let mut clear = Button::new(a, (self.id.clone(), "clear"), clear_text)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Sm);
+                if let Some(handler) = self.on_clear {
+                    clear = clear.on_click(move |ev, win, cx| handler(ev, win, cx));
+                }
+                row = row.child(clear);
+            }
+            row
+        } else if self.presentation == InlineEditPresentation::Field {
+            let has_edit = self.on_edit.is_some();
+            let is_empty = self.value.trim().is_empty();
+            let display_text = if is_empty {
+                self.empty_label.unwrap_or_else(|| "Not set".into())
+            } else {
+                self.value
+            };
+            let mut trigger = div()
+                .id((self.id.clone(), "trigger"))
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(s.gap_md())
+                .py(s.gap_sm())
+                .rounded(a.radius())
+                .border_1()
+                .border_color(if is_empty && has_edit {
+                    border_color
+                } else {
+                    gpui_kit::transparent_black()
+                });
+            if is_empty && has_edit {
+                trigger = trigger.px(s.inset_sm());
+            }
+            if has_edit {
+                trigger = trigger
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg).border_color(border_color));
+            }
+            if let Some(handler) = self.on_edit {
+                trigger = trigger.on_click(move |ev, win, cx| handler(ev, win, cx));
+            }
+            let mut value_row = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(s.gap_sm())
+                .child(if is_empty {
+                    div()
+                        .text_size(a.text_size(TextRole::Caption))
+                        .text_color(muted_fg)
+                        .child(display_text)
+                        .into_any_element()
+                } else {
+                    Text::new(a, display_text).into_any_element()
+                });
+            if !is_empty {
+                if let Some(suffix) = self.suffix {
+                    value_row = value_row.child(
+                        div()
+                            .text_size(a.text_size(TextRole::Caption))
+                            .text_color(muted_fg)
+                            .child(suffix),
+                    );
+                }
+            }
+            trigger = trigger.child(value_row);
+            if has_edit {
+                trigger = trigger.child(
+                    div()
+                        .text_size(a.text_size(TextRole::Caption))
+                        .text_color(muted_fg)
+                        .child("✎"),
+                );
+            }
+            div().w_full().min_w_0().child(trigger)
         } else {
-            let mut edit = Button::new(a, (self.id, "edit"), "Edit")
+            let mut edit = Button::new(a, (self.id.clone(), "edit"), "Edit")
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Sm);
             if let Some(handler) = self.on_edit {
                 edit = edit.on_click(move |ev, win, cx| handler(ev, win, cx));
             }
-            row.child(div().flex_1().min_w_0().child(Text::new(a, self.value)))
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(s.gap_sm())
+                .child(div().flex_1().min_w_0().child(Text::new(a, self.value)))
                 .child(edit)
+        };
+
+        let mut root = div()
+            .id(self.id)
+            .test_support()
+            .role(Role::Group)
+            .aria_label(self.label.clone())
+            .w_full()
+            .min_w_0()
+            .flex();
+
+        if self.layout == InlineEditLayout::Row {
+            let mut meta = div()
+                .w(px(220.0))
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap(s.gap_sm())
+                .child(
+                    div()
+                        .text_size(a.text_size(TextRole::Body))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.ink.gpui())
+                        .child(self.label),
+                );
+            if let Some(desc) = self.description {
+                meta = meta.child(
+                    div()
+                        .text_size(a.text_size(TextRole::Caption))
+                        .text_color(muted_fg)
+                        .child(desc),
+                );
+            }
+            root = root
+                .flex_row()
+                .items_start()
+                .gap(s.gap_lg())
+                .child(meta)
+                .child(div().flex_1().min_w_0().child(control));
+        } else {
+            let mut stacked = root.flex_col().gap(s.gap_sm()).child(
+                div()
+                    .text_size(a.text_size(TextRole::Caption))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(muted_fg)
+                    .child(self.label),
+            );
+            if let Some(desc) = self.description {
+                stacked = stacked.child(
+                    div()
+                        .text_size(a.text_size(TextRole::Caption))
+                        .text_color(muted_fg)
+                        .child(desc),
+                );
+            }
+            root = stacked.child(control);
         }
+        root
     }
 }
 

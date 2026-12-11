@@ -1,8 +1,8 @@
 use super::{Tone, feedback};
 use crate::{Appearance, Surface, TextRole};
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, Styled, TestSupportExt, Window, div, px, transparent_black,
+    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, SharedString, Styled, TestSupportExt, Window, div, px, transparent_black,
 };
 
 /// Edge treatment of a Card, matching Web `CardVariant`.
@@ -34,6 +34,7 @@ pub struct Card {
     title: Option<SharedString>,
     description: Option<SharedString>,
     header: Option<AnyElement>,
+    header_actions: Option<AnyElement>,
     footer: Option<AnyElement>,
     children: Vec<AnyElement>,
 }
@@ -49,6 +50,7 @@ impl Card {
             title: None,
             description: None,
             header: None,
+            header_actions: None,
             footer: None,
             children: Vec::new(),
         }
@@ -86,6 +88,11 @@ impl Card {
 
     pub fn header(mut self, header: impl IntoElement) -> Self {
         self.header = Some(header.into_any_element());
+        self
+    }
+
+    pub fn header_actions(mut self, actions: impl IntoElement) -> Self {
+        self.header_actions = Some(actions.into_any_element());
         self
     }
 
@@ -138,34 +145,80 @@ impl RenderOnce for Card {
             CardVariant::Plain => transparent_black(),
         };
 
-        let mut root = div()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(a.panel_radius())
-            .border_1()
-            .border_color(divider)
-            .bg(bg)
-            .text_color(fg);
+        let mut root = super::motion::with_hover_lift(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded(a.panel_radius())
+                .border_1()
+                .border_color(divider)
+                .bg(bg)
+                .text_color(fg),
+            a,
+            false,
+        );
 
-        if self.header.is_some() || self.title.is_some() || self.description.is_some() {
+        let chrome_bg = match (self.variant, self.tone) {
+            (CardVariant::Outline, Tone::Neutral) => palette.sunken.gpui(),
+            _ => bg,
+        };
+
+        if self.header.is_some()
+            || self.header_actions.is_some()
+            || self.title.is_some()
+            || self.description.is_some()
+        {
             let mut header_box = div()
                 .flex()
                 .flex_col()
                 .gap(s.gap_sm())
                 .p(pad)
+                .bg(chrome_bg)
                 .border_b_1()
                 .border_color(divider);
             if let Some(custom) = self.header {
                 header_box = header_box.child(custom);
+            } else if let Some(actions) = self.header_actions {
+                let mut meta = div().flex_1().min_w_0().flex().flex_col().gap(s.gap_sm());
+                if let Some(title) = self.title {
+                    meta = meta.child(
+                        a.text(TextRole::Heading)
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(fg)
+                            .child(title),
+                    );
+                }
+                if let Some(description) = self.description {
+                    meta = meta.child(
+                        a.text(TextRole::Caption)
+                            .text_color(desc_fg)
+                            .child(description),
+                    );
+                }
+                header_box = header_box.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_start()
+                        .justify_between()
+                        .gap(s.gap_md())
+                        .child(meta)
+                        .child(div().flex_shrink_0().child(actions)),
+                );
             } else {
                 if let Some(title) = self.title {
-                    header_box = header_box.child(a.text(TextRole::Heading).text_color(fg).child(title));
+                    header_box = header_box.child(
+                        a.text(TextRole::Heading)
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(fg)
+                            .child(title),
+                    );
                 }
                 if let Some(description) = self.description {
                     header_box = header_box.child(
-                        a.text(TextRole::Body)
+                        a.text(TextRole::Caption)
                             .text_color(desc_fg)
                             .child(description),
                     );
@@ -190,8 +243,10 @@ impl RenderOnce for Card {
                     .flex()
                     .flex_wrap()
                     .items_center()
+                    .justify_end()
                     .gap(s.gap_md())
                     .p(pad)
+                    .bg(chrome_bg)
                     .border_t_1()
                     .border_color(divider)
                     .child(footer),

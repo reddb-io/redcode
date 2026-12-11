@@ -230,16 +230,20 @@ impl RenderOnce for Accordion {
                     .when(index + 1 < count, |section| section.border_b_1())
                     .child(header)
                     .when(expanded, |section| {
-                        section.child(
+                        section.child(super::motion::slide_reveal(
                             appearance
                                 .text(TextRole::Body)
-                                .id((id, "panel"))
+                                .id((id.clone(), "panel"))
                                 .test_support()
                                 .role(Role::Region)
                                 .aria_label(label)
                                 .pb(appearance.control_inset())
                                 .child(item.panel),
-                        )
+                            (id, "panel-reveal"),
+                            appearance,
+                            px(0.),
+                            px(-4.),
+                        ))
                     })
             })
             .collect::<Vec<_>>();

@@ -216,7 +216,7 @@ mod tests {
     fn dashboard_inputs_keep_state_focus_and_layout_across_densities() {
         let mut app = HeadlessAppContext::with_asset_source(
             gpui::platform::current_platform(true).text_system(),
-            Arc::new(gpui::assets::Assets),
+            Arc::new(reddb_design_system_gpui::Assets),
         );
         for width in [350., 840.] {
             let (handle, view) = app.update(|cx| {

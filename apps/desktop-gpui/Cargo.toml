@@ -14,10 +14,10 @@ path = "src/main.rs"
 anyhow = "1"
 redcode-app = { path = "../../crates/redcode-app" }
 redcode-client = { path = "../../crates/redcode-client" }
-reddb-io-design-system-gpui = { path = "../../vendor/design-system-gpui/rust/reddb-io-design-system-gpui" }
+reddb-io-design-system-gpui = { path = "../../vendor/design-system-gpui/rust/reddb-io-design-system-gpui", features = ["gpui-fast"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["fs", "rt-multi-thread", "sync", "time", "macros"] }
 
 [dev-dependencies]
-reddb-io-design-system-gpui = { path = "../../vendor/design-system-gpui/rust/reddb-io-design-system-gpui", features = ["test-support"] }
+reddb-io-design-system-gpui = { path = "../../vendor/design-system-gpui/rust/reddb-io-design-system-gpui", features = ["gpui-fast", "test-support"] }

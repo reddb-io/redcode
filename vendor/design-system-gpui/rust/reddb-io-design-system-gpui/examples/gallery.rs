@@ -164,7 +164,7 @@ impl Render for Gallery {
 
 fn main() {
     application()
-        .with_assets(reddb_design_system_gpui::gpui::assets::Assets)
+        .with_assets(reddb_design_system_gpui::Assets)
         .run(|cx| {
             let appearance = Appearance::initialize(cx, Scheme::Light);
             let bounds = Bounds::centered(None, size(px(820.), px(530.)), cx);
@@ -205,7 +205,7 @@ mod tests {
     fn a_second_screen_can_use_the_same_theme_density_and_components() {
         let text_system = gpui_kit::platform::current_platform(true).text_system();
         let mut app =
-            HeadlessAppContext::with_asset_source(text_system, Arc::new(gpui_kit::assets::Assets));
+            HeadlessAppContext::with_asset_source(text_system, Arc::new(reddb_design_system_gpui::Assets));
         let (handle, gallery) = app.update(|cx| {
             let appearance = Appearance::initialize(cx, Scheme::Light);
             gpui_kit::open_window(

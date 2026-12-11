@@ -23,6 +23,7 @@ mod link;
 mod loading_indicator;
 mod meter;
 mod mockups;
+pub(crate) mod motion;
 mod nav_ext;
 mod navbar;
 mod navigation;
@@ -104,9 +105,10 @@ pub use content::{
     TimelineItem,
 };
 pub use inputs::{
-    AppearanceSwitch, AudioMeter, DateField, DateRangeField, FileInput, Form, InlineEdit, Input,
-    OneTimeCodeInput, PhoneInput, Rating, SecretValue, Textarea, TimeField, TimeRangeField,
-    Transfer, VoiceInput,
+    AppearanceSwitch, AudioMeter, DateField, DateRangeField, FileInput, Form, FormActionsAlign,
+    FormEditMode, FormMeasure, InlineEdit, InlineEditActionStyle, InlineEditLayout,
+    InlineEditPresentation, Input, OneTimeCodeInput, PhoneInput, Rating, SecretValue, Textarea,
+    TimeField, TimeRangeField, Transfer, VoiceInput,
 };
 pub use layout::{AspectRatio, Container, GridList, List, ListContainer, MediaObject};
 pub use mockups::{BrowserMockup, Carousel, Countdown, PhoneMockup, Reveal, WindowMockup};

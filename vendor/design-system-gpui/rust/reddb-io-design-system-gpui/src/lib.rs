@@ -28,21 +28,95 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, Entity, Focusable, FontWeight, Global, Image,
-    InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, SharedString, Styled,
-    StyledImage, TestSupportExt, Window, div, img, px, relative, transparent_black,
+    AnyElement, App, AssetSource, Div, ElementId, Entity, Focusable, FontWeight, Global, Image,
+    InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Result as GpuiResult,
+    SharedString, StatefulInteractiveElement as _, Styled, StyledImage, TestSupportExt, Window,
+    div, img, px, relative, transparent_black,
 };
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cell::Cell, rc::Rc, sync::Arc};
+
+const BUNDLED_ICONS: &[(&str, &[u8])] = &[
+    ("reddb/icons/check.svg", include_bytes!("../assets/icons/check.svg")),
+    ("reddb/icons/chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),
+    ("reddb/icons/chevron-left.svg", include_bytes!("../assets/icons/chevron-left.svg")),
+    ("reddb/icons/chevron-right.svg", include_bytes!("../assets/icons/chevron-right.svg")),
+    ("reddb/icons/chevron-up.svg", include_bytes!("../assets/icons/chevron-up.svg")),
+    ("reddb/icons/code.svg", include_bytes!("../assets/icons/code.svg")),
+    ("reddb/icons/database.svg", include_bytes!("../assets/icons/database.svg")),
+    ("reddb/icons/eye.svg", include_bytes!("../assets/icons/eye.svg")),
+    ("reddb/icons/play.svg", include_bytes!("../assets/icons/play.svg")),
+    ("reddb/icons/plug.svg", include_bytes!("../assets/icons/plug.svg")),
+];
+
+/// Zero-allocation static `AssetSource` serving the RedDB Design System's bundled
+/// icons (`reddb/icons/*.svg`) and delegating all other paths to `gpui_kit::assets::Assets`.
+///
+/// Always prefer registering `reddb_design_system_gpui::Assets` (or wrapping your own
+/// application icons with [`Assets::with_custom`]) over `Icon::default().data(bytes)`,
+/// which copies bytes into an `Arc` and hashes the payload on every frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Assets;
+
+impl Assets {
+    /// Composes an application's own static `AssetSource` ahead of the Design System
+    /// and GPUI Kit icons so every icon resolves via cached static paths.
+    pub fn with_custom<A: AssetSource>(custom: A) -> CompositeAssets<A> {
+        CompositeAssets { custom }
+    }
+}
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> GpuiResult<Option<Cow<'static, [u8]>>> {
+        if let Some((_, bytes)) = BUNDLED_ICONS.iter().find(|(key, _)| *key == path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
+        gpui::assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> GpuiResult<Vec<SharedString>> {
+        let mut out: Vec<SharedString> = BUNDLED_ICONS
+            .iter()
+            .filter_map(|(key, _)| key.starts_with(path).then(|| SharedString::from(*key)))
+            .collect();
+        if let Ok(mut kit) = gpui::assets::Assets.list(path) {
+            out.append(&mut kit);
+        }
+        Ok(out)
+    }
+}
+
+/// An `AssetSource` that resolves application-provided assets first, then falls back
+/// to [`Assets`] (RedDB bundled icons + GPUI Kit icons).
+pub struct CompositeAssets<A: AssetSource> {
+    custom: A,
+}
+
+impl<A: AssetSource> AssetSource for CompositeAssets<A> {
+    fn load(&self, path: &str) -> GpuiResult<Option<Cow<'static, [u8]>>> {
+        if let Ok(Some(bytes)) = self.custom.load(path) {
+            return Ok(Some(bytes));
+        }
+        Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> GpuiResult<Vec<SharedString>> {
+        let mut out = self.custom.list(path).unwrap_or_default();
+        if let Ok(mut ds) = Assets.list(path) {
+            out.append(&mut ds);
+        }
+        Ok(out)
+    }
+}
 
 /// Runs a desktop application with the bundled Design System and GPUI Kit assets.
 ///
 /// The launch callback receives the installed appearance before opening windows.
 /// Use [Appearance::initialize] with a custom GPUI application builder when the
-/// application supplies its own asset source or platform configuration.
+/// application supplies its own asset source (wrap it with [`Assets::with_custom`]).
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn run(initial_scheme: Scheme, launch: impl FnOnce(&mut App, Appearance) + 'static) {
     gpui::application()
-        .with_assets(gpui::assets::Assets)
+        .with_assets(Assets)
         .run(move |cx| {
             let appearance = Appearance::initialize(cx, initial_scheme);
             launch(cx, appearance);
@@ -139,22 +213,30 @@ pub enum IconName {
 impl IconName {
     fn check(size: Pixels) -> Icon {
         Icon::default()
-            .data(include_bytes!("../assets/icons/check.svg"))
+            .path("reddb/icons/check.svg")
             .with_size(size)
     }
 
+    pub(crate) fn eye() -> Icon {
+        Icon::default().path("reddb/icons/eye.svg")
+    }
+
+    /// Static asset path registered by [`Assets`].
+    pub const fn path(self) -> &'static str {
+        match self {
+            Self::ChevronDown => "reddb/icons/chevron-down.svg",
+            Self::ChevronLeft => "reddb/icons/chevron-left.svg",
+            Self::ChevronRight => "reddb/icons/chevron-right.svg",
+            Self::ChevronUp => "reddb/icons/chevron-up.svg",
+            Self::Code => "reddb/icons/code.svg",
+            Self::Database => "reddb/icons/database.svg",
+            Self::Play => "reddb/icons/play.svg",
+            Self::Plug => "reddb/icons/plug.svg",
+        }
+    }
+
     pub fn render(self, size: Pixels) -> Icon {
-        let data: &[u8] = match self {
-            Self::ChevronDown => include_bytes!("../assets/icons/chevron-down.svg"),
-            Self::ChevronLeft => include_bytes!("../assets/icons/chevron-left.svg"),
-            Self::ChevronRight => include_bytes!("../assets/icons/chevron-right.svg"),
-            Self::ChevronUp => include_bytes!("../assets/icons/chevron-up.svg"),
-            Self::Code => include_bytes!("../assets/icons/code.svg"),
-            Self::Database => include_bytes!("../assets/icons/database.svg"),
-            Self::Play => include_bytes!("../assets/icons/play.svg"),
-            Self::Plug => include_bytes!("../assets/icons/plug.svg"),
-        };
-        Icon::default().data(data).with_size(size)
+        Icon::default().path(self.path()).with_size(size)
     }
 }
 
@@ -484,15 +566,19 @@ impl Appearance {
             variant,
             ButtonStyle::Primary | ButtonStyle::Segment { selected: true }
         );
+        let motion = self.motion_spec();
+        let tactile = motion.press_scale < 0.999;
         // Supply one content row so GPUI Kit's default label and icon sizing
         // cannot override the workspace control's typography and geometry.
         let content = div()
             .id("workspace-button-content")
             .test_support()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
             .gap(self.spacing().gap())
+            .when(tactile, |row| row.active(|style| style.top(px(1.))))
             .when(matches!(variant, ButtonStyle::Primary), |row| row.w_full())
             .when_some(icon, |row, icon| {
                 row.child(
@@ -519,6 +605,7 @@ impl Appearance {
         let inset = self.control_inset();
         let button = Button::new(id)
             .accessibility_label(label)
+            .relative()
             .with_size(Size::Size(height))
             .h(height)
             .px(inset)

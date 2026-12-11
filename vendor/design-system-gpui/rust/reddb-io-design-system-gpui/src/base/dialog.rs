@@ -1,15 +1,16 @@
 use super::{navigation::nav_control, overlays::overlay};
 use crate::{Appearance, ButtonStyle, TextRole};
 use gpui_kit::{
-    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
+    Animation, AnimationExt as _, AnyElement, App, ElementId, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity,
+    WeakFocusHandle, Window,
     base::{Button, Dialog as KitDialog, DialogBackdrop, DialogPopup},
     div,
     prelude::FluentBuilder as _,
     px,
 };
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 type OpenChange = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 type Actions = Box<dyn FnOnce(DialogPanel, &mut Window, &mut App) -> AnyElement>;
@@ -357,6 +358,39 @@ impl Dialog {
             }))
             .children(self.content)
             .children(actions);
+        let slide_ms = appearance.motion_spec().slide_duration_ms;
+        let animated_panel: AnyElement = if slide_ms == 0 {
+            panel.into_any_element()
+        } else {
+            let panel_width = width;
+            panel
+                .with_animation(
+                    (self.id.clone(), "motion-enter"),
+                    Animation::new(Duration::from_millis(u64::from(slide_ms))),
+                    move |el, progress| {
+                        let remaining = (1.0 - progress).powi(3);
+                        match side {
+                            Some(DrawerSide::Right) => {
+                                el.relative().left(panel_width * remaining)
+                            }
+                            Some(DrawerSide::Left) => {
+                                el.relative().left(-panel_width * remaining)
+                            }
+                            Some(DrawerSide::Top) => {
+                                el.relative().top(px(-240.) * remaining)
+                            }
+                            Some(DrawerSide::Bottom) => {
+                                el.relative().top(px(240.) * remaining)
+                            }
+                            None => el
+                                .relative()
+                                .top(px(10.) * remaining)
+                                .opacity((1.0 - remaining).clamp(0.0, 1.0)),
+                        }
+                    },
+                )
+                .into_any_element()
+        };
         let palette = appearance.palette();
         let scrim = palette.scrim.unwrap_or(palette.ink).gpui().opacity(0.6);
         let native = KitDialog::new(cx)
@@ -371,7 +405,7 @@ impl Dialog {
                 }
             })
             .backdrop(DialogBackdrop::new().size_full().bg(scrim))
-            .popup(DialogPopup::new().child(panel));
+            .popup(DialogPopup::new().child(animated_panel));
         root = root.child(match side {
             Some(DrawerSide::Top) => native.items_start(),
             Some(DrawerSide::Right) => native.justify_end(),
