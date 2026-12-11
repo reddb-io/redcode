@@ -1,4 +1,4 @@
-pub mod general;
+﻿pub mod general;
 pub mod model_data;
 pub mod providers;
 pub mod route;
@@ -7,3 +7,6 @@ pub mod servers;
 pub mod state;
 pub mod surface;
 pub mod workspaces;
+pub mod about;
+pub mod controller;
+pub mod model;

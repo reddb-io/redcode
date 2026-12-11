@@ -1,9 +1,10 @@
-//! 1:1 port of `packages/session-ui/src/pierre/index.ts` and Pierre submodules.
+﻿//! 1:1 port of `packages/session-ui/src/pierre/index.ts` and Pierre submodules.
 
 pub mod comment_hover;
 pub mod comment_hover_machine;
 pub mod commented_lines;
 pub mod diff_selection;
+pub mod file_find;
 pub mod file_runtime;
 pub mod file_selection;
 pub mod media;

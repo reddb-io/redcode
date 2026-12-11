@@ -1,4 +1,4 @@
-pub mod commands;
+﻿pub mod commands;
 pub mod composer;
 pub mod design;
 pub mod handoff_machine;
@@ -15,3 +15,5 @@ pub mod timeline;
 pub mod title;
 pub mod usage_exceeded_dialogs;
 pub mod use_session_hash_scroll;
+pub mod helpers;
+pub mod session_resolution;

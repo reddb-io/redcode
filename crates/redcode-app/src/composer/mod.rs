@@ -1,4 +1,4 @@
-pub mod adapter;
+﻿pub mod adapter;
 pub mod attachments;
 pub mod client_slash_command;
 pub mod comment_note;
@@ -17,3 +17,4 @@ pub mod submission_state;
 pub mod submit;
 pub mod suggestions;
 pub mod types;
+pub mod voice;
