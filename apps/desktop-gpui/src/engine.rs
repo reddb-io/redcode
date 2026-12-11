@@ -2,7 +2,9 @@
 //!
 //! Connects the GPUI shell directly to the 1:1 `rustify`-ported domain logic in
 //! `crates/redcode-app/src/` for elapsed turn timers, timeline detail presets,
-//! permission preview formatting, ranked settings search, and SVG icon catalog lookup.
+//! permission preview formatting, ranked settings search, SVG icon catalog lookup,
+//! workspace path key normalization, project display names, secret redaction,
+//! and diagnostic monitor title formatting.
 
 use redcode_app::session::requests::session_permission_dock::permission_input_lines;
 use redcode_app::session_ui::components::clock::format_elapsed;
@@ -12,7 +14,11 @@ use redcode_app::session_ui::timeline::detail::{
 use redcode_app::settings::route::{SettingsRootTab, SettingsView};
 use redcode_app::settings::search_results::{SettingsSearchResult, rank_settings};
 use redcode_app::ui::context::i18n::use_i18n;
+use redcode_app::ui::data_display::project_avatar::data::display_name as avatar_display_name;
 use redcode_app::ui::icons::catalog::get_icon;
+use redcode_app::util::monitor_label::{MonitorDescriptor, monitor_label};
+use redcode_app::util::redact::redact;
+use redcode_app::workspaces::path_key::path_key;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -276,6 +282,37 @@ pub fn catalog_icon_svg(name: &str) -> Option<&'static str> {
     get_icon(name).map(|artwork| artwork.body)
 }
 
+/// Normalizes a workspace or project directory path into a comparable canonical key via
+/// `redcode_app::workspaces::path_key::path_key`.
+#[allow(dead_code)]
+pub fn normalize_workspace_key(path: &str) -> String {
+    path_key(path)
+}
+
+/// Resolves the human-facing display name for a project/worktree via
+/// `redcode_app::ui::data_display::project_avatar::data::display_name`.
+#[allow(dead_code)]
+pub fn project_display_name(worktree: &str, name: Option<&str>) -> String {
+    avatar_display_name(name, worktree)
+}
+
+/// Redacts recognized API keys, bearer tokens, URL credentials, and private keys via
+/// `redcode_app::util::redact::redact`.
+#[allow(dead_code)]
+pub fn redact_sensitive_text(input: &str) -> String {
+    redact(input)
+}
+
+/// Formats a sanitized diagnostic monitor title with ANSI control sequences, URL secrets,
+/// and recognized tokens stripped via `redcode_app::util::monitor_label::monitor_label`.
+#[allow(dead_code)]
+pub fn format_monitor_title(op: &str) -> String {
+    monitor_label(MonitorDescriptor {
+        id: "monitor",
+        command: op,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,5 +435,54 @@ mod tests {
         assert!(!github.is_empty());
 
         assert_eq!(catalog_icon_svg("nonexistent-icon-id"), None);
+    }
+
+    #[test]
+    fn normalizes_workspace_keys_across_windows_and_posix() {
+        assert_eq!(
+            normalize_workspace_key(r"C:\Users\filip\redcode\"),
+            "C:/Users/filip/redcode"
+        );
+        assert_eq!(
+            normalize_workspace_key("C:/Users/filip/redcode///"),
+            "C:/Users/filip/redcode"
+        );
+        assert_eq!(normalize_workspace_key("/repo/redcode/"), "/repo/redcode");
+        assert_eq!(normalize_workspace_key("/"), "/");
+        assert_eq!(normalize_workspace_key(r"C:\"), "C:/");
+    }
+
+    #[test]
+    fn resolves_project_display_names_via_project_avatar_data() {
+        assert_eq!(
+            project_display_name(r"C:\Users\filip\redcode\", None),
+            "redcode"
+        );
+        assert_eq!(
+            project_display_name("/repo/redcode", Some("RedCode")),
+            "RedCode"
+        );
+        assert_eq!(project_display_name("/repo/redcode/", Some("")), "redcode");
+        assert_eq!(project_display_name("/", None), "/");
+    }
+
+    #[test]
+    fn redacts_sensitive_tokens_and_credentials() {
+        let key_input = "ANTHROPIC_API_KEY=sk-ant-abcdefghijklmnopqrstuvwxyz0123456789";
+        let redacted = redact_sensitive_text(key_input);
+        assert!(!redacted.contains("sk-ant-"));
+        assert!(redacted.contains("[redacted:anthropic-key]"));
+
+        let safe = "Running cargo test --workspace";
+        assert_eq!(redact_sensitive_text(safe), safe);
+    }
+
+    #[test]
+    fn formats_sanitized_monitor_titles() {
+        assert_eq!(
+            format_monitor_title("\x1b[31mGET https://user:pass@example.com/health?token=secret"),
+            "GET https://example.com/health (monitor)"
+        );
+        assert_eq!(format_monitor_title("   \n\t  "), "monitor");
     }
 }

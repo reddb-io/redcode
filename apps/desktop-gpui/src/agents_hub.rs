@@ -9,17 +9,33 @@ use crate::state::{
     AgentsView, build_tunnel_connect_command, directory_basename, harness_driver_label,
     online_worker_count, session_display_title, truncate_chars, tunnel_worker_count,
 };
+use redcode_app::session_ui::components::clock::{format_elapsed, now as clock_now};
+use redcode_app::shell::navigation::agents_menu_model::{AGENT_GROUPS, AgentView, agent_label};
+use redcode_app::ui::context::i18n::use_i18n;
+use redcode_app::util::monitor_label::{MonitorDescriptor, monitor_label};
+use redcode_app::util::redact::{redact, redact_deep, redact_urls};
 use redcode_client::PermissionReply;
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
-    app::{PageHeading, PropertyPanel},
+    app::{
+        ActivityFeed, ActivityItem, EntityJourney, PageHeading, Pill, PropertyPanel,
+        SidebarNavigation, TaskCard, TaskList, UsageMeter,
+    },
     base::{
-        Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, Heading,
-        StatusIndicator, Text, Tone,
+        Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, Heading, Progress,
+        StatusIndicator, Switch, Text, Tone,
     },
     data::{BarCategory, BarChart, KpiCard, MetricStrip},
-    gpui::{prelude::FluentBuilder as _, *},
+    gpui::{
+        component::{
+            Selectable as _, Sizable as _, Size,
+            button::{Button as KitButton, ButtonVariants as _},
+        },
+        prelude::FluentBuilder as _,
+        *,
+    },
 };
+use serde_json::Value;
 
 fn agents_view_icon(view: AgentsView) -> RcIcon {
     match view {
@@ -38,6 +54,114 @@ fn agents_view_icon(view: AgentsView) -> RcIcon {
     }
 }
 
+fn map_agent_view(view: AgentView) -> AgentsView {
+    match view {
+        AgentView::Sessions => AgentsView::Sessions,
+        AgentView::Tasks => AgentsView::Tasks,
+        AgentView::Automations => AgentsView::Automations,
+        AgentView::Inbox => AgentsView::Inbox,
+        AgentView::Harness => AgentsView::Harness,
+        AgentView::Usage => AgentsView::Usage,
+        AgentView::ProjectEnvironments => AgentsView::ProjectEnvironments,
+        AgentView::Environments => AgentsView::Environments,
+        AgentView::Worktrees => AgentsView::Worktrees,
+        AgentView::Servers => AgentsView::Servers,
+        AgentView::Hosts => AgentsView::Hosts,
+        AgentView::Memory => AgentsView::Memory,
+    }
+}
+
+fn resolved_group_label(key: &str) -> String {
+    let translated = use_i18n().t(key, None);
+    if translated != key && !translated.is_empty() {
+        return translated;
+    }
+    match key {
+        "agents.group.execution" => "Execution".to_owned(),
+        "agents.group.workspaces" => "Workspaces".to_owned(),
+        "agents.group.infrastructure" => "Infrastructure".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+fn resolved_agent_label(view: AgentView, desktop_view: AgentsView) -> String {
+    let key = agent_label(view);
+    if !key.is_empty() {
+        let translated = use_i18n().t(key, None);
+        if translated != key && !translated.is_empty() {
+            return translated;
+        }
+    }
+    desktop_view.label().to_owned()
+}
+
+/// Redacts recognized tokens, credentials, and URL query/userinfo secrets before display.
+fn sanitize_text(raw: &str) -> String {
+    redact(&redact_urls(raw))
+}
+
+/// Deep-redacts a JSON payload and returns a bounded pretty-printed string safe for screen display.
+fn sanitize_json_pretty(value: &Value, max_chars: usize) -> String {
+    let safe_value = redact_deep(value);
+    let pretty = serde_json::to_string_pretty(&safe_value).unwrap_or_default();
+    let scrubbed = sanitize_text(&pretty);
+    scrubbed.chars().take(max_chars).collect()
+}
+
+fn format_elapsed_ms_i18n(ms: i64) -> String {
+    let i18n = use_i18n();
+    format_elapsed(ms.max(0), &i18n)
+}
+
+fn format_elapsed_since(epoch_ms: Option<u64>) -> Option<String> {
+    let ts = i64::try_from(epoch_ms?).ok()?;
+    let delta = clock_now().saturating_sub(ts).max(0);
+    Some(format_elapsed_ms_i18n(delta))
+}
+
+fn format_remaining_until(epoch_ms: u64) -> Option<String> {
+    let target = i64::try_from(epoch_ms).ok()?;
+    let delta = target.saturating_sub(clock_now());
+    if delta <= 0 {
+        return None;
+    }
+    Some(format_elapsed_ms_i18n(delta))
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.1} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn extract_percent_metric(value: &Value, paths: &[&[&str]]) -> Option<f64> {
+    for path in paths {
+        let mut cursor = value;
+        for &segment in *path {
+            if let Some(next) = cursor.get(segment) {
+                cursor = next;
+            } else {
+                cursor = &Value::Null;
+                break;
+            }
+        }
+        if let Some(num) = cursor.as_f64().filter(|n| n.is_finite()) {
+            return Some(num.clamp(0.0, 100.0));
+        }
+    }
+    None
+}
+
 impl RedcodeDesktop {
     pub fn render_agents_hub_page(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let p = a.palette();
@@ -45,29 +169,30 @@ impl RedcodeDesktop {
 
         let mut nav = div()
             .id("agents-hub-nav")
-            .w(px(210.))
+            .w(px(224.))
             .flex_none()
             .h_full()
             .overflow_y_scroll()
             .border_r_1()
             .border_color(p.border.gpui())
             .bg(p.navigation.gpui())
-            .p(s.inset_sm())
             .flex()
             .flex_col()
-            .gap(px(4.));
+            .gap(s.gap_sm());
 
-        nav = nav.child(Eyebrow::new(a, "Execution"));
-        for &v in &AgentsView::EXECUTION {
-            nav = nav.child(self.render_agents_nav_btn(a, v, cx));
-        }
-        nav = nav.child(div().pt(s.gap_sm()).child(Eyebrow::new(a, "Workspaces")));
-        for &v in &AgentsView::WORKSPACES {
-            nav = nav.child(self.render_agents_nav_btn(a, v, cx));
-        }
-        nav = nav.child(div().pt(s.gap_sm()).child(Eyebrow::new(a, "Infrastructure")));
-        for &v in &AgentsView::INFRASTRUCTURE {
-            nav = nav.child(self.render_agents_nav_btn(a, v, cx));
+        for (group_idx, group) in AGENT_GROUPS.iter().enumerate() {
+            let mut section = SidebarNavigation::new(
+                a,
+                SharedString::from(format!("agents-nav-group-{group_idx}")),
+            )
+            .title(resolved_group_label(group.label));
+
+            for &agent_view in group.views {
+                let desktop_view = map_agent_view(agent_view);
+                let label = resolved_agent_label(agent_view, desktop_view);
+                section = section.child(self.render_agents_nav_btn(a, desktop_view, label, cx));
+            }
+            nav = nav.child(section);
         }
 
         let content = match self.agents_view {
@@ -105,45 +230,95 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
+    fn agents_nav_count(&self, view: AgentsView) -> Option<(usize, Tone)> {
+        match view {
+            AgentsView::Sessions if !self.active_sessions.is_empty() => {
+                Some((self.active_sessions.len(), Tone::Success))
+            }
+            AgentsView::Tasks if !self.active_session.todos.is_empty() => {
+                Some((self.active_session.todos.len(), Tone::Info))
+            }
+            AgentsView::Inbox => {
+                let total = self.global_permissions.len() + self.global_forms.len();
+                (total > 0).then_some((total, Tone::Warning))
+            }
+            AgentsView::Harness => {
+                let runs = self.harnesses.as_ref().map_or(0, |snap| snap.runs.len());
+                (runs > 0).then_some((runs, Tone::Info))
+            }
+            _ => None,
+        }
+    }
+
     fn render_agents_nav_btn(
         &self,
         a: &Appearance,
         view: AgentsView,
+        label: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = a.palette();
+        let s = a.spatial();
         let selected = self.agents_view == view;
-        div()
-            .id(SharedString::from(format!("agents-nav-{}", view.id())))
+        let nav_height = a.control_height(Some(ControlSize::Sm));
+        let badge_info = self.agents_nav_count(view);
+
+        let row_content = div()
             .w_full()
-            .h(px(30.))
-            .px(px(8.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(s.gap_sm())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(s.gap_sm())
+                    .child(agents_view_icon(view).render(px(14.)))
+                    .child(
+                        Text::new(a, label.clone())
+                            .role(TextRole::Caption)
+                            .medium(selected)
+                            .muted(!selected),
+                    ),
+            )
+            .when_some(badge_info, |row, (count, tone)| {
+                row.child(
+                    Badge::new(
+                        a,
+                        SharedString::from(format!("agents-nav-badge-{}", view.id())),
+                        count.to_string(),
+                    )
+                    .tone(tone),
+                )
+            });
+
+        KitButton::new(SharedString::from(format!("agents-nav-{}", view.id())))
+            .accessibility_label(label)
+            .ghost()
+            .selected(selected)
+            .compact()
+            .with_size(Size::Size(nav_height))
+            .w_full()
+            .h(nav_height)
+            .px(s.inset_sm())
             .rounded(a.radius())
             .bg(if selected {
                 p.selected.gpui()
             } else {
                 transparent_black()
             })
-            .hover(|st| st.bg(p.hover.gpui()).text_color(p.ink.gpui()))
             .text_color(if selected {
                 p.ink.gpui()
             } else {
                 p.muted.gpui()
             })
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .cursor_pointer()
             .on_click(cx.listener(move |app, _, window, cx| {
                 app.select_agents_view(view, window, cx);
             }))
-            .child(agents_view_icon(view).render(px(14.)))
-            .child(
-                Text::new(a, view.label())
-                    .role(TextRole::Caption)
-                    .medium(selected)
-                    .muted(!selected),
-            )
+            .child(row_content)
             .into_any_element()
     }
 
@@ -153,6 +328,34 @@ impl RedcodeDesktop {
         let total_cost: f64 = self.sessions.iter().filter_map(|ses| ses.cost).sum();
         let running = self.active_sessions.len();
         let attention = self.attention_sessions.len();
+        let idle = self
+            .sessions
+            .len()
+            .saturating_sub(running)
+            .saturating_sub(attention);
+
+        let journey = EntityJourney::new(a)
+            .stage(
+                format!("Running ({running})"),
+                if running > 0 {
+                    Tone::Success
+                } else {
+                    Tone::Neutral
+                },
+            )
+            .stage(
+                format!("Needs Input ({attention})"),
+                if attention > 0 {
+                    Tone::Warning
+                } else {
+                    Tone::Neutral
+                },
+            )
+            .stage(
+                format!("Idle ({idle})"),
+                if idle > 0 { Tone::Info } else { Tone::Neutral },
+            )
+            .stage(format!("Fleet Total ({})", self.sessions.len()), Tone::Neutral);
 
         let mut root = div()
             .max_w(px(960.))
@@ -162,7 +365,15 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "Sessions Fleet")
                     .eyebrow("EXECUTION")
-                    .description("All active, waiting, and recent agent sessions across projects."),
+                    .description("All active, waiting, and recent agent sessions across projects.")
+                    .action(
+                        Button::new(a, "btn-refresh-sessions", "Refresh")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Sessions, window, cx);
+                            })),
+                    ),
             )
             .child(
                 MetricStrip::new(a, "fleet-metrics", "Fleet metrics")
@@ -190,135 +401,157 @@ impl RedcodeDesktop {
                         "Total Spend",
                         format!("${total_cost:.2}"),
                     )),
-            );
-
-        for ses in self.sessions.iter().take(30) {
-            let sid = ses.id.clone();
-            let sid_arch = sid.clone();
-            let is_running = self.active_sessions.contains(&sid);
-            let needs_att = self.attention_sessions.contains(&sid);
-            root = root.child(
-                Card::new(a).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(s.gap_sm())
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    Text::new(a, session_display_title(ses))
-                                        .role(TextRole::Body)
-                                        .medium(true),
-                                )
-                                .child(
-                                    Text::new(
-                                        a,
-                                        format!(
-                                            "{} · {} · ${:.2}",
-                                            directory_basename(&ses.location.directory),
-                                            ses.agent.as_deref().unwrap_or("build"),
-                                            ses.cost.unwrap_or(0.0)
-                                        ),
-                                    )
-                                    .role(TextRole::Caption)
-                                    .muted(true),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .when(needs_att, |r| {
-                                    r.child(
-                                        Badge::new(
-                                            a,
-                                            SharedString::from(format!("fl-att-{sid}")),
-                                            "Needs input",
-                                        )
-                                        .tone(Tone::Warning),
-                                    )
-                                })
-                                .when(!needs_att && is_running, |r| {
-                                    r.child(
-                                        Badge::new(
-                                            a,
-                                            SharedString::from(format!("fl-run-{sid}")),
-                                            "Running",
-                                        )
-                                        .tone(Tone::Success),
-                                    )
-                                })
-                                .child(
-                                    Button::new(
-                                        a,
-                                        SharedString::from(format!("fl-open-{sid}")),
-                                        "Open",
-                                    )
-                                    .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.select_session(sid.clone(), window, cx);
-                                    })),
-                                )
-                                .child(
-                                    Button::new(
-                                        a,
-                                        SharedString::from(format!("fl-arch-{sid_arch}")),
-                                        "Archive",
-                                    )
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.archive_session(sid_arch.clone(), window, cx);
-                                    })),
-                                ),
-                        ),
-                ),
-            );
-        }
-        root.into_any_element()
-    }
-
-    // ---------- 2. tasks (Task graph & reconciliation) ----------
-    fn render_agents_tasks(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        let s = a.spatial();
-        let mut root = div()
-            .max_w(px(960.))
-            .flex()
-            .flex_col()
-            .gap(s.gap_md())
-            .child(
-                PageHeading::new(a, "Tasks & Worktree Integration")
-                    .eyebrow("EXECUTION")
-                    .description("Persisted session task graph, blockers, and delegated assignments."),
             )
             .child(
-                Button::new(a, "btn-refresh-tasks", "Refresh Task Graph")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.load_agents_view_data(AgentsView::Tasks, window, cx);
-                    })),
+                Card::new(a)
+                    .child(Eyebrow::new(a, "Fleet Execution Lifecycle"))
+                    .child(journey),
             );
 
-        if self.active_session.todos.is_empty() && self.task_graph.is_none() {
+        if self.sessions.is_empty() {
             root = root.child(
-                EmptyState::new(a, "tasks-empty", "No active tasks in selected session")
-                    .description("Tasks created via todowrite appear here with dependency state."),
+                EmptyState::new(a, "fleet-empty", "No agent sessions recorded yet")
+                    .description("Start a session to track live runs, spend, and approvals here."),
             );
         } else {
-            for (idx, todo) in self.active_session.todos.iter().take(40).enumerate() {
-                let tone = match todo.status.as_str() {
-                    "completed" => Tone::Success,
-                    "in_progress" => Tone::Info,
-                    "blocked" => Tone::Warning,
-                    _ => Tone::Neutral,
+            for ses in self.sessions.iter().take(30) {
+                let sid = ses.id.clone();
+                let sid_arch = sid.clone();
+                let is_running = self.active_sessions.contains(&sid);
+                let needs_att = self.attention_sessions.contains(&sid);
+                let safe_title = sanitize_text(&session_display_title(ses));
+                let elapsed_label = ses
+                    .time
+                    .as_ref()
+                    .and_then(|t| {
+                        if is_running {
+                            format_elapsed_since(t.created)
+                        } else {
+                            format_elapsed_since(t.updated.or(t.created))
+                        }
+                    })
+                    .map(|dur| {
+                        if is_running {
+                            format!("running {dur}")
+                        } else {
+                            format!("{dur} ago")
+                        }
+                    });
+                let subtitle = match elapsed_label {
+                    Some(ref age) => format!(
+                        "{} · {} · ${:.2} · {age}",
+                        directory_basename(&ses.location.directory),
+                        ses.agent.as_deref().unwrap_or("build"),
+                        ses.cost.unwrap_or(0.0)
+                    ),
+                    None => format!(
+                        "{} · {} · ${:.2}",
+                        directory_basename(&ses.location.directory),
+                        ses.agent.as_deref().unwrap_or("build"),
+                        ses.cost.unwrap_or(0.0)
+                    ),
+                };
+
+                root = root.child(
+                    Card::new(a).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        Text::new(a, safe_title)
+                                            .role(TextRole::Body)
+                                            .medium(true),
+                                    )
+                                    .child(Text::new(a, subtitle).role(TextRole::Caption).muted(true)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        Pill::new(
+                                            a,
+                                            ses.agent.clone().unwrap_or_else(|| "build".into()),
+                                        )
+                                        .tone(Tone::Neutral),
+                                    )
+                                    .when(needs_att, |r| {
+                                        r.child(
+                                            Badge::new(
+                                                a,
+                                                SharedString::from(format!("fl-att-{sid}")),
+                                                "Needs input",
+                                            )
+                                            .tone(Tone::Warning),
+                                        )
+                                    })
+                                    .when(!needs_att && is_running, |r| {
+                                        r.child(
+                                            Badge::new(
+                                                a,
+                                                SharedString::from(format!("fl-run-{sid}")),
+                                                "Running",
+                                            )
+                                            .tone(Tone::Success),
+                                        )
+                                    })
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("fl-open-{sid}")),
+                                            "Open",
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.select_session(sid.clone(), window, cx);
+                                        })),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("fl-arch-{sid_arch}")),
+                                            "Archive",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.archive_session(sid_arch.clone(), window, cx);
+                                        })),
+                                    ),
+                            ),
+                    ),
+                );
+            }
+        }
+
+        if !self.active_session.monitors.is_empty() {
+            root = root.child(Eyebrow::new(a, "Active Background Monitors"));
+            for (idx, mon) in self.active_session.monitors.iter().enumerate() {
+                let cmd = mon
+                    .summary
+                    .as_deref()
+                    .or(mon.name.as_deref())
+                    .unwrap_or("");
+                let label = monitor_label(MonitorDescriptor {
+                    id: &mon.id,
+                    command: cmd,
+                });
+                let status = mon.status.as_deref().unwrap_or("active");
+                let tone = match status {
+                    "running" | "active" | "healthy" => Tone::Success,
+                    "failed" | "error" => Tone::Danger,
+                    "paused" | "warning" => Tone::Warning,
+                    _ => Tone::Info,
                 };
                 root = root.child(
                     Card::new(a).child(
@@ -328,29 +561,220 @@ impl RedcodeDesktop {
                             .justify_between()
                             .gap(s.gap_sm())
                             .child(
-                                Text::new(a, truncate_chars(todo.display_label(), 80))
-                                    .role(TextRole::Body),
+                                Text::new(a, label)
+                                    .role(TextRole::Code)
+                                    .medium(true),
                             )
                             .child(
-                                Badge::new(
-                                    a,
-                                    SharedString::from(format!("hub-todo-{idx}")),
-                                    format!("{} · {}", todo.status, todo.priority),
-                                )
-                                .tone(tone),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .when_some(mon.kind.clone(), |row, kind| {
+                                        row.child(Pill::new(a, kind).tone(Tone::Neutral))
+                                    })
+                                    .child(
+                                        Badge::new(
+                                            a,
+                                            SharedString::from(format!("hub-mon-{idx}")),
+                                            status.to_owned(),
+                                        )
+                                        .tone(tone),
+                                    ),
                             ),
                     ),
                 );
             }
+        }
+
+        let activity_items: Vec<ActivityItem> = self
+            .sessions
+            .iter()
+            .take(8)
+            .map(|ses| {
+                let is_running = self.active_sessions.contains(&ses.id);
+                let needs_att = self.attention_sessions.contains(&ses.id);
+                let tone = if needs_att {
+                    Tone::Warning
+                } else if is_running {
+                    Tone::Success
+                } else {
+                    Tone::Info
+                };
+                let verb = if needs_att {
+                    "needs approval on"
+                } else if is_running {
+                    "running"
+                } else {
+                    "updated"
+                };
+                let title = truncate_chars(&sanitize_text(&session_display_title(ses)), 48);
+                let project = directory_basename(&ses.location.directory);
+                let ts = ses
+                    .time
+                    .as_ref()
+                    .and_then(|t| t.updated.or(t.created))
+                    .and_then(|ms| format_elapsed_since(Some(ms)))
+                    .map(|dur| format!("{dur} ago"))
+                    .unwrap_or_else(|| "Recent".into());
+                ActivityItem {
+                    actor: SharedString::from(ses.agent.clone().unwrap_or_else(|| "build".into())),
+                    action: SharedString::from(format!("{verb} \"{title}\" · {project}")),
+                    timestamp: SharedString::from(ts),
+                    tone,
+                }
+            })
+            .collect();
+
+        root = root.child(
+            Card::new(a)
+                .child(Eyebrow::new(a, "Recent Fleet Activity"))
+                .child(ActivityFeed::new(a, activity_items)),
+        );
+
+        root.into_any_element()
+    }
+
+    // ---------- 2. tasks (Task graph & reconciliation) ----------
+    fn render_agents_tasks(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let s = a.spatial();
+        let total_tasks = self.active_session.todos.len();
+        let in_progress = self
+            .active_session
+            .todos
+            .iter()
+            .filter(|t| t.status == "in_progress")
+            .count();
+        let blocked = self
+            .active_session
+            .todos
+            .iter()
+            .filter(|t| t.status == "blocked")
+            .count();
+        let completed = self
+            .active_session
+            .todos
+            .iter()
+            .filter(|t| t.status == "completed")
+            .count();
+
+        let mut root = div()
+            .max_w(px(960.))
+            .flex()
+            .flex_col()
+            .gap(s.gap_md())
+            .child(
+                PageHeading::new(a, "Tasks & Worktree Integration")
+                    .eyebrow("EXECUTION")
+                    .description(
+                        "Persisted session task graph, blockers, and delegated assignments.",
+                    )
+                    .action(
+                        Button::new(a, "btn-refresh-tasks", "Refresh Task Graph")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Tasks, window, cx);
+                            })),
+                    ),
+            );
+
+        if total_tasks == 0 && self.task_graph.is_none() {
+            root = root.child(
+                EmptyState::new(a, "tasks-empty", "No active tasks in selected session")
+                    .description("Tasks created via todowrite appear here with dependency state."),
+            );
+        } else {
+            if total_tasks > 0 {
+                let pct = (completed as f32 / total_tasks as f32) * 100.0;
+                root = root
+                    .child(
+                        MetricStrip::new(a, "tasks-metrics", "Task summary")
+                            .child(KpiCard::new(
+                                a,
+                                "kpi-t-total",
+                                "Total Tasks",
+                                total_tasks.to_string(),
+                            ))
+                            .child(KpiCard::new(
+                                a,
+                                "kpi-t-prog",
+                                "In Progress",
+                                in_progress.to_string(),
+                            ))
+                            .child(KpiCard::new(
+                                a,
+                                "kpi-t-blk",
+                                "Blocked",
+                                blocked.to_string(),
+                            ))
+                            .child(KpiCard::new(
+                                a,
+                                "kpi-t-done",
+                                "Completed",
+                                completed.to_string(),
+                            )),
+                    )
+                    .child(
+                        Card::new(a).child(
+                            Progress::new(
+                                a,
+                                "hub-tasks-progress",
+                                "Task Graph Completion",
+                                Some(pct),
+                            )
+                            .tone(if completed == total_tasks {
+                                Tone::Success
+                            } else if blocked > 0 {
+                                Tone::Warning
+                            } else {
+                                Tone::Info
+                            })
+                            .summary(true),
+                        ),
+                    );
+
+                let mut task_list =
+                    TaskList::new(a).title(format!("Session Tasks ({total_tasks})"));
+                for todo in self.active_session.todos.iter().take(40) {
+                    let tone = match todo.status.as_str() {
+                        "completed" => Tone::Success,
+                        "in_progress" => Tone::Info,
+                        "blocked" => Tone::Warning,
+                        _ => Tone::Neutral,
+                    };
+                    let assignee = todo
+                        .phase
+                        .as_deref()
+                        .filter(|p| !p.trim().is_empty())
+                        .map(|p| format!("Phase: {}", sanitize_text(p)))
+                        .unwrap_or_else(|| "Unassigned phase".into());
+                    let meta = format!(
+                        "priority: {} · deps: {}",
+                        todo.priority,
+                        todo.dependencies.len()
+                    );
+                    task_list = task_list.child(
+                        TaskCard::new(
+                            a,
+                            truncate_chars(&sanitize_text(todo.display_label()), 80),
+                            todo.status.clone(),
+                        )
+                        .tone(tone)
+                        .assignee(assignee)
+                        .meta(meta),
+                    );
+                }
+                root = root.child(task_list);
+            }
+
             if let Some(ref graph) = self.task_graph {
-                let pretty = serde_json::to_string_pretty(graph).unwrap_or_default();
                 root = root
                     .child(Eyebrow::new(a, "Dependency Graph (/todo/graph)"))
-                    .child(CodeBlock::new(
-                        a,
-                        "task-graph-json",
-                        pretty.chars().take(4000).collect::<String>(),
-                    ));
+                    .child(
+                        CodeBlock::new(a, "task-graph-json", sanitize_json_pretty(graph, 4000))
+                            .language("json"),
+                    );
             }
         }
         root.into_any_element()
@@ -367,7 +791,17 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "Automations")
                     .eyebrow("EXECUTION")
-                    .description("Recurring scheduled agent prompts (including autonomous PR review loops)."),
+                    .description(
+                        "Recurring scheduled agent prompts (including autonomous PR review loops).",
+                    )
+                    .action(
+                        Button::new(a, "btn-refresh-auto", "Refresh")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Automations, window, cx);
+                            })),
+                    ),
             )
             .child(
                 Card::new(a)
@@ -384,29 +818,14 @@ impl RedcodeDesktop {
                         "Prompt",
                     ))
                     .child(
-                        div()
-                            .flex()
-                            .gap(s.gap_sm())
-                            .child(
-                                Button::new(a, "btn-create-auto", "Create Automation")
-                                    .variant(ButtonVariant::Primary)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.create_automation_from_inputs(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new(a, "btn-refresh-auto", "Refresh")
-                                    .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.load_agents_view_data(
-                                            AgentsView::Automations,
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                            ),
+                        div().flex().gap(s.gap_sm()).child(
+                            Button::new(a, "btn-create-auto", "Create Automation")
+                                .variant(ButtonVariant::Primary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.create_automation_from_inputs(window, cx);
+                                })),
+                        ),
                     ),
             );
 
@@ -417,47 +836,59 @@ impl RedcodeDesktop {
             );
         } else {
             for (idx, auto) in self.automations.iter().enumerate() {
+                let display_name = sanitize_text(auto.name.as_deref().unwrap_or(&auto.id));
+                let schedule = auto.schedule.as_deref().unwrap_or("manual");
+                let prompt_preview =
+                    truncate_chars(&sanitize_text(auto.prompt.as_deref().unwrap_or("")), 72);
+                let status_text = auto.status.as_deref().unwrap_or(if auto.enabled == Some(false) {
+                    "paused"
+                } else {
+                    "active"
+                });
+                let tone = match status_text {
+                    "active" | "running" => Tone::Success,
+                    "paused" | "disabled" => Tone::Warning,
+                    "error" | "failed" => Tone::Danger,
+                    _ => Tone::Info,
+                };
                 root = root.child(
                     Card::new(a).child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap(s.gap_sm())
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        Text::new(
-                                            a,
-                                            auto.name.clone().unwrap_or_else(|| auto.id.clone()),
-                                        )
-                                        .role(TextRole::Body)
-                                        .medium(true),
+                                        Text::new(a, display_name)
+                                            .role(TextRole::Body)
+                                            .medium(true),
                                     )
                                     .child(
-                                        Text::new(
-                                            a,
-                                            format!(
-                                                "{} · {}",
-                                                auto.schedule.as_deref().unwrap_or("manual"),
-                                                truncate_chars(
-                                                    auto.prompt.as_deref().unwrap_or(""),
-                                                    64
-                                                )
-                                            ),
-                                        )
-                                        .role(TextRole::Caption)
-                                        .muted(true),
+                                        Text::new(a, prompt_preview)
+                                            .role(TextRole::Caption)
+                                            .muted(true),
                                     ),
                             )
                             .child(
-                                Badge::new(
-                                    a,
-                                    SharedString::from(format!("auto-st-{idx}")),
-                                    auto.status.clone().unwrap_or_else(|| "active".into()),
-                                )
-                                .tone(Tone::Info),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(Pill::new(a, schedule.to_owned()).tone(Tone::Neutral))
+                                    .child(
+                                        Badge::new(
+                                            a,
+                                            SharedString::from(format!("auto-st-{idx}")),
+                                            status_text.to_owned(),
+                                        )
+                                        .tone(tone),
+                                    ),
                             ),
                     ),
                 );
@@ -477,15 +908,76 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "Unified Inbox")
                     .eyebrow("EXECUTION")
-                    .description("Every pending permission, checkpoint, and decision form across sessions."),
+                    .description(
+                        "Every pending permission, checkpoint, and decision form across sessions.",
+                    )
+                    .action(
+                        Button::new(a, "btn-refresh-inbox", "Refresh Inbox")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Inbox, window, cx);
+                            })),
+                    ),
             )
             .child(
-                Button::new(a, "btn-refresh-inbox", "Refresh Inbox")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.load_agents_view_data(AgentsView::Inbox, window, cx);
-                    })),
+                MetricStrip::new(a, "inbox-metrics", "Pending approvals")
+                    .child(KpiCard::new(
+                        a,
+                        "kpi-ibx-perm",
+                        "Pending Permissions",
+                        self.global_permissions.len().to_string(),
+                    ))
+                    .child(KpiCard::new(
+                        a,
+                        "kpi-ibx-form",
+                        "Decision Forms",
+                        self.global_forms.len().to_string(),
+                    )),
+            )
+            .child(
+                Card::new(a).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(s.gap_sm())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    Text::new(a, "Auto-approve Tool Permissions")
+                                        .role(TextRole::Body)
+                                        .medium(true),
+                                )
+                                .child(
+                                    Text::new(
+                                        a,
+                                        "Automatically accept incoming tool permission prompts while enabled.",
+                                    )
+                                    .role(TextRole::Caption)
+                                    .muted(true),
+                                ),
+                        )
+                        .child(
+                            Switch::new(
+                                a,
+                                "hub-inbox-auto-approve",
+                                if self.auto_approve {
+                                    "Enabled"
+                                } else {
+                                    "Manual"
+                                },
+                                self.auto_approve,
+                            )
+                            .on_change(cx.listener(|app, checked: &bool, window, cx| {
+                                if app.auto_approve != *checked {
+                                    app.toggle_auto_approve(window, cx);
+                                }
+                            })),
+                        ),
+                ),
             );
 
         if self.global_permissions.is_empty() && self.global_forms.is_empty() {
@@ -500,6 +992,10 @@ impl RedcodeDesktop {
                 let rid = perm.id.clone();
                 let rid_deny = rid.clone();
                 let sid_deny = sid.clone();
+                let detail = match perm.message.as_deref() {
+                    Some(msg) => sanitize_text(msg),
+                    None => sanitize_text(&perm.resources.join(", ")),
+                };
                 root = root.child(
                     Card::new(a).child(
                         div()
@@ -509,27 +1005,24 @@ impl RedcodeDesktop {
                             .gap(s.gap_sm())
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        Text::new(a, format!("Permission · {}", perm.action))
-                                            .role(TextRole::Body)
-                                            .medium(true),
-                                    )
-                                    .child(
                                         Text::new(
                                             a,
-                                            perm.message
-                                                .clone()
-                                                .unwrap_or_else(|| perm.resources.join(", ")),
+                                            format!("Permission · {}", sanitize_text(&perm.action)),
                                         )
-                                        .role(TextRole::Caption)
-                                        .muted(true),
-                                    ),
+                                        .role(TextRole::Body)
+                                        .medium(true),
+                                    )
+                                    .child(Text::new(a, detail).role(TextRole::Caption).muted(true)),
                             )
                             .child(
                                 div()
                                     .flex()
+                                    .items_center()
                                     .gap(px(4.))
                                     .child(
                                         Button::new(
@@ -586,45 +1079,49 @@ impl RedcodeDesktop {
 
             for form in &self.global_forms {
                 let sid = form.session_id.clone();
+                let kind_label = form.kind().unwrap_or("form");
                 root = root.child(
                     Card::new(a).child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap(s.gap_sm())
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        Text::new(a, form.title.clone())
+                                        Text::new(a, sanitize_text(&form.title))
                                             .role(TextRole::Body)
                                             .medium(true),
                                     )
                                     .child(
-                                        Text::new(
-                                            a,
-                                            format!(
-                                                "{} · session {}",
-                                                form.kind().unwrap_or("form"),
-                                                form.session_id
-                                            ),
-                                        )
-                                        .role(TextRole::Caption)
-                                        .muted(true),
+                                        Text::new(a, format!("Session {}", form.session_id))
+                                            .role(TextRole::Caption)
+                                            .muted(true),
                                     ),
                             )
                             .child(
-                                Button::new(
-                                    a,
-                                    SharedString::from(format!("ibx-form-{}", form.id)),
-                                    "Answer in Session →",
-                                )
-                                .variant(ButtonVariant::Primary)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    app.select_session(sid.clone(), window, cx);
-                                })),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(Pill::new(a, kind_label.to_owned()).tone(Tone::Warning))
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("ibx-form-{}", form.id)),
+                                            "Answer in Session →",
+                                        )
+                                        .variant(ButtonVariant::Primary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.select_session(sid.clone(), window, cx);
+                                        })),
+                                    ),
                             ),
                     ),
                 );
@@ -645,17 +1142,36 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "External Agent Harnesses (Claude, Codex, ACP)")
                     .eyebrow("EXECUTION")
-                    .description("Probe providers, verify authentication, and control active harness runs."),
+                    .description(
+                        "Probe providers, verify authentication, and control active harness runs.",
+                    )
+                    .action(
+                        Button::new(a, "btn-refresh-harness", "Refresh")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Harness, window, cx);
+                            })),
+                    ),
             )
             .child(self.render_harness_launch_card(a, cx));
 
         let Some(snap) = self.harnesses.as_ref() else {
             return root
-                .child(EmptyState::new(
-                    a,
-                    "hub-harness-empty",
-                    "Harness registry not loaded",
-                ))
+                .child(
+                    EmptyState::new(a, "hub-harness-empty", "Harness registry not loaded")
+                        .description(
+                            "Probe connected providers to inspect installed CLI agents and active runs.",
+                        )
+                        .action(
+                            Button::new(a, "btn-refresh-harness-empty", "Load Harnesses")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.load_agents_view_data(AgentsView::Harness, window, cx);
+                                })),
+                        ),
+                )
                 .into_any_element();
         };
 
@@ -664,6 +1180,21 @@ impl RedcodeDesktop {
                 .id
                 .clone()
                 .unwrap_or_else(|| harness_driver_label(prov.driver).to_lowercase());
+            let title = sanitize_text(prov.label.as_deref().unwrap_or(&prov.executable));
+            let detail_line = format!(
+                "{} · {} · {}",
+                harness_driver_label(prov.driver),
+                sanitize_text(&prov.executable),
+                sanitize_text(prov.version.as_deref().unwrap_or("unprobed"))
+            );
+            let auth_pill = prov.authenticated.map(|auth| {
+                if auth {
+                    ("Authenticated", Tone::Success)
+                } else {
+                    ("Auth required", Tone::Warning)
+                }
+            });
+
             root = root.child(
                 Card::new(a).child(
                     div()
@@ -673,37 +1204,32 @@ impl RedcodeDesktop {
                         .gap(s.gap_sm())
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
+                                .child(Text::new(a, title).role(TextRole::Body).medium(true))
                                 .child(
-                                    Text::new(
-                                        a,
-                                        prov.label
-                                            .clone()
-                                            .unwrap_or_else(|| prov.executable.clone()),
-                                    )
-                                    .role(TextRole::Body)
-                                    .medium(true),
+                                    Text::new(a, detail_line)
+                                        .role(TextRole::Caption)
+                                        .muted(true),
                                 )
-                                .child(
-                                    Text::new(
-                                        a,
-                                        format!(
-                                            "{} · {} · {}",
-                                            harness_driver_label(prov.driver),
-                                            prov.executable,
-                                            prov.version.as_deref().unwrap_or("unprobed")
-                                        ),
+                                .when_some(prov.detail.as_deref(), |col, note| {
+                                    col.child(
+                                        Text::new(a, truncate_chars(&sanitize_text(note), 96))
+                                            .role(TextRole::Caption)
+                                            .muted(true),
                                     )
-                                    .role(TextRole::Caption)
-                                    .muted(true),
-                                ),
+                                }),
                         )
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
+                                .when_some(auth_pill, |row, (label, tone)| {
+                                    row.child(Pill::new(a, label).tone(tone))
+                                })
                                 .child(
                                     StatusIndicator::new(
                                         a,
@@ -740,35 +1266,75 @@ impl RedcodeDesktop {
             root = root.child(Eyebrow::new(a, "Active Harness Runs"));
             for (idx, run) in snap.runs.iter().enumerate() {
                 let rid = run.id.clone();
+                let run_cmd = format!(
+                    "{} {}",
+                    harness_driver_label(run.driver),
+                    directory_basename(&run.directory)
+                );
+                let job_label = monitor_label(MonitorDescriptor {
+                    id: &run.id,
+                    command: &run_cmd,
+                });
+                let state_tone = match run.state.as_str() {
+                    "running" | "active" => Tone::Success,
+                    "failed" | "error" => Tone::Danger,
+                    "queued" | "waiting" => Tone::Warning,
+                    _ => Tone::Info,
+                };
                 root = root.child(
                     Card::new(a).child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap(s.gap_sm())
                             .child(
-                                Text::new(
-                                    a,
-                                    format!(
-                                        "{} · {} ({})",
-                                        harness_driver_label(run.driver),
-                                        directory_basename(&run.directory),
-                                        run.state
-                                    ),
-                                )
-                                .role(TextRole::Body),
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        Text::new(a, job_label)
+                                            .role(TextRole::Body)
+                                            .medium(true),
+                                    )
+                                    .when_some(run.model.as_deref(), |col, model| {
+                                        col.child(
+                                            Text::new(a, format!("Model: {}", sanitize_text(model)))
+                                                .role(TextRole::Caption)
+                                                .muted(true),
+                                        )
+                                    }),
                             )
                             .child(
-                                Button::new(
-                                    a,
-                                    SharedString::from(format!("btn-int-hrun-{idx}")),
-                                    "Interrupt",
-                                )
-                                .variant(ButtonVariant::Ghost)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    app.interrupt_harness_run_action(rid.clone(), window, cx);
-                                })),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(Pill::new(a, run.state.clone()).tone(state_tone))
+                                    .when(run.queued > 0, |row| {
+                                        row.child(
+                                            Pill::new(a, format!("{} queued", run.queued))
+                                                .tone(Tone::Warning),
+                                        )
+                                    })
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("btn-int-hrun-{idx}")),
+                                            "Interrupt",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.interrupt_harness_run_action(
+                                                rid.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    ),
                             ),
                     ),
                 );
@@ -777,7 +1343,7 @@ impl RedcodeDesktop {
         root.into_any_element()
     }
 
-    // ---------- 6. usage (BarChart + KpiCard + MetricStrip) ----------
+    // ---------- 6. usage (BarChart + KpiCard + MetricStrip + UsageMeter) ----------
     fn render_agents_usage(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
         let total_cost: f64 = self.sessions.iter().filter_map(|ses| ses.cost).sum();
@@ -785,6 +1351,16 @@ impl RedcodeDesktop {
             .sessions
             .iter()
             .filter_map(|ses| ses.tokens.as_ref().map(|t| t.total()))
+            .sum();
+        let cache_read_tokens: f64 = self
+            .sessions
+            .iter()
+            .filter_map(|ses| ses.tokens.as_ref().map(|t| t.cache.read))
+            .sum();
+        let output_tokens: f64 = self
+            .sessions
+            .iter()
+            .filter_map(|ses| ses.tokens.as_ref().map(|t| t.output + t.reasoning))
             .sum();
 
         let categories: Vec<BarCategory> = self
@@ -794,7 +1370,7 @@ impl RedcodeDesktop {
             .take(8)
             .map(|ses| {
                 BarCategory::new(
-                    truncate_chars(&session_display_title(ses), 12),
+                    truncate_chars(&sanitize_text(&session_display_title(ses)), 12),
                     ses.cost.unwrap_or(0.0),
                 )
             })
@@ -808,7 +1384,15 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "Usage & Cost Analytics")
                     .eyebrow("EXECUTION")
-                    .description("Real-time session spend, token volume, and daemon statistics."),
+                    .description("Real-time session spend, token volume, and daemon statistics.")
+                    .action(
+                        Button::new(a, "btn-refresh-usage", "Refresh Server Stats")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Usage, window, cx);
+                            })),
+                    ),
             )
             .child(
                 MetricStrip::new(a, "usage-metrics", "Usage summary")
@@ -832,12 +1416,36 @@ impl RedcodeDesktop {
                     )),
             )
             .child(
-                Button::new(a, "btn-refresh-usage", "Refresh Server Stats")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.load_agents_view_data(AgentsView::Usage, window, cx);
-                    })),
+                Card::new(a)
+                    .child(Eyebrow::new(a, "Token Efficiency"))
+                    .child(
+                        UsageMeter::new(
+                            a,
+                            "usage-cache-meter",
+                            "Prompt Cache Reuse",
+                            cache_read_tokens,
+                            total_tokens.max(1.0),
+                        )
+                        .summary(format!(
+                            "{:.1}k / {:.1}k tokens",
+                            cache_read_tokens / 1000.0,
+                            total_tokens / 1000.0
+                        )),
+                    )
+                    .child(
+                        UsageMeter::new(
+                            a,
+                            "usage-output-meter",
+                            "Output & Reasoning Share",
+                            output_tokens,
+                            total_tokens.max(1.0),
+                        )
+                        .summary(format!(
+                            "{:.1}k / {:.1}k tokens",
+                            output_tokens / 1000.0,
+                            total_tokens / 1000.0
+                        )),
+                    ),
             );
 
         if !categories.is_empty() {
@@ -850,14 +1458,12 @@ impl RedcodeDesktop {
         }
 
         if let Some(ref stats) = self.session_stats {
-            let pretty = serde_json::to_string_pretty(stats).unwrap_or_default();
             root = root
                 .child(Eyebrow::new(a, "Server Usage Stats (/experimental/session/stats)"))
-                .child(CodeBlock::new(
-                    a,
-                    "usage-stats-json",
-                    pretty.chars().take(4000).collect::<String>(),
-                ));
+                .child(
+                    CodeBlock::new(a, "usage-stats-json", sanitize_json_pretty(stats, 4000))
+                        .language("json"),
+                );
         }
 
         root.into_any_element()
@@ -866,12 +1472,7 @@ impl RedcodeDesktop {
     // ---------- 7. project-environments ----------
     fn render_agents_project_envs(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let pretty = self
-            .project_envs
-            .as_ref()
-            .and_then(|v| serde_json::to_string_pretty(v).ok())
-            .unwrap_or_else(|| "Click Refresh to inspect project environment recipes.".into());
-        div()
+        let mut root = div()
             .max_w(px(960.))
             .flex()
             .flex_col()
@@ -879,33 +1480,53 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "Project Environments")
                     .eyebrow("WORKSPACES")
-                    .description("Per-project setup recipes and environment variables."),
-            )
-            .child(
-                Button::new(a, "btn-refresh-penv", "Refresh")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.load_agents_view_data(AgentsView::ProjectEnvironments, window, cx);
-                    })),
-            )
-            .child(CodeBlock::new(
-                a,
-                "proj-envs-json",
-                pretty.chars().take(5000).collect::<String>(),
-            ))
-            .into_any_element()
+                    .description(
+                        "Per-project setup recipes and redacted environment variable snapshots.",
+                    )
+                    .action(
+                        Button::new(a, "btn-refresh-penv", "Refresh")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(
+                                    AgentsView::ProjectEnvironments,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
+            );
+
+        if let Some(ref envs) = self.project_envs {
+            root = root.child(
+                CodeBlock::new(a, "proj-envs-json", sanitize_json_pretty(envs, 5000))
+                    .language("json"),
+            );
+        } else {
+            root = root.child(
+                EmptyState::new(a, "penv-empty", "Project environments not loaded")
+                    .description("Click Refresh to inspect project environment recipes (secrets automatically redacted).")
+                    .action(
+                        Button::new(a, "btn-refresh-penv-empty", "Load Project Environments")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(
+                                    AgentsView::ProjectEnvironments,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
+            );
+        }
+        root.into_any_element()
     }
 
     // ---------- 8. environments (Worker environments) ----------
     fn render_agents_worker_envs(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let pretty = self
-            .worker_envs
-            .as_ref()
-            .and_then(|v| serde_json::to_string_pretty(v).ok())
-            .unwrap_or_else(|| "Click Refresh to inspect worker execution environments.".into());
-        div()
+        let mut root = div()
             .max_w(px(960.))
             .flex()
             .flex_col()
@@ -913,22 +1534,39 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "Worker Execution Environments")
                     .eyebrow("WORKSPACES")
-                    .description("Container and host environments registered for remote offload."),
-            )
-            .child(
-                Button::new(a, "btn-refresh-wenv", "Refresh")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.load_agents_view_data(AgentsView::Environments, window, cx);
-                    })),
-            )
-            .child(CodeBlock::new(
-                a,
-                "worker-envs-json",
-                pretty.chars().take(5000).collect::<String>(),
-            ))
-            .into_any_element()
+                    .description(
+                        "Container and host environments registered for remote offload (secrets redacted).",
+                    )
+                    .action(
+                        Button::new(a, "btn-refresh-wenv", "Refresh")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Environments, window, cx);
+                            })),
+                    ),
+            );
+
+        if let Some(ref envs) = self.worker_envs {
+            root = root.child(
+                CodeBlock::new(a, "worker-envs-json", sanitize_json_pretty(envs, 5000))
+                    .language("json"),
+            );
+        } else {
+            root = root.child(
+                EmptyState::new(a, "wenv-empty", "Worker environments not loaded")
+                    .description("Click Refresh to inspect registered worker execution environments.")
+                    .action(
+                        Button::new(a, "btn-refresh-wenv-empty", "Load Worker Environments")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Environments, window, cx);
+                            })),
+                    ),
+            );
+        }
+        root.into_any_element()
     }
 
     // ---------- 9. worktrees ----------
@@ -942,7 +1580,15 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "Git Worktrees")
                     .eyebrow("WORKSPACES")
-                    .description("Create and switch isolated Git worktrees for parallel agents."),
+                    .description("Create and switch isolated Git worktrees for parallel agents.")
+                    .action(
+                        Button::new(a, "btn-refresh-wt", "Refresh")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Worktrees, window, cx);
+                            })),
+                    ),
             )
             .child(
                 Card::new(a).child(
@@ -962,60 +1608,83 @@ impl RedcodeDesktop {
                                 .on_click(cx.listener(|app, _, window, cx| {
                                     app.create_worktree_from_input(window, cx);
                                 })),
-                        )
-                        .child(
-                            Button::new(a, "btn-refresh-wt", "Refresh")
-                                .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.load_agents_view_data(AgentsView::Worktrees, window, cx);
-                                })),
                         ),
                 ),
             );
 
         if self.worktrees.is_empty() {
-            root = root.child(EmptyState::new(a, "wt-empty", "No worktrees listed yet"));
+            root = root.child(
+                EmptyState::new(a, "wt-empty", "No worktrees listed yet")
+                    .description("Create an isolated worktree above to run agents in parallel."),
+            );
         } else {
             for (idx, wt) in self.worktrees.iter().enumerate() {
                 let path = wt.path.clone();
+                let safe_path = sanitize_text(&wt.path);
+                let branch = wt
+                    .branch
+                    .as_deref()
+                    .map(sanitize_text)
+                    .unwrap_or_else(|| sanitize_text(&directory_basename(&wt.path)));
                 root = root.child(
                     Card::new(a).child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap(s.gap_sm())
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        Text::new(
-                                            a,
-                                            wt.branch
-                                                .clone()
-                                                .unwrap_or_else(|| directory_basename(&wt.path)),
-                                        )
-                                        .role(TextRole::Body)
-                                        .medium(true),
+                                        Text::new(a, branch)
+                                            .role(TextRole::Body)
+                                            .medium(true),
                                     )
                                     .child(
-                                        Text::new(a, wt.path.clone())
+                                        Text::new(a, safe_path)
                                             .role(TextRole::Code)
                                             .muted(true),
                                     ),
                             )
                             .child(
-                                Button::new(
-                                    a,
-                                    SharedString::from(format!("wt-open-{idx}")),
-                                    "New Session Here",
-                                )
-                                .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    app.create_session_in(Some(path.clone()), None, window, cx);
-                                })),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .when(wt.primary == Some(true), |row| {
+                                        row.child(Pill::new(a, "Primary").tone(Tone::Info))
+                                    })
+                                    .when_some(wt.dirty, |row, dirty| {
+                                        row.child(
+                                            Pill::new(a, if dirty { "Dirty" } else { "Clean" })
+                                                .tone(if dirty {
+                                                    Tone::Warning
+                                                } else {
+                                                    Tone::Success
+                                                }),
+                                        )
+                                    })
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("wt-open-{idx}")),
+                                            "New Session Here",
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.create_session_in(
+                                                Some(path.clone()),
+                                                None,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    ),
                             ),
                     ),
                 );
@@ -1039,12 +1708,27 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "Workers Pool & K8s Reverse Tunnels")
                     .eyebrow("INFRASTRUCTURE")
-                    .description("Offload builds, tests, and reviews across local slots and Raspberry Pi / K8s nodes."),
+                    .description(
+                        "Offload builds, tests, and reviews across local slots and Raspberry Pi / K8s nodes.",
+                    )
+                    .action(
+                        Button::new(a, "btn-refresh-servers", "Refresh")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Servers, window, cx);
+                            })),
+                    ),
             )
             .child(
                 MetricStrip::new(a, "workers-metrics", "Worker pool")
                     .child(KpiCard::new(a, "kpi-w-on", "Online", online.to_string()))
-                    .child(KpiCard::new(a, "kpi-w-tun", "Reverse Tunnels", tunnels.to_string()))
+                    .child(KpiCard::new(
+                        a,
+                        "kpi-w-tun",
+                        "Reverse Tunnels",
+                        tunnels.to_string(),
+                    ))
                     .child(KpiCard::new(a, "kpi-w-bat", "Batches", batches.to_string())),
             )
             .child(
@@ -1065,10 +1749,23 @@ impl RedcodeDesktop {
         if let Some(ref inv) = self.latest_invite {
             let cmd = build_tunnel_connect_command(&self.client.endpoint().url, inv);
             let copy_cmd = cmd.clone();
+            let redacted_preview = sanitize_text(&cmd);
+            let expiry_pill = format_remaining_until(inv.expires_at)
+                .map(|rem| format!("Expires in {rem}"))
+                .unwrap_or_else(|| "Expired".into());
+
             root = root.child(
                 Card::new(a)
-                    .child(Eyebrow::new(a, "Ready-to-run Worker Command"))
-                    .child(CodeBlock::new(a, "hub-tunnel-cmd", cmd))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(Eyebrow::new(a, "Ready-to-run Worker Command (Redacted Preview)"))
+                            .child(Pill::new(a, expiry_pill).tone(Tone::Info)),
+                    )
+                    .child(CodeBlock::new(a, "hub-tunnel-cmd", redacted_preview).language("shell"))
                     .child(
                         Button::new(a, "hub-copy-inv", "Copy Command")
                             .variant(ButtonVariant::Secondary)
@@ -1083,33 +1780,53 @@ impl RedcodeDesktop {
         }
 
         if let Some(snap) = self.workers.as_ref() {
+            if snap.workers.is_empty() && snap.batches.is_empty() {
+                root = root.child(
+                    EmptyState::new(a, "workers-empty", "No workers connected")
+                        .description("Generate a tunnel invite above to attach a remote worker."),
+                );
+            }
             for w in &snap.workers {
-                let wid = w.worker.id().to_owned();
+                let wid = sanitize_text(w.worker.id());
+                let address = sanitize_text(&w.worker.display_address());
                 root = root.child(
                     Card::new(a).child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap(s.gap_sm())
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .flex_col()
                                     .child(Text::new(a, wid).role(TextRole::Body).medium(true))
-                                    .child(
-                                        Text::new(a, w.worker.display_address())
-                                            .role(TextRole::Code)
-                                            .muted(true),
-                                    ),
+                                    .child(Text::new(a, address).role(TextRole::Code).muted(true)),
                             )
                             .child(
-                                StatusIndicator::new(a, w.connection.clone()).tone(
-                                    if w.connection == "online" {
-                                        Tone::Success
-                                    } else {
-                                        Tone::Warning
-                                    },
-                                ),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .when_some(w.platform.clone(), |row, plat| {
+                                        row.child(Pill::new(a, plat).tone(Tone::Neutral))
+                                    })
+                                    .when_some(w.latency_ms, |row, ms| {
+                                        row.child(
+                                            Pill::new(a, format!("{ms:.0} ms")).tone(Tone::Info),
+                                        )
+                                    })
+                                    .child(
+                                        StatusIndicator::new(a, w.connection.clone()).tone(
+                                            if w.connection == "online" {
+                                                Tone::Success
+                                            } else {
+                                                Tone::Warning
+                                            },
+                                        ),
+                                    ),
                             ),
                     ),
                 );
@@ -1117,17 +1834,25 @@ impl RedcodeDesktop {
             if !snap.batches.is_empty() {
                 root = root.child(Eyebrow::new(a, "Worker Batches"));
                 for b in &snap.batches {
+                    let safe_error = b
+                        .error
+                        .as_deref()
+                        .map(sanitize_text)
+                        .unwrap_or_else(|| "None".into());
                     root = root.child(
-                        Card::new(a).child(
-                            PropertyPanel::new(a)
-                                .title(b.id.clone())
-                                .property("Created", b.created_at.clone())
-                                .property("Observing", b.observing.to_string())
-                                .property("Error", b.error.clone().unwrap_or_else(|| "None".into())),
-                        ),
+                        PropertyPanel::new(a)
+                            .title(b.id.clone())
+                            .property("Created", b.created_at.clone())
+                            .property("Observing", b.observing.to_string())
+                            .property("Error", safe_error),
                     );
                 }
             }
+        } else {
+            root = root.child(
+                EmptyState::new(a, "workers-empty", "Worker pool not loaded")
+                    .description("Click Refresh to inspect registered local and tunnel workers."),
+            );
         }
         root.into_any_element()
     }
@@ -1135,12 +1860,7 @@ impl RedcodeDesktop {
     // ---------- 11. hosts (CPU / RAM host resources) ----------
     fn render_agents_hosts(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let pretty = self
-            .host_resources
-            .as_ref()
-            .and_then(|v| serde_json::to_string_pretty(v).ok())
-            .unwrap_or_else(|| "Click Refresh to inspect live host CPU/RAM telemetry.".into());
-        div()
+        let mut root = div()
             .max_w(px(960.))
             .flex()
             .flex_col()
@@ -1148,22 +1868,72 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "Host Resources (CPU & RAM)")
                     .eyebrow("INFRASTRUCTURE")
-                    .description("Live host resource utilization from GET /api/resources."),
-            )
-            .child(
-                Button::new(a, "btn-refresh-hosts", "Refresh Resources")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.load_agents_view_data(AgentsView::Hosts, window, cx);
-                    })),
-            )
-            .child(CodeBlock::new(
-                a,
-                "host-res-json",
-                pretty.chars().take(5000).collect::<String>(),
-            ))
-            .into_any_element()
+                    .description("Live host resource utilization from GET /api/resources.")
+                    .action(
+                        Button::new(a, "btn-refresh-hosts", "Refresh Resources")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Hosts, window, cx);
+                            })),
+                    ),
+            );
+
+        if let Some(ref res) = self.host_resources {
+            let cpu_pct = extract_percent_metric(
+                res,
+                &[
+                    &["cpuPercent"],
+                    &["cpu_percent"],
+                    &["cpu", "percent"],
+                    &["cpu", "usage"],
+                ],
+            );
+            let mem_pct = extract_percent_metric(
+                res,
+                &[
+                    &["memoryPercent"],
+                    &["memory_percent"],
+                    &["memory", "percent"],
+                    &["ram", "percent"],
+                ],
+            );
+            if cpu_pct.is_some() || mem_pct.is_some() {
+                let mut meter_card =
+                    Card::new(a).child(Eyebrow::new(a, "Live Resource Utilization"));
+                if let Some(cpu) = cpu_pct {
+                    meter_card = meter_card.child(
+                        UsageMeter::new(a, "host-cpu-meter", "CPU Utilization", cpu, 100.0)
+                            .summary(format!("{cpu:.1}%")),
+                    );
+                }
+                if let Some(mem) = mem_pct {
+                    meter_card = meter_card.child(
+                        UsageMeter::new(a, "host-mem-meter", "Memory Utilization", mem, 100.0)
+                            .summary(format!("{mem:.1}%")),
+                    );
+                }
+                root = root.child(meter_card);
+            }
+            root = root.child(
+                CodeBlock::new(a, "host-res-json", sanitize_json_pretty(res, 5000))
+                    .language("json"),
+            );
+        } else {
+            root = root.child(
+                EmptyState::new(a, "host-res-empty", "Host telemetry not loaded")
+                    .description("Click Refresh Resources to inspect live host CPU and RAM usage.")
+                    .action(
+                        Button::new(a, "btn-refresh-hosts-empty", "Load Host Telemetry")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_agents_view_data(AgentsView::Hosts, window, cx);
+                            })),
+                    ),
+            );
+        }
+        root.into_any_element()
     }
 
     // ---------- 12. memory (Diagnostics & Heap Captures) ----------
@@ -1177,13 +1947,10 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "Memory Diagnostics & Captures")
                     .eyebrow("INFRASTRUCTURE")
-                    .description("Inspect server heap telemetry and trigger diagnostic captures."),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(s.gap_sm())
-                    .child(
+                    .description(
+                        "Inspect server heap telemetry and trigger redacted diagnostic captures.",
+                    )
+                    .action(
                         Button::new(a, "btn-start-memcap", "Start Memory Capture")
                             .variant(ButtonVariant::Primary)
                             .size(ControlSize::Sm)
@@ -1191,7 +1958,7 @@ impl RedcodeDesktop {
                                 app.start_memory_capture_action(window, cx);
                             })),
                     )
-                    .child(
+                    .action(
                         Button::new(a, "btn-refresh-mem", "Refresh")
                             .variant(ButtonVariant::Secondary)
                             .size(ControlSize::Sm)
@@ -1201,30 +1968,80 @@ impl RedcodeDesktop {
                     ),
             );
 
+        if self.memory_snapshot.is_none() && self.memory_captures.is_empty() {
+            root = root.child(
+                EmptyState::new(a, "mem-empty", "No memory diagnostics loaded")
+                    .description(
+                        "Trigger a heap capture or refresh to inspect live RedCode daemon memory.",
+                    ),
+            );
+        }
+
         if let Some(ref mem) = self.memory_snapshot {
-            let pretty = serde_json::to_string_pretty(mem).unwrap_or_default();
-            root = root.child(CodeBlock::new(
-                a,
-                "mem-snap-json",
-                pretty.chars().take(3000).collect::<String>(),
-            ));
+            root = root.child(
+                CodeBlock::new(a, "mem-snap-json", sanitize_json_pretty(mem, 3000))
+                    .language("json"),
+            );
         }
 
         for (idx, cap) in self.memory_captures.iter().enumerate() {
+            let mut details = Vec::new();
+            if let Some(size) = cap.size_bytes {
+                details.push(format_bytes(size));
+            }
+            if let Some(age) = format_elapsed_since(cap.created) {
+                details.push(format!("{age} ago"));
+            }
+            let status_str = cap.status.clone().unwrap_or_else(|| "done".into());
+            let tone = match status_str.as_str() {
+                "done" | "completed" => Tone::Success,
+                "running" | "capturing" => Tone::Info,
+                "failed" | "error" => Tone::Danger,
+                _ => Tone::Neutral,
+            };
+
             root = root.child(
                 Card::new(a).child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(Text::new(a, cap.id.clone()).role(TextRole::Code))
+                        .gap(s.gap_sm())
                         .child(
-                            Badge::new(
-                                a,
-                                SharedString::from(format!("mcap-{idx}")),
-                                cap.status.clone().unwrap_or_else(|| "done".into()),
-                            )
-                            .tone(Tone::Info),
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    Text::new(a, sanitize_text(&cap.id))
+                                        .role(TextRole::Code)
+                                        .medium(true),
+                                )
+                                .when(!details.is_empty(), |col| {
+                                    col.child(
+                                        Text::new(a, details.join(" · "))
+                                            .role(TextRole::Caption)
+                                            .muted(true),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .when_some(cap.kind.clone(), |row, kind| {
+                                    row.child(Pill::new(a, kind).tone(Tone::Neutral))
+                                })
+                                .child(
+                                    Badge::new(
+                                        a,
+                                        SharedString::from(format!("mcap-{idx}")),
+                                        status_str,
+                                    )
+                                    .tone(tone),
+                                ),
                         ),
                 ),
             );

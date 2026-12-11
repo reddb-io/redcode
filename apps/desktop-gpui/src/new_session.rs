@@ -7,15 +7,20 @@ use crate::app::RedcodeDesktop;
 use crate::composer::{
     ComposerMode, ReasoningMode, agent_mode_description, agent_series_role, primary_writing_modes,
 };
+use crate::engine::{normalize_workspace_key, project_display_name};
 use crate::icons::{
     GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown, icon_button,
 };
-use crate::state::{Page, SettingsSection, directory_basename, truncate_chars};
+use crate::state::{Page, SettingsSection, truncate_chars};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
     base::{Badge, Button, ButtonVariant, Card, Heading, Text, Tone},
     gpui::{
-        component::{input::Textarea, tooltip::Tooltip},
+        component::{
+            Disableable as _, Selectable as _, Sizable as _, Size,
+            button::{Button as KitButton, ButtonVariants as _},
+            input::Textarea,
+        },
         prelude::FluentBuilder as _,
         *,
     },
@@ -41,35 +46,45 @@ impl RedcodeDesktop {
                 .or_else(|| self.sessions.first().map(|s| s.location.directory.clone()))
                 .unwrap_or_else(|| self.new_session_dir_input.read(cx).value().to_string())
         });
-        let project_label = directory_basename(&current_dir);
+        let current_dir_key = normalize_workspace_key(&current_dir);
+        let current_project_name = self.projects.iter().find_map(|pr| {
+            let dir = pr.directory.as_deref().or(pr.worktree.as_deref())?;
+            if normalize_workspace_key(dir) == current_dir_key {
+                pr.name.as_deref()
+            } else {
+                None
+            }
+        });
+        let project_label = project_display_name(&current_dir, current_project_name);
 
-        // Project selector menu
+        // Project selector menu (deduplicated via canonical workspace keys)
         let weak = cx.entity().downgrade();
         let mut proj_actions: Vec<GhostMenuItem> = Vec::new();
-        let mut seen_dirs = std::collections::BTreeSet::new();
+        let mut seen_keys = std::collections::BTreeSet::new();
         for pr in &self.projects {
-            if let Some(dir) = pr.directory.clone().or_else(|| pr.worktree.clone())
-                && seen_dirs.insert(dir.clone())
-            {
-                let w = weak.clone();
-                let name = pr
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| directory_basename(&dir));
-                let mark = if dir == current_dir { "✓ " } else { "" };
-                proj_actions.push(GhostMenuItem::new(format!("{mark}{name}"), move |window, cx| {
-                    let _ = w.update(cx, |app, cx| {
-                        app.select_draft_directory(dir.clone(), window, cx);
-                    });
-                }));
+            if let Some(dir) = pr.directory.clone().or_else(|| pr.worktree.clone()) {
+                let key = normalize_workspace_key(&dir);
+                let is_current = key == current_dir_key;
+                if seen_keys.insert(key) {
+                    let w = weak.clone();
+                    let name = project_display_name(&dir, pr.name.as_deref());
+                    let mark = if is_current { "✓ " } else { "" };
+                    proj_actions.push(GhostMenuItem::new(format!("{mark}{name}"), move |window, cx| {
+                        let _ = w.update(cx, |app, cx| {
+                            app.select_draft_directory(dir.clone(), window, cx);
+                        });
+                    }));
+                }
             }
         }
         for ses in &self.sessions {
             let dir = ses.location.directory.clone();
-            if seen_dirs.insert(dir.clone()) {
+            let key = normalize_workspace_key(&dir);
+            let is_current = key == current_dir_key;
+            if seen_keys.insert(key) {
                 let w = weak.clone();
-                let name = directory_basename(&dir);
-                let mark = if dir == current_dir { "✓ " } else { "" };
+                let name = project_display_name(&dir, None);
+                let mark = if is_current { "✓ " } else { "" };
                 proj_actions.push(GhostMenuItem::new(format!("{mark}{name}"), move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
                         app.select_draft_directory(dir.clone(), window, cx);
@@ -124,13 +139,11 @@ impl RedcodeDesktop {
         ];
         for wt in &self.worktrees {
             let wt_dir = wt.path.clone();
-            let wt_label = wt
-                .branch
-                .clone()
-                .unwrap_or_else(|| directory_basename(&wt_dir));
+            let wt_key = normalize_workspace_key(&wt_dir);
+            let wt_label = project_display_name(&wt_dir, wt.branch.as_deref());
             let is_cur = matches!(
                 &self.draft_workspace,
-                DraftWorkspaceTarget::ExistingWorktree(d) if d == &wt_dir
+                DraftWorkspaceTarget::ExistingWorktree(d) if normalize_workspace_key(d) == wt_key
             );
             let w = weak.clone();
             ws_actions.push(GhostMenuItem::new(
@@ -151,7 +164,10 @@ impl RedcodeDesktop {
             DraftWorkspaceTarget::Local => "Local".to_owned(),
             DraftWorkspaceTarget::CreateWorktree => "New worktree".to_owned(),
             DraftWorkspaceTarget::ExistingWorktree(d) => {
-                format!("Worktree · {}", truncate_chars(&directory_basename(d), 18))
+                format!(
+                    "Worktree · {}",
+                    truncate_chars(&project_display_name(d, None), 18)
+                )
             }
         };
 
@@ -283,15 +299,21 @@ impl RedcodeDesktop {
             )
         });
 
-        // 5-mode quick pill strip so the user can see & switch all 5 writing modes at a glance
+        // 5-mode quick pill strip built on canonical DS KitButton
         let mut mode_strip = div().flex().flex_wrap().items_center().gap(px(6.));
         for (id, name) in modes.iter().take(6) {
             let selected = id == &agent;
             let dot_color = a.series_color(agent_series_role(id)).gpui();
             let id_click = id.clone();
             mode_strip = mode_strip.child(
-                div()
-                    .id(SharedString::from(format!("draft-mode-{id}")))
+                KitButton::new(SharedString::from(format!("draft-mode-{id}")))
+                    .outline()
+                    .compact()
+                    .with_size(Size::XSmall)
+                    .selected(selected)
+                    .toggled(selected)
+                    .accessibility_label(format!("{name} mode: {}", agent_mode_description(id)))
+                    .tooltip(agent_mode_description(id))
                     .h(px(28.))
                     .px(px(10.))
                     .rounded(a.radius())
@@ -306,25 +328,30 @@ impl RedcodeDesktop {
                     } else {
                         p.raised.gpui()
                     })
-                    .hover(|st| st.bg(p.hover.gpui()))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .cursor_pointer()
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.draft_agent = id_click.clone();
                         cx.notify();
                     }))
-                    .child(div().size(px(7.)).rounded_full().bg(dot_color))
                     .child(
-                        Text::new(a, name.clone())
-                            .role(TextRole::Caption)
-                            .medium(selected)
-                            .muted(!selected),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().size(px(7.)).flex_none().rounded_full().bg(dot_color))
+                            .child(
+                                Text::new(a, name.clone())
+                                    .role(TextRole::Caption)
+                                    .medium(selected)
+                                    .muted(!selected),
+                            ),
                     ),
             );
         }
 
+        let is_shell_mode = self.composer_mode == ComposerMode::Shell;
+        let has_draft = !self.composer_input.read(cx).value().trim().is_empty()
+            || !self.composer_comments.is_empty()
+            || !self.composer_attachments.is_empty();
         let no_providers = self.providers.is_empty();
 
         div()
@@ -395,21 +422,22 @@ impl RedcodeDesktop {
                             .child(
                                 div()
                                     .w_full()
-                                    .rounded(px(14.))
+                                    .rounded(px(18.))
                                     .bg(p.sunken.gpui())
                                     .border_1()
                                     .border_color(tinted_border)
-                                    .px(px(12.))
-                                    .pt(px(9.))
-                                    .pb(px(7.))
+                                    .px(px(14.))
+                                    .pt(px(11.))
+                                    .pb(px(8.))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(4.))
+                                    .gap(px(6.))
                                     .child(
                                         div()
                                             .id("draft-composer-editor-box")
-                                            .min_h(px(24.))
+                                            .min_h(px(36.))
                                             .px(px(2.))
+                                            .py(px(2.))
                                             .cursor_text()
                                             .on_click(cx.listener(|app, _, window, cx| {
                                                 app.composer_input.update(cx, |st, cx| {
@@ -419,10 +447,10 @@ impl RedcodeDesktop {
                                             .flex()
                                             .items_start()
                                             .gap(px(6.))
-                                            .when(self.composer_mode == ComposerMode::Shell, |row| {
+                                            .when(is_shell_mode, |row| {
                                                 row.child(
                                                     div()
-                                                        .pt(px(1.))
+                                                        .pt(px(2.))
                                                         .text_size(a.text_size(TextRole::Code))
                                                         .font_weight(FontWeight::BOLD)
                                                         .text_color(p.primary.gpui())
@@ -432,12 +460,22 @@ impl RedcodeDesktop {
                                             .child(
                                                 div().flex_1().min_w_0().child(
                                                     Textarea::new(&self.composer_input)
+                                                        .aria_label(if is_shell_mode {
+                                                            "Shell command input"
+                                                        } else {
+                                                            "New session prompt composer"
+                                                        })
                                                         .appearance(false)
                                                         .bordered(false)
                                                         .px_0()
-                                                        .py_0()
+                                                        .py(px(2.))
+                                                        .min_h(px(36.))
                                                         .w_full()
-                                                        .text_size(a.text_size(TextRole::Body)),
+                                                        .text_size(a.text_size(if is_shell_mode {
+                                                            TextRole::Code
+                                                        } else {
+                                                            TextRole::Body
+                                                        })),
                                                 ),
                                             ),
                                     )
@@ -505,23 +543,22 @@ impl RedcodeDesktop {
                                                         reasoning_actions,
                                                     )),
                                             )
-                                            .child(
-                                                div()
-                                                    .id("btn-draft-launch")
+                                            .child({
+                                                let launch_btn = KitButton::new("btn-draft-launch")
+                                                    .primary()
+                                                    .compact()
+                                                    .with_size(Size::Size(px(28.)))
                                                     .size(px(28.))
+                                                    .p_0()
+                                                    .rounded(px(999.))
                                                     .rounded_full()
-                                                    .bg(p.primary.gpui())
-                                                    .text_color(p.on_primary.gpui())
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .cursor_pointer()
-                                                    .tooltip(|w, cx| {
-                                                        Tooltip::new(
-                                                            "Create session & send prompt (Enter)",
-                                                        )
-                                                        .build(w, cx)
-                                                    })
+                                                    .disabled(self.preparing_worktree)
+                                                    .accessibility_label(
+                                                        "Create session and send prompt",
+                                                    )
+                                                    .tooltip(
+                                                        "Create session & send prompt (Enter)",
+                                                    )
                                                     .on_click(cx.listener(
                                                         |app, _, window, cx| {
                                                             app.submit_new_session_draft(
@@ -529,8 +566,19 @@ impl RedcodeDesktop {
                                                             );
                                                         },
                                                     ))
-                                                    .child(RcIcon::ArrowUp.render(px(15.))),
-                                            ),
+                                                    .child(RcIcon::ArrowUp.render(px(15.)));
+                                                if has_draft {
+                                                    launch_btn
+                                                        .bg(p.primary.gpui())
+                                                        .border_color(p.primary.gpui())
+                                                        .text_color(p.on_primary.gpui())
+                                                } else {
+                                                    launch_btn
+                                                        .bg(p.ink.gpui())
+                                                        .border_color(p.ink.gpui())
+                                                        .text_color(p.canvas.gpui())
+                                                }
+                                            }),
                                     ),
                             )
                             // Project + Workspace + Branch bar directly below composer (1:1 with new-session/view.react.tsx)

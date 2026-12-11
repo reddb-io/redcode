@@ -5,29 +5,44 @@
 //! 4. Day-grouped Sessions List (Today, Yesterday, This week, Older) with quick actions.
 
 use crate::app::RedcodeDesktop;
+use crate::engine::{format_elapsed_ms, normalize_workspace_key, project_display_name};
 use crate::icons::{GhostMenuItem, RcIcon, ghost_chip_dropdown, icon_button};
 use crate::state::{
-    AgentsView, ConnectionState, Page, directory_basename, format_relative_age, monogram,
-    online_worker_count, session_display_title, truncate_chars,
+    AgentsView, ConnectionState, Page, format_relative_age, monogram, online_worker_count,
+    session_display_title, truncate_chars,
 };
 use redcode_client::SessionInfo;
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
-    base::{Badge, Button, ButtonVariant, Card, Eyebrow, Heading, StatusIndicator, Text, Tone},
+    app::PageHeading,
+    base::{
+        Badge, Button, ButtonVariant, Card, CardPadding, EmptyState, EmptyStateSize, Eyebrow,
+        StatusIndicator, Text, Tone,
+    },
     data::{KpiCard, MetricStrip},
-    gpui::{prelude::FluentBuilder as _, *},
+    gpui::{
+        component::{
+            Sizable as _, Size,
+            button::{Button as KitButton, ButtonVariants as _},
+        },
+        prelude::FluentBuilder as _,
+        *,
+    },
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-fn session_day_bucket(epoch_ms: Option<u64>) -> &'static str {
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn session_day_bucket(epoch_ms: Option<u64>, now_ms: u64) -> &'static str {
     let Some(ms) = epoch_ms else {
         return "Older";
     };
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(ms);
     let age_secs = now_ms.saturating_sub(ms) / 1000;
     if age_secs < 86_400 {
         "Today"
@@ -45,16 +60,35 @@ impl RedcodeDesktop {
         let p = a.palette();
         let s = a.spatial();
         let weak = cx.entity().downgrade();
+        let now_ms = now_epoch_ms();
 
-        // 1. Project Scope Filter Menu
-        let mut scope_dirs: Vec<String> = Vec::new();
-        for ses in &self.sessions {
-            if !scope_dirs.contains(&ses.location.directory) {
-                scope_dirs.push(ses.location.directory.clone());
+        // Map normalized workspace keys -> explicit project names from `self.projects`
+        let mut project_names: BTreeMap<String, String> = BTreeMap::new();
+        for pr in &self.projects {
+            if let Some(dir) = pr.directory.as_deref().or(pr.worktree.as_deref())
+                && let Some(name) = pr.name.as_deref()
+                && !name.is_empty()
+            {
+                project_names.insert(normalize_workspace_key(dir), name.to_owned());
             }
         }
+
+        // 1. Project Scope Filter Menu (deduplicated via canonical workspace keys)
+        let mut seen_scope_keys: BTreeSet<String> = BTreeSet::new();
+        let mut scope_dirs: Vec<(String, String)> = Vec::new();
+        for ses in &self.sessions {
+            let key = normalize_workspace_key(&ses.location.directory);
+            if seen_scope_keys.insert(key.clone()) {
+                scope_dirs.push((key, ses.location.directory.clone()));
+            }
+        }
+        let active_scope_key = self
+            .home_project_scope
+            .as_deref()
+            .map(normalize_workspace_key);
+
         let mut scope_actions = vec![GhostMenuItem::new(
-            if self.home_project_scope.is_none() {
+            if active_scope_key.is_none() {
                 "✓ All projects"
             } else {
                 "All projects"
@@ -69,11 +103,11 @@ impl RedcodeDesktop {
                 }
             },
         )];
-        for dir in &scope_dirs {
+        for (key, dir) in &scope_dirs {
             let w = weak.clone();
             let d = dir.clone();
-            let label = directory_basename(dir);
-            let mark = if self.home_project_scope.as_deref() == Some(dir.as_str()) {
+            let label = project_display_name(dir, project_names.get(key).map(String::as_str));
+            let mark = if active_scope_key.as_deref() == Some(key.as_str()) {
                 "✓ "
             } else {
                 ""
@@ -89,7 +123,10 @@ impl RedcodeDesktop {
         let scope_label = self
             .home_project_scope
             .as_deref()
-            .map(directory_basename)
+            .map(|dir| {
+                let key = normalize_workspace_key(dir);
+                project_display_name(dir, project_names.get(&key).map(String::as_str))
+            })
             .unwrap_or_else(|| "All projects".into());
 
         // Filter sessions by project scope + drilldown
@@ -97,8 +134,8 @@ impl RedcodeDesktop {
             .sessions
             .iter()
             .filter(|ses| {
-                if let Some(ref dir) = self.home_project_scope
-                    && &ses.location.directory != dir
+                if let Some(scope_key) = active_scope_key.as_deref()
+                    && normalize_workspace_key(&ses.location.directory) != scope_key
                 {
                     return false;
                 }
@@ -301,14 +338,14 @@ impl RedcodeDesktop {
                 scope_dirs.len().to_string(),
             ));
 
-        // Section 4: Day-grouped Sessions List
-        let mut sessions_col = div().flex().flex_col().gap(s.gap_sm());
+        // Section 4: Day-grouped Sessions List (canonical DS Card + KitButton rows)
+        let mut sessions_col = div().flex().flex_col().gap(s.gap_md());
         let buckets = ["Today", "Yesterday", "This week", "Older"];
         for bucket in buckets {
             let matching: Vec<&&SessionInfo> = filtered_sessions
                 .iter()
                 .filter(|s| {
-                    session_day_bucket(s.time.as_ref().and_then(|t| t.updated.or(t.created)))
+                    session_day_bucket(s.time.as_ref().and_then(|t| t.updated.or(t.created)), now_ms)
                         == bucket
                 })
                 .take(15)
@@ -317,6 +354,9 @@ impl RedcodeDesktop {
                 continue;
             }
             sessions_col = sessions_col.child(Eyebrow::new(a, bucket));
+            let mut bucket_card = Card::new(a)
+                .id(SharedString::from(format!("home-bucket-{bucket}")))
+                .padding(CardPadding::Sm);
             for ses in matching {
                 let sid = ses.id.clone();
                 let sid_open = sid.clone();
@@ -324,123 +364,197 @@ impl RedcodeDesktop {
                 let running = self.active_sessions.contains(&sid);
                 let attention = self.attention_sessions.contains(&sid);
                 let title = truncate_chars(&session_display_title(ses), 46);
-                let proj = directory_basename(&ses.location.directory);
+                let proj_key = normalize_workspace_key(&ses.location.directory);
+                let proj = project_display_name(
+                    &ses.location.directory,
+                    project_names.get(&proj_key).map(String::as_str),
+                );
                 let age = format_relative_age(
                     ses.time.as_ref().and_then(|t| t.updated.or(t.created)),
                 );
                 let agent_name = ses.agent.clone().unwrap_or_else(|| "build".into());
-                sessions_col = sessions_col.child(
+                let running_label = ses
+                    .time
+                    .as_ref()
+                    .and_then(|t| t.updated.or(t.created))
+                    .map(|ts| {
+                        format!(
+                            "Running · {}",
+                            format_elapsed_ms(now_ms.saturating_sub(ts) as i64)
+                        )
+                    })
+                    .unwrap_or_else(|| "Running".into());
+                let duration_label = ses.time.as_ref().and_then(|t| match (t.created, t.updated) {
+                    (Some(c), Some(u)) if u > c => {
+                        Some(format_elapsed_ms(u.saturating_sub(c) as i64))
+                    }
+                    _ => None,
+                });
+                let subtitle = match duration_label {
+                    Some(dur) => format!("{proj} · {agent_name} · {dur}"),
+                    None => format!("{proj} · {agent_name}"),
+                };
+
+                bucket_card = bucket_card.child(
                     div()
-                        .id(SharedString::from(format!("home-ses-{sid}")))
-                        .px(s.inset_sm())
-                        .py(px(7.))
-                        .rounded(a.radius())
-                        .border_1()
-                        .border_color(p.border.gpui())
-                        .bg(p.raised.gpui())
-                        .hover(|st| st.bg(p.hover.gpui()))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.page = Page::Threads;
-                            app.select_session(sid_open.clone(), window, cx);
-                        }))
+                        .w_full()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(s.gap_sm())
+                        .gap(px(4.))
                         .child(
-                            div()
+                            KitButton::new(SharedString::from(format!("home-ses-{sid}")))
+                                .ghost()
+                                .compact()
+                                .with_size(Size::XSmall)
+                                .accessibility_label(format!("Open session {title}"))
                                 .flex_1()
                                 .min_w_0()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
+                                .h(px(46.))
+                                .px(s.inset_sm())
+                                .py(px(6.))
+                                .rounded(a.radius())
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.page = Page::Threads;
+                                    app.select_session(sid_open.clone(), window, cx);
+                                }))
                                 .child(
                                     div()
-                                        .size(px(22.))
-                                        .flex_none()
-                                        .rounded(a.radius())
-                                        .bg(p.canvas.gpui())
-                                        .border_1()
-                                        .border_color(p.border.gpui())
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            Text::new(a, monogram(&proj))
-                                                .role(TextRole::Caption)
-                                                .medium(true),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
+                                        .w_full()
                                         .min_w_0()
                                         .flex()
-                                        .flex_col()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(s.gap_sm())
                                         .child(
                                             div()
+                                                .flex_1()
+                                                .min_w_0()
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(6.))
+                                                .gap(px(8.))
                                                 .child(
-                                                    Text::new(a, title)
-                                                        .role(TextRole::Caption)
-                                                        .medium(true),
+                                                    div()
+                                                        .size(px(22.))
+                                                        .flex_none()
+                                                        .rounded(a.radius())
+                                                        .bg(p.canvas.gpui())
+                                                        .border_1()
+                                                        .border_color(p.border.gpui())
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(
+                                                            Text::new(a, monogram(&proj))
+                                                                .role(TextRole::Caption)
+                                                                .medium(true),
+                                                        ),
                                                 )
-                                                .when(attention, |r| {
-                                                    r.child(
-                                                        Badge::new(
-                                                            a,
-                                                            SharedString::from(format!(
-                                                                "h-att-{sid}"
-                                                            )),
-                                                            "Needs input",
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(px(6.))
+                                                                .child(
+                                                                    Text::new(a, title)
+                                                                        .role(TextRole::Caption)
+                                                                        .medium(true),
+                                                                )
+                                                                .when(attention, |r| {
+                                                                    r.child(
+                                                                        Badge::new(
+                                                                            a,
+                                                                            SharedString::from(
+                                                                                format!(
+                                                                                    "h-att-{sid}"
+                                                                                ),
+                                                                            ),
+                                                                            "Needs input",
+                                                                        )
+                                                                        .tone(Tone::Warning),
+                                                                    )
+                                                                })
+                                                                .when(!attention && running, |r| {
+                                                                    r.child(
+                                                                        StatusIndicator::new(
+                                                                            a,
+                                                                            running_label,
+                                                                        )
+                                                                        .tone(Tone::Success),
+                                                                    )
+                                                                }),
                                                         )
-                                                        .tone(Tone::Warning),
-                                                    )
-                                                })
-                                                .when(!attention && running, |r| {
-                                                    r.child(
-                                                        StatusIndicator::new(a, "Running")
-                                                            .tone(Tone::Success),
-                                                    )
-                                                }),
+                                                        .child(
+                                                            Text::new(a, subtitle)
+                                                                .role(TextRole::Caption)
+                                                                .muted(true),
+                                                        ),
+                                                ),
                                         )
-                                        .child(
-                                            Text::new(a, format!("{proj} · {agent_name}"))
-                                                .role(TextRole::Caption)
-                                                .muted(true),
-                                        ),
+                                        .when(!age.is_empty(), |r| {
+                                            r.child(
+                                                Text::new(a, age)
+                                                    .role(TextRole::Caption)
+                                                    .muted(true),
+                                            )
+                                        }),
                                 ),
                         )
-                        .child(
-                            div()
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .when(!age.is_empty(), |r| {
-                                    r.child(
-                                        Text::new(a, age).role(TextRole::Caption).muted(true),
-                                    )
-                                })
-                                .child(icon_button(
-                                    a,
-                                    SharedString::from(format!("home-arch-{sid}")),
-                                    RcIcon::Trash,
-                                    "Archive session",
-                                    false,
-                                    false,
-                                    cx.listener(move |app, _, window, cx| {
-                                        cx.stop_propagation();
-                                        app.archive_session(sid_arch.clone(), window, cx);
-                                    }),
-                                )),
-                        ),
+                        .child(icon_button(
+                            a,
+                            SharedString::from(format!("home-arch-{sid}")),
+                            RcIcon::Trash,
+                            "Archive session",
+                            false,
+                            false,
+                            cx.listener(move |app, _, window, cx| {
+                                app.archive_session(sid_arch.clone(), window, cx);
+                            }),
+                        )),
                 );
             }
+            sessions_col = sessions_col.child(bucket_card);
         }
+
+        let has_filters = self.home_drilldown.is_some() || self.home_project_scope.is_some();
+        let sessions_body = if filtered_sessions.is_empty() {
+            let mut empty = EmptyState::new(a, "home-sessions-empty", "No matching sessions")
+                .size(EmptyStateSize::Small)
+                .description(if has_filters {
+                    "Clear the active project scope or drilldown filter, or start a new session."
+                } else {
+                    "Start a new session or open a project folder to begin working with RedCode."
+                })
+                .action(
+                    Button::new(a, "home-empty-new-session", "+ New Session")
+                        .variant(ButtonVariant::Primary)
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.open_new_session_draft(window, cx);
+                        })),
+                );
+            if has_filters {
+                empty = empty.action(
+                    Button::new(a, "home-empty-reset-filters", "Reset filters")
+                        .variant(ButtonVariant::Secondary)
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.home_drilldown = None;
+                            app.home_project_scope = None;
+                            cx.notify();
+                        })),
+                );
+            }
+            empty.into_any_element()
+        } else {
+            sessions_col.into_any_element()
+        };
 
         div()
             .id("home-dashboard-frame")
@@ -460,54 +574,45 @@ impl RedcodeDesktop {
                     .flex()
                     .flex_col()
                     .gap(s.gap_lg())
-                    // Header row
+                    // Header row via canonical DS PageHeading
                     .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap(s.gap_sm())
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(s.gap_sm())
-                                    .child(Heading::new(a, "Home").level(2))
-                                    .child(ghost_chip_dropdown(
-                                        a,
-                                        "home-scope-dd",
-                                        None,
-                                        Some(RcIcon::Folder),
-                                        scope_label,
-                                        true,
-                                        false,
-                                        "Filter dashboard by project",
-                                        Anchor::TopLeft,
-                                        scope_actions,
-                                    )),
+                        PageHeading::new(a, "Home")
+                            .eyebrow("Workspace Overview")
+                            .description(format!(
+                                "{} session{} across {} project{} · {}",
+                                self.sessions.len(),
+                                if self.sessions.len() == 1 { "" } else { "s" },
+                                scope_dirs.len(),
+                                if scope_dirs.len() == 1 { "" } else { "s" },
+                                daemon_status,
+                            ))
+                            .action(ghost_chip_dropdown(
+                                a,
+                                "home-scope-dd",
+                                None,
+                                Some(RcIcon::Folder),
+                                scope_label,
+                                true,
+                                false,
+                                "Filter dashboard by project",
+                                Anchor::TopLeft,
+                                scope_actions,
+                            ))
+                            .action(
+                                Button::new(a, "home-open-folder", "Open Project…")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.choose_project_folder(window, cx);
+                                    })),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(
-                                        Button::new(a, "home-open-folder", "Open Project…")
-                                            .variant(ButtonVariant::Secondary)
-                                            .size(ControlSize::Sm)
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.choose_project_folder(window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new(a, "home-new-session", "+ New Session")
-                                            .variant(ButtonVariant::Primary)
-                                            .size(ControlSize::Sm)
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.open_new_session_draft(window, cx);
-                                            })),
-                                    ),
+                            .action(
+                                Button::new(a, "home-new-session", "+ New Session")
+                                    .variant(ButtonVariant::Primary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.open_new_session_draft(window, cx);
+                                    })),
                             ),
                     )
                     // Activity section
@@ -558,17 +663,7 @@ impl RedcodeDesktop {
                                 a,
                                 format!("Sessions ({})", filtered_sessions.len()),
                             ))
-                            .child(if filtered_sessions.is_empty() {
-                                Card::new(a)
-                                    .child(
-                                        Text::new(a, "No sessions match the current filter.")
-                                            .role(TextRole::Caption)
-                                            .muted(true),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                sessions_col.into_any_element()
-                            }),
+                            .child(sessions_body),
                     ),
             )
             .into_any_element()

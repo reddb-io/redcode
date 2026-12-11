@@ -12,13 +12,20 @@ use crate::icons::{
     GhostMenuItem, RcIcon, ghost_chip_dropdown, ghost_icon_dropdown, icon_button,
 };
 use crate::markdown::render_markdown_body;
-use crate::state::{InspectorTab, directory_basename, session_display_title, truncate_chars};
+use crate::state::{
+    ConnectionState, InspectorTab, directory_basename, session_display_title, truncate_chars,
+};
 use crate::vt100::{AnsiTone, parse_vt100_lines};
+use redcode_app::gui_extensions::pairing::routes::{PairingRoute, RouteKind, pairing_routes};
+use redcode_app::util::artifact::{ArtifactKind, artifact_kind};
+use redcode_app::util::monitor_label::{MonitorDescriptor, monitor_label};
+use redcode_app::util::redact::{contains_secret, redact, redact_deep, redact_url};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, SeriesRole, TextRole,
     app::{Diff, DiffLine, PropertyPanel},
     base::{
-        Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, StatusIndicator, Text, Tone,
+        Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, StatusIndicator,
+        Switch, Text, Tone,
     },
     gpui::{prelude::FluentBuilder as _, *},
 };
@@ -98,6 +105,69 @@ impl ReviewDiffMode {
     }
 }
 
+/// Redacts recognized secret tokens, credentials, and query secrets from text output.
+fn redact_text_preview(text: &str) -> String {
+    redact(text)
+}
+
+/// Pretty-prints a JSON value with deep secret redaction and bounded character length.
+/// Returns `(redacted_pretty_json, secrets_were_redacted)`.
+fn redact_json_preview(value: &Value, max_chars: usize) -> (String, bool) {
+    let raw = serde_json::to_string_pretty(value).unwrap_or_default();
+    let redacted_value = redact_deep(value);
+    let safe = redact(&serde_json::to_string_pretty(&redacted_value).unwrap_or_default());
+    let had_secret = safe != raw || contains_secret(&raw);
+    let truncated: String = safe.chars().take(max_chars).collect();
+    (truncated, had_secret)
+}
+
+/// Formats a compact, ANSI-stripped, secret-redacted monitor display label via `redcode_app`.
+fn format_monitor_display_label(id: &str, name: Option<&str>, summary: Option<&str>) -> String {
+    let command = summary
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .or_else(|| name.map(str::trim).filter(|v| !v.is_empty()))
+        .unwrap_or("");
+    monitor_label(MonitorDescriptor { id, command })
+}
+
+/// Classifies reachable server pairing routes via `redcode_app::gui_extensions::pairing::routes`.
+fn classify_reachable_routes(urls: &[String], custom: &str) -> Vec<PairingRoute> {
+    pairing_routes(urls, custom)
+}
+
+fn route_kind_badge(kind: RouteKind) -> (&'static str, Tone) {
+    match kind {
+        RouteKind::Custom => ("Custom", Tone::Info),
+        RouteKind::Local => ("Local LAN", Tone::Success),
+        RouteKind::Vpn => ("Mesh VPN", Tone::Warning),
+        RouteKind::Other => ("Public", Tone::Neutral),
+    }
+}
+
+/// Splits unified diff lines into aligned left ("Before") and right ("After") columns for side-by-side DS `Diff`.
+fn split_diff_columns(lines: &[DiffLine]) -> (Vec<DiffLine>, Vec<DiffLine>) {
+    let mut left = Vec::with_capacity(lines.len());
+    let mut right = Vec::with_capacity(lines.len());
+    for line in lines {
+        match line {
+            DiffLine::Removed(text) => {
+                left.push(DiffLine::Removed(text.clone()));
+                right.push(DiffLine::Context("".into()));
+            }
+            DiffLine::Added(text) => {
+                left.push(DiffLine::Context("".into()));
+                right.push(DiffLine::Added(text.clone()));
+            }
+            DiffLine::Context(text) => {
+                left.push(DiffLine::Context(text.clone()));
+                right.push(DiffLine::Context(text.clone()));
+            }
+        }
+    }
+    (left, right)
+}
+
 impl RedcodeDesktop {
     /// Launches an external OS app for a path (`Explorer`, `VS Code`, `Cursor`, `Zed`, `PowerShell`).
     pub fn open_path_in_app(&mut self, app_id: &str, path: &str, cx: &mut Context<Self>) {
@@ -125,9 +195,17 @@ impl RedcodeDesktop {
             _ => return,
         };
         match res {
-            Ok(_) => self.status_banner = Some(format!("Opened {path} in {app_id}.")),
+            Ok(_) => {
+                self.status_banner = Some(format!(
+                    "Opened {} in {app_id}.",
+                    redact_text_preview(path)
+                ));
+            }
             Err(err) => {
-                self.status_banner = Some(format!("Could not launch {app_id}: {err}"));
+                self.status_banner = Some(format!(
+                    "Could not launch {app_id}: {}",
+                    redact_text_preview(&err.to_string())
+                ));
             }
         }
         cx.notify();
@@ -208,6 +286,24 @@ impl RedcodeDesktop {
         .detach();
     }
 
+    fn collect_pairing_routes(&self) -> Vec<PairingRoute> {
+        let mut urls: Vec<String> = match &self.connection {
+            ConnectionState::Connected(info) => info.urls.clone(),
+            _ => Vec::new(),
+        };
+        let endpoint_url = self.client.endpoint().url.clone();
+        if !endpoint_url.is_empty() && !urls.contains(&endpoint_url) {
+            urls.push(endpoint_url);
+        }
+        let custom = self
+            .active_session
+            .remote_access
+            .as_ref()
+            .and_then(|r| r.url.as_deref())
+            .unwrap_or("");
+        classify_reachable_routes(&urls, custom)
+    }
+
     /// 7-Subtab Delivery Mission Control (`overview`, `artifacts`, `resources`, `skills`, `monitors`, `hooks`, `automations`).
     pub fn render_delivery_deep(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let p = a.palette();
@@ -242,10 +338,8 @@ impl RedcodeDesktop {
             .gap(px(6.))
             .child(icon_strip)
             .child(
-                Text::new(a, self.delivery_subtab.label())
-                    .role(TextRole::Caption)
-                    .medium(true)
-                    .muted(true),
+                Badge::new(a, "deliv-active-subtab", self.delivery_subtab.label())
+                    .tone(Tone::Neutral),
             );
 
         let mut body = div()
@@ -262,18 +356,18 @@ impl RedcodeDesktop {
             DeliverySubtab::Overview => {
                 let vcs = self.active_session.vcs.as_ref();
                 let goal = self.active_session.goal.as_ref();
+                let goal_text = goal
+                    .and_then(|g| g.goal.as_deref())
+                    .map(redact_text_preview)
+                    .unwrap_or_else(|| "No active /goal".into());
+                let branch_text = vcs
+                    .and_then(|v| v.branch.as_deref())
+                    .map(redact_text_preview)
+                    .unwrap_or_else(|| "—".into());
                 let props = PropertyPanel::new(a)
                     .title("Mission Overview & Git Delivery")
-                    .property(
-                        "Goal",
-                        goal.and_then(|g| g.goal.clone())
-                            .unwrap_or_else(|| "No active /goal".into()),
-                    )
-                    .property(
-                        "Branch",
-                        vcs.and_then(|v| v.branch.clone())
-                            .unwrap_or_else(|| "—".into()),
-                    )
+                    .property("Goal", goal_text)
+                    .property("Branch", branch_text)
                     .property(
                         "Working tree",
                         match vcs.and_then(|v| v.dirty) {
@@ -327,20 +421,42 @@ impl RedcodeDesktop {
                     );
                 } else {
                     for (idx, art) in self.active_session.artifacts.iter().enumerate() {
+                        let raw_title = art
+                            .title
+                            .as_deref()
+                            .or(art.name.as_deref())
+                            .unwrap_or(&art.id);
+                        let safe_title = redact_text_preview(raw_title);
+                        let kind_label = art
+                            .path
+                            .as_deref()
+                            .map(|path| artifact_kind(path).as_str().to_owned())
+                            .or_else(|| art.kind.clone())
+                            .unwrap_or_else(|| "artifact".to_owned());
+                        let safe_path = art.path.as_deref().map(redact_text_preview);
                         body = body.child(
                             Card::new(a)
                                 .child(
-                                    Text::new(
-                                        a,
-                                        art.title
-                                            .clone()
-                                            .or_else(|| art.name.clone())
-                                            .unwrap_or_else(|| art.id.clone()),
-                                    )
-                                    .role(TextRole::Body)
-                                    .medium(true),
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(s.gap_sm())
+                                        .child(
+                                            Text::new(a, safe_title)
+                                                .role(TextRole::Body)
+                                                .medium(true),
+                                        )
+                                        .child(
+                                            Badge::new(
+                                                a,
+                                                SharedString::from(format!("deliv-art-kind-{idx}")),
+                                                kind_label,
+                                            )
+                                            .tone(Tone::Info),
+                                        ),
                                 )
-                                .when_some(art.path.clone(), |c, path| {
+                                .when_some(safe_path, |c, path| {
                                     c.child(
                                         Text::new(a, format!("#{idx} · {path}"))
                                             .role(TextRole::Code)
@@ -362,13 +478,77 @@ impl RedcodeDesktop {
                     .as_ref()
                     .map(|w| w.workers.len())
                     .unwrap_or(0);
+                let routes = self.collect_pairing_routes();
                 body = body.child(
                     PropertyPanel::new(a)
                         .title("Linked Execution Resources")
                         .property("ACP Harness Runs", runs.to_string())
                         .property("Fleet Workers", workers.to_string())
-                        .property("Managed Worktrees", self.worktrees.len().to_string()),
+                        .property("Managed Worktrees", self.worktrees.len().to_string())
+                        .property("Reachable Pairing Routes", routes.len().to_string()),
                 );
+
+                body = body.child(Eyebrow::new(a, "Reachable Pairing Routes"));
+                if routes.is_empty() {
+                    body = body.child(
+                        Text::new(
+                            a,
+                            "Server is currently reachable on loopback only. Enable remote access or bind a LAN/VPN address to pair other devices.",
+                        )
+                        .role(TextRole::Caption)
+                        .muted(true),
+                    );
+                } else {
+                    for (idx, route) in routes.iter().enumerate() {
+                        let (kind_label, tone) = route_kind_badge(route.kind);
+                        let safe_url = redact_url(&route.url);
+                        let copy_url = safe_url.clone();
+                        body = body.child(
+                            Card::new(a).child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(s.gap_sm())
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                Badge::new(
+                                                    a,
+                                                    SharedString::from(format!(
+                                                        "deliv-route-kind-{idx}"
+                                                    )),
+                                                    kind_label,
+                                                )
+                                                .tone(tone),
+                                            )
+                                            .child(
+                                                Text::new(a, safe_url)
+                                                    .role(TextRole::Code)
+                                                    .muted(true),
+                                            ),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("deliv-route-copy-{idx}")),
+                                            "Copy",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.copy_text(copy_url.clone(), "Pairing route", cx);
+                                        })),
+                                    ),
+                            ),
+                        );
+                    }
+                }
             }
             DeliverySubtab::Skills => {
                 body = body.child(Eyebrow::new(a, "Workspace Skills"));
@@ -381,6 +561,10 @@ impl RedcodeDesktop {
                 } else {
                     for (idx, skill) in self.skills.iter().enumerate() {
                         let sname = skill.name.clone();
+                        let safe_desc = skill
+                            .description
+                            .as_deref()
+                            .map(|d| truncate_chars(&redact_text_preview(d), 64));
                         body = body.child(
                             Card::new(a).child(
                                 div()
@@ -393,13 +577,13 @@ impl RedcodeDesktop {
                                             .flex_1()
                                             .min_w_0()
                                             .child(
-                                                Text::new(a, skill.name.clone())
+                                                Text::new(a, redact_text_preview(&skill.name))
                                                     .role(TextRole::Caption)
                                                     .medium(true),
                                             )
-                                            .when_some(skill.description.clone(), |col, d| {
+                                            .when_some(safe_desc, |col, d| {
                                                 col.child(
-                                                    Text::new(a, truncate_chars(&d, 64))
+                                                    Text::new(a, d)
                                                         .role(TextRole::Caption)
                                                         .muted(true),
                                                 )
@@ -422,8 +606,9 @@ impl RedcodeDesktop {
                                                         .session_load_skill(&sid, &name)
                                                         .await;
                                                 });
-                                                app.status_banner =
-                                                    Some(format!("Loaded skill `{sname}` into session."));
+                                                app.status_banner = Some(format!(
+                                                    "Loaded skill `{sname}` into session."
+                                                ));
                                                 cx.notify();
                                             }
                                         })),
@@ -444,16 +629,49 @@ impl RedcodeDesktop {
                 } else {
                     for (idx, m) in self.active_session.monitors.iter().enumerate() {
                         let mid = m.id.clone();
+                        let display = format_monitor_display_label(
+                            &m.id,
+                            m.name.as_deref(),
+                            m.summary.as_deref(),
+                        );
+                        let status_text = m
+                            .status
+                            .clone()
+                            .unwrap_or_else(|| "active".to_owned());
+                        let status_tone = match status_text.to_ascii_lowercase().as_str() {
+                            "active" | "running" | "watching" => Tone::Success,
+                            "error" | "failed" => Tone::Danger,
+                            _ => Tone::Neutral,
+                        };
                         body = body.child(
                             Card::new(a).child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .justify_between()
+                                    .gap(s.gap_sm())
                                     .child(
-                                        Text::new(a, m.name.clone().unwrap_or_else(|| m.id.clone()))
-                                            .role(TextRole::Caption)
-                                            .medium(true),
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                Text::new(a, display)
+                                                    .role(TextRole::Caption)
+                                                    .medium(true),
+                                            )
+                                            .child(
+                                                Badge::new(
+                                                    a,
+                                                    SharedString::from(format!(
+                                                        "deliv-mon-st-{idx}"
+                                                    )),
+                                                    status_text,
+                                                )
+                                                .tone(status_tone),
+                                            ),
                                     )
                                     .child(
                                         Button::new(
@@ -486,13 +704,33 @@ impl RedcodeDesktop {
             DeliverySubtab::Hooks => {
                 let dir_trust = self.active_directory(cx);
                 let dir_revoke = dir_trust.clone();
+                let hooks_preview = self
+                    .workspace_hooks
+                    .as_ref()
+                    .map(|v| redact_json_preview(v, 3000));
+                let hooks_had_secret = hooks_preview
+                    .as_ref()
+                    .is_some_and(|(_, redacted)| *redacted);
                 body = body
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(Eyebrow::new(a, "Workspace Hooks Trust"))
+                            .gap(s.gap_sm())
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(Eyebrow::new(a, "Workspace Hooks Trust"))
+                                    .when(hooks_had_secret, |row| {
+                                        row.child(
+                                            Badge::new(a, "deliv-hooks-redacted", "Secrets redacted")
+                                                .tone(Tone::Warning),
+                                        )
+                                    }),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -529,17 +767,9 @@ impl RedcodeDesktop {
                                     ),
                             ),
                     )
-                    .child(match &self.workspace_hooks {
-                        Some(v) => CodeBlock::new(
-                            a,
-                            "deliv-hooks-json",
-                            serde_json::to_string_pretty(v)
-                                .unwrap_or_default()
-                                .chars()
-                                .take(3000)
-                                .collect::<String>(),
-                        )
-                        .into_any_element(),
+                    .child(match hooks_preview {
+                        Some((pretty, _)) => CodeBlock::new(a, "deliv-hooks-json", pretty)
+                            .into_any_element(),
                         None => Text::new(a, "No workspace hooks configured.")
                             .role(TextRole::Caption)
                             .muted(true)
@@ -564,7 +794,10 @@ impl RedcodeDesktop {
                         let aid_toggle = auto.id.clone();
                         let aid_del = auto.id.clone();
                         let is_enabled = auto.enabled.unwrap_or(true);
-                        let next_enabled = !is_enabled;
+                        let safe_name = redact_text_preview(
+                            auto.name.as_deref().unwrap_or(&auto.id),
+                        );
+                        let safe_schedule = auto.schedule.as_deref().map(redact_text_preview);
                         body = body.child(
                             Card::new(a).child(
                                 div()
@@ -577,16 +810,11 @@ impl RedcodeDesktop {
                                             .flex_1()
                                             .min_w_0()
                                             .child(
-                                                Text::new(
-                                                    a,
-                                                    auto.name
-                                                        .clone()
-                                                        .unwrap_or_else(|| auto.id.clone()),
-                                                )
-                                                .role(TextRole::Caption)
-                                                .medium(true),
+                                                Text::new(a, safe_name)
+                                                    .role(TextRole::Caption)
+                                                    .medium(true),
                                             )
-                                            .when_some(auto.schedule.clone(), |c, sch| {
+                                            .when_some(safe_schedule, |c, sch| {
                                                 c.child(
                                                     Text::new(a, sch)
                                                         .role(TextRole::Code)
@@ -597,35 +825,38 @@ impl RedcodeDesktop {
                                     .child(
                                         div()
                                             .flex()
-                                            .gap(px(4.))
+                                            .items_center()
+                                            .gap(px(6.))
                                             .child(
-                                                Button::new(
+                                                Switch::new(
                                                     a,
                                                     SharedString::from(format!(
                                                         "deliv-auto-tog-{idx}"
                                                     )),
-                                                    if is_enabled { "Pause" } else { "Resume" },
+                                                    if is_enabled { "Enabled" } else { "Paused" },
+                                                    is_enabled,
                                                 )
-                                                .variant(ButtonVariant::Secondary)
-                                                .size(ControlSize::Sm)
-                                                .on_click(cx.listener(move |app, _, window, cx| {
-                                                    if let Some(sid) =
-                                                        app.selected_session_id.clone()
-                                                    {
-                                                        let client = app.client.clone();
-                                                        let id = aid_toggle.clone();
-                                                        app.runtime.spawn(async move {
-                                                            let _ = client
-                                                                .control_session_automation(
-                                                                    &sid,
-                                                                    &id,
-                                                                    next_enabled,
-                                                                )
-                                                                .await;
-                                                        });
-                                                        app.load_delivery_deep_data(window, cx);
-                                                    }
-                                                })),
+                                                .on_change(cx.listener(
+                                                    move |app, checked: &bool, window, cx| {
+                                                        if let Some(sid) =
+                                                            app.selected_session_id.clone()
+                                                        {
+                                                            let client = app.client.clone();
+                                                            let id = aid_toggle.clone();
+                                                            let next_enabled = *checked;
+                                                            app.runtime.spawn(async move {
+                                                                let _ = client
+                                                                    .control_session_automation(
+                                                                        &sid,
+                                                                        &id,
+                                                                        next_enabled,
+                                                                    )
+                                                                    .await;
+                                                            });
+                                                            app.load_delivery_deep_data(window, cx);
+                                                        }
+                                                    },
+                                                )),
                                             )
                                             .child(icon_button(
                                                 a,
@@ -721,31 +952,23 @@ impl RedcodeDesktop {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(2.))
-                    .child(icon_button(
-                        a,
-                        "rev-unified-btn",
-                        RcIcon::DiffUnified,
-                        "Unified diff view",
-                        !self.review_split_mode,
-                        false,
-                        cx.listener(|app, _, _, cx| {
-                            app.review_split_mode = false;
+                    .gap(px(6.))
+                    .child(
+                        Switch::new(
+                            a,
+                            "rev-split-toggle",
+                            if self.review_split_mode {
+                                "Split"
+                            } else {
+                                "Unified"
+                            },
+                            self.review_split_mode,
+                        )
+                        .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                            app.review_split_mode = *checked;
                             cx.notify();
-                        }),
-                    ))
-                    .child(icon_button(
-                        a,
-                        "rev-split-toggle",
-                        RcIcon::DiffSplit,
-                        "Split side-by-side diff view",
-                        self.review_split_mode,
-                        false,
-                        cx.listener(|app, _, _, cx| {
-                            app.review_split_mode = true;
-                            cx.notify();
-                        }),
-                    ))
+                        })),
+                    )
                     .child(icon_button(
                         a,
                         "rev-refresh-btn",
@@ -843,52 +1066,72 @@ impl RedcodeDesktop {
             && let Some(diff_item) = self.active_session.diffs.iter().find(|d| d.file == sel)
         {
             let file_for_comment = diff_item.file.clone();
-            let (parsed, _truncated) = parse_unified_patch(&diff_item.patch, 260);
+            let had_secret = contains_secret(&diff_item.patch);
+            let safe_patch = redact_text_preview(&diff_item.patch);
+            let (parsed, truncated) = parse_unified_patch(&safe_patch, 260);
+
+            root = root.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(s.gap_sm())
+                    .child(Text::new(a, redact_text_preview(&diff_item.file)).role(TextRole::Code))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                Badge::new(
+                                    a,
+                                    "rev-diff-stats",
+                                    format!("+{} -{}", diff_item.additions, diff_item.deletions),
+                                )
+                                .tone(Tone::Info),
+                            )
+                            .when(had_secret, |row| {
+                                row.child(
+                                    Badge::new(a, "rev-diff-redacted", "Secrets redacted")
+                                        .tone(Tone::Warning),
+                                )
+                            })
+                            .when(truncated, |row| {
+                                row.child(
+                                    Badge::new(a, "rev-diff-truncated", "Truncated")
+                                        .tone(Tone::Neutral),
+                                )
+                            }),
+                    ),
+            );
+
             if self.review_split_mode {
-                let mut left_col = div().flex_1().min_w_0().flex().flex_col().gap(px(1.));
-                let mut right_col = div().flex_1().min_w_0().flex().flex_col().gap(px(1.));
-                for line in &parsed {
-                    match line {
-                        DiffLine::Removed(text) => {
-                            left_col = left_col.child(
-                                div()
-                                    .px(px(6.))
-                                    .bg(p.danger.gpui().opacity(0.14))
-                                    .child(Text::new(a, text.clone()).role(TextRole::Code)),
-                            );
-                            right_col = right_col.child(div().h(px(18.)));
-                        }
-                        DiffLine::Added(text) => {
-                            left_col = left_col.child(div().h(px(18.)));
-                            right_col = right_col.child(
-                                div()
-                                    .px(px(6.))
-                                    .bg(p.success.gpui().opacity(0.14))
-                                    .child(Text::new(a, text.clone()).role(TextRole::Code)),
-                            );
-                        }
-                        DiffLine::Context(text) => {
-                            left_col = left_col.child(
-                                div().px(px(6.)).child(
-                                    Text::new(a, text.clone()).role(TextRole::Code).muted(true),
-                                ),
-                            );
-                            right_col = right_col.child(
-                                div().px(px(6.)).child(
-                                    Text::new(a, text.clone()).role(TextRole::Code).muted(true),
-                                ),
-                            );
-                        }
-                    }
-                }
+                let (left_lines, right_lines) = split_diff_columns(&parsed);
                 root = root.child(
                     Card::new(a).child(
                         div()
                             .flex()
-                            .gap(px(8.))
-                            .child(left_col)
-                            .child(div().w(px(1.)).bg(p.border.gpui()))
-                            .child(right_col),
+                            .gap(s.gap_sm())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(Eyebrow::new(a, "Before"))
+                                    .child(Diff::new(a, left_lines)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(Eyebrow::new(a, "After"))
+                                    .child(Diff::new(a, right_lines)),
+                            ),
                     ),
                 );
             } else {
@@ -926,14 +1169,15 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    /// Renders a VT100/ANSI color-aware terminal surface using 100% DS tokens + `Ctrl+C`/`Ctrl+D`.
+    /// Renders a VT100/ANSI color-aware terminal surface using 100% DS tokens + automatic secret redaction.
     pub fn render_vt100_terminal_block(
         &self,
         a: &Appearance,
         raw_output: &str,
     ) -> AnyElement {
         let p = a.palette();
-        let parsed = parse_vt100_lines(raw_output, 250);
+        let safe_output = redact_text_preview(raw_output);
+        let parsed = parse_vt100_lines(&safe_output, 250);
         let mut col = div()
             .id("vt100-screen-scroll")
             .w_full()
@@ -1055,7 +1299,7 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    /// Renders Rich Artifact Preview for Markdown / CSV / JSON / Code in the File viewer.
+    /// Renders Rich Artifact Preview for Markdown / CSV / JSON / Code in the File viewer with automatic secret redaction.
     pub fn render_rich_file_preview(
         &self,
         a: &Appearance,
@@ -1063,15 +1307,18 @@ impl RedcodeDesktop {
         content: &str,
     ) -> AnyElement {
         let lower = path.to_lowercase();
-        if lower.ends_with(".md") || lower.ends_with(".markdown") {
+        let kind = artifact_kind(path);
+        if kind == ArtifactKind::Markdown {
+            let safe = redact_text_preview(content);
             return Card::new(a)
-                .child(render_markdown_body(a, "file-md-preview", content))
+                .child(render_markdown_body(a, "file-md-preview", &safe))
                 .into_any_element();
         }
-        if lower.ends_with(".csv") || lower.ends_with(".tsv") {
+        if kind == ArtifactKind::Table {
+            let safe = redact_text_preview(content);
             let sep = if lower.ends_with(".tsv") { '\t' } else { ',' };
             let mut table = div().flex().flex_col().gap(px(4.));
-            for (r_idx, line) in content.lines().take(50).enumerate() {
+            for (r_idx, line) in safe.lines().take(50).enumerate() {
                 let mut row = div().flex().gap(px(8.));
                 for cell in line.split(sep).take(12) {
                     row = row.child(
@@ -1088,14 +1335,15 @@ impl RedcodeDesktop {
         }
         if lower.ends_with(".json")
             && let Ok(val) = serde_json::from_str::<Value>(content)
-            && let Ok(pretty) = serde_json::to_string_pretty(&val)
         {
+            let (pretty, _) = redact_json_preview(&val, 24_000);
             return CodeBlock::new(a, "file-json-preview", pretty).into_any_element();
         }
+        let safe = redact_text_preview(content);
         CodeBlock::new(
             a,
             "file-code-preview",
-            content.chars().take(24_000).collect::<String>(),
+            safe.chars().take(24_000).collect::<String>(),
         )
         .into_any_element()
     }
@@ -1138,7 +1386,10 @@ impl RedcodeDesktop {
                             app.runtime.spawn(async move {
                                 let _ = client.move_session(&s, &d).await;
                             });
-                            app.status_banner = Some(format!("Requested move to {target}."));
+                            app.status_banner = Some(format!(
+                                "Requested move to {}.",
+                                redact_text_preview(&target)
+                            ));
                             app.reload_active_session(s_id.clone(), window, cx);
                         });
                     })
@@ -1151,9 +1402,9 @@ impl RedcodeDesktop {
             root = root.child(
                 PropertyPanel::new(a)
                     .title("Session & Workspace")
-                    .property("Title", session_display_title(ses))
+                    .property("Title", redact_text_preview(&session_display_title(ses)))
                     .property("Session ID", ses.id.clone())
-                    .property("Directory", ses.location.directory.clone())
+                    .property("Directory", redact_text_preview(&ses.location.directory))
                     .property("Agent", ses.agent.clone().unwrap_or_else(|| "build".into())),
             );
             root = root.child(
@@ -1224,7 +1475,10 @@ impl RedcodeDesktop {
                                         Tone::Neutral
                                     }),
                                 )
-                                .child(Text::new(a, srv.name.clone()).role(TextRole::Caption)),
+                                .child(
+                                    Text::new(a, redact_text_preview(&srv.name))
+                                        .role(TextRole::Caption),
+                                ),
                         )
                         .child(
                             Button::new(
@@ -1251,6 +1505,13 @@ impl RedcodeDesktop {
             return div().into_any_element();
         }
         let p = a.palette();
+        let last_event_preview = self.sse_debug_log.last().map(|entry| {
+            truncate_chars(
+                &redact_text_preview(&format!("{}: {}", entry.event_type, entry.preview)),
+                48,
+            )
+        });
+
         div()
             .id("window-bottom-debug-bar")
             .flex_none()
@@ -1270,7 +1531,11 @@ impl RedcodeDesktop {
                     .child(
                         StatusIndicator::new(
                             a,
-                            if self.sse_connected { "SSE Live" } else { "SSE Offline" },
+                            if self.sse_connected {
+                                "SSE Live"
+                            } else {
+                                "SSE Offline"
+                            },
                         )
                         .tone(if self.sse_connected {
                             Tone::Success
@@ -1291,11 +1556,18 @@ impl RedcodeDesktop {
                     .child(
                         Text::new(
                             a,
-                            format!("Sessions: {} · Models: {}", self.sessions.len(), self.models.len()),
+                            format!(
+                                "Sessions: {} · Models: {}",
+                                self.sessions.len(),
+                                self.models.len()
+                            ),
                         )
                         .role(TextRole::Code)
                         .muted(true),
-                    ),
+                    )
+                    .when_some(last_event_preview, |row, preview| {
+                        row.child(Text::new(a, preview).role(TextRole::Code).muted(true))
+                    }),
             )
             .child(
                 div()
@@ -1324,5 +1596,70 @@ impl RedcodeDesktop {
                     )),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[::core::prelude::v1::test]
+    fn redacts_secrets_in_text_and_json_previews() {
+        let raw = "Authorization: Bearer super_secret_token_1234567890";
+        let safe = redact_text_preview(raw);
+        assert!(!safe.contains("super_secret_token_1234567890"));
+        assert!(safe.contains("[redacted:"));
+
+        let payload = json!({
+            "webhook": "https://hooks.example.com/notify?token=abc123secret",
+            "apiKey": "sk-ant-1234567890abcdefghijklmno",
+            "status": "ok"
+        });
+        let (pretty, had_secret) = redact_json_preview(&payload, 4096);
+        assert!(had_secret);
+        assert!(!pretty.contains("abc123secret"));
+        assert!(!pretty.contains("sk-ant-1234567890abcdefghijklmno"));
+        assert!(pretty.contains("\"status\": \"ok\""));
+    }
+
+    #[::core::prelude::v1::test]
+    fn formats_monitor_labels_without_ansi_or_url_secrets() {
+        let label = format_monitor_display_label(
+            "mon_health",
+            Some("fallback"),
+            Some("\x1b[32mcurl https://user:pass@api.example.com/v1/health?token=secret"),
+        );
+        assert_eq!(label, "curl https://api.example.com/v1/health (mon_health)");
+        assert!(!label.contains("pass"));
+        assert!(!label.contains("secret"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn classifies_pairing_routes_excluding_loopback() {
+        let urls = vec![
+            "http://127.0.0.1:35555".to_owned(),
+            "http://192.168.1.40:35555".to_owned(),
+            "http://100.80.12.9:35555".to_owned(),
+        ];
+        let routes = classify_reachable_routes(&urls, "https://redcode.example.com");
+        assert_eq!(routes.len(), 3);
+        assert_eq!(routes[0].kind, RouteKind::Custom);
+        assert_eq!(routes[1].kind, RouteKind::Local);
+        assert_eq!(routes[2].kind, RouteKind::Vpn);
+    }
+
+    #[::core::prelude::v1::test]
+    fn splits_unified_diff_lines_into_aligned_columns() {
+        let lines = vec![
+            DiffLine::Context("fn a() {}".into()),
+            DiffLine::Removed("fn old() {}".into()),
+            DiffLine::Added("fn new() {}".into()),
+        ];
+        let (left, right) = split_diff_columns(&lines);
+        assert_eq!(left.len(), 3);
+        assert_eq!(right.len(), 3);
+        assert!(matches!(left[1], DiffLine::Removed(_)));
+        assert!(matches!(right[2], DiffLine::Added(_)));
     }
 }

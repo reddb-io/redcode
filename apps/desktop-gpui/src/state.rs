@@ -189,20 +189,6 @@ pub enum AgentsView {
 }
 
 impl AgentsView {
-    pub const EXECUTION: [Self; 6] = [
-        Self::Sessions,
-        Self::Tasks,
-        Self::Automations,
-        Self::Inbox,
-        Self::Harness,
-        Self::Usage,
-    ];
-    pub const WORKSPACES: [Self; 3] = [
-        Self::ProjectEnvironments,
-        Self::Environments,
-        Self::Worktrees,
-    ];
-    pub const INFRASTRUCTURE: [Self; 3] = [Self::Servers, Self::Hosts, Self::Memory];
     #[cfg(test)]
     pub const ALL: [Self; 12] = [
         Self::Sessions,

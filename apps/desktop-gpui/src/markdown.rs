@@ -1,29 +1,186 @@
-//! Editorial Markdown + `ReviewReport` parser and GPUI renderer with inline **bold** and `code`.
+//! Editorial Markdown + `ReviewReport` + LaTeX math parser and GPUI renderer with inline
+//! **bold**, `code`, `$...$` / `\(...\)` inline math, and `$$...$$` / `\[...\]` display math.
 
+use redcode_app::ui::context::marked_base::{ExtensionLevel, GenericToken, MarkedExtension};
+use redcode_app::ui::context::marked_parser::markdown_math;
 use redcode_client::{ReviewReport, ReviewSeverity, ReviewVerdict};
 use reddb_design_system_gpui::{
     Appearance, TextRole,
     app::Pill,
-    base::{Badge, Card, CodeBlock, Eyebrow, Heading, Text, Tone},
+    base::{Badge, Card, CodeBlock, Eyebrow, Heading, MathExpression, Text, Tone},
     gpui::{
         AnyElement, FontWeight, HighlightStyle, IntoElement as _, ParentElement as _, SharedString,
         Styled as _, StyledText, div, px,
     },
 };
 use std::ops::Range;
+use std::sync::LazyLock;
+
+static MATH_EXTENSION: LazyLock<MarkedExtension> = LazyLock::new(markdown_math);
+
+fn try_block_math_token(src: &str) -> Option<GenericToken> {
+    MATH_EXTENSION
+        .extensions
+        .iter()
+        .filter(|ext| ext.level == ExtensionLevel::Block)
+        .find_map(|ext| (ext.tokenizer)(src))
+}
+
+fn try_inline_math_token(src: &str) -> Option<GenericToken> {
+    MATH_EXTENSION
+        .extensions
+        .iter()
+        .filter(|ext| ext.level == ExtensionLevel::Inline)
+        .find_map(|ext| (ext.tokenizer)(src))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MarkdownBlock {
     Heading { level: u8, text: String },
     Code { language: Option<String>, code: String },
+    Math { expression: String, display: bool },
     Review(ReviewReport),
     BulletList(Vec<String>),
     Quote(String),
     Paragraph(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InlineRun {
+    Text(String),
+    Bold(String),
+    Code(String),
+    Math { expression: String, display: bool },
+}
+
+/// Parses a block-level `$$...$$`, `$...$`, or `\[...\]` LaTeX math block starting at `lines[start]`.
+fn parse_math_block_at(lines: &[&str], start: usize) -> Option<(MarkdownBlock, usize)> {
+    let trimmed = lines[start].trim();
+
+    // Single-line `$$...$$` display math validated by `redcode_app`'s `markdown_math` tokenizer.
+    if trimmed.starts_with("$$")
+        && !trimmed.starts_with("$$$")
+        && let Some(tok) = try_inline_math_token(trimmed)
+        && tok.raw.len() == trimmed.len()
+        && tok.display_mode
+        && !tok.text.is_empty()
+    {
+        return Some((
+            MarkdownBlock::Math {
+                expression: tok.text,
+                display: true,
+            },
+            start + 1,
+        ));
+    }
+
+    // Multi-line `$$\n...\n$$` or `$\n...\n$` block math via `redcode_app`'s `blockKatex`.
+    if trimmed == "$$" || trimmed == "$" {
+        for (end, line) in lines.iter().enumerate().skip(start + 1) {
+            if line.trim() == trimmed {
+                let mut candidate = String::new();
+                candidate.push_str(trimmed);
+                candidate.push('\n');
+                for inner in &lines[(start + 1)..end] {
+                    candidate.push_str(inner);
+                    candidate.push('\n');
+                }
+                candidate.push_str(trimmed);
+                if let Some(tok) = try_block_math_token(&candidate)
+                    && !tok.text.is_empty()
+                {
+                    return Some((
+                        MarkdownBlock::Math {
+                            expression: tok.text,
+                            display: tok.display_mode,
+                        },
+                        end + 1,
+                    ));
+                }
+                return None;
+            }
+        }
+        return None;
+    }
+
+    // Multi-line `$$ expr\n...\nexpr $$` display math where opening delimiter shares the first line.
+    if let Some(first_rest) = trimmed.strip_prefix("$$")
+        && !trimmed.starts_with("$$$")
+        && !trimmed.ends_with("$$")
+    {
+        for (end, line) in lines.iter().enumerate().skip(start + 1) {
+            if let Some(last_rest) = line.trim().strip_suffix("$$") {
+                let mut parts: Vec<&str> = Vec::new();
+                if !first_rest.trim().is_empty() {
+                    parts.push(first_rest.trim());
+                }
+                parts.extend_from_slice(&lines[(start + 1)..end]);
+                if !last_rest.trim().is_empty() {
+                    parts.push(last_rest.trim());
+                }
+                let expression = parts.join("\n").trim().to_owned();
+                if !expression.is_empty() {
+                    return Some((
+                        MarkdownBlock::Math {
+                            expression,
+                            display: true,
+                        },
+                        end + 1,
+                    ));
+                }
+                return None;
+            }
+        }
+        return None;
+    }
+
+    // Single-line `\[...\]` display math block.
+    if let Some(after_open) = trimmed.strip_prefix("\\[") {
+        if let Some(inner) = after_open.strip_suffix("\\]") {
+            let expression = inner.trim();
+            if !expression.is_empty() {
+                return Some((
+                    MarkdownBlock::Math {
+                        expression: expression.to_owned(),
+                        display: true,
+                    },
+                    start + 1,
+                ));
+            }
+            return None;
+        }
+
+        // Multi-line `\[\n...\n\]` display math block.
+        for (end, line) in lines.iter().enumerate().skip(start + 1) {
+            if let Some(last_rest) = line.trim().strip_suffix("\\]") {
+                let mut parts: Vec<&str> = Vec::new();
+                if !after_open.trim().is_empty() {
+                    parts.push(after_open.trim());
+                }
+                parts.extend_from_slice(&lines[(start + 1)..end]);
+                if !last_rest.trim().is_empty() {
+                    parts.push(last_rest.trim());
+                }
+                let expression = parts.join("\n").trim().to_owned();
+                if !expression.is_empty() {
+                    return Some((
+                        MarkdownBlock::Math {
+                            expression,
+                            display: true,
+                        },
+                        end + 1,
+                    ));
+                }
+                return None;
+            }
+        }
+    }
+
+    None
+}
+
 /// Parses assistant Markdown text into structured blocks, promoting valid fenced `ReviewReport`
-/// JSON blocks into native review cards.
+/// JSON blocks into native review cards and `$$...$$` / `\[...\]` blocks into native math blocks.
 pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
     let mut blocks = Vec::new();
     let lines: Vec<&str> = input.lines().collect();
@@ -36,7 +193,11 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
             continue;
         }
 
-        if let Some(rest) = trimmed.strip_prefix("```") {
+        if let Some((fence, rest)) = trimmed
+            .strip_prefix("```")
+            .map(|r| ("```", r))
+            .or_else(|| trimmed.strip_prefix("~~~").map(|r| ("~~~", r)))
+        {
             let lang = rest.trim();
             let language = if lang.is_empty() {
                 None
@@ -45,7 +206,7 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
             };
             i += 1;
             let mut code_lines = Vec::new();
-            while i < lines.len() && !lines[i].trim().starts_with("```") {
+            while i < lines.len() && !lines[i].trim().starts_with(fence) {
                 code_lines.push(lines[i]);
                 i += 1;
             }
@@ -63,6 +224,12 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
             } else {
                 blocks.push(MarkdownBlock::Code { language, code });
             }
+            continue;
+        }
+
+        if let Some((math_block, next_i)) = parse_math_block_at(&lines, i) {
+            blocks.push(math_block);
+            i = next_i;
             continue;
         }
 
@@ -128,11 +295,13 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
             let t = lines[i].trim();
             if t.is_empty()
                 || t.starts_with("```")
+                || t.starts_with("~~~")
                 || t.starts_with("# ")
                 || t.starts_with("## ")
                 || t.starts_with("### ")
                 || t.starts_with("> ")
                 || is_list_item(t).is_some()
+                || (!para.is_empty() && parse_math_block_at(&lines, i).is_some())
             {
                 break;
             }
@@ -162,56 +331,178 @@ fn is_list_item(line: &str) -> Option<&str> {
     None
 }
 
-/// Parses inline `**bold**` and `` `code` `` runs into plain text + GPUI highlight ranges.
-fn render_inline_text(a: &Appearance, input: &str, muted: bool) -> AnyElement {
-    let p = a.palette();
-    let mut plain = String::with_capacity(input.len());
-    let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+fn match_inline_bracket_math(src: &str) -> Option<(usize, &str)> {
+    if !src.starts_with("\\[") {
+        return None;
+    }
+    let bytes = src.as_bytes();
+    let mut i = 2usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            return None;
+        }
+        if bytes[i] == b'\\' {
+            if bytes.get(i + 1) == Some(&b']') {
+                let inner = src[2..i].trim();
+                if inner.is_empty() {
+                    return None;
+                }
+                return Some((i + 2, inner));
+            }
+            if i + 1 >= bytes.len() {
+                return None;
+            }
+            let next_ch = src[i + 1..].chars().next()?;
+            if next_ch == '\n' || next_ch == '\r' {
+                return None;
+            }
+            i += 1 + next_ch.len_utf8();
+        } else {
+            let ch = src[i..].chars().next()?;
+            i += ch.len_utf8();
+        }
+    }
+    None
+}
+
+/// Parses inline `**bold**`, `` `code` ``, `$...$`, `$$...$$`, `\(...\)`, and `\[...\]` runs
+/// using `redcode_app::ui::context::marked_parser::markdown_math`.
+pub fn parse_inline_runs(input: &str) -> Vec<InlineRun> {
+    let mut runs = Vec::new();
+    let mut text_buf = String::new();
     let bytes = input.as_bytes();
     let mut i = 0;
 
-    while i < bytes.len() {
-        if input[i..].starts_with("**")
-            && let Some(end_rel) = input[i + 2..].find("**")
-            && end_rel > 0
-        {
-            let content = &input[i + 2..i + 2 + end_rel];
-            let start = plain.len();
-            plain.push_str(content);
-            let end = plain.len();
-            highlights.push((
-                start..end,
-                HighlightStyle {
-                    font_weight: Some(FontWeight::SEMIBOLD),
-                    color: Some(p.ink.gpui()),
-                    ..Default::default()
-                },
-            ));
-            i += 2 + end_rel + 2;
-            continue;
+    let flush_text = |runs: &mut Vec<InlineRun>, buf: &mut String| {
+        if !buf.is_empty() {
+            runs.push(InlineRun::Text(std::mem::take(buf)));
         }
+    };
+
+    while i < bytes.len() {
+        // Inline code spans take precedence over math delimiters (e.g. `` `$x$` ``).
         if bytes[i] == b'`'
             && let Some(end_rel) = input[i + 1..].find('`')
             && end_rel > 0
         {
-            let content = &input[i + 1..i + 1 + end_rel];
-            let start = plain.len();
-            plain.push_str(content);
-            let end = plain.len();
-            highlights.push((
-                start..end,
-                HighlightStyle {
-                    color: Some(p.ink.gpui()),
-                    background_color: Some(p.raised.gpui()),
-                    ..Default::default()
-                },
-            ));
+            flush_text(&mut runs, &mut text_buf);
+            runs.push(InlineRun::Code(input[i + 1..i + 1 + end_rel].to_owned()));
             i += 1 + end_rel + 1;
             continue;
         }
+        if input[i..].starts_with("**")
+            && let Some(end_rel) = input[i + 2..].find("**")
+            && end_rel > 0
+        {
+            flush_text(&mut runs, &mut text_buf);
+            runs.push(InlineRun::Bold(input[i + 2..i + 2 + end_rel].to_owned()));
+            i += 2 + end_rel + 2;
+            continue;
+        }
+        // Respect escaped `\$` so `\$x$` stays literal text rather than starting inline math.
+        if input[i..].starts_with("\\$") {
+            text_buf.push('$');
+            i += 2;
+            continue;
+        }
+        if let Some(tok) = try_inline_math_token(&input[i..])
+            && !tok.raw.is_empty()
+        {
+            flush_text(&mut runs, &mut text_buf);
+            runs.push(InlineRun::Math {
+                expression: tok.text,
+                display: tok.display_mode,
+            });
+            i += tok.raw.len();
+            continue;
+        }
+        if let Some((raw_len, inner)) = match_inline_bracket_math(&input[i..]) {
+            flush_text(&mut runs, &mut text_buf);
+            runs.push(InlineRun::Math {
+                expression: inner.to_owned(),
+                display: true,
+            });
+            i += raw_len;
+            continue;
+        }
         let ch = input[i..].chars().next().unwrap();
-        plain.push(ch);
+        text_buf.push(ch);
         i += ch.len_utf8();
+    }
+
+    flush_text(&mut runs, &mut text_buf);
+    runs
+}
+
+fn render_math_block(a: &Appearance, expression: String, display: bool) -> AnyElement {
+    let p = a.palette();
+    let s = a.spatial();
+    let math = MathExpression::new(a, expression).display(display);
+    if display {
+        div()
+            .w_full()
+            .rounded(a.panel_radius())
+            .border_1()
+            .border_color(p.border.gpui())
+            .bg(p.sunken.gpui())
+            .px(s.inset_md())
+            .child(math)
+            .into_any_element()
+    } else {
+        math.into_any_element()
+    }
+}
+
+fn render_inline_slice(a: &Appearance, runs: &[InlineRun], muted: bool) -> AnyElement {
+    let p = a.palette();
+    let mut plain = String::new();
+    let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+
+    for run in runs {
+        match run {
+            InlineRun::Text(text) => {
+                plain.push_str(text);
+            }
+            InlineRun::Bold(content) => {
+                let start = plain.len();
+                plain.push_str(content);
+                let end = plain.len();
+                highlights.push((
+                    start..end,
+                    HighlightStyle {
+                        font_weight: Some(FontWeight::SEMIBOLD),
+                        color: Some(p.ink.gpui()),
+                        ..Default::default()
+                    },
+                ));
+            }
+            InlineRun::Code(content) => {
+                let start = plain.len();
+                plain.push_str(content);
+                let end = plain.len();
+                highlights.push((
+                    start..end,
+                    HighlightStyle {
+                        color: Some(p.ink.gpui()),
+                        background_color: Some(p.raised.gpui()),
+                        ..Default::default()
+                    },
+                ));
+            }
+            InlineRun::Math { expression, .. } => {
+                let start = plain.len();
+                plain.push_str(expression);
+                let end = plain.len();
+                highlights.push((
+                    start..end,
+                    HighlightStyle {
+                        color: Some(p.primary.gpui()),
+                        background_color: Some(p.sunken.gpui()),
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
     }
 
     let base_color = if muted {
@@ -227,6 +518,46 @@ fn render_inline_text(a: &Appearance, input: &str, muted: bool) -> AnyElement {
         .text_color(base_color)
         .child(StyledText::new(plain).with_highlights(highlights))
         .into_any_element()
+}
+
+/// Renders inline `**bold**`, `` `code` ``, and LaTeX math runs, promoting embedded display
+/// math runs into canonical DS `MathExpression` blocks.
+fn render_inline_text(a: &Appearance, input: &str, muted: bool) -> AnyElement {
+    let runs = parse_inline_runs(input);
+    let has_display_math = runs
+        .iter()
+        .any(|run| matches!(run, InlineRun::Math { display: true, .. }));
+    if !has_display_math {
+        return render_inline_slice(a, &runs, muted);
+    }
+
+    let mut col = div().w_full().flex().flex_col().gap(px(6.));
+    let mut segment: Vec<InlineRun> = Vec::new();
+    for run in runs {
+        match run {
+            InlineRun::Math {
+                expression,
+                display: true,
+            } => {
+                if segment
+                    .iter()
+                    .any(|r| !matches!(r, InlineRun::Text(t) if t.trim().is_empty()))
+                {
+                    col = col.child(render_inline_slice(a, &segment, muted));
+                }
+                segment.clear();
+                col = col.child(render_math_block(a, expression, true));
+            }
+            other => segment.push(other),
+        }
+    }
+    if segment
+        .iter()
+        .any(|r| !matches!(r, InlineRun::Text(t) if t.trim().is_empty()))
+    {
+        col = col.child(render_inline_slice(a, &segment, muted));
+    }
+    col.into_any_element()
 }
 
 fn severity_tone(sev: ReviewSeverity) -> Tone {
@@ -286,6 +617,12 @@ pub fn render_markdown_body(a: &Appearance, id_prefix: &str, text: &str) -> AnyE
                     cb = cb.language(lang);
                 }
                 col = col.child(cb);
+            }
+            MarkdownBlock::Math {
+                expression,
+                display,
+            } => {
+                col = col.child(render_math_block(a, expression, display));
             }
             MarkdownBlock::Review(report) => {
                 col = col.child(render_review_card(a, id_prefix, idx, report));
@@ -446,5 +783,97 @@ fn main() {
         assert!(matches!(blocks[2], MarkdownBlock::Quote(_)));
         assert!(matches!(blocks[3], MarkdownBlock::Code { language: Some(ref l), .. } if l == "rust"));
         assert!(matches!(blocks[4], MarkdownBlock::Review(ref r) if r.verdict == ReviewVerdict::RequestChanges));
+    }
+
+    #[test]
+    fn parses_block_and_inline_latex_math_expressions() {
+        let input = r#"Intro paragraph with $E = mc^2$ and \(a^2 + b^2 = c^2\).
+
+$$
+\int_0^1 x^2 \, dx = \frac{1}{3}
+$$
+
+$$x^2 + 1 = 0$$
+
+\[
+\sum_{i=1}^{n} i = \frac{n(n+1)}{2}
+\]
+
+\[\nabla \cdot \mathbf{E} = \frac{\rho}{\varepsilon_0}\]
+
+It costs $5 and $10, or use `$x$` with $HOME and $PATH.
+"#;
+        let blocks = parse_markdown_blocks(input);
+        assert_eq!(blocks.len(), 6);
+        assert!(matches!(blocks[0], MarkdownBlock::Paragraph(_)));
+        assert_eq!(
+            blocks[1],
+            MarkdownBlock::Math {
+                expression: r"\int_0^1 x^2 \, dx = \frac{1}{3}".to_owned(),
+                display: true,
+            }
+        );
+        assert_eq!(
+            blocks[2],
+            MarkdownBlock::Math {
+                expression: "x^2 + 1 = 0".to_owned(),
+                display: true,
+            }
+        );
+        assert_eq!(
+            blocks[3],
+            MarkdownBlock::Math {
+                expression: r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}".to_owned(),
+                display: true,
+            }
+        );
+        assert_eq!(
+            blocks[4],
+            MarkdownBlock::Math {
+                expression: r"\nabla \cdot \mathbf{E} = \frac{\rho}{\varepsilon_0}".to_owned(),
+                display: true,
+            }
+        );
+        assert!(matches!(blocks[5], MarkdownBlock::Paragraph(_)));
+
+        // Inline math detection (`$...$` and `\(...\)`)
+        let inline_runs = parse_inline_runs(r"Energy is $E = mc^2$ and \(x^2\).");
+        assert_eq!(
+            inline_runs,
+            vec![
+                InlineRun::Text("Energy is ".to_owned()),
+                InlineRun::Math {
+                    expression: "E = mc^2".to_owned(),
+                    display: false,
+                },
+                InlineRun::Text(" and ".to_owned()),
+                InlineRun::Math {
+                    expression: "x^2".to_owned(),
+                    display: false,
+                },
+                InlineRun::Text(".".to_owned()),
+            ]
+        );
+
+        // Prices, shell vars, code spans, and escaped dollars stay plain text/code.
+        for case in [
+            "It costs $5 and $10.",
+            "Use $HOME and $PATH",
+            r"An escaped \$y$ dollar",
+        ] {
+            let runs = parse_inline_runs(case);
+            assert!(
+                !runs.iter().any(|run| matches!(run, InlineRun::Math { .. })),
+                "unexpected math runs for {case:?}: {runs:?}"
+            );
+        }
+        let code_runs = parse_inline_runs("Use `$x$` as a placeholder.");
+        assert!(
+            !code_runs
+                .iter()
+                .any(|run| matches!(run, InlineRun::Math { .. })),
+            "unexpected math runs for code span: {code_runs:?}"
+        );
+        assert!(code_runs.contains(&InlineRun::Code("$x$".to_owned())));
     }
 }

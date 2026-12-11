@@ -12,15 +12,84 @@ use crate::icons::{GhostMenuItem, RcIcon, ghost_chip_dropdown};
 use crate::state::{
     InspectorTab, ToolStep, session_ancestors, session_display_title, truncate_chars,
 };
+use redcode_app::session_ui::timeline::detail::{
+    TIMELINE_PRESETS, TimelineCategory, TimelineDetail, TimelineExpansion, TimelinePlacement,
+    TimelinePreset, timeline_preset,
+};
+use redcode_app::util::redact::redact;
 use redcode_client::SessionInfo;
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
-    base::{Badge, Button, ButtonVariant, Card, Eyebrow, StatusIndicator, Text, Tone},
-    gpui::{prelude::FluentBuilder as _, *},
+    app::ToolActivity,
+    base::{
+        Badge, Button, ButtonVariant, Card, CardPadding, CodeBlock, Eyebrow, StatusIndicator, Text,
+        Tone,
+    },
+    gpui::{
+        component::{
+            Sizable as _, Size,
+            button::{Button as KitButton, ButtonVariants as _},
+        },
+        prelude::FluentBuilder as _,
+        *,
+    },
 };
 
+/// Redacts API keys, tokens, credentials, and secret assignments from tool inputs/outputs
+/// via `redcode_app::util::redact` before rendering in the session timeline.
+fn redact_tool_text(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    redact(text)
+}
+
+/// Resolves the active `timeline_detail` preference (`everything`, `detailed`,
+/// `balanced`/`compact`, `quiet`, `text-only`) against `redcode_app::session_ui::timeline::detail`.
+fn resolve_timeline_preset(timeline_detail: &str) -> &'static TimelinePreset {
+    let canonical_id = match timeline_detail.trim().to_ascii_lowercase().as_str() {
+        "everything" => "everything",
+        "detailed" => "detailed",
+        "balanced" | "compact" => "compact",
+        "quiet" => "quiet",
+        "text-only" | "text_only" | "textonly" => "text-only",
+        _ => "compact",
+    };
+
+    let candidate = TIMELINE_PRESETS
+        .iter()
+        .find(|preset| preset.id == canonical_id)
+        .unwrap_or(&TIMELINE_PRESETS[2]);
+
+    timeline_preset(&candidate.value).unwrap_or(candidate)
+}
+
+fn tool_step_category(name_lower: &str) -> TimelineCategory {
+    match name_lower {
+        "shell" | "execute" | "bash" => TimelineCategory::Shell,
+        "edit" | "write" | "patch" | "apply_patch" => TimelineCategory::Edit,
+        "subagent" | "task" => TimelineCategory::Subagents,
+        _ => TimelineCategory::Tools,
+    }
+}
+
+fn tool_step_visibility(
+    detail: &TimelineDetail,
+    category: TimelineCategory,
+) -> (TimelinePlacement, TimelineExpansion) {
+    match category {
+        TimelineCategory::Shell => (detail.shell.placement, detail.shell.details),
+        TimelineCategory::Edit => (detail.edit.placement, detail.edit.details),
+        TimelineCategory::Thinking => (detail.thinking.placement, detail.thinking.details),
+        TimelineCategory::Subagents => (detail.subagents.placement, TimelineExpansion::Collapsed),
+        TimelineCategory::Notices => (detail.notices.placement, TimelineExpansion::Collapsed),
+        TimelineCategory::Tools => (detail.tools.placement, TimelineExpansion::Collapsed),
+    }
+}
+
 /// Renders a specialized tool step row matching `packages/session-ui/src/tools/tool-renderer.tsx`
-/// across all 17 built-in RedCode tool types.
+/// across all 17 built-in RedCode tool types, respecting `timeline_detail` visibility rules
+/// and redacting sensitive secrets before display.
 pub fn render_specialized_tool_step(
     app: &RedcodeDesktop,
     a: &Appearance,
@@ -29,12 +98,29 @@ pub fn render_specialized_tool_step(
     cx: &mut Context<RedcodeDesktop>,
 ) -> AnyElement {
     let p = a.palette();
+    let s = a.spatial();
     let name_lower = step.name.to_lowercase();
+    let is_error = matches!(step.status.as_str(), "error" | "failed");
+
+    let preset = resolve_timeline_preset(&app.timeline_detail);
+    let category = tool_step_category(&name_lower);
+    let (placement, expansion) = tool_step_visibility(&preset.value, category);
+    if placement == TimelinePlacement::Hidden && !is_error {
+        return div().into_any_element();
+    }
+
     let status_tone = match step.status.as_str() {
         "completed" => Tone::Success,
         "error" | "failed" => Tone::Danger,
         "running" | "pending" => Tone::Info,
         _ => Tone::Neutral,
+    };
+    let status_label = match step.status.as_str() {
+        "completed" => "Completed",
+        "error" | "failed" => "Failed",
+        "running" => "Running",
+        "pending" => "Pending",
+        _ => "Done",
     };
     let dot_color = match step.status.as_str() {
         "completed" => p.success.gpui(),
@@ -42,7 +128,9 @@ pub fn render_specialized_tool_step(
         "running" | "pending" => p.primary.gpui(),
         _ => p.muted.gpui(),
     };
-    let detail = step.detail.clone().unwrap_or_default();
+    let raw_detail = step.detail.as_deref().unwrap_or_default();
+    let detail = redact_tool_text(raw_detail);
+    let was_redacted = !raw_detail.is_empty() && detail != raw_detail;
 
     let (icon, verb, action_tab): (RcIcon, &'static str, Option<InspectorTab>) =
         match name_lower.as_str() {
@@ -57,7 +145,7 @@ pub fn render_specialized_tool_step(
             "shell" | "bash" => (RcIcon::Terminal, "Shell", Some(InspectorTab::Terminal)),
             "edit" => (RcIcon::Review, "Edited", Some(InspectorTab::Review)),
             "write" => (RcIcon::FileTree, "Wrote", Some(InspectorTab::Review)),
-            "patch" => (RcIcon::Review, "Patched", Some(InspectorTab::Review)),
+            "patch" | "apply_patch" => (RcIcon::Review, "Patched", Some(InspectorTab::Review)),
             "question" => (RcIcon::Help, "Question", None),
             "ask_form" => (RcIcon::Help, "Form", None),
             "present_view" => (RcIcon::Sparkles, "Interactive view", Some(InspectorTab::Creator)),
@@ -69,62 +157,29 @@ pub fn render_specialized_tool_step(
     // Match child session for `subagent`/`task` steps so user can jump straight into child tab.
     let child_match = if matches!(name_lower.as_str(), "subagent" | "task") {
         app.selected_session_id.as_deref().and_then(|parent_id| {
+            let needle: String = detail.to_lowercase().chars().take(16).collect();
             app.sessions.iter().find(|s| {
                 s.parent_id.as_deref() == Some(parent_id)
-                    && (!detail.is_empty()
-                        && session_display_title(s)
-                            .to_lowercase()
-                            .contains(&detail.to_lowercase().chars().take(16).collect::<String>()))
+                    && !needle.is_empty()
+                    && session_display_title(s).to_lowercase().contains(&needle)
             })
         })
     } else {
         None
     };
 
-    let mut row = div()
-        .id(SharedString::from(format!("tool-step-{idx}-{}", step.name)))
-        .px(px(6.))
-        .py(px(3.))
-        .rounded(a.radius())
-        .hover(|st| st.bg(p.hover.gpui()))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(div().size(px(5.)).flex_none().rounded_full().bg(dot_color))
-                .child(div().text_color(p.muted.gpui()).child(icon.render(px(12.))))
-                .child(
-                    Text::new(a, verb)
-                        .role(TextRole::Caption)
-                        .medium(true),
-                )
-                .when(verb == "Tool", |r| {
-                    r.child(Text::new(a, step.name.clone()).role(TextRole::Code))
-                })
-                .when(!detail.is_empty(), |r| {
-                    r.child(
-                        div().flex_1().min_w_0().overflow_hidden().child(
-                            Text::new(a, truncate_chars(&detail, 64))
-                                .role(if matches!(name_lower.as_str(), "shell" | "bash" | "execute") {
-                                    TextRole::Code
-                                } else {
-                                    TextRole::Caption
-                                })
-                                .muted(true),
-                        ),
-                    )
-                }),
-        );
-
     let mut right = div().flex_none().flex().items_center().gap(px(4.));
-    if step.status == "error" || step.status == "failed" {
+    if was_redacted {
+        right = right.child(
+            Badge::new(
+                a,
+                SharedString::from(format!("tool-redacted-{idx}")),
+                "Redacted",
+            )
+            .tone(Tone::Warning),
+        );
+    }
+    if is_error {
         right = right.child(
             Badge::new(
                 a,
@@ -173,8 +228,142 @@ pub fn render_specialized_tool_step(
         );
     }
 
-    row = row.child(right);
-    row.into_any_element()
+    let is_code_tool = matches!(
+        name_lower.as_str(),
+        "shell" | "bash" | "execute" | "edit" | "write" | "patch" | "apply_patch"
+    );
+
+    // Expanded / Detailed / Everything mode: full DS Card with ToolActivity and redacted preview.
+    if expansion == TimelineExpansion::Expanded
+        || (placement == TimelinePlacement::Separate && preset.id == "everything")
+    {
+        let mut card = Card::new(a)
+            .id(SharedString::from(format!("tool-step-{idx}-{}", step.name)))
+            .padding(CardPadding::Sm)
+            .child(ToolActivity::new(a, step.name.clone(), status_label).tone(status_tone))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(s.gap_sm())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().text_color(p.muted.gpui()).child(icon.render(px(12.))))
+                            .child(Text::new(a, verb).role(TextRole::Caption).medium(true)),
+                    )
+                    .child(right),
+            );
+
+        if !detail.is_empty() {
+            if is_code_tool {
+                let lang = match name_lower.as_str() {
+                    "shell" | "bash" => "shell",
+                    "execute" => "code",
+                    "patch" | "apply_patch" => "diff",
+                    _ => "text",
+                };
+                card = card.child(
+                    CodeBlock::new(
+                        a,
+                        SharedString::from(format!("tool-step-code-{idx}")),
+                        detail,
+                    )
+                    .language(lang),
+                );
+            } else {
+                card = card.child(Text::new(a, detail).role(TextRole::Caption).muted(true));
+            }
+        }
+        return card.into_any_element();
+    }
+
+    // Separate + Collapsed mode (e.g. `detailed` preset for subagents): standalone DS card row.
+    if placement == TimelinePlacement::Separate {
+        return Card::new(a)
+            .id(SharedString::from(format!("tool-step-{idx}-{}", step.name)))
+            .padding(CardPadding::Sm)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(s.gap_sm())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(StatusIndicator::new(a, verb).tone(status_tone))
+                            .child(div().text_color(p.muted.gpui()).child(icon.render(px(12.))))
+                            .when(!detail.is_empty(), |r| {
+                                r.child(
+                                    div().flex_1().min_w_0().overflow_hidden().child(
+                                        Text::new(a, truncate_chars(&detail, 120))
+                                            .role(if is_code_tool {
+                                                TextRole::Code
+                                            } else {
+                                                TextRole::Caption
+                                            })
+                                            .muted(true),
+                                    ),
+                                )
+                            }),
+                    )
+                    .child(right),
+            )
+            .into_any_element();
+    }
+
+    // Grouped / Compact mode: dense inline row.
+    div()
+        .id(SharedString::from(format!("tool-step-{idx}-{}", step.name)))
+        .px(px(6.))
+        .py(px(3.))
+        .rounded(a.radius())
+        .hover(|st| st.bg(p.hover.gpui()))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().size(px(5.)).flex_none().rounded_full().bg(dot_color))
+                .child(div().text_color(p.muted.gpui()).child(icon.render(px(12.))))
+                .child(Text::new(a, verb).role(TextRole::Caption).medium(true))
+                .when(verb == "Tool", |r| {
+                    r.child(Text::new(a, step.name.clone()).role(TextRole::Code))
+                })
+                .when(!detail.is_empty(), |r| {
+                    r.child(
+                        div().flex_1().min_w_0().overflow_hidden().child(
+                            Text::new(a, truncate_chars(&detail, 64))
+                                .role(if is_code_tool {
+                                    TextRole::Code
+                                } else {
+                                    TextRole::Caption
+                                })
+                                .muted(true),
+                        ),
+                    )
+                }),
+        )
+        .child(right)
+        .into_any_element()
 }
 
 impl RedcodeDesktop {
@@ -315,11 +504,18 @@ impl RedcodeDesktop {
         if diffs_count == 0 && children.is_empty() && designs_count == 0 {
             return div().into_any_element();
         }
-        let p = a.palette();
-        let s = a.spatial();
-
-        let total_add: u64 = self.active_session.diffs.iter().map(|d| d.additions as u64).sum();
-        let total_del: u64 = self.active_session.diffs.iter().map(|d| d.deletions as u64).sum();
+        let total_add: u64 = self
+            .active_session
+            .diffs
+            .iter()
+            .map(|d| d.additions as u64)
+            .sum();
+        let total_del: u64 = self
+            .active_session
+            .diffs
+            .iter()
+            .map(|d| d.deletions as u64)
+            .sum();
 
         let mut summary_parts = Vec::new();
         if diffs_count > 0 {
@@ -332,44 +528,53 @@ impl RedcodeDesktop {
             summary_parts.push(format!("{designs_count} designs"));
         }
 
-        let mut card = div()
-            .w_full()
-            .rounded(a.radius())
-            .bg(p.raised.gpui())
-            .border_1()
-            .border_color(p.border.gpui())
-            .px(s.inset_sm())
-            .py(px(6.))
-            .flex()
-            .flex_col()
-            .gap(px(6.))
+        let mut card = Card::new(a)
+            .id("outputs-summary-card")
+            .padding(CardPadding::Sm)
             .child(
-                div()
-                    .id("outputs-card-toggle")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .cursor_pointer()
+                KitButton::new("outputs-card-toggle")
+                    .ghost()
+                    .compact()
+                    .with_size(Size::XSmall)
+                    .aria_expanded(self.outputs_card_expanded)
+                    .accessibility_label("Toggle outputs summary")
+                    .w_full()
+                    .h(px(26.))
+                    .px(px(4.))
+                    .rounded(a.radius())
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.outputs_card_expanded = !app.outputs_card_expanded;
                         cx.notify();
                     }))
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .flex()
                             .items_center()
+                            .justify_between()
                             .gap(px(8.))
-                            .child(Text::new(a, "Outputs").role(TextRole::Caption).medium(true))
                             .child(
-                                Text::new(a, summary_parts.join(" · "))
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(
+                                        Text::new(a, "Outputs")
+                                            .role(TextRole::Caption)
+                                            .medium(true),
+                                    )
+                                    .child(
+                                        Text::new(a, summary_parts.join(" · "))
+                                            .role(TextRole::Caption)
+                                            .muted(true),
+                                    ),
+                            )
+                            .child(
+                                Text::new(a, if self.outputs_card_expanded { "⌃" } else { "⌄" })
                                     .role(TextRole::Caption)
                                     .muted(true),
                             ),
-                    )
-                    .child(
-                        Text::new(a, if self.outputs_card_expanded { "⌃" } else { "⌄" })
-                            .role(TextRole::Caption)
-                            .muted(true),
                     ),
             );
 
@@ -379,25 +584,38 @@ impl RedcodeDesktop {
                 for (idx, d) in self.active_session.diffs.iter().take(5).enumerate() {
                     let fname = d.file.clone();
                     card = card.child(
-                        div()
-                            .id(SharedString::from(format!("out-diff-{idx}")))
-                            .px(px(4.))
-                            .py(px(2.))
+                        KitButton::new(SharedString::from(format!("out-diff-{idx}")))
+                            .ghost()
+                            .compact()
+                            .with_size(Size::XSmall)
+                            .accessibility_label(format!("Inspect diff for {}", d.file))
+                            .w_full()
+                            .h(px(24.))
+                            .px(px(6.))
                             .rounded(a.radius())
-                            .hover(|st| st.bg(p.hover.gpui()))
-                            .cursor_pointer()
                             .on_click(cx.listener(move |app, _, window, cx| {
                                 app.active_session.selected_diff_file = Some(fname.clone());
                                 app.open_inspector_ext(InspectorTab::Review, window, cx);
                             }))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(Text::new(a, truncate_chars(&d.file, 54)).role(TextRole::Code))
                             .child(
-                                Text::new(a, format!("+{} -{}", d.additions, d.deletions))
-                                    .role(TextRole::Caption)
-                                    .muted(true),
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.))
+                                    .child(
+                                        div().flex_1().min_w_0().overflow_hidden().child(
+                                            Text::new(a, truncate_chars(&d.file, 54))
+                                                .role(TextRole::Code),
+                                        ),
+                                    )
+                                    .child(
+                                        Text::new(a, format!("+{} -{}", d.additions, d.deletions))
+                                            .role(TextRole::Caption)
+                                            .muted(true),
+                                    ),
                             ),
                     );
                 }
@@ -407,31 +625,45 @@ impl RedcodeDesktop {
                 for (idx, child) in children.iter().take(5).enumerate() {
                     let cid = child.id.clone();
                     let running = self.active_sessions.contains(&cid);
+                    let child_title = session_display_title(child);
                     card = card.child(
-                        div()
-                            .id(SharedString::from(format!("out-sub-{idx}")))
-                            .px(px(4.))
-                            .py(px(2.))
+                        KitButton::new(SharedString::from(format!("out-sub-{idx}")))
+                            .ghost()
+                            .compact()
+                            .with_size(Size::XSmall)
+                            .accessibility_label(format!("Open subagent {child_title}"))
+                            .w_full()
+                            .h(px(24.))
+                            .px(px(6.))
                             .rounded(a.radius())
-                            .hover(|st| st.bg(p.hover.gpui()))
-                            .cursor_pointer()
                             .on_click(cx.listener(move |app, _, window, cx| {
                                 app.select_session(cid.clone(), window, cx);
                             }))
-                            .flex()
-                            .items_center()
-                            .justify_between()
                             .child(
-                                Text::new(a, truncate_chars(&session_display_title(child), 46))
-                                    .role(TextRole::Caption),
-                            )
-                            .child(
-                                StatusIndicator::new(a, if running { "Running" } else { "Done" })
-                                    .tone(if running {
-                                        Tone::Success
-                                    } else {
-                                        Tone::Neutral
-                                    }),
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.))
+                                    .child(
+                                        div().flex_1().min_w_0().overflow_hidden().child(
+                                            Text::new(a, truncate_chars(&child_title, 46))
+                                                .role(TextRole::Caption),
+                                        ),
+                                    )
+                                    .child(
+                                        StatusIndicator::new(
+                                            a,
+                                            if running { "Running" } else { "Done" },
+                                        )
+                                        .tone(if running {
+                                            Tone::Success
+                                        } else {
+                                            Tone::Neutral
+                                        }),
+                                    ),
                             ),
                     );
                 }
@@ -499,7 +731,6 @@ impl RedcodeDesktop {
             return div().into_any_element();
         }
         let sid_bg = sid.to_owned();
-        let p = a.palette();
         div()
             .w_full()
             .px(px(6.))
@@ -508,23 +739,15 @@ impl RedcodeDesktop {
             .items_center()
             .justify_between()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(div().size(px(6.)).rounded_full().bg(p.success.gpui()))
-                    .child(
-                        Text::new(
-                            a,
-                            if self.active_session.sending {
-                                "Sending prompt…"
-                            } else {
-                                "Agent working…"
-                            },
-                        )
-                        .role(TextRole::Caption)
-                        .muted(true),
-                    ),
+                StatusIndicator::new(
+                    a,
+                    if self.active_session.sending {
+                        "Sending prompt…"
+                    } else {
+                        "Agent working…"
+                    },
+                )
+                .tone(Tone::Success),
             )
             .child(
                 Button::new(a, "btn-move-bg", "Move to background")
@@ -541,5 +764,76 @@ impl RedcodeDesktop {
                     })),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn redacts_api_keys_and_tokens_in_tool_text() {
+        let raw_shell = "curl -H \"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturevalue123456\" https://user:secretpass@api.example.com/v1?api_key=sk-1234567890abcdefghijklmno";
+        let scrubbed = redact_tool_text(raw_shell);
+        assert!(!scrubbed.contains("sk-1234567890abcdefghijklmno"));
+        assert!(!scrubbed.contains("secretpass"));
+        assert!(scrubbed.contains("[redacted:"));
+
+        let raw_gh = "export GITHUB_TOKEN=ghp_1234567890abcdef1234567890abcdef1234";
+        let scrubbed_gh = redact_tool_text(raw_gh);
+        assert!(!scrubbed_gh.contains("ghp_1234567890abcdef1234567890abcdef1234"));
+        assert!(scrubbed_gh.contains("[redacted:github-token]"));
+
+        assert_eq!(redact_tool_text("cargo test --workspace"), "cargo test --workspace");
+    }
+
+    #[::core::prelude::v1::test]
+    fn resolves_timeline_detail_presets_and_tool_visibility() {
+        let everything = resolve_timeline_preset("everything");
+        assert_eq!(everything.id, "everything");
+        assert_eq!(
+            tool_step_visibility(&everything.value, TimelineCategory::Shell),
+            (TimelinePlacement::Separate, TimelineExpansion::Expanded)
+        );
+        assert_eq!(
+            tool_step_visibility(&everything.value, TimelineCategory::Tools),
+            (TimelinePlacement::Separate, TimelineExpansion::Collapsed)
+        );
+
+        let detailed = resolve_timeline_preset("detailed");
+        assert_eq!(detailed.id, "detailed");
+        assert_eq!(
+            tool_step_visibility(&detailed.value, TimelineCategory::Edit),
+            (TimelinePlacement::Separate, TimelineExpansion::Expanded)
+        );
+        assert_eq!(
+            tool_step_visibility(&detailed.value, TimelineCategory::Tools),
+            (TimelinePlacement::Grouped, TimelineExpansion::Collapsed)
+        );
+
+        let balanced = resolve_timeline_preset("balanced");
+        assert_eq!(balanced.id, "compact");
+        assert_eq!(
+            tool_step_visibility(&balanced.value, TimelineCategory::Shell),
+            (TimelinePlacement::Grouped, TimelineExpansion::Collapsed)
+        );
+
+        let quiet = resolve_timeline_preset("quiet");
+        assert_eq!(quiet.id, "quiet");
+        assert_eq!(
+            tool_step_visibility(&quiet.value, TimelineCategory::Shell).0,
+            TimelinePlacement::Hidden
+        );
+        assert_eq!(
+            tool_step_visibility(&quiet.value, TimelineCategory::Edit).0,
+            TimelinePlacement::Grouped
+        );
+
+        let text_only = resolve_timeline_preset("text-only");
+        assert_eq!(text_only.id, "text-only");
+        assert_eq!(
+            tool_step_visibility(&text_only.value, TimelineCategory::Edit).0,
+            TimelinePlacement::Hidden
+        );
     }
 }
