@@ -1,6 +1,7 @@
 //! Types-first declarations from `packages/gui-extensions/src/sdk/index.ts`.
 
 pub mod bridge;
+pub mod core;
 
 pub use crate::composer::schema::{LiveNote, NoteContextItem as ComposerNote};
 pub use crate::runtime::server::types::FileNode;
@@ -127,3 +128,6 @@ pub struct IpcCallOptions {
 
 /// Marker alias matching the TS `IpcClient<S>` type export for `rustify`.
 pub type IpcClient = crate::runtime::extension::ipc::IpcClientHandle;
+
+/// Types-first alias matching TS `ServerEntry` from `packages/gui-extensions/src/sdk/index.ts`.
+pub type ServerEntry = crate::runtime::server::registry::ServerExtension;

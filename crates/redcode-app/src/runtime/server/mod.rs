@@ -1,5 +1,6 @@
 pub mod api;
 pub mod client;
+pub mod current;
 pub mod data;
 pub mod errors;
 pub mod global_sync;
@@ -14,4 +15,5 @@ pub mod request_queue_machine;
 pub mod scope;
 pub mod scoped_cache;
 pub mod server_sync;
+pub mod sync;
 pub mod types;

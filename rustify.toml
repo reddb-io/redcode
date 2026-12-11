@@ -5,7 +5,21 @@ state_dir = "port"
 upstream = "origin/main"
 conventions = "port/PORTING.md"
 
-roots = ["packages/app/src"]
+roots = [
+  "packages/app/src",
+  # Keep already-ported pure logic modules explicitly rooted even after excluding web-only React/UI bridges.
+  "packages/gui-extensions/src/delivery/artifact-preview.ts",
+  "packages/schema/src/agent-tools.ts",
+  "packages/schema/src/session-todo.ts",
+  "packages/schema/src/subagent-review.ts",
+  "packages/schema/src/task-context.ts",
+  "packages/schema/src/worktree.ts",
+  "packages/ui/src/feedback/toast/description.ts",
+  "packages/ui/src/motion/reduced.ts",
+  "packages/ui/src/typography/text-shimmer/machine.ts",
+  "packages/util/src/connection-failure.ts",
+  "packages/util/src/task-tree.ts",
+]
 packages_dir = "packages"
 primary_package = "@opencode/app"
 
@@ -19,6 +33,20 @@ exclude = [
   "packages/app/happydom.ts",
   # English-only port: exclude all non-English locale dictionaries (`en.ts` stays in scope).
   "**/i18n/{am,ar,az,bg,bn,br,bs,ca,cs,da,de,dv,dz,el,es,et,fa,fi,fo,fr,he,hi,hr,hu,hy,id,is,it,ja,ka,km,ko,lo,lt,lv,mk,mn,ms,my,ne,nl,no,pa,pl,ro,ru,si,sk,sl,sq,sr,sv,tg,th,tk,tr,uk,ur,uz,vi,zh,zht}.ts",
+  # Web-only SolidJS<->React compatibility bridges (do not exist in GPUI).
+  "**/*.react.tsx",
+  "packages/ui/src/components/react-view.tsx",
+  # Web-only UI primitive views replaced 100% by `reddb-io-design-system-gpui` (Rule 6).
+  "packages/ui/src/actions/**/*.tsx",
+  "packages/ui/src/data-display/**/*.tsx",
+  "packages/ui/src/feedback/**/*.tsx",
+  "packages/ui/src/forms/**/*.tsx",
+  "packages/ui/src/icons/**/*.tsx",
+  "packages/ui/src/layout/**/*.tsx",
+  "packages/ui/src/navigation/**/*.tsx",
+  "packages/ui/src/overlays/**/*.tsx",
+  "packages/ui/src/storybook/**",
+  "packages/ui/src/typography/**/*.tsx",
 ]
 
 extensions = ["ts", "tsx"]

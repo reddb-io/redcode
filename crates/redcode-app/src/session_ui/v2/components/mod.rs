@@ -1,1 +1,2 @@
+pub mod session_progress_indicator_v2;
 pub mod session_review_file_preview_v2_virtualize;

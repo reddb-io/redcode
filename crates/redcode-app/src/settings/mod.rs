@@ -2,5 +2,8 @@ pub mod general;
 pub mod model_data;
 pub mod providers;
 pub mod route;
+pub mod search_results;
 pub mod servers;
+pub mod state;
+pub mod surface;
 pub mod workspaces;

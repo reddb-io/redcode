@@ -1,5 +1,8 @@
+pub mod adapter;
+pub mod attachments;
 pub mod client_slash_command;
 pub mod comment_note;
+pub mod comments;
 pub mod editor;
 pub mod history;
 pub mod prompt;
@@ -10,5 +13,7 @@ pub mod reload_machine;
 pub mod request;
 pub mod schema;
 pub mod state;
+pub mod submission_state;
+pub mod submit;
 pub mod suggestions;
 pub mod types;
