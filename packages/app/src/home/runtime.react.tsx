@@ -91,12 +91,14 @@ export function HomeRuntimeView(props: { source: SharedSource<Snapshot>; open: (
       : value < 1_000
         ? language.t("home.performance.milliseconds", { value: Math.round(value) })
         : language.t("home.performance.seconds", { value: (value / 1_000).toFixed(value < 10_000 ? 1 : 0) })
-  const rate = (value: number | undefined) =>
-    value === undefined
-      ? language.t("agents.hosts.unknown")
-      : language.t("home.performance.tokensPerSecond", {
-          value: new Intl.NumberFormat(language.intl, { maximumFractionDigits: value < 10 ? 1 : 0 }).format(value),
-        })
+  const rate = (value: number | undefined) => {
+    if (value === undefined || !Number.isFinite(value) || value <= 0) return language.t("agents.hosts.unknown")
+    // Suppress burst-delivery spikes (> 5,000 tok/s from sub-millisecond buffered chunks).
+    const clamped = Math.min(value, 5_000)
+    return language.t("home.performance.tokensPerSecond", {
+      value: new Intl.NumberFormat(language.intl, { maximumFractionDigits: clamped < 10 ? 1 : 0 }).format(clamped),
+    })
+  }
   const notice = view.notice ? language.t(`home.runtime.notice.${view.notice}`) : undefined
   const hasChart = view.history.length > 1
   const period = hasChart

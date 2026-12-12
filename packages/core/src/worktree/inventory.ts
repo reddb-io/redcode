@@ -454,13 +454,19 @@ async function diverge(directory: string, base: string) {
 }
 
 async function lastActivity(directory: string) {
-  const result = await git(directory, ["log", "-1", "--format=%ct"])
-  const commit = Number(result.output.trim()) * 1000
   const pointer = await Bun.file(path.join(directory, ".git"))
     .text()
     .catch(() => "")
   const gitdir = pointer.match(/^gitdir:\s*(.+?)\s*$/m)?.[1]
-  const index = await stat(path.join(gitdir ? path.resolve(directory, gitdir) : path.join(directory, ".git"), "index"))
+  const resolvedGitDir = gitdir ? path.resolve(directory, gitdir) : path.join(directory, ".git")
+  // Guard against partial/incomplete `.git` directories (e.g. half-initialized or corrupted worktrees).
+  const hasHead = await stat(path.join(resolvedGitDir, "HEAD"))
+    .then((info) => info.isFile())
+    .catch(() => false)
+  if (!hasHead) return undefined
+  const result = await git(directory, ["log", "-1", "--format=%ct"])
+  const commit = Number(result.output.trim()) * 1000
+  const index = await stat(path.join(resolvedGitDir, "index"))
     .then((info) => info.mtimeMs)
     .catch(() => 0)
   return Math.max(Number.isFinite(commit) ? commit : 0, index) || undefined

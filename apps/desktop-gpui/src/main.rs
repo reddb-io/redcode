@@ -13,6 +13,7 @@ mod forms;
 mod home;
 mod icons;
 mod intelligence;
+mod keep_awake;
 mod markdown;
 mod new_session;
 mod persistence;

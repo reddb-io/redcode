@@ -1696,6 +1696,7 @@ impl RedcodeDesktop {
         let safe_dir = redact_diagnostic_text(&dir);
         let mut launch_btns = div().flex().flex_wrap().gap(s.gap_sm());
         for &(driver, label) in &[
+            ("antigravity", "Launch Antigravity Run"),
             ("codex", "Launch Codex Run"),
             ("claude", "Launch Claude Code Run"),
             ("acp", "Launch ACP Run"),

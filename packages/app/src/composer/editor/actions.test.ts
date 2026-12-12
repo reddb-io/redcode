@@ -128,4 +128,24 @@ describe("Composer store", () => {
     ])
     expect(prompt.state.cursor).toBe(9)
   })
+
+  test("preserves undo and redo history across composer remounts on the same session store", () => {
+    const storeTuple = createStore<ComposerPersistedState>({
+      prompt: [{ type: "text", content: "initial", start: 0, end: 7 }],
+      cursor: 7,
+      context: { items: [] },
+    })
+    const firstMount = createComposerEditorActions(storeTuple)
+    firstMount.setText("second draft")
+    firstMount.setText("third draft")
+
+    // Simulate switching away and back to the same tab/session store
+    const remounted = createComposerEditorActions(storeTuple)
+    expect(remounted.undo()).toBeTrue()
+    expect(remounted.state.prompt[0]).toMatchObject({ type: "text", content: "second draft" })
+    expect(remounted.undo()).toBeTrue()
+    expect(remounted.state.prompt[0]).toMatchObject({ type: "text", content: "initial" })
+    expect(remounted.redo()).toBeTrue()
+    expect(remounted.state.prompt[0]).toMatchObject({ type: "text", content: "second draft" })
+  })
 })

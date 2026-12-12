@@ -854,9 +854,11 @@ export const dict = {
   "harness.unavailable":
     "Harness management is unavailable. Check the host connection, version and infrastructure permissions.",
   "harness.driver.acp": "ACP",
+  "harness.driver.antigravity": "Antigravity",
   "harness.driver.claude": "Claude",
   "harness.driver.codex": "Codex",
   "harness.executor.acp": "ACP Agent",
+  "harness.executor.antigravity": "Google Antigravity CLI",
   "harness.executor.claude": "Claude Code CLI",
   "harness.executor.codex": "Codex CLI",
   "harness.chatgpt.managed": "Sign in with ChatGPT · managed in OpenAI provider settings",
@@ -892,9 +894,10 @@ export const dict = {
   "harness.saveAndCheck": "Save and check",
   "harness.check": "Check installation",
   "harness.signIn": "Sign in",
-  "harness.install": "Install with npm on this host",
+  "harness.install": "Install on this host",
+  "harness.install.antigravity": "Install Antigravity CLI",
   "harness.installNote":
-    "Installation downloads the provider's official npm package on the selected host and requires Node.js/npm and permission to install globally. Nothing is bundled into the Redcode binary.",
+    "Installation downloads the provider's official package or verified release binary (SHA-512) on the selected host. Nothing is bundled into the Redcode binary.",
   "harness.claudeSignIn":
     "Sign in to Claude in a terminal on this host with {{command}}, then choose Check installation.",
   "harness.claudeConfigDir":
@@ -913,7 +916,7 @@ export const dict = {
   "harness.login.complete": "Provider sign-in completed. Check installation to refresh account status.",
   "harness.login.failed": "Provider sign-in did not complete",
   "harness.openSignIn": "Open provider sign-in",
-  "harness.remoteLogin": "Sign-in is owned by this host. Codex uses a device code.",
+  "harness.remoteLogin": "Sign-in is owned by this host. Codex uses a device code and Antigravity opens a Google OAuth link.",
   "harness.start": "Start harness",
   "harness.provider": "Coding agent",
   "harness.model": "Model override (optional)",

@@ -39,7 +39,7 @@ export const Record = Schema.Struct({
   parentSessionID: Schema.NullOr(ID),
   projectID: Schema.NullOr(ID),
   workspaceID: Schema.NullOr(ID),
-  source: Schema.Literals(["native", "claude", "codex", "acp"]),
+  source: Schema.Literals(["native", "claude", "codex", "acp", "antigravity"]),
   stage: Schema.Literals(["s1", "s2", "auxiliary", "external", "session"]),
   scope: Schema.Literals(["step", "evaluation", "interaction", "session"]),
   coverage: Schema.Literals(["own_session", "main_loop", "session_tree", "native_session"]),

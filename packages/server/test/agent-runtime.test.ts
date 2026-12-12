@@ -24,7 +24,14 @@ function run(driver: Harness.Driver): Harness.Run {
 
 describe("agent runtime registry", () => {
   test("registers each provider once and exposes honest harness capabilities", () => {
-    expect(agentRuntimes().map((adapter) => adapter.driver).sort()).toEqual(["acp", "claude", "codex"])
+    expect(agentRuntimes().map((adapter) => adapter.driver).sort()).toEqual(["acp", "antigravity", "claude", "codex"])
+    expect(agentRuntime("antigravity").capabilities).toMatchObject({
+      interrupt: true,
+      multipleThreadsPerRuntime: false,
+      resume: true,
+      resumeAfterRestart: true,
+      steer: true,
+    })
     expect(agentRuntime("acp").capabilities).toMatchObject({
       interrupt: true,
       multipleThreadsPerRuntime: false,

@@ -159,9 +159,16 @@ fn format_latency_ms(ms: Option<f64>) -> String {
 
 fn format_tps(tps: Option<f64>) -> String {
     match tps {
-        None => "—".into(),
-        Some(v) if v < 10.0 => format!("{v:.1} tok/s"),
-        Some(v) => format!("{} tok/s", v.round() as i64),
+        Some(v) if v.is_finite() && v > 0.0 => {
+            // Suppress burst-delivery spikes (> 5,000 tok/s from sub-millisecond buffered chunks).
+            let clamped = v.min(5_000.0);
+            if clamped < 10.0 {
+                format!("{clamped:.1} tok/s")
+            } else {
+                format!("{} tok/s", clamped.round() as i64)
+            }
+        }
+        _ => "—".into(),
     }
 }
 

@@ -4432,12 +4432,33 @@ impl RedcodeDesktop {
             let res = task.await;
             let _ = owner.update_in(cx, |app, w, cx| {
                 match res {
-                    Ok(Ok(_)) => {
-                        app.status_banner = Some(if install {
-                            format!("Installed harness `{provider_id}`.")
+                    Ok(Ok(payload)) => {
+                        if install {
+                            app.status_banner = Some(format!("Installed harness `{provider_id}`."));
                         } else {
-                            format!("Started login for harness `{provider_id}`.")
-                        });
+                            let auth_url = payload
+                                .get("url")
+                                .and_then(|v| v.as_str())
+                                .filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+                            let device_code = payload.get("code").and_then(|v| v.as_str());
+                            if let Some(url) = auth_url {
+                                cx.open_url(url);
+                            }
+                            app.status_banner = Some(match (auth_url, device_code) {
+                                (Some(_), Some(code)) => format!(
+                                    "Opened sign-in for `{provider_id}` in browser · code: {code}"
+                                ),
+                                (Some(_), None) => format!(
+                                    "Opened sign-in for `{provider_id}` in browser. Complete authorization, then Probe."
+                                ),
+                                (None, Some(code)) => {
+                                    format!("Sign-in started for `{provider_id}` · code: {code}")
+                                }
+                                (None, None) => {
+                                    format!("Started login for harness `{provider_id}`.")
+                                }
+                            });
+                        }
                         app.load_agents_view_data(AgentsView::Harness, w, cx);
                     }
                     Ok(Err(e)) => app.status_banner = Some(format!("Harness action failed: {e}")),

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, Show, untrack } from "solid-js"
+import { createEffect, createMemo, createResource, onCleanup, Show, untrack } from "solid-js"
 import { createStore, unwrap } from "solid-js/store"
 import { useLocation, useNavigate } from "@solidjs/router"
 import { Icon } from "@opencode/ui/icon"
@@ -137,9 +137,16 @@ export function Titlebar() {
   const tabsStore = tabs.store
   const tabsStoreActions = tabs
 
-  if (platform.setTaskbarState) {
+  if (platform.setTaskbarState || platform.setKeepAwake) {
     let previous = new Set<string>()
     let last = ""
+    let lastKeepAwake = false
+    onCleanup(() => {
+      if (lastKeepAwake) {
+        lastKeepAwake = false
+        void platform.setKeepAwake?.(false)
+      }
+    })
     createEffect(() => {
       const requests = new Set<string>()
       const needingAttention = new Set<string>()
@@ -167,6 +174,10 @@ export function Titlebar() {
       const flash = [...requests].some((request) => !previous.has(request))
       previous = requests
       const description = attention ? language.plural("titlebar.taskbar.attention", attention, { count: attention }) : ""
+      if (lastKeepAwake !== busy) {
+        lastKeepAwake = busy
+        void platform.setKeepAwake?.(busy)
+      }
       const next = JSON.stringify([busy, attention, description])
       if (last === next && !flash) return
       last = next

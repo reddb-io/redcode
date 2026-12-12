@@ -118,6 +118,8 @@ pub struct SessionComposerDraft {
     pub text: String,
     pub attachments: Vec<PromptAttachment>,
     pub comments: Vec<ComposerCommentChip>,
+    pub undo_stack: Vec<String>,
+    pub redo_stack: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -524,6 +526,10 @@ pub struct RedcodeDesktop {
     pub desktop_rss_bytes: u64,
     pub home_telemetry_task: Option<Task<()>>,
     pub session_drafts: BTreeMap<String, SessionComposerDraft>,
+    pub composer_undo_stack: Vec<String>,
+    pub composer_redo_stack: Vec<String>,
+    pub composer_last_snapshot: String,
+    pub keep_awake: crate::keep_awake::KeepAwakeGuard,
     pub selectable_message_id: Option<String>,
     pub selectable_message_input: Entity<TextareaState>,
     pub mention_search_task: Option<Task<()>>,
@@ -822,6 +828,7 @@ impl RedcodeDesktop {
                 match event {
                     InputEvent::Change => {
                         let val = app.composer_input.read(cx).value().to_string();
+                        app.record_composer_snapshot(&val);
                         // Typing `!` alone in normal mode enters Shell mode and clears `!`.
                         if app.composer_mode == ComposerMode::Normal && val == "!" {
                             app.composer_mode = ComposerMode::Shell;
@@ -1246,10 +1253,16 @@ impl RedcodeDesktop {
                             text,
                             attachments: Vec::new(),
                             comments: Vec::new(),
+                            undo_stack: Vec::new(),
+                            redo_stack: Vec::new(),
                         },
                     )
                 })
                 .collect(),
+            composer_undo_stack: Vec::new(),
+            composer_redo_stack: Vec::new(),
+            composer_last_snapshot: String::new(),
+            keep_awake: crate::keep_awake::KeepAwakeGuard::new(),
             selectable_message_id: None,
             selectable_message_input,
             mention_search_task: None,
@@ -2133,6 +2146,7 @@ impl RedcodeDesktop {
         self.expanded_work.clear();
         self.workers = None;
         self.harnesses = None;
+        self.sync_keep_awake();
         self.latest_invite = None;
         self.status_banner = None;
         self.popup_selected_index = 0;
@@ -2171,6 +2185,7 @@ impl RedcodeDesktop {
                         app.active_sessions = active.into_keys().collect();
                         app.workers = workers;
                         app.harnesses = harnesses;
+                        app.sync_keep_awake();
                         app.status_banner = None;
                         app.sync_elapsed_tick(window, cx);
 
@@ -2261,12 +2276,14 @@ impl RedcodeDesktop {
         cx: &mut Context<Self>,
     ) {
         if self.selected_session_id.as_deref() != Some(session_id.as_str()) {
-            // Save outgoing session's unsent composer draft before switching
+            // Save outgoing session's unsent composer draft and undo/redo history before switching
             if let Some(prev_sid) = self.selected_session_id.clone() {
                 let prev_text = self.composer_input.read(cx).value().to_string();
+                self.record_composer_snapshot(&prev_text);
                 if !prev_text.is_empty()
                     || !self.composer_attachments.is_empty()
                     || !self.composer_comments.is_empty()
+                    || !self.composer_undo_stack.is_empty()
                 {
                     self.session_drafts.insert(
                         prev_sid,
@@ -2274,21 +2291,29 @@ impl RedcodeDesktop {
                             text: prev_text,
                             attachments: std::mem::take(&mut self.composer_attachments),
                             comments: std::mem::take(&mut self.composer_comments),
+                            undo_stack: std::mem::take(&mut self.composer_undo_stack),
+                            redo_stack: std::mem::take(&mut self.composer_redo_stack),
                         },
                     );
                 } else {
                     self.session_drafts.remove(&prev_sid);
                 }
             }
-            // Restore incoming session's draft (or clear cleanly)
+            // Restore incoming session's draft and undo/redo history (or clear cleanly)
             if let Some(draft) = self.session_drafts.remove(&session_id) {
                 self.composer_attachments = draft.attachments;
                 self.composer_comments = draft.comments;
+                self.composer_undo_stack = draft.undo_stack;
+                self.composer_redo_stack = draft.redo_stack;
+                self.composer_last_snapshot = draft.text.clone();
                 self.composer_input
                     .update(cx, |f, cx| f.set_value(draft.text, window, cx));
             } else {
                 self.composer_attachments.clear();
                 self.composer_comments.clear();
+                self.composer_undo_stack.clear();
+                self.composer_redo_stack.clear();
+                self.composer_last_snapshot.clear();
                 self.composer_input
                     .update(cx, |f, cx| f.set_value("", window, cx));
             }
@@ -3943,7 +3968,7 @@ impl RedcodeDesktop {
                 &entity,
                 "page.agents",
                 "Go to Agents & Harnesses",
-                &["acp", "claude", "codex"],
+                &["acp", "antigravity", "claude", "codex"],
                 |app, _, cx| {
                     app.page = Page::Harnesses;
                     cx.notify();
@@ -4096,7 +4121,66 @@ impl RedcodeDesktop {
         actions
     }
 
+    /// Keeps the host awake while any Redcode session or external harness run is active.
+    pub fn sync_keep_awake(&mut self) {
+        let busy_harness = self.harnesses.as_ref().is_some_and(|snap| {
+            snap.runs
+                .iter()
+                .any(|run| matches!(run.state.as_str(), "starting" | "running" | "waiting"))
+        });
+        self.keep_awake
+            .set_active(!self.active_sessions.is_empty() || busy_harness);
+    }
+
+    /// Records a bounded undo snapshot of composer text so undo/redo survives session switches.
+    pub fn record_composer_snapshot(&mut self, current: &str) {
+        if current == self.composer_last_snapshot {
+            return;
+        }
+        let prev = std::mem::replace(&mut self.composer_last_snapshot, current.to_owned());
+        if self.composer_undo_stack.last().map(String::as_str) != Some(prev.as_str()) {
+            self.composer_undo_stack.push(prev);
+            if self.composer_undo_stack.len() > 64 {
+                self.composer_undo_stack.remove(0);
+            }
+        }
+        self.composer_redo_stack.clear();
+    }
+
+    pub fn composer_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(prev) = self.composer_undo_stack.pop() else {
+            return false;
+        };
+        let current = self.composer_input.read(cx).value().to_string();
+        self.composer_redo_stack.push(current);
+        if self.composer_redo_stack.len() > 64 {
+            self.composer_redo_stack.remove(0);
+        }
+        self.composer_last_snapshot = prev.clone();
+        self.composer_input
+            .update(cx, |f, cx| f.set_value(prev, window, cx));
+        self.notify_composer(cx);
+        true
+    }
+
+    pub fn composer_redo(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(next) = self.composer_redo_stack.pop() else {
+            return false;
+        };
+        let current = self.composer_input.read(cx).value().to_string();
+        self.composer_undo_stack.push(current);
+        if self.composer_undo_stack.len() > 64 {
+            self.composer_undo_stack.remove(0);
+        }
+        self.composer_last_snapshot = next.clone();
+        self.composer_input
+            .update(cx, |f, cx| f.set_value(next, window, cx));
+        self.notify_composer(cx);
+        true
+    }
+
     pub(crate) fn sync_elapsed_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_keep_awake();
         if self.active_sessions.is_empty() {
             self.elapsed_tick_task = None;
             return;
@@ -4609,6 +4693,7 @@ impl RedcodeDesktop {
                     }
                     if harnesses.is_some() {
                         app.harnesses = harnesses;
+                        app.sync_keep_awake();
                     }
                     cx.notify();
                 });

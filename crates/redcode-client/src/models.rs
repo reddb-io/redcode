@@ -394,16 +394,39 @@ pub enum PermissionReply {
     Reject,
 }
 
-/// Supported external harness drivers (including generic ACP client runtimes).
+/// Supported external harness drivers (including generic ACP and Google Antigravity CLI runtimes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HarnessDriver {
     Claude,
     Codex,
     Acp,
+    Antigravity,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+impl HarnessDriver {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Acp => "acp",
+            Self::Antigravity => "antigravity",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessLimit {
+    pub window: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    pub used: f64,
+    #[serde(default)]
+    pub resets_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessProvider {
     #[serde(default)]
@@ -419,6 +442,8 @@ pub struct HarnessProvider {
     pub authenticated: Option<bool>,
     #[serde(default)]
     pub detail: Option<String>,
+    #[serde(default)]
+    pub limits: Vec<HarnessLimit>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -436,7 +461,7 @@ pub struct HarnessRun {
     pub queued: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HarnessSnapshot {
     pub providers: Vec<HarnessProvider>,
     pub runs: Vec<HarnessRun>,

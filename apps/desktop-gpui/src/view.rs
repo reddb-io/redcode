@@ -172,8 +172,23 @@ impl Render for RedcodeDesktop {
             .on_action(cx.listener(|app, _: &ZoomReset, _, cx| {
                 app.zoom_reset(cx);
             }))
-            .on_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
                 let mods = &event.keystroke.modifiers;
+                if (mods.control || mods.platform) && !mods.alt {
+                    let key = event.keystroke.key.as_str();
+                    if app.composer_input.focus_handle(cx).is_focused(window) {
+                        if key == "z" && !mods.shift && app.composer_undo(window, cx) {
+                            cx.stop_propagation();
+                            return;
+                        }
+                        if ((key == "z" && mods.shift) || (key == "y" && !mods.shift))
+                            && app.composer_redo(window, cx)
+                        {
+                            cx.stop_propagation();
+                            return;
+                        }
+                    }
+                }
                 if mods.control || mods.alt || mods.platform || mods.shift {
                     return;
                 }

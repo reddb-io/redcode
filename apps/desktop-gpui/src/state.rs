@@ -762,6 +762,7 @@ pub fn harness_driver_label(driver: HarnessDriver) -> &'static str {
         HarnessDriver::Claude => "CLAUDE",
         HarnessDriver::Codex => "CODEX",
         HarnessDriver::Acp => "ACP",
+        HarnessDriver::Antigravity => "ANTIGRAVITY",
     }
 }
 

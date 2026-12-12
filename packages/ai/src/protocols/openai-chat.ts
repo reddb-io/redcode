@@ -323,6 +323,7 @@ export interface ParserState {
   readonly latestToolIndex?: number
   readonly nextToolIndex: number
   readonly requireFinishReason: boolean
+  readonly sawRefusal?: boolean
 }
 
 // =============================================================================
@@ -1165,6 +1166,7 @@ const step = (state: ParserState, event: OpenAIChatEvent) =>
     if (delta?.content) lifecycle = Lifecycle.textDelta(lifecycle, events, "text-0", delta.content)
 
     if (delta?.refusal) lifecycle = Lifecycle.textDelta(lifecycle, events, "text-0", delta.refusal)
+    const sawRefusal = state.sawRefusal || Boolean(delta?.refusal)
 
     // Compatible providers may omit indexes. Prefer durable identity, then use
     // batch position for parallel deltas or the latest call for sparse chunks.
@@ -1258,6 +1260,7 @@ const step = (state: ParserState, event: OpenAIChatEvent) =>
         latestToolIndex,
         nextToolIndex,
         requireFinishReason: state.requireFinishReason,
+        sawRefusal,
       },
       events,
     ] as const
@@ -1282,9 +1285,20 @@ export const finishEvents = Effect.fnUntraced(function* (state: ParserState) {
     ? {
         ...state.finishReason,
         normalized:
-          state.finishReason.normalized === "stop" && hasToolCalls ? "tool-calls" : state.finishReason.normalized,
+          state.sawRefusal && !hasToolCalls && state.finishReason.normalized === "stop"
+            ? ("content-filter" as const)
+            : state.finishReason.normalized === "stop" && hasToolCalls
+              ? ("tool-calls" as const)
+              : state.finishReason.normalized,
       }
-    : { normalized: hasToolCalls ? ("tool-calls" as const) : ("stop" as const) }
+    : {
+        normalized:
+          state.sawRefusal && !hasToolCalls
+            ? ("content-filter" as const)
+            : hasToolCalls
+              ? ("tool-calls" as const)
+              : ("stop" as const),
+      }
   // Snapshot details at publish time so the emitted event never observes later
   // mutation of the accumulated `reasoningDetails` array.
   const metadata = reasoningMetadata(

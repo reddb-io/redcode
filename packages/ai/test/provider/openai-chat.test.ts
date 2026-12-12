@@ -1145,7 +1145,7 @@ describe("OpenAI Chat route", () => {
       )
 
       expect(response.text).toBe("I can't help with that.")
-      expect(response.finishReason).toEqual({ normalized: "stop", raw: "stop" })
+      expect(response.finishReason).toEqual({ normalized: "content-filter", raw: "stop" })
       expect(response.message.content).toEqual([{ type: "text", text: "I can't help with that." }])
 
       const replay = yield* compileRequest(LLM.request({ model, messages: [response.message] }))

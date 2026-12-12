@@ -1645,8 +1645,16 @@ impl RedcodeDesktop {
                 }
             });
 
-            root = root.child(
-                Card::new(a).child(
+            let driver_str = prov.driver.as_str().to_owned();
+            let can_install = !prov.installed && prov.driver != redcode_client::HarnessDriver::Acp;
+            let can_login = prov.installed
+                && prov.authenticated != Some(true)
+                && !matches!(
+                    prov.driver,
+                    redcode_client::HarnessDriver::Acp | redcode_client::HarnessDriver::Claude
+                );
+
+            let mut card = Card::new(a).child(
                     div()
                         .flex()
                         .items_center()
@@ -1708,8 +1716,8 @@ impl RedcodeDesktop {
                                         app.probe_harness_provider(pid_probe.clone(), window, cx);
                                     }))
                                 })
-                                .when(!prov.installed, |row| {
-                                    let pid_inst = pid.clone();
+                                .when(can_install, |row| {
+                                    let drv_inst = driver_str.clone();
                                     row.child(
                                         Button::new(
                                             a,
@@ -1720,7 +1728,7 @@ impl RedcodeDesktop {
                                         .size(ControlSize::Sm)
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.install_or_login_harness(
-                                                pid_inst.clone(),
+                                                drv_inst.clone(),
                                                 true,
                                                 window,
                                                 cx,
@@ -1728,7 +1736,7 @@ impl RedcodeDesktop {
                                         })),
                                     )
                                 })
-                                .when(prov.installed && prov.authenticated != Some(true), |row| {
+                                .when(can_login, |row| {
                                     let pid_login = pid.clone();
                                     row.child(
                                         Button::new(
@@ -1749,8 +1757,35 @@ impl RedcodeDesktop {
                                     )
                                 }),
                         ),
-                ),
-            );
+                );
+            if !prov.limits.is_empty() {
+                let mut limits_col = div().flex().flex_col().gap(s.gap_sm());
+                for (lidx, lim) in prov.limits.iter().enumerate() {
+                    let label = match lim.window.as_str() {
+                        "five_hour" => "5-hour quota".to_owned(),
+                        "seven_day" => "Weekly quota".to_owned(),
+                        _ => lim.model.clone().unwrap_or_else(|| lim.window.clone()),
+                    };
+                    let tone = if lim.used >= 90.0 {
+                        Tone::Danger
+                    } else if lim.used >= 70.0 {
+                        Tone::Warning
+                    } else {
+                        Tone::Info
+                    };
+                    limits_col = limits_col.child(
+                        Meter::new(
+                            a,
+                            SharedString::from(format!("hrn-lim-{idx}-{lidx}")),
+                            label,
+                            lim.used.clamp(0.0, 100.0),
+                        )
+                        .tone(tone),
+                    );
+                }
+                card = card.child(limits_col);
+            }
+            root = root.child(card);
         }
 
         if !snap.runs.is_empty() {

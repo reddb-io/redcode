@@ -60,6 +60,7 @@ export function wire(input: {
   directory: string
   environment?: Record<string, string>
   frame: (frame: Frame) => void
+  rawLine?: (line: string) => void
   exit: (detail: string) => void
 }) {
   const child = spawn(input.executable, input.args, {
@@ -112,7 +113,10 @@ export function wire(input: {
         }
       })(),
     )
-    if (!result.success) return
+    if (!result.success) {
+      input.rawLine?.(line)
+      return
+    }
     const frame = result.data
     const response = frame.type === "control_response" ? object(frame.response) : frame
     const key = String(response.request_id ?? response.id ?? "")
@@ -132,17 +136,17 @@ export function wire(input: {
     pid: child.pid,
     available: () => !state.closed && stdin.writable,
     send,
-    request(method: string, params: Frame, driver: Harness.Driver) {
+    request(method: string, params: Frame, driver: Harness.Driver, timeoutMs = 30_000) {
       const id = crypto.randomUUID()
       return new Promise<Frame>((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id)
           reject(new Error(`Harness request timed out: ${method}`))
-        }, 30_000)
+        }, timeoutMs)
         pending.set(id, { resolve, reject, timer })
         try {
           send(
-            driver === "acp"
+            driver === "acp" || driver === "antigravity"
               ? { jsonrpc: "2.0", id, method, params }
               : driver === "codex"
                 ? { id, method, params }

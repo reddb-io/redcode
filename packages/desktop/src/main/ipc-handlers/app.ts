@@ -5,12 +5,14 @@ import { AppRpcs } from "../../shared/ipc-rpc"
 import { openExternalURL } from "../files"
 import { checkAppExists, resolveAppPath } from "../files/apps"
 import { setForceFocus } from "../native/debug"
+import { releaseKeepAwake, setKeepAwake } from "../native/keep-awake"
 import { showCliInstaller } from "../native/install-cli"
 import { DesktopLogging, scoped } from "../native/logging"
 import { createMenu, sendMenuCommand } from "../native/menu"
 import { setNativeTranslations } from "../native/translations"
 import { IpcPortHandoff } from "../ipc-transport"
 import { ApplicationLifecycle } from "../lifecycle"
+import { Shutdown } from "../lifecycle/shutdown"
 import { finishFirstLaunchOnboarding, isFirstLaunchOnboardingPending } from "../lifecycle/onboarding"
 import { BackgroundService } from "../service/background-service"
 import { DesktopCli } from "../service/desktop-cli"
@@ -25,6 +27,8 @@ export const appHandlers = AppRpcs.toLayer(
     const background = yield* BackgroundService.Service
     const desktopCli = yield* DesktopCli.Service
     const logging = yield* DesktopLogging.Service
+    const shutdown = yield* Shutdown.Service
+    yield* shutdown.add(Effect.sync(releaseKeepAwake))
     const runFork = Effect.runForkWith(yield* Effect.context())
 
     return AppRpcs.of({
@@ -39,6 +43,7 @@ export const appHandlers = AppRpcs.toLayer(
       AppSetBackgroundColor: ({ color }) => Effect.sync(() => setBackgroundColor(color)),
       AppExportDebugLogs: () => logging.exportDebug,
       AppSetForceFocus: ({ enabled }, context) => promise(() => setForceFocus(sender(handoff, context), enabled)),
+      AppSetKeepAwake: ({ enabled }) => Effect.sync(() => { setKeepAwake(enabled) }),
       AppRecordFatalRendererError: ({ error }) =>
         scoped("renderer", Effect.logError("fatal renderer error", { ...error })),
       AppSetNativeTranslations: ({ value }, context) =>

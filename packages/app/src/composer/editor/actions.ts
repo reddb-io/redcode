@@ -7,7 +7,29 @@ import type {
   ComposerPersistedState,
   ComposerPrompt,
 } from "../types"
-import { isAttachment, promptLength } from "../prompt-parts"
+import { clonePrompt, isAttachment, promptLength } from "../prompt-parts"
+
+type UndoSnapshot = {
+  readonly prompt: ComposerPrompt
+  readonly cursor?: number
+}
+
+const MAX_UNDO_HISTORY = 64
+// Keyed on the per-tab/session store setter so undo/redo survives tab switches and GCs on close.
+const undoHistoryByStore = new WeakMap<object, { undo: UndoSnapshot[]; redo: UndoSnapshot[] }>()
+
+function promptSignature(prompt: ComposerPrompt): string {
+  return prompt.map((part) => (part.type === "text" ? `t:${part.content}` : `${part.type}:${JSON.stringify(part)}`)).join("\0")
+}
+
+function getUndoStacks(key: object) {
+  let entry = undoHistoryByStore.get(key)
+  if (!entry) {
+    entry = { undo: [], redo: [] }
+    undoHistoryByStore.set(key, entry)
+  }
+  return entry
+}
 
 export type ComposerStateStore = [
   Store<ComposerPersistedState> | Accessor<Store<ComposerPersistedState>>,
@@ -31,13 +53,58 @@ export function createComposerEditorActions(input: ComposerStateStoreInput) {
     if (untrack(() => store().retry) !== undefined) setStore()("retry", undefined)
   }
 
+  const recordUndo = (previousPrompt: ComposerPrompt, previousCursor: number | undefined, nextPrompt: ComposerPrompt) => {
+    if (promptSignature(previousPrompt) === promptSignature(nextPrompt)) return
+    const stacks = getUndoStacks(setStore())
+    const last = stacks.undo.at(-1)
+    if (!last || promptSignature(last.prompt) !== promptSignature(previousPrompt)) {
+      stacks.undo.push({ prompt: clonePrompt(previousPrompt), cursor: previousCursor })
+      if (stacks.undo.length > MAX_UNDO_HISTORY) stacks.undo.shift()
+    }
+    stacks.redo.length = 0
+  }
+
   return {
     get state() {
       return store()
     },
     setPrompt(prompt: ComposerPrompt, cursor?: number) {
+      const prev = untrack(() => ({ prompt: store().prompt, cursor: store().cursor }))
+      recordUndo(prev.prompt, prev.cursor, prompt)
       // Persisted setters encode on every call, even inside a reactive batch.
       batch(() => setStore()({ prompt, ...(cursor !== undefined ? { cursor } : {}), retry: undefined }))
+    },
+    undo(): boolean {
+      const stacks = getUndoStacks(setStore())
+      const prev = stacks.undo.pop()
+      if (!prev) return false
+      const current = untrack(() => ({ prompt: clonePrompt(store().prompt), cursor: store().cursor }))
+      stacks.redo.push(current)
+      if (stacks.redo.length > MAX_UNDO_HISTORY) stacks.redo.shift()
+      batch(() =>
+        setStore()({
+          prompt: clonePrompt(prev.prompt),
+          cursor: prev.cursor ?? promptLength(prev.prompt),
+          retry: undefined,
+        }),
+      )
+      return true
+    },
+    redo(): boolean {
+      const stacks = getUndoStacks(setStore())
+      const next = stacks.redo.pop()
+      if (!next) return false
+      const current = untrack(() => ({ prompt: clonePrompt(store().prompt), cursor: store().cursor }))
+      stacks.undo.push(current)
+      if (stacks.undo.length > MAX_UNDO_HISTORY) stacks.undo.shift()
+      batch(() =>
+        setStore()({
+          prompt: clonePrompt(next.prompt),
+          cursor: next.cursor ?? promptLength(next.prompt),
+          retry: undefined,
+        }),
+      )
+      return true
     },
     setCursor(cursor: number) {
       if (untrack(() => store().cursor) === cursor) return
@@ -48,33 +115,41 @@ export function createComposerEditorActions(input: ComposerStateStoreInput) {
       setStore()({ mode, retry: undefined })
     },
     setText(content: string) {
+      const prev = untrack(() => ({ prompt: store().prompt, cursor: store().cursor }))
+      const nextPrompt: ComposerPrompt = [
+        { type: "text", content, start: 0, end: content.length },
+        ...prev.prompt.filter(isAttachment),
+      ]
+      recordUndo(prev.prompt, prev.cursor, nextPrompt)
       batch(() =>
-        setStore()((state) => ({
-          prompt: [
-            { type: "text", content, start: 0, end: content.length },
-            ...state.prompt.filter(isAttachment),
-          ],
+        setStore()({
+          prompt: nextPrompt,
           cursor: content.length,
           retry: undefined,
-        })),
+        }),
       )
     },
     addText(content: string) {
-      const cursor = store().cursor ?? promptLength(store().prompt)
+      const prev = untrack(() => ({ prompt: store().prompt, cursor: store().cursor }))
+      const cursor = prev.cursor ?? promptLength(prev.prompt)
+      const nextPrompt = insertText(prev.prompt, cursor, content)
+      recordUndo(prev.prompt, prev.cursor, nextPrompt)
       batch(() =>
-        setStore()((state) => ({
-          prompt: insertText(state.prompt, cursor, content),
+        setStore()({
+          prompt: nextPrompt,
           cursor: cursor + content.length,
           retry: undefined,
-        })),
+        }),
       )
     },
     // Removes `content` only when it occurs immediately before the cursor, preserving mentions and later text.
     removeTextBefore(content: string) {
-      const cursor = store().cursor ?? promptLength(store().prompt)
-      const prompt = removeTextBefore(store().prompt, cursor, content)
+      const prev = untrack(() => ({ prompt: store().prompt, cursor: store().cursor }))
+      const cursor = prev.cursor ?? promptLength(prev.prompt)
+      const prompt = removeTextBefore(prev.prompt, cursor, content)
 
       if (!prompt) return
+      recordUndo(prev.prompt, prev.cursor, prompt)
       batch(() => setStore()({ prompt, cursor: cursor - content.length, retry: undefined }))
     },
     removeContext(key: string) {

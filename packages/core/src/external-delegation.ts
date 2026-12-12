@@ -3,7 +3,7 @@ export * as ExternalDelegation from "./external-delegation.js"
 import { Context, Layer } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 
-export type Target = "codex" | "claude" | "acp"
+export type Target = "codex" | "claude" | "acp" | "antigravity"
 export type Request = { requestID: string; driver: Target; task: string }
 export interface Adapter {
   delegate: (sessionID: string, directory: string, request: Request) => Promise<unknown>

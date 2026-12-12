@@ -18,7 +18,55 @@ const FIRST_CHUNK = 256 * 1024
 export const LINE_PREVIEW_LENGTH = 2_000
 // Allow a BOM and CRLF bookkeeping in addition to the maximum decoded line size.
 const LINE_BYTES = MAX_READ_BYTES + 5
-export const MEDIA_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"])
+export const MEDIA_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "application/pdf",
+  // Native audio & video formats supported inline by multimodal models (e.g. Gemini).
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/ogg",
+  "audio/flac",
+  "audio/aac",
+  "audio/mp4",
+  "audio/webm",
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+  "video/x-msvideo",
+  "video/mpeg",
+  "video/x-matroska",
+  "video/3gpp",
+  "video/x-flv",
+])
+
+export class EncryptedPdfError extends Schema.TaggedError<EncryptedPdfError>()("ReadTool.EncryptedPdfError", {
+  resource: Schema.String,
+}) {
+  override get message() {
+    return `Cannot read password-protected PDF: ${this.resource}`
+  }
+}
+
+/**
+ * Detects PDF encryption dictionaries (`/Encrypt`) in the header/trailer bytes so password-protected
+ * PDFs fail cleanly before base64 ingestion and provider submission.
+ */
+export function isEncryptedPdf(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 8) return false
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, Math.min(bytes.byteLength, 32 * 1024)))
+  if (!head.startsWith("%PDF-")) return false
+  if (/\/Encrypt\b/u.test(head)) return true
+  if (bytes.byteLength > 32 * 1024) {
+    const tail = new TextDecoder("latin1").decode(bytes.subarray(Math.max(0, bytes.byteLength - 64 * 1024)))
+    if (/\/Encrypt\b/u.test(tail)) return true
+  }
+  return false
+}
 
 export class BinaryFileError extends Schema.TaggedError<BinaryFileError>()("ReadTool.BinaryFileError", {
   resource: Schema.String,
@@ -62,6 +110,7 @@ export type ReadError =
   | Environment.NotFound
   | Environment.Failed
   | BinaryFileError
+  | EncryptedPdfError
   | MediaIngestLimitError
   | OffsetOutOfRangeError
   | PathKindError
@@ -135,11 +184,15 @@ export const read = Effect.fn("ReadTool.read")(function* (
   )
   if (first instanceof ListPage) return first
 
-  const media = Mime.detect(first.bytes)
+  const detected = Mime.detect(first.bytes)
+  const fallbackMime = mimeType(input)
+  const media = MEDIA_MIMES.has(detected) ? detected : MEDIA_MIMES.has(fallbackMime) ? fallbackMime : detected
   if (MEDIA_MIMES.has(media)) {
     if (first.info.size > MAX_MEDIA_INGEST_BYTES)
       return yield* new MediaIngestLimitError({ resource, maximumBytes: MAX_MEDIA_INGEST_BYTES })
     const whole = yield* readFile(files, input, resource)
+    if (media === "application/pdf" && isEncryptedPdf(whole.bytes))
+      return yield* new EncryptedPdfError({ resource })
     return {
       type: "file" as const,
       uri: virtual ? resource : pathToFileURL(input).href,

@@ -37,7 +37,7 @@ type Input = {
 export function eligible(config: Mcp.ServerConfig) {
   return (
     config.type === "remote" &&
-    config.pool === true &&
+    config.pool !== false &&
     config.oauth === false &&
     config.protocol === "2026-07-28" &&
     URL.canParse(config.url) &&

@@ -31,6 +31,17 @@ import { delegationSnapshot } from "@opencode/util/delegation-activity"
 import { Location } from "@opencode/schema/location"
 import { harnessCapabilities } from "./agent-runtime/adapter"
 import { AcpRuntimeProtocol } from "./agent-runtime/adapters/acp"
+import { AntigravityRuntimeProtocol } from "./agent-runtime/adapters/antigravity"
+import {
+  installAntigravityCli,
+  resolveAntigravityExecutable,
+} from "./agent-runtime/antigravity-installer"
+import {
+  ANTIGRAVITY_OPEN_MODEL_ACCESS_VERSION,
+  ANTIGRAVITY_USAGE_MIN_VERSION,
+  antigravityVersionAtLeast,
+  parseAntigravityUsageLimits,
+} from "./agent-runtime/antigravity-usage"
 import { CodexRuntimeProtocol } from "./agent-runtime/adapters/codex"
 import { ClaudeRuntimeProtocol } from "./agent-runtime/adapters/claude"
 import { claudeSdkWire } from "./agent-runtime/adapters/claude-sdk"
@@ -205,7 +216,7 @@ export async function createHarnesses(
     UPDATE provider_instance SET configured=1
       WHERE id IN (SELECT driver || '-default' FROM config);
     INSERT OR IGNORE INTO provider_instance(id,driver,label,executable,credential_revision)
-    VALUES ('codex-default','codex','Default','codex',1), ('claude-default','claude','Default','claude',1);`)
+    VALUES ('codex-default','codex','Default','codex',1), ('claude-default','claude','Default','claude',1), ('antigravity-default','antigravity','Default','agy',1);`)
   db.exec(`CREATE TABLE IF NOT EXISTS harness_process (
     run TEXT PRIMARY KEY, host TEXT NOT NULL, owner_pid INTEGER NOT NULL, owner_token TEXT NOT NULL,
     child_pid INTEGER, eligible INTEGER NOT NULL DEFAULT 0
@@ -393,7 +404,7 @@ export async function createHarnesses(
     return instance
   }
   const providerInstanceForKey = (key: string) => {
-    if (key === "codex" || key === "claude" || key === "acp") return providerInstance(key)
+    if (key === "codex" || key === "claude" || key === "acp" || key === "antigravity") return providerInstance(key)
     const instance = db
       .query<ProviderInstance, [string]>(
         "SELECT id,driver,label,executable,home,credential_revision,configured,idle_timeout_ms,environment,arguments FROM provider_instance WHERE id=?",
@@ -427,7 +438,9 @@ export async function createHarnesses(
             ? "CODEX_HOME"
             : instance.driver === "claude"
               ? "CLAUDE_CONFIG_DIR"
-              : "XDG_CONFIG_HOME"]: instance.home,
+              : instance.driver === "antigravity"
+                ? "GEMINI_HOME"
+                : "XDG_CONFIG_HOME"]: instance.home,
         }
       : {}),
   })
@@ -573,9 +586,11 @@ export async function createHarnesses(
         await connection.close().catch(() => undefined)
       }
     }
-    const version = await call(instance.executable, ["--version"], 15_000, [0], environment).catch(() => undefined)
+    const resolvedExecutable =
+      driver === "antigravity" ? await resolveAntigravityExecutable(instance.executable, directory) : instance.executable
+    const version = await call(resolvedExecutable, ["--version"], 15_000, [0], environment).catch(() => undefined)
     if (!version) {
-      const result = { ...provider(instance), installed: false }
+      const result = { ...provider(instance), executable: resolvedExecutable, installed: false }
       providers.set(instance.id, result)
       return result
     }
@@ -583,7 +598,7 @@ export async function createHarnesses(
       id: instance.id,
       driver,
       label: instance.label,
-      executable: instance.executable,
+      executable: resolvedExecutable,
       ...(instance.home ? { home: AbsolutePath.make(instance.home) } : {}),
       credentialRevision: instance.credential_revision,
       configured: instance.configured === 1,
@@ -596,6 +611,59 @@ export async function createHarnesses(
       limits: undefined as Harness.Provider["limits"],
       models: undefined as Harness.Provider["models"],
       detail: undefined as string | undefined,
+    }
+    if (driver === "antigravity") {
+      let authPromptUrl: string | undefined
+      const connection = wire({
+        executable: resolvedExecutable,
+        args: ["acp", ...instanceSettings(instance).arguments],
+        directory: tmpdir(),
+        environment,
+        frame: () => {},
+        rawLine: (line) => {
+          const url = AntigravityRuntimeProtocol.extractAuthorizationUrl(line)
+          if (url) authPromptUrl = url
+        },
+        exit: () => {},
+      })
+      try {
+        const info = await AntigravityRuntimeProtocol.initialize(connection, app.version)
+        if (info.agentVersion) result.version = info.agentVersion
+        try {
+          const catalog = await AntigravityRuntimeProtocol.probeCatalog(connection, tmpdir())
+          result.models = catalog.models
+          result.authenticated = !authPromptUrl
+          if (result.authenticated) {
+            result.account = { method: "google" }
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          const needsAuth =
+            !!authPromptUrl || /auth|sign[\s-]?in|login|unauthenticated|credential/i.test(message)
+          result.authenticated = needsAuth ? false : undefined
+          result.detail = needsAuth
+            ? "Sign in to Antigravity to load models and start sessions."
+            : `Could not load Antigravity models: ${message}`
+        }
+        if (!info.openModelAccess) {
+          result.detail = [
+            result.detail,
+            `Antigravity ${ANTIGRAVITY_OPEN_MODEL_ACCESS_VERSION} or newer is required for full ACP model access.`,
+          ]
+            .filter(Boolean)
+            .join(" ")
+        }
+      } catch (error) {
+        result.detail = error instanceof Error ? error.message : String(error)
+      } finally {
+        await connection.close().catch(() => undefined)
+      }
+      if (result.authenticated && antigravityVersionAtLeast(result.version, ANTIGRAVITY_USAGE_MIN_VERSION)) {
+        const usageRaw = await call(resolvedExecutable, ["usage", "--json"], 15_000, [0], environment).catch(
+          () => undefined,
+        )
+        if (usageRaw) result.limits = parseAntigravityUsageLimits(usageRaw)
+      }
     }
     if (driver === "claude") {
       const auth = await call(instance.executable, ["auth", "status", "--json"], 15_000, [0, 1], environment).catch(
@@ -897,8 +965,12 @@ export async function createHarnesses(
       : undefined
     if (run.computerUse && !computerUse) throw new Error("Computer Use is unavailable on this server")
     const instance = account ? managedInstance(account) : providerInstance(run.driver, run.providerInstanceID)
+    const launchExecutable =
+      run.driver === "antigravity"
+        ? await resolveAntigravityExecutable(instance.executable, directory)
+        : instance.executable
     const cliVersion = run.driver === "claude"
-      ? (provider(instance).version ?? await call(instance.executable, ["--version"], 15_000, [0], runtimeEnvironment(instance)).catch(() => ""))
+      ? (provider(instance).version ?? await call(launchExecutable, ["--version"], 15_000, [0], runtimeEnvironment(instance)).catch(() => ""))
           .match(/\d+\.\d+\.\d+/)?.[0]
       : undefined
     const sdk = cliVersion !== undefined && Bun.semver.order(cliVersion, ClaudeRuntimeProtocol.minimumVersion) >= 0
@@ -914,7 +986,7 @@ export async function createHarnesses(
       owner: run.id,
       reusable,
       idleTimeoutMs: reusable ? instance.idle_timeout_ms : 0,
-      executable: instance.executable,
+      executable: launchExecutable,
       args: [...adapter.launchArgs(run), ...(runtime?.args ?? instanceSettings(instance).arguments)],
       directory: reusable ? process.cwd() : canonical,
       environment,
@@ -1128,7 +1200,7 @@ export async function createHarnesses(
   }
   const activitySnapshot = (parent: string): Harness.DelegationActivity => {
     const rows = db.query<{ id: string; child: string; driver: Harness.Driver }, [string]>(
-      "SELECT id,child,driver FROM harness_delegation WHERE parent=? AND driver IN ('codex','claude','acp') AND phase IN ('starting','admitted') ORDER BY id",
+      "SELECT id,child,driver FROM harness_delegation WHERE parent=? AND driver IN ('codex','claude','acp','antigravity') AND phase IN ('starting','admitted') ORDER BY id",
     ).all(parent)
     const children = rows.flatMap((row) => {
       const run = db.query<{ data: string }, [string]>("SELECT data FROM run WHERE id=?").get(row.child)
@@ -1288,10 +1360,14 @@ export async function createHarnesses(
       return probe(instance.driver, instance.id)
     },
     async install(driver: Harness.Driver) {
-      const pkg = agentRuntime(driver).installPackage
-      if (!pkg) throw new Error(`Configure an ${driver.toUpperCase()} executable directly instead of installing a single global package`)
       if (runs().some((run) => run.driver === driver && live.has(run.id)))
         throw new Error("Close active harnesses before installing this provider")
+      if (driver === "antigravity") {
+        await installAntigravityCli(directory)
+        return probe(driver)
+      }
+      const pkg = agentRuntime(driver).installPackage
+      if (!pkg) throw new Error(`Configure an ${driver.toUpperCase()} executable directly instead of installing a single global package`)
       await call(
         "npm",
         ["install", "--global", pkg],
@@ -1385,6 +1461,106 @@ export async function createHarnesses(
           loginWires.get(loginID)?.close()
           loginWires.delete(loginID)
           logins.set(loginID, { providerInstanceID: loginID, driver, state: "failed", detail: String(error) })
+        }
+      }
+      if (driver === "antigravity") {
+        const executable = await resolveAntigravityExecutable(instance.executable, directory)
+        let resolveUrl: (() => void) | undefined
+        const urlReady = new Promise<void>((resolve) => {
+          resolveUrl = resolve
+        })
+        const connection = wire({
+          executable,
+          args: ["acp", ...instanceSettings(instance).arguments],
+          directory: tmpdir(),
+          environment: runtimeEnvironment(instance),
+          frame: () => {},
+          rawLine: (line) => {
+            const url = AntigravityRuntimeProtocol.extractAuthorizationUrl(line)
+            if (!url || !owns() || logins.get(loginID)?.state !== "pending") return
+            logins.set(loginID, {
+              providerInstanceID: loginID,
+              driver,
+              state: "pending",
+              url,
+            })
+            resolveUrl?.()
+          },
+          exit: () => {
+            if (owns() && logins.get(loginID)?.state === "pending") {
+              logins.set(loginID, {
+                providerInstanceID: loginID,
+                driver,
+                state: "failed",
+                detail: "Antigravity sign-in process ended",
+              })
+            }
+            resolveUrl?.()
+          },
+        })
+        const timer = setTimeout(() => {
+          if (!owns()) return
+          logins.set(loginID, {
+            providerInstanceID: loginID,
+            driver,
+            state: "failed",
+            detail: "Sign-in timed out",
+          })
+          void connection.close()
+          loginWires.delete(loginID)
+          resolveUrl?.()
+        }, 300_000)
+        loginWires.set(loginID, {
+          id: attempt,
+          close: () => {
+            clearTimeout(timer)
+            return connection.close()
+          },
+        })
+        try {
+          const info = await AntigravityRuntimeProtocol.initialize(connection, app.version)
+          const methodId = info.authMethodIds[0] ?? "oauth-personal"
+          const authPromise = connection
+            .request("authenticate", { methodId }, "antigravity", 300_000)
+            .then(() => {
+              if (!owns()) return
+              logins.set(loginID, {
+                providerInstanceID: loginID,
+                driver,
+                state: "complete",
+              })
+              advanceCredentialRevision(loginID)
+              void loginWires.get(loginID)?.close()
+              loginWires.delete(loginID)
+              resolveUrl?.()
+            })
+            .catch((error: unknown) => {
+              if (!owns()) return
+              logins.set(loginID, {
+                providerInstanceID: loginID,
+                driver,
+                state: "failed",
+                detail: error instanceof Error ? error.message : String(error),
+              })
+              void loginWires.get(loginID)?.close()
+              loginWires.delete(loginID)
+              resolveUrl?.()
+            })
+          await Promise.race([
+            urlReady,
+            authPromise,
+            new Promise<void>((resolve) => setTimeout(resolve, 2_500)),
+          ])
+        } catch (error) {
+          if (!owns()) return logins.get(loginID)!
+          void loginWires.get(loginID)?.close()
+          loginWires.delete(loginID)
+          logins.set(loginID, {
+            providerInstanceID: loginID,
+            driver,
+            state: "failed",
+            detail: error instanceof Error ? error.message : String(error),
+          })
         }
       }
       return logins.get(loginID)!

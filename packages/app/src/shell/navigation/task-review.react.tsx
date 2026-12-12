@@ -78,7 +78,9 @@ export function TaskReview(props: {
                               ? "Claude"
                               : attempt.driver === "codex"
                                 ? "Codex"
-                                : t("agentTasks.childAgent")}
+                                : attempt.driver === "antigravity"
+                                  ? "Antigravity"
+                                  : t("agentTasks.childAgent")}
                           </strong>
                           {badge}
                         </div>

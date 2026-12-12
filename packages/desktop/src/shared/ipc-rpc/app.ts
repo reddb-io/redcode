@@ -42,6 +42,10 @@ export const AppSetForceFocus = Rpc.make("AppSetForceFocus", {
   payload: { enabled: Schema.Boolean },
 })
 
+export const AppSetKeepAwake = Rpc.make("AppSetKeepAwake", {
+  payload: { enabled: Schema.Boolean },
+})
+
 export const AppRecordFatalRendererError = Rpc.make("AppRecordFatalRendererError", {
   payload: {
     error: Schema.Struct({
@@ -72,6 +76,7 @@ export const AppRpcs = RpcGroup.make(
   AppSetBackgroundColor,
   AppExportDebugLogs,
   AppSetForceFocus,
+  AppSetKeepAwake,
   AppRecordFatalRendererError,
   AppSetNativeTranslations,
   AppRelaunch,

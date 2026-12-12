@@ -8,7 +8,7 @@ import {
   PTY_CONNECT_TOKEN_HEADER,
   PTY_CONNECT_TOKEN_HEADER_VALUE,
 } from "@opencode/protocol/groups/persistent-pty"
-import { Deferred, Effect, Option, Queue, Stream } from "effect"
+import { Deferred, Effect, Option, Queue, Schedule, Stream } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
 import { Socket } from "effect/unstable/socket"
@@ -260,6 +260,12 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
               )
             }),
           ).pipe(Effect.forkScoped)
+          // Keep idle persistent terminal sockets alive behind reverse proxies.
+          yield* Effect.sleep("25 seconds").pipe(
+            Effect.andThen(Effect.sync(() => outbox.offer(JSON.stringify({ type: "ping" })))),
+            Effect.repeat(Schedule.forever),
+            Effect.forkScoped,
+          )
           yield* runPtySocket(
             outbox.drain,
             socket.runRaw(

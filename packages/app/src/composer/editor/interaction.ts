@@ -250,6 +250,20 @@ export function createComposerEditor(input: {
     )
       return true
 
+    if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+      const key = event.key.toLowerCase()
+      if (key === "z" && !event.shiftKey && draft.undo()) {
+        event.preventDefault()
+        restoreFocus()
+        return true
+      }
+      if (((key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey)) && draft.redo()) {
+        event.preventDefault()
+        restoreFocus()
+        return true
+      }
+    }
+
     if (
       state.mode === "normal" &&
       (event.metaKey || event.ctrlKey) &&

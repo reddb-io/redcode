@@ -442,24 +442,29 @@ export const layer = (options?: Options) =>
         ).pipe(
           Effect.map((catalog) =>
             ResourceCatalog.make({
-              resources: catalog.resources.map((resource) =>
-                Resource.make({
-                  server: name,
-                  name: resource.name,
-                  uri: resource.uri,
-                  description: resource.description,
-                  mimeType: resource.mimeType,
-                }),
-              ),
-              templates: catalog.templates.map((template) =>
-                ResourceTemplate.make({
-                  server: name,
-                  name: template.name,
-                  uriTemplate: template.uriTemplate,
-                  description: template.description,
-                  mimeType: template.mimeType,
-                }),
-              ),
+              // Keep MCP Apps `ui://` resources out of the model-facing resource catalog.
+              resources: catalog.resources
+                .filter((resource) => !resource.uri.startsWith("ui://"))
+                .map((resource) =>
+                  Resource.make({
+                    server: name,
+                    name: resource.name,
+                    uri: resource.uri,
+                    description: resource.description,
+                    mimeType: resource.mimeType,
+                  }),
+                ),
+              templates: catalog.templates
+                .filter((template) => !template.uriTemplate.startsWith("ui://"))
+                .map((template) =>
+                  ResourceTemplate.make({
+                    server: name,
+                    name: template.name,
+                    uriTemplate: template.uriTemplate,
+                    description: template.description,
+                    mimeType: template.mimeType,
+                  }),
+                ),
             }),
           ),
         )

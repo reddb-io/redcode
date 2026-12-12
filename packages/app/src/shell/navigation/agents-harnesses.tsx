@@ -1087,12 +1087,23 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                       value={state.newInstance.driver}
                       onChange={(event) => {
                         const raw = event.currentTarget.value
-                        const driver: Harness.Driver = raw === "claude" ? "claude" : raw === "acp" ? "acp" : "codex"
-                        setState("newInstance", { driver, executable: driver === "acp" ? "" : driver })
+                        const driver: Harness.Driver =
+                          raw === "claude"
+                            ? "claude"
+                            : raw === "antigravity"
+                              ? "antigravity"
+                              : raw === "acp"
+                                ? "acp"
+                                : "codex"
+                        setState("newInstance", {
+                          driver,
+                          executable: driver === "acp" ? "" : driver === "antigravity" ? "agy" : driver,
+                        })
                       }}
                     >
                       <option value="codex">{language.t("harness.executor.codex")}</option>
                       <option value="claude">{language.t("harness.executor.claude")}</option>
+                      <option value="antigravity">{language.t("harness.executor.antigravity")}</option>
                       <option value="acp">{language.t("harness.executor.acp")}</option>
                     </select>
                   </label>
@@ -1356,16 +1367,18 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                           >
                             {language.t("harness.check")}
                           </Button>
-                          <Show when={!provider.installed}>
+                          <Show when={!provider.installed && provider.driver !== "acp"}>
                             <Button
                               variant="outline"
                               disabled={state.busy}
                               onClick={() => void action(() => api().install({ driver: provider.driver }))}
                             >
-                              {language.t("harness.install")}
+                              {provider.driver === "antigravity"
+                                ? language.t("harness.install.antigravity")
+                                : language.t("harness.install")}
                             </Button>
                           </Show>
-                          <Show when={provider.driver !== "claude" && !managedChatGPT(provider)}>
+                          <Show when={provider.driver !== "claude" && provider.driver !== "acp" && !managedChatGPT(provider)}>
                             <Button
                               variant="outline"
                               disabled={state.busy || !provider.installed}
@@ -1508,6 +1521,7 @@ function ToolCall(props: { event: Harness.Event; events: readonly Harness.Event[
 // Codex has no plan mode, and its workspace sandbox already accepts edits.
 const PERMISSION_MODES: Record<Harness.Driver, readonly Harness.PermissionMode[]> = {
   acp: ["default", "plan"],
+  antigravity: ["default", "plan", "auto", "bypassPermissions"],
   claude: Harness.PermissionMode.literals,
   codex: ["default", "auto", "bypassPermissions"],
 }

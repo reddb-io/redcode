@@ -418,6 +418,7 @@ export interface ParserState {
   readonly providerMetadataKey: string
   readonly tools: ToolStream.State<string>
   readonly hasFunctionCall: boolean
+  readonly sawRefusal?: boolean
   readonly lifecycle: Lifecycle.State
   readonly outputItems: Readonly<Record<number, string>>
   readonly message: { readonly id: string; readonly phase: MessagePhase | null | undefined } | undefined
@@ -862,10 +863,11 @@ export const mapUsage = (usage: OpenResponsesUsage | null | undefined, providerM
   })
 }
 
-const mapFinishReason = (event: Event, hasFunctionCall: boolean): FinishReason => {
+const mapFinishReason = (event: Event, hasFunctionCall: boolean, sawRefusal = false): FinishReason => {
   const reason = event.response?.incomplete_details?.reason
   if (reason === undefined || reason === null) {
     if (hasFunctionCall) return "tool-calls"
+    if (sawRefusal) return "content-filter"
     if (event.type === "response.incomplete") return "unknown"
     return "stop"
   }
@@ -1346,7 +1348,7 @@ const onResponseFinish = Effect.fn("OpenResponses.onResponseFinish")(function* (
   }
   const lifecycle = Lifecycle.finish(current.lifecycle, events, {
     reason: {
-      normalized: mapFinishReason(event, current.hasFunctionCall),
+      normalized: mapFinishReason(event, current.hasFunctionCall, current.sawRefusal),
       raw: event.response?.incomplete_details?.reason,
     },
     usage: mapUsage(event.response?.usage, current.providerMetadataKey),
@@ -1409,10 +1411,11 @@ export const step = (state: ParserState, event: NormalizedEvent) => {
     const value = event.type === "response.refusal.delta" ? event.delta : event.refusal
     if (event.item_id === undefined || typeof value !== "string")
       return ProviderShared.eventError(state.id, `${event.type} is malformed`)
+    const refusedState: ParserState = { ...state, sawRefusal: true }
     return Effect.succeed(
       event.type === "response.refusal.delta"
-        ? onOutputTextDelta(state, event, event.item_id)
-        : onOutputTextDone(state, { ...event, text: value }, event.item_id),
+        ? onOutputTextDelta(refusedState, event, event.item_id)
+        : onOutputTextDone(refusedState, { ...event, text: value }, event.item_id),
     )
   }
   if (event.type === "response.reasoning.delta" || event.type === "response.reasoning_summary_text.delta") {

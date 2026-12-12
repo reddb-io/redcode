@@ -24,6 +24,7 @@ export const PersistentPtyMessage = Schema.Union([
   Schema.Struct({ type: Schema.Literal("exited"), exitCode: Schema.optional(Schema.NullOr(Schema.Number)) }),
   Schema.Struct({ type: Schema.Literal("title_changed"), title: Schema.String }),
   Schema.Struct({ type: Schema.Literal("foreground_process_changed"), process: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ type: Schema.Literal("ping") }),
 ])
 
 export const decodePersistentPtyMessage = Schema.decodeUnknownOption(Schema.fromJsonString(PersistentPtyMessage))

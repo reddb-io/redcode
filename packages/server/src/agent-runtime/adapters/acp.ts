@@ -19,9 +19,15 @@ export type AcpInitializeInfo = {
   loadSession: boolean
   resumeSession: boolean
   authMethods: number
+  authMethodIds: string[]
+  antigravitySystemPromptAppend: boolean
 }
 
-async function initialize(wire: Wire, appVersion: string): Promise<AcpInitializeInfo> {
+async function initialize(
+  wire: Wire,
+  appVersion: string,
+  driver: Harness.Driver = "acp",
+): Promise<AcpInitializeInfo> {
   const result = await wire.request(
     "initialize",
     {
@@ -32,18 +38,22 @@ async function initialize(wire: Wire, appVersion: string): Promise<AcpInitialize
       },
       clientInfo: { name: "redcode", title: "Redcode", version: appVersion },
     },
-    "acp",
+    driver,
   )
   const agentCapabilities = object(result.agentCapabilities)
   const sessionCapabilities = object(agentCapabilities.sessionCapabilities)
   const agentInfo = object(result.agentInfo)
+  const authMethods = Array.isArray(result.authMethods) ? result.authMethods.map(object) : []
+  const antigravityMeta = object(object(agentCapabilities._meta).antigravity)
   return {
     protocolVersion: typeof result.protocolVersion === "number" ? result.protocolVersion : 1,
     agentName: string(agentInfo.title) || string(agentInfo.name) || undefined,
     agentVersion: string(agentInfo.version) || undefined,
     loadSession: agentCapabilities.loadSession === true,
     resumeSession: "resume" in sessionCapabilities && sessionCapabilities.resume !== null,
-    authMethods: Array.isArray(result.authMethods) ? result.authMethods.length : 0,
+    authMethods: authMethods.length,
+    authMethodIds: authMethods.map((item) => string(item.id)).filter(Boolean),
+    antigravitySystemPromptAppend: object(antigravityMeta.systemPrompt).append === true,
   }
 }
 
@@ -98,14 +108,96 @@ function toolOutput(update: Frame): { output: string; diff: string } {
   }
 }
 
-function permissionDetail(params: Frame): string {
+function extractStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+}
+
+function extractRawPaths(raw: Frame): string[] {
+  const candidates = [
+    string(raw.path),
+    string(raw.filePath),
+    string(raw.file_path),
+    string(raw.targetFile),
+    string(raw.target_file),
+    string(raw.TargetFile),
+    string(raw.AbsolutePath),
+    string(raw.Path),
+    string(raw.DirectoryPath),
+    string(raw.SearchPath),
+    ...extractStringList(raw.paths),
+    ...extractStringList(raw.files),
+  ].filter(Boolean)
+  return [...new Set(candidates)]
+}
+
+function extractCommand(raw: Frame): string {
+  const command = string(raw.command) || string(raw.cmd) || string(raw.CommandLine)
+  if (command) {
+    const args = extractStringList(raw.args ?? raw.argv)
+    return args.length ? `${command} ${args.join(" ")}` : command
+  }
+  const argv = extractStringList(raw.argv)
+  return argv.join(" ")
+}
+
+function extractSecurityWarnings(options: unknown): string[] {
+  if (!Array.isArray(options)) return []
+  const warnings: string[] = []
+  for (const raw of options) {
+    const meta = object(object(raw)._meta)
+    const warning = string(meta["agy.security.warning"]) || string(meta.securityWarning)
+    if (warning && !warnings.includes(warning)) warnings.push(warning)
+  }
+  return warnings
+}
+
+export function permissionDetail(params: Frame): string {
   const toolCall = object(params.toolCall)
   const locations = Array.isArray(toolCall.locations)
-    ? toolCall.locations.map((loc) => string(object(loc).path)).filter(Boolean)
+    ? toolCall.locations
+        .map((loc) => {
+          const item = object(loc)
+          const locPath = string(item.path)
+          const line = typeof item.line === "number" && Number.isFinite(item.line) ? `:${item.line}` : ""
+          return locPath ? `${locPath}${line}` : ""
+        })
+        .filter(Boolean)
     : []
-  const rawInput = toolCall.rawInput
-  const command = string(object(rawInput).command) || string(object(rawInput).cmd)
-  return [command, locations.join(", ")].filter(Boolean).join("\n")
+  const rawInput = object(toolCall.rawInput)
+  const command = extractCommand(rawInput)
+  const cwd = string(rawInput.cwd) || string(rawInput.Cwd) || string(rawInput.workingDirectory)
+  const paths = locations.length ? locations : extractRawPaths(rawInput)
+  const url = string(rawInput.url) || string(rawInput.Url)
+  const warnings = extractSecurityWarnings(params.options)
+  const lines = [
+    command ? `$ ${command}` : "",
+    cwd ? `cwd: ${cwd}` : "",
+    paths.length ? paths.join(", ") : "",
+    url,
+    ...warnings.map((warning) => `Warning: ${warning}`),
+  ].filter(Boolean)
+  return lines.join("\n").slice(0, 4_000)
+}
+
+export function extractAvailableModels(
+  result: Frame,
+): Array<{ id: string; label: string; recommended: boolean }> | undefined {
+  const models = object(result.models)
+  const currentModelId = string(models.currentModelId)
+  const rawList = Array.isArray(models.availableModels) ? models.availableModels : []
+  const items = rawList
+    .map((entry) => {
+      const item = object(entry)
+      const id = string(item.modelId) || string(item.id)
+      if (!id) return null
+      const label = string(item.name) || string(item.label) || id
+      return { id, label, recommended: currentModelId ? id === currentModelId : false }
+    })
+    .filter((item): item is { id: string; label: string; recommended: boolean } => item !== null)
+  if (!items.length) return undefined
+  if (!items.some((item) => item.recommended)) items[0]!.recommended = true
+  return items
 }
 
 function selectPermissionOption(options: unknown, allow: boolean, session: boolean | undefined): string | undefined {
@@ -446,4 +538,12 @@ export const AcpAgentRuntime: AgentRuntimeAdapter = {
   },
 }
 
-export const AcpRuntimeProtocol = { initialize }
+export const AcpRuntimeProtocol = {
+  initialize,
+  permissionDetail,
+  selectPermissionOption,
+  toolOutput,
+  promptUsage,
+  contentText,
+  extractAvailableModels,
+}

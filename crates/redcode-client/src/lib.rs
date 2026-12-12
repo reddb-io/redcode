@@ -51,11 +51,28 @@ mod tests {
                 "executable": "gemini",
                 "installed": true,
                 "version": "acp-v1"
+            }, {
+                "id": "antigravity-default",
+                "driver": "antigravity",
+                "label": "Default",
+                "executable": "agy",
+                "installed": true,
+                "version": "1.5.24",
+                "authenticated": true,
+                "limits": [{
+                    "window": "model",
+                    "model": "Gemini · 5-hour",
+                    "used": 28.0,
+                    "resetsAt": "2026-12-12T15:00:00.000Z"
+                }]
             }],
             "runs": []
         }))
         .expect("decode HarnessSnapshot");
         assert_eq!(harness.providers[0].driver, HarnessDriver::Acp);
+        assert_eq!(harness.providers[1].driver, HarnessDriver::Antigravity);
+        assert_eq!(harness.providers[1].limits.len(), 1);
+        assert_eq!(harness.providers[1].limits[0].used, 28.0);
 
         let workers: WorkerSnapshot = serde_json::from_value(json!({
             "available": true,

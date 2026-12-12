@@ -92,9 +92,18 @@ pub async fn run_pty_websocket(
         body: format!("PTY WebSocket handshake failed: {err}"),
     })?;
     let (mut write, mut read) = ws_stream.split();
+    let mut keepalive = tokio::time::interval(std::time::Duration::from_secs(25));
+    keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Consume immediate first tick so first ping fires after 25s.
+    keepalive.tick().await;
 
     loop {
         tokio::select! {
+            _ = keepalive.tick() => {
+                if write.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+            }
             Some(input) = stdin_rx.recv() => {
                 if write.send(Message::Text(input.into())).await.is_err() {
                     break;
@@ -103,6 +112,9 @@ pub async fn run_pty_websocket(
             next = read.next() => {
                 match next {
                     Some(Ok(Message::Text(text))) => {
+                        if text.trim() == r#"{"type":"ping"}"# {
+                            continue;
+                        }
                         if !text.is_empty() && stdout_tx.send(text.to_string()).is_err() {
                             break;
                         }
@@ -112,6 +124,9 @@ pub async fn run_pty_websocket(
                         if !text.is_empty() && stdout_tx.send(text).is_err() {
                             break;
                         }
+                    }
+                    Some(Ok(Message::Ping(payload))) => {
+                        let _ = write.send(Message::Pong(payload)).await;
                     }
                     Some(Ok(Message::Close(_))) | None => break,
                     Some(Ok(_)) => {}

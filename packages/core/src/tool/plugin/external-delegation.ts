@@ -10,7 +10,7 @@ import { Permission } from "../../permission.js"
 
 const Input = Schema.Struct({
   action: Schema.Literals(["delegate", "status", "cancel"]),
-  driver: Schema.optionalKey(Schema.Literals(["codex", "claude", "acp"])),
+  driver: Schema.optionalKey(Schema.Literals(["codex", "claude", "acp", "antigravity"])),
   task: Schema.optionalKey(Schema.String),
   taskID: Schema.optionalKey(Schema.String),
 })

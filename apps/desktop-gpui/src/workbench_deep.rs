@@ -2457,7 +2457,8 @@ impl RedcodeDesktop {
                     .map(|v| format!("P50 {}ms", v.round() as i64))
                     .unwrap_or_default();
                 let rate = tps
-                    .map(|v| format!("{:.0} tok/s", v))
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .map(|v| format!("{:.0} tok/s", v.min(5_000.0)))
                     .unwrap_or_default();
                 Some(format!("{lat} {rate}").trim().to_owned())
             });

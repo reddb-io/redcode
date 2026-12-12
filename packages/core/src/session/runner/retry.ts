@@ -54,9 +54,12 @@ export const RESET_WAIT_MAX = Duration.toMillis("2 minutes")
 const ROUTER_RETRY_AT = "x-9router-retry-at"
 const ROUTER_REASON = "x-9router-reason"
 const NO_ACTIVE_CREDENTIALS = "no_active_credentials"
-// An explicit reset in the error text, as routers write it: "quota exhausted until 2026-09-25T18:00:00Z".
-const UNTIL_PATTERN = /\buntil\s+(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)/i
-const QUOTA_PATTERN = /quota|usage limit|insufficient[_\s]credits|credit balance/i
+// An explicit reset in the error text, as routers and plans write it:
+// "quota exhausted until 2026-09-25T18:00:00Z" or "limit reached, resets at 2026-12-12T18:00:00Z".
+const UNTIL_PATTERN =
+  /\b(?:until|resets?(?:\s+at)?)\s+(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)/i
+const QUOTA_PATTERN =
+  /quota|usage limit|you['’]ve hit your limit|plan limit|billing limit|usage cap|insufficient[_\s]credits|credit balance/i
 
 const retryAfter = (input: Input) => {
   if (input.cause.reason._tag === "RateLimit" || input.cause.reason._tag === "ProviderInternal")
