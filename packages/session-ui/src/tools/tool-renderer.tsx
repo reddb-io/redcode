@@ -2037,13 +2037,25 @@ function ConsoleOutput(props: { copy: string; children: JSX.Element; variant?: "
   )
 }
 
+const MAX_CONSOLE_OUTPUT_CHARS = 200_000
+
+function formatConsoleOutput(raw: string): string {
+  if (!raw) return ""
+  const clean = stripAnsi(raw).replace(/\r\n?/g, "\n")
+  if (clean.length <= MAX_CONSOLE_OUTPUT_CHARS) return clean
+  const head = Math.floor(MAX_CONSOLE_OUTPUT_CHARS * 0.25)
+  const tail = MAX_CONSOLE_OUTPUT_CHARS - head
+  const omitted = clean.length - MAX_CONSOLE_OUTPUT_CHARS
+  return `${clean.slice(0, head)}\n\n… [${omitted.toLocaleString()} characters truncated] …\n\n${clean.slice(clean.length - tail)}`
+}
+
 ToolRegistry.register({
   name: "execute",
   render(props) {
     const i18n = useI18n()
     const pending = () => props.status === "streaming" || props.status === "running"
     const code = createMemo(() => (typeof props.input.code === "string" ? props.input.code : ""))
-    const output = () => stripAnsi(props.output ?? "").replace(/\r\n?/g, "\n")
+    const output = createMemo(() => formatConsoleOutput(props.output ?? ""))
     const sawPending = pending()
 
     return (
@@ -2118,9 +2130,9 @@ ToolRegistry.register({
       })
 
       const output = createMemo(() =>
-        stripAnsi(
+        formatConsoleOutput(
           saved() ?? ((typeof props.metadata.shellID === "string" && streamed()) || props.output || ""),
-        ).replace(/\r\n?/g, "\n"),
+        ),
       )
 
       return (

@@ -81,23 +81,63 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
     }, acknowledgementDelay)
   }
 
+  const pendingDeltaIndex = new Map<string, number>()
+  let flushFrame: number | undefined
+
+  function flushPending() {
+    flushTimer = undefined
+    flushFrame = undefined
+    const events = pending
+    pending = []
+    pendingDeltaIndex.clear()
+    batch(() => events.forEach((item) => options.onEvent(item.event)))
+    const consumed = events.findLast((item) => item.cursor !== undefined)?.cursor
+    if (consumed && (!streamCursor || consumed.epoch !== streamCursor.epoch || consumed.cursor > streamCursor.cursor)) {
+      streamCursor = consumed
+      acknowledge()
+    }
+  }
+
   function publish(event: OpenCodeEvent, cursor?: StreamCursor) {
-    const last = pending.at(-1)
-    const merged = last && coalesceDelta(last.event, event)
-    if (last && merged) pending[pending.length - 1] = { event: merged, cursor: cursor ?? last.cursor }
-    else pending.push({ event, cursor })
-    if (flushTimer) return
-    flushTimer = setTimeout(() => {
-      flushTimer = undefined
-      const events = pending
-      pending = []
-      batch(() => events.forEach((item) => options.onEvent(item.event)))
-      const consumed = events.findLast((item) => item.cursor !== undefined)?.cursor
-      if (consumed && (!streamCursor || consumed.epoch !== streamCursor.epoch || consumed.cursor > streamCursor.cursor)) {
-        streamCursor = consumed
-        acknowledge()
+    const key = deltaCoalesceKey(event)
+    if (key) {
+      const existingIndex = pendingDeltaIndex.get(key)
+      const existing = existingIndex !== undefined ? pending[existingIndex] : undefined
+      const merged = existing && coalesceDelta(existing.event, event)
+      if (existingIndex !== undefined && existing && merged) {
+        pending[existingIndex] = { event: merged, cursor: cursor ?? existing.cursor }
+      } else {
+        pendingDeltaIndex.set(key, pending.length)
+        pending.push({ event, cursor })
       }
-    }, options.flushInterval ?? 10)
+    } else {
+      // Preserve strict per-session causal ordering: a non-delta event for a session seals any
+      // earlier open delta slot for that session so later deltas append after the barrier.
+      const sessionID = eventSessionID(event)
+      if (sessionID) {
+        const prefix = `${sessionID}:`
+        for (const k of pendingDeltaIndex.keys()) {
+          if (k.startsWith(prefix)) pendingDeltaIndex.delete(k)
+        }
+      } else {
+        pendingDeltaIndex.clear()
+      }
+      pending.push({ event, cursor })
+    }
+
+    if (flushTimer || flushFrame !== undefined) return
+    const interval = options.flushInterval ?? 10
+    if (
+      interval > 0 &&
+      interval <= 16 &&
+      typeof requestAnimationFrame === "function" &&
+      typeof document !== "undefined" &&
+      document.visibilityState === "visible"
+    ) {
+      flushFrame = requestAnimationFrame(flushPending)
+      return
+    }
+    flushTimer = setTimeout(flushPending, interval)
   }
 
   async function connect(signal: AbortSignal, attempt: number) {
@@ -301,8 +341,10 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
     stop()
     abort.abort()
     if (flushTimer) clearTimeout(flushTimer)
+    if (flushFrame !== undefined && typeof cancelAnimationFrame === "function") cancelAnimationFrame(flushFrame)
     if (acknowledgeTimer) clearTimeout(acknowledgeTimer)
     pending = []
+    pendingDeltaIndex.clear()
   })
 
   return {
@@ -325,6 +367,25 @@ function parseStreamCursor(value: string | undefined): StreamCursor | undefined 
   const cursor = Number(value.slice(separator + 1))
   if (!Number.isSafeInteger(cursor) || cursor < 0) return
   return { epoch: value.slice(0, separator), cursor }
+}
+
+function eventSessionID(event: OpenCodeEvent): string | undefined {
+  const data = "data" in event ? event.data : undefined
+  if (data && typeof data === "object" && "sessionID" in data && typeof data.sessionID === "string") {
+    return data.sessionID
+  }
+  return undefined
+}
+
+function deltaCoalesceKey(event: OpenCodeEvent): string | undefined {
+  switch (event.type) {
+    case "session.text.delta":
+    case "session.reasoning.delta":
+      return `${event.data.sessionID}:${event.type}:${event.data.assistantMessageID}:${event.data.ordinal}`
+    case "session.tool.input.delta":
+      return `${event.data.sessionID}:${event.type}:${event.data.assistantMessageID}:${event.data.id}`
+  }
+  return undefined
 }
 
 function coalesceDelta(previous: OpenCodeEvent, event: OpenCodeEvent): OpenCodeEvent | undefined {

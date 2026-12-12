@@ -36,6 +36,7 @@ export function persistStore<T extends object>(input: {
   write?: (value: T, serialized: string) => void
 }) {
   const delay = input.delay ?? persistSaveDelay
+  const maxWait = Math.max(delay * 5, 500)
   let dirty = false
   let touched = false
   let last: string | undefined
@@ -43,10 +44,13 @@ export function persistStore<T extends object>(input: {
   // local setter calls turned out not to change anything.
   let remote: string | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
+  let maxTimer: ReturnType<typeof setTimeout> | undefined
 
   const save = () => {
     clearTimeout(timer)
+    clearTimeout(maxTimer)
     timer = undefined
+    maxTimer = undefined
     pending.delete(save)
 
     if (!dirty) return
@@ -76,7 +80,11 @@ export function persistStore<T extends object>(input: {
     dirty = true
     touched = true
     pending.add(save)
-    timer ??= setTimeout(save, delay)
+    // Trailing debounce with maxWait cap: avoids serializing + IPC 10x/s during continuous typing
+    // or splitter drags while still guaranteeing persistence within `maxWait` and `delay` after idle.
+    clearTimeout(timer)
+    timer = setTimeout(save, delay)
+    maxTimer ??= setTimeout(save, maxWait)
   }) as unknown as SetStoreFunction<T>
 
   const hydrate = (raw: string) => {

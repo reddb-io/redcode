@@ -21,7 +21,7 @@ import { Terminal } from "./terminal"
 import { terminalTabLabel } from "./title"
 import { focusTerminalById } from "./focus"
 
-const MAX_CACHED_TERMINAL_WORKSPACES = 20
+const MAX_CACHED_TERMINAL_WORKSPACES = 6
 
 type CachedTerminalSurface = {
   key: string

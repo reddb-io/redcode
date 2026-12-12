@@ -48,9 +48,19 @@ export function ResizeHandle(props: ResizeHandleProps) {
     const onCollapseChange = local.onCollapseChange
     let current = startSize
     let collapsed = false
+    let resizeFrame: number | undefined
+    let pendingSize: number | undefined
 
     document.body.style.userSelect = "none"
     document.body.style.overflow = "hidden"
+
+    const flushResize = () => {
+      resizeFrame = undefined
+      if (pendingSize === undefined) return
+      const next = pendingSize
+      pendingSize = undefined
+      onResize(next)
+    }
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       const pos = local.direction === "horizontal" ? moveEvent.clientX : moveEvent.clientY
@@ -72,10 +82,23 @@ export function ResizeHandle(props: ResizeHandleProps) {
         onCollapseChange?.(collapsed)
       }
 
-      onResize(Math.min(max, Math.max(min, current)))
+      const clamped = Math.min(max, Math.max(min, current))
+      if (typeof requestAnimationFrame !== "function") {
+        onResize(clamped)
+        return
+      }
+      pendingSize = clamped
+      if (resizeFrame === undefined) {
+        resizeFrame = requestAnimationFrame(flushResize)
+      }
     }
 
     const onMouseUp = () => {
+      if (resizeFrame !== undefined && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(resizeFrame)
+        resizeFrame = undefined
+      }
+      flushResize()
       document.body.style.userSelect = ""
       document.body.style.overflow = ""
       document.removeEventListener("mousemove", onMouseMove)

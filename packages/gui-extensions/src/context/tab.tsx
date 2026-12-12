@@ -23,9 +23,15 @@ import { createSessionSpending, formatCost } from "./spending"
 
 const heading = sectionHeading({ size: "sm" })
 
+const MAX_RAW_MESSAGE_JSON_CHARS = 250_000
+
 function RawMessageContent(props: { message: SessionMessageInfo; onRendered: () => void }) {
   const file = createMemo(() => {
-    const contents = JSON.stringify(props.message, null, 2)
+    const raw = JSON.stringify(props.message, null, 2)
+    const contents =
+      raw.length <= MAX_RAW_MESSAGE_JSON_CHARS
+        ? raw
+        : `${raw.slice(0, MAX_RAW_MESSAGE_JSON_CHARS)}\n\n// … [${(raw.length - MAX_RAW_MESSAGE_JSON_CHARS).toLocaleString()} characters truncated — use Export JSON for the full payload]`
 
     return {
       name: `${props.message.type}-${props.message.id}.json`,

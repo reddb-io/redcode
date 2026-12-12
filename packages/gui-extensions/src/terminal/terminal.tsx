@@ -100,20 +100,30 @@ const DESIGN_SYSTEM_TERMINAL: Record<"light" | "dark", Record<string, string>> =
   },
 }
 
+let sharedColorProbe: HTMLSpanElement | undefined
+let sharedColorContext: CanvasRenderingContext2D | null | undefined
+
 /** Resolves a CSS color expression (a role, var() or color-mix()) to the hex literal the terminal canvas paints. */
 function literalColor(value: string) {
   if (typeof document === "undefined" || !document.body) return undefined
-  const probe = document.createElement("span")
-  probe.style.display = "none"
-  probe.style.color = value
-  if (!probe.style.color) return undefined
-  document.body.appendChild(probe)
-  const computed = getComputedStyle(probe).color
-  probe.remove()
-  const context = document.createElement("canvas").getContext("2d")
-  if (!context) return undefined
-  context.fillStyle = computed
-  return context.fillStyle.startsWith("#") ? context.fillStyle : undefined
+  if (!sharedColorProbe) {
+    sharedColorProbe = document.createElement("span")
+    sharedColorProbe.style.display = "none"
+  }
+  sharedColorProbe.style.color = ""
+  sharedColorProbe.style.color = value
+  if (!sharedColorProbe.style.color) return undefined
+  if (!sharedColorProbe.isConnected) document.body.appendChild(sharedColorProbe)
+  const computed = getComputedStyle(sharedColorProbe).color
+  if (sharedColorContext === undefined) {
+    const canvas = document.createElement("canvas")
+    canvas.width = 1
+    canvas.height = 1
+    sharedColorContext = canvas.getContext("2d")
+  }
+  if (!sharedColorContext) return undefined
+  sharedColorContext.fillStyle = computed
+  return sharedColorContext.fillStyle.startsWith("#") ? sharedColorContext.fillStyle : undefined
 }
 
 const DEFAULT_TERMINAL_COLORS = {
@@ -548,7 +558,7 @@ export const Terminal = (props: TerminalProps) => {
         allowTransparency: false,
         convertEol: false,
         theme: terminalColors(),
-        scrollback: 10_000,
+        scrollback: 3_000,
         ghostty: g,
       })
 

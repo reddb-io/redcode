@@ -222,7 +222,7 @@ export function createComposerEditor(input: {
       }
     }
 
-    setState(reconcile(result.state))
+    if (result.state !== state) setState(reconcile(result.state))
 
     if (mode !== result.state.mode) draft.setMode(result.state.mode)
 
@@ -268,7 +268,7 @@ export function createComposerEditor(input: {
       key: event.key,
       ctrl: event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey,
       composing: event.isComposing,
-      ids: suggestions().map((item) => item.id),
+      ids: state.popover.type === "closed" ? [] : suggestions().map((item) => item.id),
       empty: draft.state.prompt.every((part) => !("content" in part) || part.content.length === 0),
     })
 

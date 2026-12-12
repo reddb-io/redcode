@@ -28,7 +28,9 @@ export function sharedSource<Value>(read: () => Value): SharedSource<Value> {
           createRoot((dispose) => {
             // Read after Solid has applied conditional scope changes and disposed their owners.
             createEffect(() => {
-              state.value = read()
+              const next = read()
+              if (Object.is(next, state.value)) return
+              state.value = next
               listeners.forEach((notify) => notify())
             })
             return dispose

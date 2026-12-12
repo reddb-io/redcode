@@ -951,19 +951,53 @@ function toolGroupType(
   return undefined
 }
 
+const REASONING_HEADING_CACHE_MAX = 16
+const reasoningHeadingCache: Array<{ text: string; heading: string | undefined }> = []
+const REASONING_HEADING_DELIM_RE = /[\r\n#*_<=|-]/
+
 export function reasoningHeading(text: string): string | undefined {
-  const markdown = text.replace(/\r\n?/g, "\n")
-  const html = lastHeading(markdown, /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi, (value) => value.replace(/<[^>]+>/g, " "))
-  const atx = lastHeading(markdown, /^\s{0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/gm)
-  const setext = lastHeading(markdown, /^([^\n]+)\n(?:=+|-+)\s*$/gm)
-  const strong = lastHeading(markdown, /^\s*(?:\*\*((?:(?!\*\*).)+)\*\*|__((?:(?!__).)+)__)\s*$/gm)
+  // Fast path during streaming: when a reasoning delta appends plain prose without any heading
+  // delimiter characters, the last heading cannot have changed — O(delta) instead of O(N^2).
+  for (let i = reasoningHeadingCache.length - 1; i >= 0; i--) {
+    const entry = reasoningHeadingCache[i]
+    if (text === entry.text) return entry.heading
+    if (text.length > entry.text.length && text.startsWith(entry.text)) {
+      const tail = text.slice(entry.text.length)
+      if (!REASONING_HEADING_DELIM_RE.test(tail)) {
+        entry.text = text
+        return entry.heading
+      }
+    }
+  }
 
-  const latest = [html, atx, strong].reduce<HeadingMatch | undefined>(
-    (best, current) => (!best || (current && current.index >= best.index) ? current : best),
-    undefined,
-  )
+  const markdown = text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text
+  const html =
+    markdown.includes("<h") || markdown.includes("<H")
+      ? lastHeading(markdown, /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi, (value) => value.replace(/<[^>]+>/g, " "))
+      : undefined
+  const atx = markdown.includes("#")
+    ? lastHeading(markdown, /^\s{0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/gm)
+    : undefined
+  const strong =
+    markdown.includes("**") || markdown.includes("__")
+      ? lastHeading(markdown, /^\s*(?:\*\*((?:(?!\*\*).)+)\*\*|__((?:(?!__).)+)__)\s*$/gm)
+      : undefined
 
-  return (latest ?? setext)?.value
+  let latest: HeadingMatch | undefined = html
+  if (atx && (!latest || atx.index >= latest.index)) latest = atx
+  if (strong && (!latest || strong.index >= latest.index)) latest = strong
+
+  const setext =
+    !latest && (markdown.includes("=") || markdown.includes("-"))
+      ? lastHeading(markdown, /^([^\n]+)\n(?:=+|-+)\s*$/gm)
+      : undefined
+
+  const result = (latest ?? setext)?.value
+  if (reasoningHeadingCache.length >= REASONING_HEADING_CACHE_MAX) {
+    reasoningHeadingCache.shift()
+  }
+  reasoningHeadingCache.push({ text, heading: result })
+  return result
 }
 
 type HeadingMatch = { index: number; value: string }
@@ -973,12 +1007,13 @@ function lastHeading(
   pattern: RegExp,
   transform?: (value: string) => string,
 ): HeadingMatch | undefined {
-  return Array.from(markdown.matchAll(pattern)).reduce<HeadingMatch | undefined>((best, match) => {
+  let best: HeadingMatch | undefined
+  for (const match of markdown.matchAll(pattern)) {
     const raw = match[1] ?? match[2] ?? ""
     const value = cleanHeading(transform ? transform(raw) : raw)
-
-    return value ? { index: match.index, value } : best
-  }, undefined)
+    if (value) best = { index: match.index, value }
+  }
+  return best
 }
 
 function cleanHeading(value: string) {

@@ -63,7 +63,7 @@ export function createDraftStore(
 
           // Referencing a blob keeps it alive; done here so a reference the renderer republished
           // from its cache is refreshed even though no upload happened.
-          if (json(value))
+          if (hasBlobRef(value))
             db.run(sql`UPDATE ${blobs} SET touched_at = ${at} WHERE ${blobs.id} IN (${referenced(value)})`)
         }
       })
@@ -87,7 +87,7 @@ export function createDraftStore(
     // stays visible instead of one with dangling references.
     set(key: string, value: string | null, strict = false) {
       const missing =
-        value === null || !json(value)
+        value === null || !hasBlobRef(value)
           ? []
           : db
               .all<{
@@ -128,20 +128,31 @@ function json(value: string) {
   return value.startsWith("{") || value.startsWith("[")
 }
 
+// Fast-path check: drafts without any `"blob"` key cannot reference blobs, avoiding a synchronous
+// SQLite `json_tree` scan on the main thread during regular typing.
+function hasBlobRef(value: string) {
+  return json(value) && value.includes('"blob"')
+}
+
 // Drop blobs no stored document references and nothing has touched since `before`.
 function collectBlobs(db: Database, before: number) {
+  const cutoff = before === Infinity ? Number.MAX_SAFE_INTEGER : before
+  const hasCandidate = db.get<{ found: number }>(
+    sql`SELECT 1 AS found FROM ${blobs} WHERE ${blobs.touched_at} < ${cutoff} LIMIT 1`,
+  )
+  if (!hasCandidate) return
   db.run(sql`
     DELETE FROM ${blobs}
-    WHERE ${blobs.touched_at} < ${before === Infinity ? Number.MAX_SAFE_INTEGER : before}
+    WHERE ${blobs.touched_at} < ${cutoff}
       AND ${blobs.id} NOT IN (
         SELECT json_extract(node.value, '$.id')
         FROM ${document}, json_tree(${document.value}) AS node
-        WHERE json_valid(${document.value}) AND node.key = 'blob' AND node.type = 'object'
+        WHERE instr(${document.value}, '"blob"') > 0 AND json_valid(${document.value}) AND node.key = 'blob' AND node.type = 'object'
           AND json_type(node.value, '$.id') = 'text'
         UNION
         SELECT chunk.value
         FROM ${document}, json_tree(${document.value}) AS node, json_each(node.value, '$.ids') AS chunk
-        WHERE json_valid(${document.value}) AND node.key = 'blob' AND node.type = 'object'
+        WHERE instr(${document.value}, '"blob"') > 0 AND json_valid(${document.value}) AND node.key = 'blob' AND node.type = 'object'
           AND json_type(node.value, '$.ids') = 'array'
       )
   `)

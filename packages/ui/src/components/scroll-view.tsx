@@ -1,4 +1,4 @@
-import { createEffect, mergeProps, on, onCleanup, onMount, Show, splitProps, type ComponentProps } from "solid-js"
+import { batch, createEffect, mergeProps, on, onCleanup, onMount, Show, splitProps, type ComponentProps } from "solid-js"
 import { Portal } from "solid-js/web"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { createStore } from "solid-js/store"
@@ -187,12 +187,16 @@ export function ScrollView(props: ScrollViewProps) {
   const horizontal = () => local.orientation === "horizontal" || local.orientation === "both"
 
   let scrollIdleTimer: ReturnType<typeof setTimeout> | undefined
+  let thumbFrame: number | undefined
 
   const markScrolling = () => {
-    setState("isScrolling", true)
+    if (!state.isScrolling) setState("isScrolling", true)
 
     if (scrollIdleTimer !== undefined) clearTimeout(scrollIdleTimer)
-    scrollIdleTimer = setTimeout(() => setState("isScrolling", false), 800)
+    scrollIdleTimer = setTimeout(() => {
+      scrollIdleTimer = undefined
+      if (state.isScrolling) setState("isScrolling", false)
+    }, 800)
   }
 
   const thumbVisible = () => {
@@ -205,6 +209,10 @@ export function ScrollView(props: ScrollViewProps) {
 
   onCleanup(() => {
     if (scrollIdleTimer !== undefined) clearTimeout(scrollIdleTimer)
+    if (thumbFrame !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(thumbFrame)
+      thumbFrame = undefined
+    }
   })
 
   const updateThumb = () => {
@@ -212,45 +220,60 @@ export function ScrollView(props: ScrollViewProps) {
     const trackPadding = 8
     const minThumbSize = 32
 
-    if (vertical()) {
-      const adjustment = local.verticalScrollAdjustment ?? 0
-      const scrollHeight = viewportRef.scrollHeight + adjustment
-      const trackSize = Math.max(0, (thumbMount()?.clientHeight || viewportRef.clientHeight) - trackPadding * 2)
+    batch(() => {
+      if (vertical()) {
+        const adjustment = local.verticalScrollAdjustment ?? 0
+        const scrollHeight = viewportRef.scrollHeight + adjustment
+        const trackSize = Math.max(0, (thumbMount()?.clientHeight || viewportRef.clientHeight) - trackPadding * 2)
 
-      const size = trackSize
-        ? Math.min(trackSize, Math.max((viewportRef.clientHeight / scrollHeight) * trackSize, minThumbSize))
-        : 0
+        const size = trackSize
+          ? Math.min(trackSize, Math.max((viewportRef.clientHeight / scrollHeight) * trackSize, minThumbSize))
+          : 0
 
-      const maxScroll = scrollHeight - viewportRef.clientHeight
-      const maxStart = trackSize - size
-      setState("showVerticalThumb", maxScroll > 0)
-      setState("verticalThumbSize", size)
-      setState(
-        "verticalThumbStart",
-        trackPadding + (maxScroll > 0 ? ((viewportRef.scrollTop + adjustment) / maxScroll) * maxStart : 0),
-      )
-    } else {
-      setState("showVerticalThumb", false)
+        const maxScroll = scrollHeight - viewportRef.clientHeight
+        const maxStart = trackSize - size
+        const show = maxScroll > 0
+        const start = trackPadding + (show ? ((viewportRef.scrollTop + adjustment) / maxScroll) * maxStart : 0)
+        if (state.showVerticalThumb !== show) setState("showVerticalThumb", show)
+        if (state.verticalThumbSize !== size) setState("verticalThumbSize", size)
+        if (state.verticalThumbStart !== start) setState("verticalThumbStart", start)
+      } else if (state.showVerticalThumb) {
+        setState("showVerticalThumb", false)
+      }
+
+      if (horizontal()) {
+        const trackSize = Math.max(0, (thumbMount()?.clientWidth || viewportRef.clientWidth) - trackPadding * 2)
+
+        const size = trackSize
+          ? Math.min(trackSize, Math.max((viewportRef.clientWidth / viewportRef.scrollWidth) * trackSize, minThumbSize))
+          : 0
+
+        const maxScroll = viewportRef.scrollWidth - viewportRef.clientWidth
+        const maxStart = trackSize - size
+        const rtl = getComputedStyle(viewportRef).direction === "rtl"
+        const offset = Math.max(0, Math.min(rtl ? -viewportRef.scrollLeft : viewportRef.scrollLeft, maxScroll))
+        const start = maxScroll > 0 ? (offset / maxScroll) * maxStart : 0
+        const show = maxScroll > 0
+        const finalStart = trackPadding + (rtl ? maxStart - start : start)
+        if (state.showHorizontalThumb !== show) setState("showHorizontalThumb", show)
+        if (state.horizontalThumbSize !== size) setState("horizontalThumbSize", size)
+        if (state.horizontalThumbStart !== finalStart) setState("horizontalThumbStart", finalStart)
+      } else if (state.showHorizontalThumb) {
+        setState("showHorizontalThumb", false)
+      }
+    })
+  }
+
+  const scheduleUpdateThumb = () => {
+    if (typeof requestAnimationFrame !== "function") {
+      updateThumb()
+      return
     }
-
-    if (horizontal()) {
-      const trackSize = Math.max(0, (thumbMount()?.clientWidth || viewportRef.clientWidth) - trackPadding * 2)
-
-      const size = trackSize
-        ? Math.min(trackSize, Math.max((viewportRef.clientWidth / viewportRef.scrollWidth) * trackSize, minThumbSize))
-        : 0
-
-      const maxScroll = viewportRef.scrollWidth - viewportRef.clientWidth
-      const maxStart = trackSize - size
-      const rtl = getComputedStyle(viewportRef).direction === "rtl"
-      const offset = Math.max(0, Math.min(rtl ? -viewportRef.scrollLeft : viewportRef.scrollLeft, maxScroll))
-      const start = maxScroll > 0 ? (offset / maxScroll) * maxStart : 0
-      setState("showHorizontalThumb", maxScroll > 0)
-      setState("horizontalThumbSize", size)
-      setState("horizontalThumbStart", trackPadding + (rtl ? maxStart - start : start))
-    } else {
-      setState("showHorizontalThumb", false)
-    }
+    if (thumbFrame !== undefined) return
+    thumbFrame = requestAnimationFrame(() => {
+      thumbFrame = undefined
+      updateThumb()
+    })
   }
 
   onMount(() => {
@@ -263,21 +286,21 @@ export function ScrollView(props: ScrollViewProps) {
     // ScrollView while the page is still rendering.
     createResizeObserver(
       () => [viewportRef, viewportRef.firstElementChild, thumbMount()].filter(Boolean) as HTMLElement[],
-      updateThumb,
+      scheduleUpdateThumb,
     )
   })
 
   // Inputs that change the thumb without resizing anything: re-measure on change, but leave the
   // first measurement to the observer.
   createEffect(
-    on([() => local.verticalScrollAdjustment, vertical, horizontal, thumbMount], () => updateThumb(), {
+    on([() => local.verticalScrollAdjustment, vertical, horizontal, thumbMount], () => scheduleUpdateThumb(), {
       defer: true,
     }),
   )
 
   createEffect(() => {
     if (!horizontal() || !viewportRef) return
-    const observer = new MutationObserver(updateThumb)
+    const observer = new MutationObserver(scheduleUpdateThumb)
     observer.observe(viewportRef, { childList: true, subtree: true, characterData: true })
     onCleanup(() => observer.disconnect())
   })
@@ -479,7 +502,7 @@ export function ScrollView(props: ScrollViewProps) {
         class="scroll-view__viewport"
         data-scrollable
         onScroll={(e) => {
-          updateThumb()
+          scheduleUpdateThumb()
           markScrolling()
 
           if (typeof events.onScroll === "function") events.onScroll(e as any)

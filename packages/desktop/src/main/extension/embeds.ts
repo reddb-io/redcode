@@ -127,7 +127,22 @@ export function createEmbeds() {
 
       if (!resizing.has(window)) {
         resizing.add(window)
-        window.on("resize", () => entries.forEach((entry) => entry.window === window && apply(entry)))
+        let resizeTimer: ReturnType<typeof setTimeout> | undefined
+        const flushResize = () => {
+          resizeTimer = undefined
+          if (window.isDestroyed()) return
+          entries.forEach((entry) => entry.window === window && apply(entry))
+        }
+        window.on("resize", () => {
+          if (resizeTimer !== undefined) return
+          resizeTimer = setTimeout(flushResize, 16)
+        })
+        window.once("closed", () => {
+          if (resizeTimer !== undefined) {
+            clearTimeout(resizeTimer)
+            resizeTimer = undefined
+          }
+        })
       }
 
       const corners = [new ImageView(), new ImageView()]

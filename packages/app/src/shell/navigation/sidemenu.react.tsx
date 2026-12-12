@@ -1,5 +1,13 @@
 /** @jsxImportSource react */
-import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MouseEvent,
+  type ReactNode,
+} from "react"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { Input } from "@reddb-io/design-system/base/Input"
 import { DropdownMenu } from "@reddb-io/design-system/base/DropdownMenu"
@@ -726,10 +734,81 @@ function StatusMark(props: { status: SessionStatus; language: SharedLanguage }) 
   )
 }
 
+const intFormatterCache = new Map<string, Intl.NumberFormat>()
+const unitFormatterCache = new Map<string, Intl.NumberFormat>()
+
+function getIntFormatter(locale: string) {
+  let formatter = intFormatterCache.get(locale)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale)
+    intFormatterCache.set(locale, formatter)
+  }
+  return formatter
+}
+
+function getUnitFormatter(locale: string, unit: Intl.NumberFormatOptions["unit"]) {
+  const key = `${locale}:${unit}`
+  let formatter = unitFormatterCache.get(key)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "narrow" })
+    unitFormatterCache.set(key, formatter)
+  }
+  return formatter
+}
+
+// Shared wall-clock store keyed by tick interval so N active Elapsed rows share a single timer
+// (automatically started on first subscriber and cleared when the last subscriber unmounts).
+type SharedClock = {
+  now: number
+  timer: ReturnType<typeof setInterval> | undefined
+  listeners: Set<() => void>
+  subscribe: (listener: () => void) => () => void
+  getSnapshot: () => number
+}
+
+const sharedClocks = new Map<number, SharedClock>()
+
+function getSharedClock(interval: number): SharedClock {
+  let clock = sharedClocks.get(interval)
+  if (!clock) {
+    const entry: SharedClock = {
+      now: Date.now(),
+      timer: undefined,
+      listeners: new Set(),
+      subscribe(listener) {
+        entry.listeners.add(listener)
+        if (entry.timer === undefined) {
+          entry.now = Date.now()
+          entry.timer = setInterval(() => {
+            entry.now = Date.now()
+            for (const cb of entry.listeners) cb()
+          }, interval)
+        }
+        return () => {
+          entry.listeners.delete(listener)
+          if (entry.listeners.size === 0 && entry.timer !== undefined) {
+            clearInterval(entry.timer)
+            entry.timer = undefined
+          }
+        }
+      },
+      getSnapshot: () => entry.now,
+    }
+    sharedClocks.set(interval, entry)
+    clock = entry
+  }
+  return clock
+}
+
+function useNow(interval: number) {
+  const clock = getSharedClock(interval)
+  return useSyncExternalStore(clock.subscribe, clock.getSnapshot, clock.getSnapshot)
+}
+
 function Elapsed(props: { since: number; language: SharedLanguage }) {
   const now = useNow(1000)
   const elapsed = navigationElapsed(now - props.since)
-  const number = new Intl.NumberFormat(props.language.intl)
+  const number = getIntFormatter(props.language.intl)
   if (elapsed.unit === "second")
     return props.language.t("navigation.elapsed.seconds", { seconds: number.format(elapsed.seconds) })
   if (elapsed.unit === "minute")
@@ -740,21 +819,10 @@ function Elapsed(props: { since: number; language: SharedLanguage }) {
   })
 }
 
-function useNow(interval: number) {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), interval)
-    return () => clearInterval(timer)
-  }, [interval])
-  return now
-}
-
 function formatAge(language: SharedLanguage, elapsed: number) {
   const age = navigationAge(elapsed)
   if (!age) return language.t("navigation.time.now")
-  return new Intl.NumberFormat(language.intl, { style: "unit", unit: age.unit, unitDisplay: "narrow" }).format(
-    age.value,
-  )
+  return getUnitFormatter(language.intl, age.unit).format(age.value)
 }
 
 function dayLabel(language: SharedLanguage, day: NavigationDay) {
