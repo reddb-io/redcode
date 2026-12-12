@@ -391,6 +391,9 @@ fn main() -> Result<()> {
     let endpoint = resolve_initial_endpoint(parse_cli_url());
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(4)
+            .thread_name("redcode-io")
             .enable_all()
             .build()?,
     );

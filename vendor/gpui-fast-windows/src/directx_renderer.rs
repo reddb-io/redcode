@@ -48,6 +48,12 @@ pub(crate) struct DirectXRenderer {
 
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// Backing swap-chain buffer dimensions (may be rounded up to a 256px bucket during
+    /// live drag-resize so `IDXGISwapChain2::SetSourceSize` avoids `ResizeBuffers` stalls).
+    pub(crate) allocated_width: u32,
+    pub(crate) allocated_height: u32,
+    /// True while inside Windows `WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE`.
+    pub(crate) live_resize_active: bool,
 
     /// Whether we want to skip drwaing due to device lost events.
     ///
@@ -138,7 +144,13 @@ impl DirectXRendererDevices {
         let dxgi_device = if disable_direct_composition {
             None
         } else {
-            Some(device.cast().context("Creating DXGI device")?)
+            let dxgi_dev: IDXGIDevice = device.cast().context("Creating DXGI device")?;
+            // Cap DXGI queued frame latency to 1 (Chromium Viz low-latency pattern)
+            // so rapid dragging/scrolling never builds a 3-frame GPU command backlog.
+            if let Ok(dxgi_dev1) = dxgi_dev.cast::<IDXGIDevice1>() {
+                let _ = unsafe { dxgi_dev1.SetMaximumFrameLatency(1) };
+            }
+            Some(dxgi_dev)
         };
         let annotation = device_context.cast().ok();
         let device_context1 = device_context.cast().ok();
@@ -201,6 +213,9 @@ impl DirectXRenderer {
             font_info: Self::get_font_info(),
             width: 1,
             height: 1,
+            allocated_width: 1,
+            allocated_height: 1,
+            live_resize_active: false,
             skip_draws: false,
             fast_frame,
             fast_composition: crate::fast::composition::DirectXComposition::default(),
@@ -354,6 +369,8 @@ impl DirectXRenderer {
 
         self.atlas
             .handle_device_lost(&devices.device, &devices.device_context);
+        self.allocated_width = self.width;
+        self.allocated_height = self.height;
 
         unsafe {
             devices.device_context.OMSetRenderTargets(
@@ -598,12 +615,75 @@ impl DirectXRenderer {
         )
     }
 
+    /// Releases cached GPU scroll tiles and asks DXGI (`IDXGIDevice3::Trim`) to evict
+    /// temporary driver buffers when the window is minimized (Chromium background-trim pattern).
+    pub(crate) fn trim_memory(&mut self) {
+        crate::fast::layers::release_tiles(self);
+        if let Some(devices) = self.devices.as_ref() {
+            if let Some(dxgi_dev) = devices.dxgi_device.as_ref()
+                && let Ok(dxgi_dev3) = dxgi_dev.cast::<IDXGIDevice3>()
+            {
+                unsafe { dxgi_dev3.Trim() };
+            } else if let Ok(dxgi_dev3) = devices.device.cast::<IDXGIDevice3>() {
+                unsafe { dxgi_dev3.Trim() };
+            }
+        }
+    }
+
+    /// Shrinks an over-allocated live-resize swap chain back to exact `(width, height)` once
+    /// the user finishes dragging (`WM_EXITSIZEMOVE`), reclaiming any temporary bucket VRAM.
+    /// Returns `true` when buffers were resized and a repaint is required.
+    pub(crate) fn finish_live_resize(&mut self) -> Result<bool> {
+        self.live_resize_active = false;
+        if self.allocated_width != self.width || self.allocated_height != self.height {
+            let target = size(DevicePixels(self.width as i32), DevicePixels(self.height as i32));
+            self.resize_inner(target, false)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub(crate) fn resize(&mut self, new_size: Size<DevicePixels>) -> Result<()> {
+        self.resize_inner(new_size, self.live_resize_active)
+    }
+
+    fn resize_inner(&mut self, new_size: Size<DevicePixels>, allow_bucket: bool) -> Result<()> {
+        const RESIZE_BUCKET_PX: u32 = 256;
         let width = new_size.width.0.max(1) as u32;
         let height = new_size.height.0.max(1) as u32;
-        if self.width == width && self.height == height {
+        if self.width == width
+            && self.height == height
+            && (allow_bucket || (self.allocated_width == width && self.allocated_height == height))
+        {
             return Ok(());
         }
+
+        // Chromium DirectComposition fast path: a `CreateSwapChainForComposition` visual with
+        // identity transform maps backbuffer texels 1:1 to physical pixels anchored at (0, 0),
+        // clipped cleanly to the HWND client area. While live-dragging inside the current
+        // 256px-bucketed backing buffer, update ONLY the D3D11 viewport (~0.01ms) with ZERO
+        // `ResizeBuffers()`, ZERO `recreate_resources()`, and ZERO `TileCache` eviction!
+        let can_use_bucket = allow_bucket
+            && self.direct_composition.is_some()
+            && !self.fast_composition.has_overlays();
+        if can_use_bucket && width <= self.allocated_width && height <= self.allocated_height {
+            let devices = self.devices.as_ref().context("devices missing")?;
+            let resources = self.resources.as_mut().context("resources missing")?;
+            self.width = width;
+            self.height = height;
+            resources.viewport = set_viewport(&devices.device_context, width as f32, height as f32);
+            return Ok(());
+        }
+
+        let (alloc_w, alloc_h) = if can_use_bucket {
+            (
+                width.div_ceil(RESIZE_BUCKET_PX) * RESIZE_BUCKET_PX,
+                height.div_ceil(RESIZE_BUCKET_PX) * RESIZE_BUCKET_PX,
+            )
+        } else {
+            (width, height)
+        };
+
         self.width = width;
         self.height = height;
         crate::fast::layers::release_tiles(self);
@@ -616,23 +696,25 @@ impl DirectXRenderer {
         resources.render_target_view.take();
 
         // Resizing the swap chain requires a call to the underlying DXGI adapter, which can return the device removed error.
-        // The app might have moved to a monitor that's attached to a different graphics device.
-        // When a graphics device is removed or reset, the desktop resolution often changes, resulting in a window size change.
-        // But here we just return the error, because we are handling device lost scenarios elsewhere.
         unsafe {
             resources
                 .swap_chain
                 .ResizeBuffers(
                     BUFFER_COUNT as u32,
-                    width,
-                    height,
+                    alloc_w,
+                    alloc_h,
                     RENDER_TARGET_FORMAT,
                     DXGI_SWAP_CHAIN_FLAG(0),
                 )
                 .context("Failed to resize swap chain")?;
         }
+        self.allocated_width = alloc_w;
+        self.allocated_height = alloc_h;
 
-        resources.recreate_resources(devices, width, height)?;
+        resources.recreate_resources(devices, alloc_w, alloc_h)?;
+        if alloc_w != width || alloc_h != height {
+            resources.viewport = set_viewport(&devices.device_context, width as f32, height as f32);
+        }
 
         unsafe {
             devices.device_context.OMSetRenderTargets(

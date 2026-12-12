@@ -62,6 +62,7 @@ fn resize_renderer(window: &WindowsWindowInner, size: Size<DevicePixels>, retry:
     if renderer.fast_recovery.pending_resize.is_some() {
         // `resize` skips the size it already holds, and it records the size before resizing.
         renderer.width = 0;
+        renderer.allocated_width = 0;
     }
     let Err(error) = renderer.resize(size) else {
         renderer.fast_recovery.pending_resize = None;

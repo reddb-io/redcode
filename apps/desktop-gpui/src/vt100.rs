@@ -811,12 +811,20 @@ pub fn parse_vt100_screen_cached(
 
     let screen = Arc::new(parse_vt100_screen(raw, cols, rows, max_lines));
     if let Ok(mut map) = VT100_SCREEN_CACHE.write() {
-        if map.len() >= 32 {
+        if map.len() >= 8 {
             map.clear();
         }
         map.insert(key, Arc::clone(&screen));
     }
     screen
+}
+
+/// Clears cached terminal screen grids when switching sessions.
+pub fn clear_vt100_cache() {
+    if let Ok(mut map) = VT100_SCREEN_CACHE.write() {
+        map.clear();
+        map.shrink_to_fit();
+    }
 }
 
 /// Parses a raw PTY stream through `vte::Parser` into a full 2D `TerminalScreen`.

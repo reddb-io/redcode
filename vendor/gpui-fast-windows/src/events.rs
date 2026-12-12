@@ -234,6 +234,7 @@ impl WindowsWindowInner {
             self.state
                 .restore_from_minimized
                 .set(self.state.callbacks.request_frame.take());
+            self.state.renderer.borrow_mut().trim_memory();
             return Some(0);
         }
 
@@ -320,6 +321,7 @@ impl WindowsWindowInner {
     fn handle_size_move_loop(&self, handle: HWND, is_size_move: bool) -> Option<isize> {
         if is_size_move {
             self.state.in_size_move_loop.set(true);
+            self.state.renderer.borrow_mut().live_resize_active = true;
         }
         unsafe {
             let ret = SetTimer(
@@ -345,8 +347,17 @@ impl WindowsWindowInner {
         unsafe {
             KillTimer(Some(handle), SIZE_MOVE_LOOP_TIMER_ID).log_err();
         }
-        if is_size_move && self.flush_pending_size_move_resize() {
-            crate::fast::frame_schedule::FrameRequest::request(&self.state.fast_frame_request);
+        if is_size_move {
+            let had_pending = self.flush_pending_size_move_resize();
+            let shrunk = self
+                .state
+                .renderer
+                .borrow_mut()
+                .finish_live_resize()
+                .unwrap_or(false);
+            if had_pending || shrunk {
+                crate::fast::frame_schedule::FrameRequest::request(&self.state.fast_frame_request);
+            }
         }
         None
     }

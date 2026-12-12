@@ -2064,7 +2064,7 @@ impl RedcodeDesktop {
             return div().into_any_element();
         }
         let p = a.palette();
-        let last_event_preview = self.sse_debug_log.last().map(|entry| {
+        let last_event_preview = self.sse_debug_log.back().map(|entry| {
             truncate_chars(
                 &redact_text_preview(&format!("{}: {}", entry.event_type, entry.preview)),
                 48,

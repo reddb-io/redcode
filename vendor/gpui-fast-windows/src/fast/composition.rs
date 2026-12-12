@@ -66,6 +66,12 @@ pub(crate) struct DirectXComposition {
     tree: Option<VisualTree>,
 }
 
+impl DirectXComposition {
+    pub(crate) fn has_overlays(&self) -> bool {
+        !self.overlays.is_empty()
+    }
+}
+
 struct OverlayResources {
     swap_chain: IDXGISwapChain1,
     render_target: Option<ID3D11Texture2D>,

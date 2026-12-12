@@ -58,19 +58,25 @@ impl RedcodeDesktop {
 
     pub fn record_sse_debug(&mut self, raw: &str) {
         self.sse_seq += 1;
+        let debug_visible = self.debug_bar_open
+            || (self.inspector_open && self.inspector_tab == InspectorTab::Debug);
+        if !debug_visible {
+            return;
+        }
         let event_type = serde_json::from_str::<serde_json::Value>(raw)
             .ok()
             .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_owned))
             .unwrap_or_else(|| "event".into());
         let preview: String = raw.chars().take(120).collect();
-        self.sse_debug_log.push(SseDebugEntry {
+        let raw_json: String = raw.chars().take(2048).collect();
+        self.sse_debug_log.push_back(SseDebugEntry {
             seq: self.sse_seq,
             event_type,
             preview,
-            raw_json: raw.to_owned(),
+            raw_json,
         });
-        if self.sse_debug_log.len() > 120 {
-            self.sse_debug_log.remove(0);
+        while self.sse_debug_log.len() > 60 {
+            self.sse_debug_log.pop_front();
         }
     }
 

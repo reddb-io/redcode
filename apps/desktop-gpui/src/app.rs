@@ -41,7 +41,7 @@ use reddb_design_system_gpui::{Appearance, Density, MotionLevel, Scheme};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
@@ -331,7 +331,7 @@ pub struct RedcodeDesktop {
     pub connection: ConnectionState,
     pub sse_connected: bool,
     pub sse_seq: u64,
-    pub sse_debug_log: Vec<SseDebugEntry>,
+    pub sse_debug_log: VecDeque<SseDebugEntry>,
     pub status_banner: Option<String>,
     pub sessions: Vec<SessionInfo>,
     pub agents: Vec<AgentInfo>,
@@ -792,7 +792,7 @@ impl RedcodeDesktop {
             connection: ConnectionState::Connecting,
             sse_connected: false,
             sse_seq: 0,
-            sse_debug_log: Vec::new(),
+            sse_debug_log: VecDeque::new(),
             status_banner: None,
             sessions: Vec::new(),
             agents: Vec::new(),
@@ -1585,7 +1585,13 @@ impl RedcodeDesktop {
             self.form_drafts.clear();
             self.expanded_work.clear();
             self.active_session.terminals.clear();
+            self.active_session.context_messages.clear();
+            self.active_session.context_messages.shrink_to_fit();
+            self.active_session.fs_file_content = None;
             self.thread_search_match_index = 0;
+            crate::markdown::clear_markdown_caches();
+            crate::engine::clear_redact_cache();
+            crate::vt100::clear_vt100_cache();
             if record_history {
                 if let Some(idx) = self.nav_cursor {
                     self.nav_history.truncate(idx + 1);

@@ -477,44 +477,80 @@ pub fn project_display_name(worktree: &str, name: Option<&str>) -> String {
     avatar_display_name(name, worktree)
 }
 
+const MAX_REDACT_CACHE_BYTES: usize = 1024 * 1024;
+const MAX_REDACT_CACHE_ENTRIES: usize = 512;
+
+struct RedactCacheState {
+    /// `None` means audited clean (input had no secrets) -> zero extra heap string stored!
+    entries: std::collections::HashMap<(u64, u64, usize), Option<std::sync::Arc<str>>>,
+    stored_bytes: usize,
+}
+
+static REDACT_CACHE: std::sync::LazyLock<std::sync::RwLock<RedactCacheState>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::RwLock::new(RedactCacheState {
+            entries: std::collections::HashMap::new(),
+            stored_bytes: 0,
+        })
+    });
+
 /// Redacts recognized API keys, bearer tokens, URL credentials, and private keys via
 /// `redcode_app::util::redact::redact`, backed by a bounded lock-sharded cache so repeated
 /// renders/resizes never re-run multi-pass secret regexes on unchanged strings.
 pub fn redact_sensitive_text(input: &str) -> String {
-    use std::collections::HashMap;
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
-    use std::sync::{LazyLock, RwLock};
+    use std::sync::Arc;
 
     if input.is_empty() {
         return String::new();
     }
 
-    type RedactCacheMap = HashMap<(u64, usize), (String, String)>;
-    static REDACT_CACHE: LazyLock<RwLock<RedactCacheMap>> =
-        LazyLock::new(|| RwLock::new(HashMap::new()));
+    let mut h1 = DefaultHasher::new();
+    input.hash(&mut h1);
+    let mut h2 = DefaultHasher::new();
+    0x9e37_79b9_7f4a_7c15u64.hash(&mut h2);
+    input.hash(&mut h2);
+    let key = (h1.finish(), h2.finish(), input.len());
 
-    let mut hasher = DefaultHasher::new();
-    input.hash(&mut hasher);
-    let key = (hasher.finish(), input.len());
-
-    if let Ok(map) = REDACT_CACHE.read()
-        && let Some((src, redacted)) = map.get(&key)
-        && src == input
+    if let Ok(cache) = REDACT_CACHE.read()
+        && let Some(entry) = cache.entries.get(&key)
     {
-        return redacted.clone();
+        return match entry {
+            None => input.to_owned(),
+            Some(redacted) => redacted.as_ref().to_owned(),
+        };
     }
 
     let redacted = redact(input);
     if input.len() <= 32_768
-        && let Ok(mut map) = REDACT_CACHE.write()
+        && let Ok(mut cache) = REDACT_CACHE.write()
     {
-        if map.len() >= 512 {
-            map.clear();
+        let stored: Option<Arc<str>> = if redacted == input {
+            None
+        } else {
+            Some(Arc::from(redacted.as_str()))
+        };
+        let entry_bytes = stored.as_ref().map_or(0, |s| s.len());
+        if cache.entries.len() >= MAX_REDACT_CACHE_ENTRIES
+            || cache.stored_bytes + entry_bytes > MAX_REDACT_CACHE_BYTES
+        {
+            cache.entries.clear();
+            cache.stored_bytes = 0;
         }
-        map.insert(key, (input.to_owned(), redacted.clone()));
+        cache.stored_bytes += entry_bytes;
+        cache.entries.insert(key, stored);
     }
     redacted
+}
+
+/// Releases cached redaction entries on session switch to keep idle RAM flat.
+pub fn clear_redact_cache() {
+    if let Ok(mut cache) = REDACT_CACHE.write() {
+        cache.entries.clear();
+        cache.entries.shrink_to_fit();
+        cache.stored_bytes = 0;
+    }
 }
 
 /// Formats a sanitized diagnostic monitor title with ANSI control sequences, URL secrets,

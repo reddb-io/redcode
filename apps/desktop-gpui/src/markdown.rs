@@ -21,64 +21,108 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::{Arc, LazyLock, RwLock};
 
-const MD_CACHE_MAX_ENTRIES: usize = 512;
-const MD_INLINE_CACHE_MAX_ENTRIES: usize = 1024;
+const MD_CACHE_MAX_ENTRIES: usize = 256;
+const MD_CACHE_MAX_BYTES: usize = 2 * 1024 * 1024;
+const MD_INLINE_CACHE_MAX_ENTRIES: usize = 512;
+const MD_INLINE_CACHE_MAX_BYTES: usize = 512 * 1024;
 
-type MarkdownSegmentCacheMap = HashMap<(u64, usize), (String, Arc<Vec<MarkdownSegment>>)>;
-type MarkdownInlineCacheMap = HashMap<(u64, usize), (String, Arc<Vec<InlineRun>>)>;
+type Hash128Key = (u64, u64, usize);
 
-static MD_SEGMENT_CACHE: LazyLock<RwLock<MarkdownSegmentCacheMap>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+struct BoundedSegmentCache {
+    entries: HashMap<Hash128Key, Arc<Vec<MarkdownSegment>>>,
+    stored_bytes: usize,
+}
 
-static MD_INLINE_CACHE: LazyLock<RwLock<MarkdownInlineCacheMap>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+struct BoundedInlineCache {
+    entries: HashMap<Hash128Key, Arc<Vec<InlineRun>>>,
+    stored_bytes: usize,
+}
+
+static MD_SEGMENT_CACHE: LazyLock<RwLock<BoundedSegmentCache>> = LazyLock::new(|| {
+    RwLock::new(BoundedSegmentCache {
+        entries: HashMap::new(),
+        stored_bytes: 0,
+    })
+});
+
+static MD_INLINE_CACHE: LazyLock<RwLock<BoundedInlineCache>> = LazyLock::new(|| {
+    RwLock::new(BoundedInlineCache {
+        entries: HashMap::new(),
+        stored_bytes: 0,
+    })
+});
+
+fn hash128_key(text: &str) -> Hash128Key {
+    let mut h1 = DefaultHasher::new();
+    text.hash(&mut h1);
+    let mut h2 = DefaultHasher::new();
+    0x9e37_79b9_7f4a_7c15u64.hash(&mut h2);
+    text.hash(&mut h2);
+    (h1.finish(), h2.finish(), text.len())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum MarkdownSegment {
-    RichMarkdown(String),
-    InlineMath(String),
+    RichMarkdown(SharedString),
+    InlineMath(SharedString),
     Math { expression: String, display: bool },
     Review(ReviewReport),
 }
 
 fn split_markdown_segments_cached(text: &str) -> Arc<Vec<MarkdownSegment>> {
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    let key = (hasher.finish(), text.len());
-    if let Ok(map) = MD_SEGMENT_CACHE.read()
-        && let Some((cached_src, cached_segments)) = map.get(&key)
-        && cached_src == text
+    let key = hash128_key(text);
+    if let Ok(cache) = MD_SEGMENT_CACHE.read()
+        && let Some(cached_segments) = cache.entries.get(&key)
     {
         return Arc::clone(cached_segments);
     }
     let parsed = Arc::new(split_markdown_segments(text));
-    if let Ok(mut map) = MD_SEGMENT_CACHE.write() {
-        if map.len() >= MD_CACHE_MAX_ENTRIES {
-            map.clear();
+    if let Ok(mut cache) = MD_SEGMENT_CACHE.write() {
+        if cache.entries.len() >= MD_CACHE_MAX_ENTRIES
+            || cache.stored_bytes + text.len() > MD_CACHE_MAX_BYTES
+        {
+            cache.entries.clear();
+            cache.stored_bytes = 0;
         }
-        map.insert(key, (text.to_owned(), Arc::clone(&parsed)));
+        cache.stored_bytes += text.len();
+        cache.entries.insert(key, Arc::clone(&parsed));
     }
     parsed
 }
 
 fn parse_inline_runs_cached(input: &str) -> Arc<Vec<InlineRun>> {
-    let mut hasher = DefaultHasher::new();
-    input.hash(&mut hasher);
-    let key = (hasher.finish(), input.len());
-    if let Ok(map) = MD_INLINE_CACHE.read()
-        && let Some((cached_src, cached_runs)) = map.get(&key)
-        && cached_src == input
+    let key = hash128_key(input);
+    if let Ok(cache) = MD_INLINE_CACHE.read()
+        && let Some(cached_runs) = cache.entries.get(&key)
     {
         return Arc::clone(cached_runs);
     }
     let parsed = Arc::new(parse_inline_runs(input));
-    if let Ok(mut map) = MD_INLINE_CACHE.write() {
-        if map.len() >= MD_INLINE_CACHE_MAX_ENTRIES {
-            map.clear();
+    if let Ok(mut cache) = MD_INLINE_CACHE.write() {
+        if cache.entries.len() >= MD_INLINE_CACHE_MAX_ENTRIES
+            || cache.stored_bytes + input.len() > MD_INLINE_CACHE_MAX_BYTES
+        {
+            cache.entries.clear();
+            cache.stored_bytes = 0;
         }
-        map.insert(key, (input.to_owned(), Arc::clone(&parsed)));
+        cache.stored_bytes += input.len();
+        cache.entries.insert(key, Arc::clone(&parsed));
     }
     parsed
+}
+
+/// Clears cached Markdown segments & inline runs when switching sessions to bound memory.
+pub fn clear_markdown_caches() {
+    if let Ok(mut cache) = MD_SEGMENT_CACHE.write() {
+        cache.entries.clear();
+        cache.entries.shrink_to_fit();
+        cache.stored_bytes = 0;
+    }
+    if let Ok(mut cache) = MD_INLINE_CACHE.write() {
+        cache.entries.clear();
+        cache.entries.shrink_to_fit();
+        cache.stored_bytes = 0;
+    }
 }
 
 /// Pre-warms the shared Markdown segment & inline math caches from a background worker thread so
@@ -98,7 +142,9 @@ pub fn prewarm_markdown_cache(text: &str) {
 fn flush_markdown_buffer(buf: &mut String, out: &mut Vec<MarkdownSegment>) {
     let trimmed = buf.trim();
     if !trimmed.is_empty() {
-        out.push(MarkdownSegment::RichMarkdown(trimmed.to_owned()));
+        out.push(MarkdownSegment::RichMarkdown(SharedString::from(
+            trimmed.to_owned(),
+        )));
     }
     buf.clear();
 }
@@ -175,7 +221,9 @@ fn split_markdown_segments(input: &str) -> Vec<MarkdownSegment> {
 
         if !trimmed.is_empty() && line_has_inline_math(lines[i]) {
             flush_markdown_buffer(&mut md_buf, &mut out);
-            out.push(MarkdownSegment::InlineMath(lines[i].to_owned()));
+            out.push(MarkdownSegment::InlineMath(SharedString::from(
+                lines[i].to_owned(),
+            )));
             i += 1;
             continue;
         }
