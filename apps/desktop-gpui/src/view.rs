@@ -2119,18 +2119,17 @@ impl RedcodeDesktop {
             .flex()
             .flex_col()
             .child(
-                div().flex_1().min_h_0().w_full().child(
+                div().flex_1().min_h_0().w_full().overflow_hidden().child(
                     self.thread_view
                         .clone()
                         .cached(StyleRefinement::default().size_full()),
                 ),
             )
             .child(
-                div().flex_none().w_full().child(
-                    self.composer_view
-                        .clone()
-                        .cached(StyleRefinement::default().w_full()),
-                ),
+                // Composer has dynamic content height (multi-line textarea, popups, docks), so it
+                // must NOT use `.cached(w_full())` without a fixed height — otherwise gpui-fast
+                // skips measuring its children on cache hit and collapses the composer to 0px.
+                div().flex_none().w_full().child(self.composer_view.clone()),
             )
             .into_any_element();
 
