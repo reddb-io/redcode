@@ -11,12 +11,12 @@ use crate::state::{
 };
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
-    app::{PropertyPanel, UsageMeter},
+    app::PropertyPanel,
     base::{
         Badge, Button, ButtonVariant, Card, CardPadding, CodeBlock, EmptyState, Eyebrow, Heading,
-        StatusIndicator, Text, Tone,
+        Meter, StatusIndicator, Text, Tone,
     },
-    data::TerminalSession,
+    data::{BreakdownBar, BreakdownItem, TerminalSession},
     gpui::{
         component::{
             Selectable as _, Sizable as _, Size,
@@ -1396,8 +1396,55 @@ impl RedcodeDesktop {
         root.into_any_element()
     }
 
-    // ---------- 4. context (Token breakdown + UsageMeter + Compaction) ----------
+    // ---------- 4. context (Compact Context Window + BreakdownBars + 2-col metrics) ----------
     fn render_ext_context(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        fn fmt_compact(v: f64) -> String {
+            let abs = v.abs();
+            if abs >= 1_000_000_000.0 {
+                format!("{:.2}B", v / 1_000_000_000.0)
+            } else if abs >= 1_000_000.0 {
+                format!("{:.1}M", v / 1_000_000.0)
+            } else if abs >= 1_000.0 {
+                let k = v / 1_000.0;
+                if (k.fract()).abs() < 0.05 {
+                    format!("{:.0}k", k)
+                } else {
+                    format!("{:.1}k", k)
+                }
+            } else {
+                format!("{:.0}", v)
+            }
+        }
+
+        fn kv_cell(a: &Appearance, label: &str, value: String) -> Div {
+            let p = a.palette();
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_baseline()
+                .justify_between()
+                .gap(px(6.))
+                .px(px(6.))
+                .py(px(3.))
+                .rounded(a.radius())
+                .bg(p.sunken.gpui())
+                .child(
+                    Text::new(a, label.to_string())
+                        .role(TextRole::Caption)
+                        .muted(true),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .font_family(a.mono_family())
+                        .text_size(a.text_size(TextRole::Caption))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.ink.gpui())
+                        .child(value),
+                )
+        }
+
         let s = a.spatial();
         let current = self
             .selected_session_id
@@ -1420,6 +1467,25 @@ impl RedcodeDesktop {
             .map(|m| m.limit.context as f64)
             .filter(|&c| c > 0.0)
             .unwrap_or(200_000.0);
+        let pct_f64 = pct
+            .map(|p| p as f64)
+            .unwrap_or_else(|| ((used_tokens / model_context_limit.max(1.0)) * 100.0).clamp(0.0, 100.0));
+        let tone = if pct_f64 >= 90.0 {
+            Tone::Danger
+        } else if pct_f64 >= 75.0 {
+            Tone::Warning
+        } else {
+            Tone::Success
+        };
+        let meter_summary: SharedString = format!(
+            "{} / {} · {}",
+            fmt_compact(used_tokens.max(0.0)),
+            fmt_compact(model_context_limit),
+            pct.map(|p| format!("{p}%"))
+                .unwrap_or_else(|| format!("{pct_f64:.0}%"))
+        )
+        .into();
+
         let family_cost: f64 = current
             .map(|ses| {
                 let ids = crate::state::session_tree_ids(&self.sessions, &ses.id);
@@ -1436,76 +1502,139 @@ impl RedcodeDesktop {
             &self.active_session.context_messages
         };
         let bd = compute_context_breakdown(source_msgs);
+        let tokens = current.and_then(|ses| ses.tokens.as_ref());
 
-        let mut props = PropertyPanel::new(a)
-            .title("Context Breakdown")
-            .property("Model context limit", format!("{:.0} tok", model_context_limit))
-            .property("Family spend (incl. subagents)", format!("${family_cost:.4}"))
-            .property("Active messages", bd.total_messages.to_string())
-            .property("User text (chars)", bd.user_chars.to_string())
-            .property("Assistant text (chars)", bd.assistant_chars.to_string())
-            .property("Tool payloads (chars)", bd.tool_chars.to_string())
-            .property("System/Synthetic (chars)", bd.system_chars.to_string());
-        if let Some(tokens) = current.and_then(|ses| ses.tokens.as_ref()) {
-            props = props
-                .property("Input tokens", format!("{:.0}", tokens.input))
-                .property("Output tokens", format!("{:.0}", tokens.output))
-                .property("Reasoning tokens", format!("{:.0}", tokens.reasoning))
-                .property("Cache read tokens", format!("{:.0}", tokens.cache.read));
-        }
-
-        div()
-            .id("ext-context-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .p(s.inset_md())
-            .flex()
-            .flex_col()
-            .gap(s.gap_md())
-            .child(UsageMeter::new(
-                a,
-                "ctx-window-meter",
-                format!(
-                    "Context Window ({})",
-                    pct.map(|p| format!("{p}%"))
-                        .unwrap_or_else(|| "—".into())
-                ),
-                used_tokens.max(0.0),
-                model_context_limit,
-            ))
+        let header_card = Card::new(a)
+            .padding(CardPadding::Sm)
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(s.gap_sm())
+                    .flex_col()
+                    .gap(px(8.))
                     .child(
-                        Button::new(a, "btn-compact-context", "Compact Context (/compact)")
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.compact_active_session(window, cx);
-                            })),
+                        Meter::new(a, "ctx-window-meter", "Context Window", pct_f64)
+                            .tone(tone)
+                            .format_value(move |_| meter_summary.clone()),
                     )
                     .child(
-                        Button::new(a, "btn-export-context", "Export JSON…")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.export_active_session(window, cx);
-                            })),
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                Button::new(a, "btn-compact-context", "Compact")
+                                    .variant(ButtonVariant::Primary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.compact_active_session(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(a, "btn-export-context", "Export")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.export_active_session(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(a, "btn-refresh-context", "Refresh")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.load_inspector_tab_data(
+                                            InspectorTab::Context,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            ),
                     )
                     .child(
-                        Button::new(a, "btn-refresh-context", "Refresh")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_inspector_tab_data(InspectorTab::Context, window, cx);
-                            })),
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(4.))
+                                    .child(kv_cell(
+                                        a,
+                                        "Limit",
+                                        format!("{} tok", fmt_compact(model_context_limit)),
+                                    ))
+                                    .child(kv_cell(a, "Spend", format!("${family_cost:.4}"))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(4.))
+                                    .child(kv_cell(a, "Messages", bd.total_messages.to_string()))
+                                    .child(kv_cell(
+                                        a,
+                                        "Cache",
+                                        tokens
+                                            .map(|t| fmt_compact(t.cache.read))
+                                            .unwrap_or_else(|| "0".into()),
+                                    )),
+                            ),
                     ),
-            )
-            .child(props)
-            .into_any_element()
+            );
+
+        let mut root = div()
+            .id("ext-context-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .p(s.inset_sm())
+            .flex()
+            .flex_col()
+            .gap(s.gap_sm())
+            .child(header_card);
+
+        let p = a.palette();
+        let mut breakdown_col = div().flex().flex_col().gap(px(10.));
+        let mut has_breakdown = false;
+
+        if let Some(t) = tokens {
+            let tok_items = vec![
+                BreakdownItem::new("in", "Input", t.input.max(0.0)),
+                BreakdownItem::new("out", "Output", t.output.max(0.0)),
+                BreakdownItem::new("rsn", "Reasoning", t.reasoning.max(0.0)),
+                BreakdownItem::new("cache", "Cache", t.cache.read.max(0.0)),
+            ];
+            if t.input + t.output + t.reasoning + t.cache.read > 0.0
+                && let Ok(bar) = BreakdownBar::new(a, "ctx-tokens-bar", "Tokens", tok_items)
+            {
+                breakdown_col = breakdown_col.child(bar.format(fmt_compact));
+                has_breakdown = true;
+            }
+        }
+
+        let payload_total = bd.user_chars + bd.assistant_chars + bd.tool_chars + bd.system_chars;
+        let payload_items = vec![
+            BreakdownItem::new("usr", "User", bd.user_chars as f64),
+            BreakdownItem::new("ast", "Assistant", bd.assistant_chars as f64),
+            BreakdownItem::new("tool", "Tools", bd.tool_chars as f64),
+            BreakdownItem::new("sys", "System", bd.system_chars as f64),
+        ];
+        if payload_total > 0
+            && let Ok(bar) =
+                BreakdownBar::new(a, "ctx-payload-bar", "Payload (chars)", payload_items)
+        {
+            if has_breakdown {
+                breakdown_col = breakdown_col.child(div().w_full().h(px(1.)).bg(p.border.gpui()));
+            }
+            breakdown_col = breakdown_col.child(bar.format(fmt_compact));
+            has_breakdown = true;
+        }
+
+        if has_breakdown {
+            root = root.child(Card::new(a).padding(CardPadding::Sm).child(breakdown_col));
+        }
+
+        root.into_any_element()
     }
 
     // ---------- 6. execution (Execution graph, Subagents, Monitors) ----------
