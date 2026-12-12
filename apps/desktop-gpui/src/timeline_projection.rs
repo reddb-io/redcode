@@ -519,15 +519,42 @@ fn map_single_part_ref(
                     });
                 }
                 AssistantContent::Reasoning(reasoning) => {
-                    work.flush(entries, is_running, now_ms);
                     let active = is_running
                         && assistant.time.completed.is_none()
                         && reasoning.time.is_none_or(|t| t.completed.is_none());
-                    entries.push(CanonicalTimelineEntry::Thinking {
-                        id: part_ref.part_id.clone(),
-                        text: reasoning.text.clone(),
-                        active,
-                    });
+                    if active {
+                        work.flush(entries, is_running, now_ms);
+                        entries.push(CanonicalTimelineEntry::Thinking {
+                            id: part_ref.part_id.clone(),
+                            text: reasoning.text.clone(),
+                            active: true,
+                        });
+                    } else if !work.steps.is_empty() {
+                        // Do not fragment an ongoing tool-work sequence with completed intermediate
+                        // reasoning bursts — keep all consecutive tool work of the turn grouped into
+                        // a single compact `Worked for ...` summary (matching Electron).
+                    } else if let Some(CanonicalTimelineEntry::Thinking {
+                        text: prev_text,
+                        active: false,
+                        ..
+                    }) = entries.last_mut()
+                    {
+                        // Coalesce consecutive completed thinking parts into one row instead of
+                        // stacking repeated "Thought process" disclosures.
+                        let next_trimmed = reasoning.text.trim();
+                        if !next_trimmed.is_empty() {
+                            if !prev_text.trim().is_empty() {
+                                prev_text.push_str("\n\n");
+                            }
+                            prev_text.push_str(next_trimmed);
+                        }
+                    } else {
+                        entries.push(CanonicalTimelineEntry::Thinking {
+                            id: part_ref.part_id.clone(),
+                            text: reasoning.text.clone(),
+                            active: false,
+                        });
+                    }
                 }
                 AssistantContent::Tool(tool) => {
                     work.push_tool(assistant, tool);

@@ -213,10 +213,10 @@ pub fn render_canonical_timeline_entry(
             }
             div()
                 .w_full()
-                .py(px(4.))
+                .py(px(2.))
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(px(2.))
                 .when(has_chips, |col| col.child(chips_row))
                 .child(
                     div()
@@ -567,14 +567,14 @@ pub fn render_canonical_timeline_entry(
                     )
             };
 
-            let mut col = div().w_full().flex().flex_col().gap(px(6.)).child(
+            let mut col = div().w_full().flex().flex_col().gap(px(3.)).child(
                 div().flex().items_center().child(
                     KitButton::new(SharedString::from(format!("think-btn-{id}")))
                         .ghost()
                         .compact()
                         .with_size(Size::XSmall)
-                        .h(px(24.))
-                        .px(px(4.))
+                        .h(px(20.))
+                        .px(px(2.))
                         .rounded(a.radius())
                         .aria_expanded(expanded)
                         .on_click({
@@ -615,14 +615,14 @@ pub fn render_canonical_timeline_entry(
             let expanded = app.expanded_work.contains(&id) || search_matched_work;
             let toggle_id = id.clone();
 
-            let mut work_col = div().w_full().flex().flex_col().gap(px(6.)).child(
+            let mut work_col = div().w_full().flex().flex_col().gap(px(3.)).child(
                 div().flex().items_center().child(
                     KitButton::new(SharedString::from(format!("work-{id}")))
                         .ghost()
                         .compact()
                         .with_size(Size::XSmall)
-                        .h(px(24.))
-                        .px(px(4.))
+                        .h(px(20.))
+                        .px(px(2.))
                         .rounded(a.radius())
                         .aria_expanded(expanded)
                         .on_click({
@@ -695,13 +695,13 @@ pub fn render_canonical_timeline_entry(
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(px(3.))
                 .child(rendered_body)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(px(4.))
                         .child(icon_button(
                             a,
                             SharedString::from(format!("ast-copy-{id}")),
@@ -719,30 +719,32 @@ pub fn render_canonical_timeline_entry(
                             },
                         ))
                         .child(
-                            Button::new(
-                                a,
-                                SharedString::from(format!("ast-select-{id}")),
-                                if is_selecting { "Done" } else { "Select" },
-                            )
-                            .variant(if is_selecting {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Ghost
-                            })
-                            .size(ControlSize::Sm)
-                            .on_click({
-                                let w = desktop.clone();
-                                move |_, window, cx| {
-                                    let _ = w.update(cx, |app, cx| {
-                                        app.toggle_selectable_message(
-                                            select_id.clone(),
-                                            select_txt.clone(),
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                }
-                            }),
+                            KitButton::new(SharedString::from(format!("ast-select-{id}")))
+                                .ghost()
+                                .compact()
+                                .with_size(Size::XSmall)
+                                .h(px(20.))
+                                .px(px(5.))
+                                .rounded(a.radius())
+                                .when(is_selecting, |b| b.bg(p.selected.gpui()))
+                                .on_click({
+                                    let w = desktop.clone();
+                                    move |_, window, cx| {
+                                        let _ = w.update(cx, |app, cx| {
+                                            app.toggle_selectable_message(
+                                                select_id.clone(),
+                                                select_txt.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                })
+                                .child(
+                                    Text::new(a, if is_selecting { "Done" } else { "Select" })
+                                        .role(TextRole::Caption)
+                                        .muted(!is_selecting),
+                                ),
                         )
                         .when(!footer.trim().is_empty(), |row| {
                             row.child(

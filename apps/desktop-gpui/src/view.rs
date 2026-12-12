@@ -17,6 +17,7 @@ use crate::composer_media::{
     render_composer_attachment_chips, render_drop_zone_banner, render_voice_capture_control,
 };
 use crate::engine::format_elapsed_ms;
+use crate::timeline_projection::CanonicalTimelineEntry;
 use crate::icons::{
     GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown_lazy,
     ghost_chip_dropdown_with_suffix_lazy, ghost_icon_dropdown_lazy, icon_button,
@@ -3019,7 +3020,7 @@ impl RedcodeDesktop {
                     .max_w(conv_max_w)
                     .mx_auto()
                     .pt(list_inset_y)
-                    .pb(px(18.))
+                    .pb(px(8.))
                     .flex()
                     .flex_col()
                     .gap(px(14.))
@@ -3091,11 +3092,24 @@ impl RedcodeDesktop {
                 let is_active_match =
                     !list_search_needle.is_empty() && entry_idx == current_match_idx;
                 let is_streaming_tail = is_running && entry_idx + 1 == list_entry_count;
+                let slot_pb = match &entry {
+                    CanonicalTimelineEntry::Thinking { .. }
+                    | CanonicalTimelineEntry::WorkSummary { .. }
+                    | CanonicalTimelineEntry::Notice { .. }
+                    | CanonicalTimelineEntry::TurnChanges { .. } => px(2.),
+                    CanonicalTimelineEntry::TurnDivider { .. } => px(6.),
+                    CanonicalTimelineEntry::User { .. } => px(8.),
+                    CanonicalTimelineEntry::AssistantReply { .. }
+                    | CanonicalTimelineEntry::Shell { .. }
+                    | CanonicalTimelineEntry::Error { .. }
+                    | CanonicalTimelineEntry::Retry { .. }
+                    | CanonicalTimelineEntry::Compaction { .. } => px(10.),
+                };
                 div()
                     .w_full()
                     .max_w(conv_max_w)
                     .mx_auto()
-                    .pb(px(18.))
+                    .pb(slot_pb)
                     .child(render_canonical_timeline_entry(
                         app,
                         &list_session,

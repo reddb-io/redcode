@@ -1016,7 +1016,7 @@ pub fn render_markdown_body_streaming(
     let s = a.spatial();
     let blocks = parse_markdown_blocks_cached(text);
     let palette = SyntaxPalette::from_appearance(a);
-    let mut col = div().w_full().flex().flex_col().gap(px(10.));
+    let mut col = div().w_full().flex().flex_col().gap(px(6.));
 
     for (idx, block) in blocks.iter().enumerate() {
         match block {
@@ -1149,7 +1149,7 @@ pub fn render_markdown_body_streaming(
                 col = col.child(div().w_full().my(px(4.)).h(px(1.)).bg(p.border.gpui()));
             }
             MarkdownBlock::OrderedList(items) => {
-                let mut list_col = div().w_full().flex().flex_col().gap(px(4.));
+                let mut list_col = div().w_full().flex().flex_col().gap(px(2.));
                 for (num, item) in items {
                     list_col = list_col.child(
                         div()
@@ -1174,7 +1174,7 @@ pub fn render_markdown_body_streaming(
                 col = col.child(list_col);
             }
             MarkdownBlock::BulletList(items) => {
-                let mut list_col = div().w_full().flex().flex_col().gap(px(4.));
+                let mut list_col = div().w_full().flex().flex_col().gap(px(2.));
                 for item in items {
                     let (marker, body) = if let Some(rest) = item.strip_prefix("[x] ").or_else(|| item.strip_prefix("[X] ")) {
                         ("☑", rest)
