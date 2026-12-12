@@ -45,6 +45,7 @@ fn open_headless_desktop() -> (
     let (handle, entity) = app
         .update(|cx| {
             let skin = Appearance::initialize(cx, Scheme::Dark);
+            crate::syntax::install_markdown_highlighter(&skin, cx);
             gpui::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -556,4 +557,175 @@ fn bench_render_and_resize_frame_times() {
             );
         }).expect("bare bench");
     }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore]
+fn profile_memory_checkpoints() {
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct ProcessMemoryCountersEx {
+        cb: u32,
+        PageFaultCount: u32,
+        PeakWorkingSetSize: usize,
+        WorkingSetSize: usize,
+        QuotaPeakPagedPoolUsage: usize,
+        QuotaPagedPoolUsage: usize,
+        QuotaPeakNonPagedPoolUsage: usize,
+        QuotaNonPagedPoolUsage: usize,
+        PagefileUsage: usize,
+        PeakPagefileUsage: usize,
+        PrivateUsage: usize,
+    }
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(
+            process: isize,
+            counters: *mut ProcessMemoryCountersEx,
+            cb: u32,
+        ) -> i32;
+    }
+    fn mem_mb() -> (f64, f64) {
+        let mut info = ProcessMemoryCountersEx {
+            cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
+            PageFaultCount: 0,
+            PeakWorkingSetSize: 0,
+            WorkingSetSize: 0,
+            QuotaPeakPagedPoolUsage: 0,
+            QuotaPagedPoolUsage: 0,
+            QuotaPeakNonPagedPoolUsage: 0,
+            QuotaNonPagedPoolUsage: 0,
+            PagefileUsage: 0,
+            PeakPagefileUsage: 0,
+            PrivateUsage: 0,
+        };
+        unsafe {
+            K32GetProcessMemoryInfo(GetCurrentProcess(), &mut info, info.cb);
+        }
+        (
+            info.WorkingSetSize as f64 / (1024.0 * 1024.0),
+            info.PrivateUsage as f64 / (1024.0 * 1024.0),
+        )
+    }
+    let log = |tag: &str, prev: &mut f64| {
+        let (ws, priv_mb) = mem_mb();
+        eprintln!(
+            "MEM {tag:<24} WS={ws:6.2}MB  Priv={priv_mb:6.2}MB  delta={:+.2}MB",
+            priv_mb - *prev
+        );
+        *prev = priv_mb;
+    };
+
+    let mut prev = 0.0;
+    log("0_START", &mut prev);
+
+    let text = gpui::platform::current_platform(true).text_system();
+    let mut app = HeadlessAppContext::with_asset_source(
+        text,
+        Arc::new(reddb_design_system_gpui::Assets::with_custom(
+            crate::icons::RedcodeAssets,
+        )),
+    );
+    log("1_HEADLESS_CTX", &mut prev);
+
+    let runtime = Arc::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(4)
+            .enable_all()
+            .build()
+            .expect("tokio"),
+    );
+    log("2_TOKIO_RUNTIME", &mut prev);
+
+    let _client = redcode_client::RedcodeClient::new(Endpoint::new("http://127.0.0.1:1", None));
+    log("3_REDCODE_CLIENT", &mut prev);
+
+    let skin = app.update(|cx| {
+        let s = Appearance::initialize(cx, Scheme::Dark);
+        crate::syntax::install_markdown_highlighter(&s, cx);
+        s
+    });
+    log("4_APPEARANCE_INIT", &mut prev);
+
+    let prefs = DesktopPrefs::default();
+    app.update(|cx| crate::apply_keybindings(&prefs.custom_shortcuts, cx));
+    log("5_KEYBINDINGS", &mut prev);
+
+    let endpoint = Endpoint::new("http://127.0.0.1:1", None);
+    let (handle, entity) = app
+        .update(|cx| {
+            gpui::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: point(px(0.), px(0.)),
+                        size: size(px(1320.), px(860.)),
+                    })),
+                    show: false,
+                    focus: false,
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| {
+                    cx.new(|cx| RedcodeDesktop::new(skin, runtime, endpoint, prefs, window, cx))
+                },
+            )
+        })
+        .expect("open window");
+    log("6_DESKTOP_NEW", &mut prev);
+
+    app.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .expect("first render");
+    log("7_FIRST_RENDER_EMPTY", &mut prev);
+
+    app.update_window(handle, |_, window, cx| {
+        entity.update(cx, |desktop, cx| {
+            desktop.sessions = vec![SessionInfo {
+                id: "s1".into(),
+                title: Some("Mem test".into()),
+                location: SessionLocation {
+                    directory: r"C:\repo".into(),
+                    workspace_id: None,
+                },
+                agent: Some("build".into()),
+                model: None,
+                cost: None,
+                tokens: None,
+                outcome: None,
+                time: None,
+                share: None,
+                parent_id: None,
+            }];
+            desktop.selected_session_id = Some("s1".into());
+            desktop.active_session.messages = vec![SessionMessage::Assistant {
+                id: "m1".into(),
+                agent: Some("build".into()),
+                model: None,
+                cost: None,
+                time: None,
+                content: vec![AssistantContent::Text {
+                    text: "Here is code:\n```rust\nfn main() { println!(\"hi\"); }\n```".into(),
+                }],
+                error: None,
+                retry: None,
+                snapshot: None,
+            }];
+            desktop.inspector_open = true;
+            desktop.inspector_tab = InspectorTab::Review;
+            desktop.active_session.diffs = vec![FileDiffInfo {
+                file: "src/lib.rs".into(),
+                patch: "@@ -1,1 +1,1 @@\n-fn a() {}\n+fn b() {}\n".into(),
+                additions: 1,
+                deletions: 1,
+                status: "modified".into(),
+            }];
+            cx.notify();
+        });
+        window.render_frame(cx);
+    })
+    .expect("seeded render");
+    log("8_RENDER_MD_CODE_DIFF", &mut prev);
 }

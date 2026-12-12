@@ -20,6 +20,7 @@ mod qrcode;
 mod settings;
 mod settings_deep;
 mod state;
+mod syntax;
 #[cfg(test)]
 mod tests_headless;
 mod timeline_projection;
@@ -441,6 +442,7 @@ fn main() -> Result<()> {
             let skin = reddb_design_system_gpui::Appearance::initialize(cx, initial_scheme)
                 .region(Some(initial_density))
                 .with_motion(initial_motion);
+            syntax::install_markdown_highlighter(&skin, cx);
             apply_keybindings(&prefs.custom_shortcuts, cx);
 
             let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);

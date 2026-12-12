@@ -12,7 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
-gpui-kit = { version = "=0.11.0", features = ["gpui-fast", "syntect"] }
 redcode-app = { path = "../../crates/redcode-app" }
 redcode-client = { path = "../../crates/redcode-client" }
 reddb-io-design-system-gpui = { path = "../../vendor/design-system-gpui/rust/reddb-io-design-system-gpui", features = ["gpui-fast"] }

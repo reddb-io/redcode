@@ -21,6 +21,9 @@ opt-level = 3
 debug = 0
 
 [patch.crates-io]
+# Blink-style retained containment on resize (preserve unchanged `.cached()` sub-views when DPI is constant).
+gpui-fast = { path = "vendor/gpui-fast" }
 # Coalesce high-frequency Windows WM_SIZE ResizeBuffers + Window::bounds_changed during
-# WM_ENTERSIZEMOVE drag-resize to once-per-painted-frame, and fix release HLSL build.rs rerun loop.
+# WM_ENTERSIZEMOVE drag-resize to once-per-painted-frame, bucketed swap-chain, FrameLatency(1),
+# IDXGIDevice3::Trim() on minimize, and fix release HLSL build.rs rerun loop.
 gpui-fast-windows = { path = "vendor/gpui-fast-windows" }

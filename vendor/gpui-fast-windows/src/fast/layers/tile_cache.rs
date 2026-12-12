@@ -27,15 +27,15 @@ use windows::Win32::Graphics::{
 use crate::DirectXRenderer;
 use crate::directx_renderer::{GlobalParams, RENDER_TARGET_FORMAT};
 
-/// How much tile texture memory a window keeps, by default (spec §5.6).
-pub(crate) const DEFAULT_BUDGET_BYTES: u64 = 64 * 1024 * 1024;
+/// How much tile texture memory a window keeps (16 MB covers a full 1440p viewport
+/// without inflating WDDM private commit like the 64 MB default).
+pub(crate) const DEFAULT_BUDGET_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Frames a layer that no frame composites keeps its tiles for; the core
-/// drops such a layer after as many.
-const LAYER_KEEP_FRAMES: u64 = 120;
+/// Frames a layer that no frame composites keeps its tiles for before eviction.
+const LAYER_KEEP_FRAMES: u64 = 30;
 
 /// Textures of released tiles kept for new tiles to reuse.
-const POOL_LIMIT: usize = 8;
+const POOL_LIMIT: usize = 4;
 
 /// A window's scroll layer tiles, and what rasterizing them takes.
 pub(crate) struct TileCache {

@@ -1831,7 +1831,7 @@ fn report_live_objects(device: &ID3D11Device) -> Result<()> {
     Ok(())
 }
 
-pub(crate) const BUFFER_COUNT: usize = 3;
+pub(crate) const BUFFER_COUNT: usize = 2;
 
 pub(crate) mod shader_resources {
     use anyhow::Result;

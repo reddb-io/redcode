@@ -103,6 +103,49 @@ pub(crate) struct SidebarGroupsCache {
     groups: Arc<Vec<ProjectGroup>>,
 }
 
+fn compact_session_messages(messages: &mut [SessionMessage]) {
+    const MAX_TOOL_STR_BYTES: usize = 12 * 1024;
+    fn cap_str_in_value(val: &mut Value) {
+        match val {
+            Value::String(s) if s.len() > MAX_TOOL_STR_BYTES => {
+                let mut end = MAX_TOOL_STR_BYTES;
+                while end > 0 && !s.is_char_boundary(end) {
+                    end -= 1;
+                }
+                s.truncate(end);
+                s.push_str("\n… (truncated)");
+                s.shrink_to_fit();
+            }
+            Value::Object(map) => {
+                for v in map.values_mut() {
+                    cap_str_in_value(v);
+                }
+            }
+            Value::Array(arr) => {
+                for v in arr.iter_mut() {
+                    cap_str_in_value(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    for msg in messages.iter_mut() {
+        match msg {
+            SessionMessage::Assistant { content, .. } => {
+                for part in content.iter_mut() {
+                    if let redcode_client::AssistantContent::Tool { state, .. } = part {
+                        cap_str_in_value(state);
+                    }
+                }
+            }
+            SessionMessage::Shell {
+                output: Some(out), ..
+            } => cap_str_in_value(out),
+            _ => {}
+        }
+    }
+}
+
 fn fingerprint_messages(messages: &[SessionMessage]) -> u64 {
     let mut h = DefaultHasher::new();
     messages.len().hash(&mut h);
@@ -676,11 +719,15 @@ impl RedcodeDesktop {
             }
         };
 
+        let diff_palette = crate::syntax::SyntaxPalette::from_appearance(&skin);
         let timeline_scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let review_diff_state = cx.new(|cx| {
             DiffState::new(Vec::<DiffFile>::new(), cx)
                 .with_context_lines(Some(3))
                 .with_expansion_lines(20)
+                .with_syntax_highlighter(move |lang, text| {
+                    crate::syntax::highlight_source(lang, text, diff_palette)
+                })
         });
         let workspace = ApplicationWorkspace::new("redcode-workspace", "Redcode", "Sessions", cx);
         let desktop_handle = cx.entity();
@@ -1188,6 +1235,14 @@ impl RedcodeDesktop {
             Scheme::Light => Scheme::Dark,
         };
         self.skin.set_scheme(next, cx);
+        crate::syntax::install_markdown_highlighter(&self.skin, cx);
+        let diff_palette = crate::syntax::SyntaxPalette::from_appearance(&self.skin);
+        self.review_diff_state.update(cx, |state, cx| {
+            state.set_syntax_highlighter(
+                move |lang, text| crate::syntax::highlight_source(lang, text, diff_palette),
+                cx,
+            );
+        });
         self.persist_prefs();
         cx.notify();
     }
@@ -1662,6 +1717,8 @@ impl RedcodeDesktop {
                         } else {
                             app.attention_sessions.insert(session_id.clone());
                         }
+                        let mut messages = messages;
+                        compact_session_messages(&mut messages);
                         app.active_session.messages = messages;
                         app.active_session.forms = forms;
                         app.active_session.permissions = permissions;
@@ -3385,6 +3442,8 @@ impl RedcodeDesktop {
                     if app.generation == generation
                         && app.selected_session_id.as_deref() == Some(session_id.as_str())
                     {
+                        let mut messages = messages;
+                        compact_session_messages(&mut messages);
                         app.active_session.messages = messages;
                         if !app.is_timeline_scrolled_up(cx) {
                             app.timeline_scroller.update(cx, |s, cx| s.scroll_to_end(cx));
