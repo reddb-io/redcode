@@ -606,29 +606,53 @@ impl Window {
     }
 
     fn reusable_record(&self, id: &GlobalElementId, cx: &App, cached: bool) -> Option<usize> {
-        if self.refreshing
-            || cx.has_active_drag()
-            || crate::fast::a11y::stale(&self.a11y)
-            || self.is_inspector_picking(cx)
-            || self.retained_state.dirty_subtrees.contains(id)
-            || self.next_frame.retained.by_id.contains_key(id)
-            || crate::fast::layers::paint::inside_layer(self)
-        {
+        if self.refreshing {
+            crate::fast::live_perf::note_retained_miss(0);
             return None;
         }
-        let index = self.rendered_frame.retained.find(id)?;
+        if cx.has_active_drag() {
+            crate::fast::live_perf::note_retained_miss(1);
+            return None;
+        }
+        if crate::fast::a11y::stale(&self.a11y) {
+            crate::fast::live_perf::note_retained_miss(2);
+            return None;
+        }
+        if self.is_inspector_picking(cx) || self.retained_state.dirty_subtrees.contains(id) {
+            crate::fast::live_perf::note_retained_miss(3);
+            return None;
+        }
+        if self.next_frame.retained.by_id.contains_key(id) {
+            crate::fast::live_perf::note_retained_miss(4);
+            return None;
+        }
+        if crate::fast::layers::paint::inside_layer(self) {
+            crate::fast::live_perf::note_retained_miss(5);
+            return None;
+        }
+        let Some(index) = self.rendered_frame.retained.find(id) else {
+            crate::fast::live_perf::note_retained_miss(6);
+            return None;
+        };
         let record = &self.rendered_frame.retained.records[index];
         let changed = if cached {
             cx.notified_dependencies_changed(&record.dependencies)
         } else {
             cx.dependencies_changed(&record.dependencies, self.inside_notified_view())
         };
-        if changed
-            || crate::fast::layers::invalidate::offset_read_changed(self, &record.dependencies)
-            || !self.hovers_unchanged(&record.hover_dependencies)
-        {
+        if changed {
+            crate::fast::live_perf::note_retained_miss(7);
             return None;
         }
+        if crate::fast::layers::invalidate::offset_read_changed(self, &record.dependencies) {
+            crate::fast::live_perf::note_retained_miss(8);
+            return None;
+        }
+        if !self.hovers_unchanged(&record.hover_dependencies) {
+            crate::fast::live_perf::note_retained_miss(9);
+            return None;
+        }
+        crate::fast::live_perf::note_retained_hit();
         Some(index)
     }
 
@@ -636,12 +660,19 @@ impl Window {
     /// drawn at `bounds` just as it was.
     pub(crate) fn retained_context_matches(&self, previous: usize, bounds: Bounds<Pixels>) -> bool {
         let context = &self.rendered_frame.retained.records[previous].context;
-        !crate::fast::layers::paint::inside_layer(self)
-            && context.bounds == bounds
+        if context.bounds != bounds {
+            crate::fast::live_perf::note_retained_miss(10);
+            return false;
+        }
+        let ok = !crate::fast::layers::paint::inside_layer(self)
             && context.opacity == self.element_opacity
             && context.content_mask == self.content_mask()
             && context.text_style == self.text_style()
-            && context.composition_surface == crate::fast::composition::input_surface(self)
+            && context.composition_surface == crate::fast::composition::input_surface(self);
+        if !ok {
+            crate::fast::live_perf::note_retained_miss(11);
+        }
+        ok
     }
 
     /// Lays out the view last frame's record `previous` stands for as it was

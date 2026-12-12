@@ -40,7 +40,7 @@ use reddb_design_system_gpui::{
             Disableable as _, Selectable as _, Sizable as _, Size, TitleBar,
             button::{Button as KitButton, ButtonVariants as _},
             input::Textarea,
-            message_scroller::MessageScroller,
+            scroll::ScrollableElement as _,
         },
         prelude::FluentBuilder as _,
         *,
@@ -49,6 +49,7 @@ use reddb_design_system_gpui::{
 
 impl Render for RedcodeDesktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let perf_t0 = live_perf::is_enabled().then(std::time::Instant::now);
         let a = self.skin.clone();
         let palette_actions = if self.palette_open {
             self.build_palette_actions(cx)
@@ -63,7 +64,7 @@ impl Render for RedcodeDesktop {
             .cached(StyleRefinement::default().w_full().h(px(34.)));
         let body = self.render_application_workspace(&a, window, cx);
 
-        a.canvas()
+        let out = a.canvas()
             .size_full()
             .flex()
             .flex_col()
@@ -208,7 +209,18 @@ impl Render for RedcodeDesktop {
                                 .child(self.render_full_settings_page(&a, cx)),
                         ),
                 )
-            })
+            });
+        if let Some(t0) = perf_t0 {
+            live_perf::emit(format!(
+                "APP_ROOT_RENDER us={} sessions={} msgs={} diffs={} insp={}",
+                t0.elapsed().as_micros(),
+                self.sessions.len(),
+                self.active_session.messages.len(),
+                self.active_session.diffs.len(),
+                self.inspector_open,
+            ));
+        }
+        out
     }
 }
 
@@ -1811,10 +1823,11 @@ impl RedcodeDesktop {
                 ),
             )
             .child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .child(self.composer_view.clone()),
+                div().flex_none().w_full().child(
+                    self.composer_view
+                        .clone()
+                        .cached(StyleRefinement::default().w_full()),
+                ),
             )
             .into_any_element();
 
@@ -1960,48 +1973,35 @@ impl RedcodeDesktop {
         } else {
             String::new()
         };
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let queued_compaction_ids: Vec<String> = self
-            .active_session
-            .inbox
-            .iter()
-            .filter(|item| {
-                item.kind
-                    .as_deref()
-                    .is_some_and(|k| k.eq_ignore_ascii_case("compaction"))
-            })
-            .map(|item| item.id.clone())
-            .collect();
-        let projected = self.cached_canonical_timeline(
-            &session.id,
-            is_running,
-            &queued_compaction_ids,
-            now_ms,
-        );
-        let filtered_indices: Option<Arc<Vec<usize>>> = if search_needle.is_empty() {
-            None
-        } else {
-            Some(Arc::new(
-                projected
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, entry)| {
-                        canonical_entry_matches(entry, &search_needle).then_some(i)
-                    })
-                    .collect(),
-            ))
-        };
-        let entry_count = filtered_indices
-            .as_ref()
-            .map_or(projected.entries.len(), |v| v.len());
         let total_matches = if search_needle.is_empty() {
             0
         } else {
-            entry_count
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let queued_compaction_ids: Vec<String> = self
+                .active_session
+                .inbox
+                .iter()
+                .filter(|item| {
+                    item.kind
+                        .as_deref()
+                        .is_some_and(|k| k.eq_ignore_ascii_case("compaction"))
+                })
+                .map(|item| item.id.clone())
+                .collect();
+            let projected = self.cached_canonical_timeline(
+                &session.id,
+                is_running,
+                &queued_compaction_ids,
+                now_ms,
+            );
+            projected
+                .entries
+                .iter()
+                .filter(|entry| canonical_entry_matches(entry, &search_needle))
+                .count()
         };
         let current_match_idx = if total_matches == 0 {
             0
@@ -2515,6 +2515,107 @@ impl RedcodeDesktop {
                 )
             });
 
+        div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(p.canvas.gpui())
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(
+                        self.thread_list_view
+                            .clone()
+                            .cached(StyleRefinement::default().size_full()),
+                    )
+                    .child(self.jump_to_latest_view.clone()),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn render_thread_list_only(
+        &self,
+        a: &Appearance,
+        desktop: &Entity<Self>,
+        cx: &App,
+    ) -> AnyElement {
+        let s = a.spatial();
+        let current = self
+            .selected_session_id
+            .as_deref()
+            .and_then(|id| self.sessions.iter().find(|s| s.id == id));
+
+        let Some(session) = current else {
+            return div().size_full().into_any_element();
+        };
+
+        let is_running =
+            self.active_sessions.contains(&session.id) || self.active_session.sending;
+        let search_needle = if self.thread_search_open {
+            self.thread_search_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_lowercase()
+        } else {
+            String::new()
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let queued_compaction_ids: Vec<String> = self
+            .active_session
+            .inbox
+            .iter()
+            .filter(|item| {
+                item.kind
+                    .as_deref()
+                    .is_some_and(|k| k.eq_ignore_ascii_case("compaction"))
+            })
+            .map(|item| item.id.clone())
+            .collect();
+        let projected = self.cached_canonical_timeline(
+            &session.id,
+            is_running,
+            &queued_compaction_ids,
+            now_ms,
+        );
+        let filtered_indices: Option<Arc<Vec<usize>>> = if search_needle.is_empty() {
+            None
+        } else {
+            Some(Arc::new(
+                projected
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, entry)| {
+                        canonical_entry_matches(entry, &search_needle).then_some(i)
+                    })
+                    .collect(),
+            ))
+        };
+        let entry_count = filtered_indices
+            .as_ref()
+            .map_or(projected.entries.len(), |v| v.len());
+        let total_matches = if search_needle.is_empty() {
+            0
+        } else {
+            entry_count
+        };
+        let current_match_idx = if total_matches == 0 {
+            0
+        } else {
+            self.thread_search_match_index % total_matches
+        };
+
         let has_turn_changes = !self.active_session.diffs.is_empty() && !is_running;
         let total_slots = 1 + entry_count + usize::from(has_turn_changes);
         {
@@ -2526,35 +2627,33 @@ impl RedcodeDesktop {
                         && prev_needle == &search_needle
                         && total_slots == *prev_slots =>
                 {
-                    // Same session & slot count (e.g. window resize): keep existing
-                    // MessageScrollerState measurements intact so GPUI only re-layouts
-                    // visible viewport items!
+                    // Same session & slot count (scroll or resize): keep existing ListState
+                    // item heights and scroll layer tiles intact.
                 }
                 Some((prev_sid, prev_slots, prev_needle))
                     if prev_sid == &session.id
                         && prev_needle == &search_needle
                         && total_slots > *prev_slots =>
                 {
-                    let delta = total_slots - *prev_slots;
-                    self.timeline_scroller.update(cx, |s, cx| {
-                        s.append(delta, cx);
-                    });
+                    let prev_count = *prev_slots;
+                    self.timeline_list_state
+                        .splice(prev_count..prev_count, total_slots - prev_count);
                     *prev_key = Some(next_key);
                 }
                 _ => {
                     let pin_bottom = search_needle.is_empty() && self.timeline_pinned_bottom;
-                    self.timeline_scroller.update(cx, |s, cx| {
-                        s.reset(total_slots, cx);
-                        if pin_bottom {
-                            s.scroll_to_end(cx);
-                        }
-                    });
+                    self.timeline_list_state.reset(total_slots);
+                    self.timeline_list_state.set_follow_mode(FollowMode::Tail);
+                    if pin_bottom {
+                        self.timeline_list_state.scroll_to_end();
+                    }
                     *prev_key = Some(next_key);
                 }
             }
         }
 
-        let list_entity = cx.entity().clone();
+        let list_entity = desktop.clone();
+        let list_weak = desktop.downgrade();
         let list_appearance = a.clone();
         let list_session = session.clone();
         let list_projected = Arc::clone(&projected);
@@ -2565,136 +2664,135 @@ impl RedcodeDesktop {
         let list_inset_x = s.inset_lg();
         let list_inset_y = s.inset_md();
 
-        let scroll_area = MessageScroller::new(
-            "thread-message-scroller",
-            self.timeline_scroller.clone(),
-            move |slot_idx, _window, cx| {
-                list_entity.update(cx, |app, cx| {
-                    let a = &list_appearance;
-                    let inner = if slot_idx == 0 {
-                        let mut top_col = div()
-                            .w_full()
-                            .max_w(px(740.))
-                            .mx_auto()
-                            .pt(list_inset_y)
-                            .pb(px(18.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(14.))
-                            .child(app.render_outputs_summary_card(a, cx))
-                            .child(app.render_subagent_timeline_strip(a, cx));
+        let msg_list = list(self.timeline_list_state.clone(), move |slot_idx, _window, cx| {
+            let slot_t0 = live_perf::is_enabled().then(std::time::Instant::now);
+            let app = list_entity.read(cx);
+            let a = &list_appearance;
+            let inner = if slot_idx == 0 {
+                let mut top_col = div()
+                    .w_full()
+                    .max_w(px(740.))
+                    .mx_auto()
+                    .pt(list_inset_y)
+                    .pb(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(app.render_outputs_summary_card(a, &list_weak))
+                    .child(app.render_subagent_timeline_strip(a, &list_weak));
 
-                        if list_hidden_notices > 0 {
-                            top_col = top_col.child(
-                                div().flex().items_center().justify_end().child(
-                                    Button::new(
-                                        a,
-                                        "btn-show-hidden-notices",
-                                        format!(
-                                            "{} internal notice{} hidden · Show",
-                                            list_hidden_notices,
-                                            if list_hidden_notices == 1 { "" } else { "s" }
-                                        ),
-                                    )
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.toggle_system_notices(cx);
-                                    })),
-                                ),
-                            );
-                        }
-
-                        if list_entry_count == 0 {
-                            if app.active_session.loading {
-                                top_col = top_col.child(
-                                    Text::new(a, "Loading conversation…")
-                                        .role(TextRole::Body)
-                                        .muted(true),
-                                );
-                            } else if list_search_needle.is_empty() {
-                                top_col = top_col.child(
-                                    EmptyState::new(
-                                        a,
-                                        "empty-thread",
-                                        session_display_title(&list_session),
-                                    )
-                                    .description(
-                                        "Ask anything below with Ctrl+Enter (Shift+Enter for new line).",
-                                    ),
-                                );
-                            } else {
-                                top_col = top_col.child(
-                                    EmptyState::new(
-                                        a,
-                                        "empty-thread-search",
-                                        "No matching messages",
-                                    )
-                                    .description(
-                                        "Try a different search query or close search to view the full thread.",
-                                    ),
-                                );
-                            }
-                        }
-                        top_col.into_any_element()
-                    } else if slot_idx <= list_entry_count {
-                        let entry_idx = slot_idx - 1;
-                        let raw_idx = list_filtered_indices
-                            .as_ref()
-                            .map_or(entry_idx, |indices| indices[entry_idx]);
-                        let entry = list_projected.entries[raw_idx].clone();
-                        let is_active_match =
-                            !list_search_needle.is_empty() && entry_idx == current_match_idx;
-                        let is_streaming_tail =
-                            is_running && entry_idx + 1 == list_entry_count;
-                        div()
-                            .w_full()
-                            .max_w(px(740.))
-                            .mx_auto()
-                            .pb(px(18.))
-                            .child(render_canonical_timeline_entry(
-                                app,
-                                &list_session,
+                if list_hidden_notices > 0 {
+                    let w = list_weak.clone();
+                    top_col = top_col.child(
+                        div().flex().items_center().justify_end().child(
+                            Button::new(
                                 a,
-                                entry,
-                                &list_search_needle,
-                                is_active_match,
-                                is_streaming_tail,
-                                now_ms,
-                                cx,
-                            ))
-                            .into_any_element()
-                    } else {
-                        div()
-                            .w_full()
-                            .max_w(px(740.))
-                            .mx_auto()
-                            .pb(list_inset_y)
-                            .child(app.render_turn_changes_card(a, cx))
-                            .into_any_element()
-                    };
+                                "btn-show-hidden-notices",
+                                format!(
+                                    "{} internal notice{} hidden · Show",
+                                    list_hidden_notices,
+                                    if list_hidden_notices == 1 { "" } else { "s" }
+                                ),
+                            )
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(move |_, _, cx| {
+                                let _ = w.update(cx, |app, cx| {
+                                    app.toggle_system_notices(cx);
+                                });
+                            }),
+                        ),
+                    );
+                }
 
-                    div().w_full().px(list_inset_x).child(inner).into_any_element()
-                })
-            },
-        )
-        .scrollbar(true)
-        .jump_button(true)
-        .with_jump_button_label("Jump to latest")
-        .with_bottom_fade(p.canvas.gpui())
-        .flex_1()
-        .min_h_0()
-        .w_full();
+                if list_entry_count == 0 {
+                    if app.active_session.loading {
+                        top_col = top_col.child(
+                            Text::new(a, "Loading conversation…")
+                                .role(TextRole::Body)
+                                .muted(true),
+                        );
+                    } else if list_search_needle.is_empty() {
+                        top_col = top_col.child(
+                            EmptyState::new(
+                                a,
+                                "empty-thread",
+                                session_display_title(&list_session),
+                            )
+                            .description(
+                                "Ask anything below with Ctrl+Enter (Shift+Enter for new line).",
+                            ),
+                        );
+                    } else {
+                        top_col = top_col.child(
+                            EmptyState::new(
+                                a,
+                                "empty-thread-search",
+                                "No matching messages",
+                            )
+                            .description(
+                                "Try a different search query or close search to view the full thread.",
+                            ),
+                        );
+                    }
+                }
+                top_col.into_any_element()
+            } else if slot_idx <= list_entry_count {
+                let entry_idx = slot_idx - 1;
+                let raw_idx = list_filtered_indices
+                    .as_ref()
+                    .map_or(entry_idx, |indices| indices[entry_idx]);
+                let entry = list_projected.entries[raw_idx].clone();
+                let is_active_match =
+                    !list_search_needle.is_empty() && entry_idx == current_match_idx;
+                let is_streaming_tail = is_running && entry_idx + 1 == list_entry_count;
+                div()
+                    .w_full()
+                    .max_w(px(740.))
+                    .mx_auto()
+                    .pb(px(18.))
+                    .child(render_canonical_timeline_entry(
+                        app,
+                        &list_session,
+                        a,
+                        entry,
+                        &list_search_needle,
+                        is_active_match,
+                        is_streaming_tail,
+                        now_ms,
+                        &list_weak,
+                    ))
+                    .into_any_element()
+            } else {
+                div()
+                    .w_full()
+                    .max_w(px(740.))
+                    .mx_auto()
+                    .pb(list_inset_y)
+                    .child(app.render_turn_changes_card(a, &list_weak))
+                    .into_any_element()
+            };
+
+            let el = div().w_full().px(list_inset_x).child(inner).into_any_element();
+            if let Some(t0) = slot_t0 {
+                let us = t0.elapsed().as_micros();
+                if us >= 100 {
+                    live_perf::emit(format!("APP_TIMELINE_SLOT slot={slot_idx} us={us}"));
+                }
+            }
+            el
+        })
+        .size_full()
+        .min_h_0();
 
         div()
+            .id("thread-message-list")
+            .role(Role::Log)
             .size_full()
-            .min_w_0()
             .min_h_0()
-            .bg(p.canvas.gpui())
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(scroll_area)
+            .min_w_0()
+            .child(msg_list)
+            .vertical_scrollbar(&self.timeline_list_state)
             .into_any_element()
     }
 

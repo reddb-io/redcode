@@ -2448,8 +2448,9 @@ impl RedcodeDesktop {
             let step = delta.rem_euclid(total);
             self.thread_search_match_index = ((current + step) % total) as usize;
             let reveal_ix = 1 + self.thread_search_match_index;
-            self.timeline_scroller.update(cx, |s, cx| {
-                s.scroll_to_item(reveal_ix, cx);
+            self.timeline_list_state.scroll_to(ListOffset {
+                item_ix: reveal_ix,
+                offset_in_item: px(0.),
             });
         }
         self.notify_thread(cx);

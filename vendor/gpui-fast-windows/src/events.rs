@@ -322,6 +322,9 @@ impl WindowsWindowInner {
         if is_size_move {
             self.state.in_size_move_loop.set(true);
             self.state.renderer.borrow_mut().live_resize_active = true;
+            if gpui::live_perf::is_enabled() {
+                gpui::live_perf::emit("WIN_SIZEMOVE enter=true".into());
+            }
         }
         unsafe {
             let ret = SetTimer(
@@ -348,6 +351,7 @@ impl WindowsWindowInner {
             KillTimer(Some(handle), SIZE_MOVE_LOOP_TIMER_ID).log_err();
         }
         if is_size_move {
+            let t0 = gpui::live_perf::is_enabled().then(std::time::Instant::now);
             let had_pending = self.flush_pending_size_move_resize();
             let shrunk = self
                 .state
@@ -355,6 +359,12 @@ impl WindowsWindowInner {
                 .borrow_mut()
                 .finish_live_resize()
                 .unwrap_or(false);
+            if let Some(t0) = t0 {
+                gpui::live_perf::emit(format!(
+                    "WIN_SIZEMOVE exit=true had_pending={had_pending} shrunk={shrunk} us={}",
+                    t0.elapsed().as_micros()
+                ));
+            }
             if had_pending || shrunk {
                 crate::fast::frame_schedule::FrameRequest::request(&self.state.fast_frame_request);
             }
@@ -908,6 +918,12 @@ impl WindowsWindowInner {
     }
 
     fn handle_wm_getobject(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+        if gpui::live_perf::is_enabled() {
+            gpui::live_perf::emit(format!(
+                "WIN_WM_GETOBJECT wparam={:#x} lparam={:#x}",
+                wparam.0, lparam.0
+            ));
+        }
         let result = {
             let mut a11y = self.state.a11y.borrow_mut();
             let a11y = a11y.as_mut()?;
@@ -1429,8 +1445,10 @@ impl WindowsWindowInner {
             return Some(0);
         };
         let mut request_frame = self.state.callbacks.request_frame.take()?;
+        let perf_t0 = gpui::live_perf::is_enabled().then(std::time::Instant::now);
         crate::fast::frame_schedule::validate_current_paint(handle);
-        self.flush_pending_size_move_resize();
+        let flushed_resize = self.flush_pending_size_move_resize();
+        let perf_t1 = perf_t0.map(|_| std::time::Instant::now());
         crate::fast::device_recovery::retry_resize(self);
         #[cfg(test)]
         crate::fast::native_tests::paint_started(handle);
@@ -1463,9 +1481,23 @@ impl WindowsWindowInner {
             signal_at,
             signal_source,
         });
+        let perf_t2 = perf_t0.map(|_| std::time::Instant::now());
 
         self.state.callbacks.request_frame.set(Some(request_frame));
         self.update_ime_enabled(handle);
+        if let (Some(t0), Some(t1), Some(t2)) = (perf_t0, perf_t1, perf_t2) {
+            let now = std::time::Instant::now();
+            gpui::live_perf::emit(format!(
+                "WIN_DRAW total_us={} resize_us={} req_frame_us={} ime_us={} flushed_resize={} in_sizemove={} force={}",
+                now.duration_since(t0).as_micros(),
+                t1.duration_since(t0).as_micros(),
+                t2.duration_since(t1).as_micros(),
+                now.duration_since(t2).as_micros(),
+                flushed_resize,
+                self.state.in_size_move_loop.get(),
+                force_render,
+            ));
+        }
         #[cfg(test)]
         crate::fast::native_tests::paint_done(handle);
 

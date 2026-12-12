@@ -3887,11 +3887,19 @@ impl Window {
         // Set up the per-App arena for element allocation during this draw.
         // This ensures that multiple test Apps have isolated arenas.
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
+        let live_perf_on = crate::fast::live_perf::is_enabled();
+        let live_draw_t0 = live_perf_on.then(std::time::Instant::now);
+        if live_perf_on {
+            self.reset_layout_stats();
+            let _ = crate::fast::live_perf::take_retained_diag();
+        }
 
         if self.platform_window.prepare_frame() {
             self.refresh();
         }
         self.invalidate_entities();
+        let live_refreshing_start = self.refreshing;
+        let live_dirty_views_start = self.dirty_views.len();
         cx.entities.clear_accessed();
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
@@ -4035,6 +4043,49 @@ impl Window {
                 .window_profiler
                 .end_draw(frame_dirty.dirty_at, frame_dirty.invalidations);
             self.debug_frame_overlay.record_frame(draw_duration);
+        }
+
+        if let Some(t0) = live_draw_t0 {
+            let draw_us = t0.elapsed().as_micros() as u64;
+            let st = self.layout_stats();
+            let rd = crate::fast::live_perf::take_retained_diag();
+            let a11y_on = self.a11y.is_active();
+            let vp = self.viewport_size;
+            crate::fast::live_perf::emit(format!(
+                "GPUI_DRAW us={draw_us} build={} prepaint={} paint={} taffy={} meas={}({}) shape={}({}) views={}/{} nodes={}/{} style_w={} layers={}/{}/{}/{} a11y={} refr={} dirty_v={} vp={:.0}x{:.0} ret_hit={} miss(r={},d={},h={},b={},ds={},nf={},ly={},a11y={},o={})",
+                st.build_time.as_micros(),
+                st.prepaint_time.as_micros(),
+                st.paint_time.as_micros(),
+                st.compute_layout_time.as_micros(),
+                st.measure_time.as_micros(),
+                st.measure_calls,
+                st.shape_time.as_micros(),
+                st.lines_shaped,
+                st.views_reused,
+                st.views_built,
+                st.nodes_reused,
+                st.nodes_created,
+                st.style_writes,
+                st.layer_frames_composited,
+                st.layer_frames_repainted,
+                st.tiles_dirtied,
+                st.layers_demoted,
+                a11y_on,
+                live_refreshing_start,
+                live_dirty_views_start,
+                vp.width.as_f32(),
+                vp.height.as_f32(),
+                rd.hits,
+                rd.miss_refreshing,
+                rd.miss_deps,
+                rd.miss_hover,
+                rd.miss_ctx_bounds,
+                rd.miss_dirty_subtree,
+                rd.miss_not_found,
+                rd.miss_layer,
+                rd.miss_a11y,
+                rd.miss_drag + rd.miss_in_next_frame + rd.miss_offset + rd.miss_ctx_other,
+            ));
         }
 
         // Exit the scope to obtain the arena-clear token this draw owes; the

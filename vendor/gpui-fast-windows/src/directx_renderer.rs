@@ -398,10 +398,33 @@ impl DirectXRenderer {
             // and so likely do not have the textures anymore that are required for drawing
             return Ok(());
         }
-        if !crate::fast::partial::draw(self, scene, background_appearance)? {
+        let perf_t0 = gpui::live_perf::is_enabled().then(std::time::Instant::now);
+        let partial_hit = crate::fast::partial::draw(self, scene, background_appearance)?;
+        if !partial_hit {
             self.render(scene, background_appearance)?;
         }
-        self.present()
+        let perf_t1 = perf_t0.map(|_| std::time::Instant::now());
+        let res = self.present();
+        if let (Some(t0), Some(t1)) = (perf_t0, perf_t1) {
+            let now = std::time::Instant::now();
+            gpui::live_perf::emit(format!(
+                "DX11_DRAW render_us={} present_us={} partial={} sz={}x{} alloc={}x{} quads={} shd={} mono={} subpx={} poly={} paths={}",
+                t1.duration_since(t0).as_micros(),
+                now.duration_since(t1).as_micros(),
+                partial_hit,
+                self.width,
+                self.height,
+                self.allocated_width,
+                self.allocated_height,
+                scene.quads.len(),
+                scene.shadows.len(),
+                scene.monochrome_sprites.len(),
+                scene.subpixel_sprites.len(),
+                scene.polychrome_sprites.len(),
+                scene.paths.len(),
+            ));
+        }
+        res
     }
 
     /// Clear the render target for `background_appearance` and encode every
@@ -672,9 +695,16 @@ impl DirectXRenderer {
             self.width = width;
             self.height = height;
             resources.viewport = set_viewport(&devices.device_context, width as f32, height as f32);
+            if gpui::live_perf::is_enabled() {
+                gpui::live_perf::emit(format!(
+                    "DX11_RESIZE mode=bucket_viewport sz={width}x{height} alloc={}x{}",
+                    self.allocated_width, self.allocated_height
+                ));
+            }
             return Ok(());
         }
 
+        let resize_t0 = gpui::live_perf::is_enabled().then(std::time::Instant::now);
         let (alloc_w, alloc_h) = if can_use_bucket {
             (
                 width.div_ceil(RESIZE_BUCKET_PX) * RESIZE_BUCKET_PX,
@@ -723,6 +753,12 @@ impl DirectXRenderer {
             );
         }
         crate::fast::composition::resize(self)?;
+        if let Some(t0) = resize_t0 {
+            gpui::live_perf::emit(format!(
+                "DX11_RESIZE mode=ResizeBuffers us={} sz={width}x{height} alloc={alloc_w}x{alloc_h} allow_bucket={allow_bucket}",
+                t0.elapsed().as_micros(),
+            ));
+        }
 
         Ok(())
     }

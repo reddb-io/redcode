@@ -137,72 +137,111 @@ struct TokenRule {
     pattern: Regex,
     kind: &'static str,
     trail: TrailCheck,
+    min_len: usize,
+    max_len: usize,
+    jwt_check: bool,
 }
 
 static TOKENS: LazyLock<Vec<TokenRule>> = LazyLock::new(|| {
+    // Use unbounded `+` quantifiers and enforce min/max lengths in Rust instead of
+    // large `{min,4096}` regex repetitions, which unroll into ~21 MB of NFA/DFA heap.
     vec![
         TokenRule {
-            pattern: Regex::new(r"\bsk-ant-[A-Za-z0-9_-]{20,400}").unwrap(),
+            pattern: Regex::new(r"\bsk-ant-[A-Za-z0-9_-]+").unwrap(),
             kind: "anthropic-key",
             trail: TrailCheck::None,
+            min_len: 7 + 20,
+            max_len: 7 + 400,
+            jwt_check: false,
         },
         TokenRule {
-            pattern: Regex::new(r"\bsk-or-[A-Za-z0-9_-]{20,400}").unwrap(),
+            pattern: Regex::new(r"\bsk-or-[A-Za-z0-9_-]+").unwrap(),
             kind: "openrouter-key",
             trail: TrailCheck::None,
+            min_len: 6 + 20,
+            max_len: 6 + 400,
+            jwt_check: false,
         },
         TokenRule {
-            pattern: Regex::new(r"\bsk-[A-Za-z0-9_-]{20,400}").unwrap(),
+            pattern: Regex::new(r"\bsk-[A-Za-z0-9_-]+").unwrap(),
             kind: "openai-key",
             trail: TrailCheck::None,
+            min_len: 3 + 20,
+            max_len: 3 + 400,
+            jwt_check: false,
         },
         TokenRule {
-            pattern: Regex::new(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,255}").unwrap(),
+            pattern: Regex::new(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]+").unwrap(),
             kind: "github-token",
             trail: TrailCheck::None,
+            min_len: 4 + 30,
+            max_len: 4 + 255,
+            jwt_check: false,
         },
         TokenRule {
-            pattern: Regex::new(r"\bgithub_pat_[A-Za-z0-9_]{30,255}").unwrap(),
+            pattern: Regex::new(r"\bgithub_pat_[A-Za-z0-9_]+").unwrap(),
             kind: "github-token",
             trail: TrailCheck::None,
+            min_len: 11 + 30,
+            max_len: 11 + 255,
+            jwt_check: false,
         },
         TokenRule {
-            pattern: Regex::new(r"\bglpat-[A-Za-z0-9_-]{20,255}").unwrap(),
+            pattern: Regex::new(r"\bglpat-[A-Za-z0-9_-]+").unwrap(),
             kind: "gitlab-token",
             trail: TrailCheck::None,
+            min_len: 6 + 20,
+            max_len: 6 + 255,
+            jwt_check: false,
         },
         TokenRule {
-            pattern: Regex::new(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}").unwrap(),
+            pattern: Regex::new(r"\b(?:AKIA|ASIA)[A-Z0-9]+").unwrap(),
             kind: "aws-access-key",
             trail: TrailCheck::NotAsciiAlnum,
+            min_len: 20,
+            max_len: 20,
+            jwt_check: false,
         },
         TokenRule {
-            pattern: Regex::new(r"\bAIza[A-Za-z0-9_-]{35}").unwrap(),
+            pattern: Regex::new(r"\bAIza[A-Za-z0-9_-]+").unwrap(),
             kind: "google-api-key",
             trail: TrailCheck::NotGoogleKeyChar,
+            min_len: 39,
+            max_len: 39,
+            jwt_check: false,
         },
         TokenRule {
-            pattern: Regex::new(r"\bxox[abprs]-[A-Za-z0-9-]{10,255}").unwrap(),
+            pattern: Regex::new(r"\bxox[abprs]-[A-Za-z0-9-]+").unwrap(),
             kind: "slack-token",
             trail: TrailCheck::None,
+            min_len: 5 + 10,
+            max_len: 5 + 255,
+            jwt_check: false,
         },
         TokenRule {
-            pattern: Regex::new(r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,255}").unwrap(),
+            pattern: Regex::new(r"\b[rs]k_(?:live|test)_[A-Za-z0-9]+").unwrap(),
             kind: "stripe-key",
             trail: TrailCheck::None,
+            min_len: 8 + 16,
+            max_len: 8 + 255,
+            jwt_check: false,
         },
         TokenRule {
-            pattern: Regex::new(r"\bnpm_[A-Za-z0-9]{36}").unwrap(),
+            pattern: Regex::new(r"\bnpm_[A-Za-z0-9]+").unwrap(),
             kind: "npm-token",
             trail: TrailCheck::NotAsciiAlnum,
+            min_len: 40,
+            max_len: 40,
+            jwt_check: false,
         },
         TokenRule {
-            pattern: Regex::new(
-                r"\beyJ[A-Za-z0-9_-]{8,2048}\.eyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,2048}",
-            )
-            .unwrap(),
+            pattern: Regex::new(r"\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
+                .unwrap(),
             kind: "jwt",
             trail: TrailCheck::None,
+            min_len: 3 + 8 + 1 + 3 + 8 + 1 + 8,
+            max_len: 3 + 2048 + 1 + 3 + 4096 + 1 + 2048,
+            jwt_check: true,
         },
     ]
 });
@@ -210,37 +249,27 @@ static TOKENS: LazyLock<Vec<TokenRule>> = LazyLock::new(|| {
 static UNPARSEABLE_USERINFO: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"//[^/@\s]*@").unwrap());
 static URL_BODY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"[A-Za-z][A-Za-z0-9+.-]{0,31}://[^\s"'`<>]{1,4096}"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"[A-Za-z][A-Za-z0-9+.-]*://[^\s"'`<>]+"#).unwrap());
 static USERINFO: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([A-Za-z][A-Za-z0-9+.-]{0,31}://)([^/?#@\s]{1,512})@").unwrap());
+    LazyLock::new(|| Regex::new(r"^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#@\s]+)@").unwrap());
 static QUERY_PARAM: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"([?&;])([A-Za-z0-9_.\[\]-]{1,64})=([^&#;\s]{1,4096})").unwrap());
+    LazyLock::new(|| Regex::new(r"([?&;])([A-Za-z0-9_.\[\]-]+)=([^&#;\s]+)").unwrap());
 static AUTHORIZATION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(Bearer|Basic|bearer|basic|BEARER|BASIC)([ \t]{1,8})([A-Za-z0-9._~+/-]{6,4096}={0,3})")
+    Regex::new(r"\b(Bearer|Basic|bearer|basic|BEARER|BASIC)([ \t]{1,8})([A-Za-z0-9._~+/-]+={0,3})")
         .unwrap()
 });
-static BASIC_TOKEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9+/]{8,4096}={0,2}$").unwrap());
-static CAPITALIZED_WORD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Z][a-z]+$").unwrap());
 static NAME_RAW: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?:"([A-Za-z_][A-Za-z0-9_.-]{0,63})"|'([A-Za-z_][A-Za-z0-9_.-]{0,63})'|([A-Za-z_][A-Za-z0-9_.-]{0,63}))[ \t]{0,4}([:=])"#,
+        r#"(?:"([A-Za-z_][A-Za-z0-9_.-]*)"|'([A-Za-z_][A-Za-z0-9_.-]*)'|([A-Za-z_][A-Za-z0-9_.-]*))[ \t]{0,4}([:=])"#,
     )
     .unwrap()
 });
 static QUOTED_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#""([A-Za-z0-9+/_=-]{32,512})"|'([A-Za-z0-9+/_=-]{32,512})'|`([A-Za-z0-9+/_=-]{32,512})`"#)
-        .unwrap()
+    Regex::new(r#""([A-Za-z0-9+/_=-]+)"|'([A-Za-z0-9+/_=-]+)'|`([A-Za-z0-9+/_=-]+)`"#).unwrap()
 });
 static PLACEHOLDER_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:\*+|x{3,}|\.{3}|…|•+|<[^>]*>|\[redacted[^\]]*\])$").unwrap()
 });
-static MEMBER_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[A-Za-z_$][A-Za-z0-9_$]{0,63}(?:\.[A-Za-z_$][A-Za-z0-9_$]{0,63}){1,8}$").unwrap()
-});
-static CONSTANT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$").unwrap());
 static SECRET_HINT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)pass|pwd|secret|token|key|credential|auth|cookie|signature").unwrap());
 static KEY_NAME: LazyLock<Regex> = LazyLock::new(|| {
@@ -249,6 +278,93 @@ static KEY_NAME: LazyLock<Regex> = LazyLock::new(|| {
 });
 static PASS_WORD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"passw(?:or)?d|passphrase").unwrap());
+
+fn is_basic_token(s: &str) -> bool {
+    let body = s
+        .strip_suffix("==")
+        .or_else(|| s.strip_suffix('='))
+        .unwrap_or(s);
+    (8..=4096).contains(&body.len())
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+
+fn is_capitalized_word(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 2
+        && bytes[0].is_ascii_uppercase()
+        && bytes[1..].iter().all(|b| b.is_ascii_lowercase())
+}
+
+fn is_member_path(s: &str) -> bool {
+    let mut count = 0usize;
+    for part in s.split('.') {
+        count += 1;
+        if count > 9 || part.is_empty() || part.len() > 64 {
+            return false;
+        }
+        let bytes = part.as_bytes();
+        if !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_' || bytes[0] == b'$') {
+            return false;
+        }
+        if !bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
+        {
+            return false;
+        }
+    }
+    (2..=9).contains(&count)
+}
+
+fn is_constant(s: &str) -> bool {
+    let mut parts = 0usize;
+    for (idx, part) in s.split('_').enumerate() {
+        parts += 1;
+        if part.is_empty() {
+            return false;
+        }
+        let bytes = part.as_bytes();
+        if idx == 0 && !bytes[0].is_ascii_uppercase() {
+            return false;
+        }
+        if !bytes
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        {
+            return false;
+        }
+    }
+    parts >= 2
+}
+
+fn token_match_end(rule: &TokenRule, text: &str, start: usize, raw_end: usize) -> Option<usize> {
+    let len = raw_end - start;
+    if len < rule.min_len {
+        return None;
+    }
+    if rule.jwt_check {
+        let slice = &text[start..raw_end];
+        let mut parts = slice.split('.');
+        let h = parts.next()?;
+        let p = parts.next()?;
+        let s = parts.next()?;
+        let h_body = h.len().checked_sub(3)?;
+        let p_body = p.len().checked_sub(3)?;
+        let s_body = s.len();
+        if !(8..=2048).contains(&h_body) || !(8..=4096).contains(&p_body) || s_body < 8 {
+            return None;
+        }
+        let clamped_s = s_body.min(2048);
+        return Some(start + h.len() + 1 + p.len() + 1 + clamped_s);
+    }
+    let end = raw_end.min(start + rule.max_len);
+    if !trail_ok(rule.trail, text, end) {
+        return None;
+    }
+    Some(end)
+}
 
 static LITERALS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     [
@@ -301,8 +417,18 @@ fn iter_urls(text: &str) -> Vec<(usize, usize)> {
             pos = m.start() + 1;
             continue;
         }
-        matches.push((m.start(), m.end()));
-        pos = m.end();
+        let s = m.as_str();
+        let Some(sep) = s.find("://") else {
+            pos = m.end();
+            continue;
+        };
+        if sep > 32 {
+            pos = m.start() + sep;
+            continue;
+        }
+        let max_end = floor_char_boundary(text, (m.start() + sep + 3 + 4096).min(m.end()));
+        matches.push((m.start(), max_end));
+        pos = max_end;
     }
     matches
 }
@@ -334,18 +460,18 @@ fn redact_tokens(text: &str) -> String {
             let Some(m) = rule.pattern.find_at(&current, search) else {
                 break;
             };
-            if !trail_ok(rule.trail, &current, m.end()) {
+            let Some(end) = token_match_end(rule, &current, m.start(), m.end()) else {
                 search = m.start() + 1;
                 while search < current.len() && !current.is_char_boundary(search) {
                     search += 1;
                 }
                 continue;
-            }
+            };
             changed = true;
             out.push_str(&current[cursor..m.start()]);
             out.push_str(&placeholder(rule.kind));
-            cursor = m.end();
-            search = m.end();
+            cursor = end;
+            search = end;
         }
         if changed {
             out.push_str(&current[cursor..]);
@@ -357,7 +483,10 @@ fn redact_tokens(text: &str) -> String {
 
 fn redact_url_parts(text: &str) -> String {
     replace_urls(text, |url| {
-        let with_userinfo = if let Some(caps) = USERINFO.captures(url) {
+        let with_userinfo = if let Some(caps) = USERINFO.captures(url)
+            && caps.get(1).unwrap().as_str().len() <= 35
+            && caps.get(2).unwrap().as_str().len() <= 512
+        {
             let full = caps.get(0).unwrap();
             let scheme = caps.get(1).unwrap().as_str();
             let userinfo = caps.get(2).unwrap().as_str();
@@ -392,6 +521,9 @@ fn redact_url_parts(text: &str) -> String {
                 let lead = caps.get(1).unwrap().as_str();
                 let name = caps.get(2).unwrap().as_str();
                 let value = caps.get(3).unwrap().as_str();
+                if name.len() > 64 || value.len() > 4096 {
+                    return caps.get(0).unwrap().as_str().to_owned();
+                }
                 let lower = name.to_ascii_lowercase();
                 let kind = if lower == "key" {
                     Some("api-key")
@@ -412,13 +544,17 @@ fn redact_url_parts(text: &str) -> String {
 }
 
 fn is_auth_credential(scheme: &str, token: &str) -> bool {
-    if scheme.eq_ignore_ascii_case("basic") && !BASIC_TOKEN.is_match(token) {
+    let body_len = token.trim_end_matches('=').len();
+    if !(6..=4096).contains(&body_len) {
+        return false;
+    }
+    if scheme.eq_ignore_ascii_case("basic") && !is_basic_token(token) {
         return false;
     }
     let has_non_alpha = token.bytes().any(|b| !b.is_ascii_alphabetic());
     let has_lower = token.bytes().any(|b| b.is_ascii_lowercase());
     let has_upper = token.bytes().any(|b| b.is_ascii_uppercase());
-    has_non_alpha || (has_lower && has_upper && !CAPITALIZED_WORD.is_match(token))
+    has_non_alpha || (has_lower && has_upper && !is_capitalized_word(token))
 }
 
 fn redact_authorization(text: &str) -> String {
@@ -470,6 +606,10 @@ fn next_name_match(text: &str, mut pos: usize) -> Option<(usize, usize, &str, u8
             .or_else(|| caps.get(3))
             .unwrap()
             .as_str();
+        if name.len() > 64 {
+            pos = full.end();
+            continue;
+        }
         let sep = caps.get(4).unwrap().as_str().as_bytes()[0];
         return Some((start, full.end(), name, sep));
     }
@@ -742,8 +882,8 @@ fn plausible(value: &ParsedValue<'_>) -> bool {
     {
         return false;
     }
-    if MEMBER_PATH.is_match(text)
-        || CONSTANT.is_match(text)
+    if is_member_path(text)
+        || is_constant(text)
         || ((1..=5).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit()))
     {
         return false;
@@ -986,18 +1126,23 @@ fn find_tokens(rule: &TokenRule, chunk: &str, offset: usize, taken: &[Finding]) 
         let Some(m) = rule.pattern.find_at(chunk, pos) else {
             break;
         };
-        if !trail_ok(rule.trail, chunk, m.end()) {
+        let Some(end) = token_match_end(rule, chunk, m.start(), m.end()) else {
             pos = m.start() + 1;
             while pos < chunk.len() && !chunk.is_char_boundary(pos) {
                 pos += 1;
             }
             continue;
-        }
-        let item = make_finding(offset + m.start(), m.as_str(), rule.kind, Confidence::High);
+        };
+        let item = make_finding(
+            offset + m.start(),
+            &chunk[m.start()..end],
+            rule.kind,
+            Confidence::High,
+        );
         if !overlaps(taken, item.start, item.end) {
             out.push(item);
         }
-        pos = m.end();
+        pos = end;
     }
     out
 }
@@ -1007,7 +1152,10 @@ fn find_urls(chunk: &str, offset: usize, taken: &[Finding]) -> Vec<Finding> {
     for (u_start, u_end) in iter_urls(chunk) {
         let url = &chunk[u_start..u_end];
         let at = offset + u_start;
-        if let Some(caps) = USERINFO.captures(url) {
+        if let Some(caps) = USERINFO.captures(url)
+            && caps.get(1).unwrap().as_str().len() <= 35
+            && caps.get(2).unwrap().as_str().len() <= 512
+        {
             let scheme = caps.get(1).unwrap().as_str();
             let userinfo = caps.get(2).unwrap().as_str();
             if let Some(colon) = userinfo.find(':') {
@@ -1039,6 +1187,9 @@ fn find_urls(chunk: &str, offset: usize, taken: &[Finding]) -> Vec<Finding> {
             let lead = caps.get(1).unwrap().as_str();
             let name = caps.get(2).unwrap().as_str();
             let value = caps.get(3).unwrap().as_str();
+            if name.len() > 64 || value.len() > 4096 {
+                continue;
+            }
             let lower = name.to_ascii_lowercase();
             let kind = if lower == "key" {
                 Some("api-key")

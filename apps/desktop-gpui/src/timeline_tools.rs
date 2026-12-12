@@ -92,7 +92,7 @@ pub fn render_specialized_tool_step(
     a: &Appearance,
     idx: usize,
     step: &ToolStep,
-    cx: &mut Context<RedcodeDesktop>,
+    desktop: &WeakEntity<RedcodeDesktop>,
 ) -> AnyElement {
     let p = a.palette();
     let s = a.spatial();
@@ -196,9 +196,14 @@ pub fn render_specialized_tool_step(
             )
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Sm)
-            .on_click(cx.listener(move |app, _, window, cx| {
-                app.select_session(cid.clone(), window, cx);
-            })),
+            .on_click({
+                let w = desktop.clone();
+                move |_, window, cx| {
+                    let _ = w.update(cx, |app, cx| {
+                        app.select_session(cid.clone(), window, cx);
+                    });
+                }
+            }),
         );
     } else if let Some(tab) = action_tab {
         let jump_label = match tab {
@@ -219,9 +224,14 @@ pub fn render_specialized_tool_step(
             )
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Sm)
-            .on_click(cx.listener(move |app, _, window, cx| {
-                app.open_inspector_ext(tab, window, cx);
-            })),
+            .on_click({
+                let w = desktop.clone();
+                move |_, window, cx| {
+                    let _ = w.update(cx, |app, cx| {
+                        app.open_inspector_ext(tab, window, cx);
+                    });
+                }
+            }),
         );
     }
 
@@ -486,7 +496,7 @@ impl RedcodeDesktop {
     pub fn render_outputs_summary_card(
         &self,
         a: &Appearance,
-        cx: &mut Context<Self>,
+        desktop: &WeakEntity<Self>,
     ) -> AnyElement {
         let Some(active_id) = self.selected_session_id.as_deref() else {
             return div().into_any_element();
@@ -539,10 +549,15 @@ impl RedcodeDesktop {
                     .h(px(26.))
                     .px(px(4.))
                     .rounded(a.radius())
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.outputs_card_expanded = !app.outputs_card_expanded;
-                        cx.notify();
-                    }))
+                    .on_click({
+                        let w = desktop.clone();
+                        move |_, _, cx| {
+                            let _ = w.update(cx, |app, cx| {
+                                app.outputs_card_expanded = !app.outputs_card_expanded;
+                                cx.notify();
+                            });
+                        }
+                    })
                     .child(
                         div()
                             .w_full()
@@ -590,10 +605,15 @@ impl RedcodeDesktop {
                             .h(px(24.))
                             .px(px(6.))
                             .rounded(a.radius())
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.active_session.selected_diff_file = Some(fname.clone());
-                                app.open_inspector_ext(InspectorTab::Review, window, cx);
-                            }))
+                            .on_click({
+                                let w = desktop.clone();
+                                move |_, window, cx| {
+                                    let _ = w.update(cx, |app, cx| {
+                                        app.active_session.selected_diff_file = Some(fname.clone());
+                                        app.open_inspector_ext(InspectorTab::Review, window, cx);
+                                    });
+                                }
+                            })
                             .child(
                                 div()
                                     .w_full()
@@ -633,9 +653,14 @@ impl RedcodeDesktop {
                             .h(px(24.))
                             .px(px(6.))
                             .rounded(a.radius())
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.select_session(cid.clone(), window, cx);
-                            }))
+                            .on_click({
+                                let w = desktop.clone();
+                                move |_, window, cx| {
+                                    let _ = w.update(cx, |app, cx| {
+                                        app.select_session(cid.clone(), window, cx);
+                                    });
+                                }
+                            })
                             .child(
                                 div()
                                     .w_full()
@@ -671,7 +696,11 @@ impl RedcodeDesktop {
     }
 
     /// Renders end-of-turn `TurnChangesCard` (`Edited N files +X -Y` + `View changes` + `Undo`).
-    pub fn render_turn_changes_card(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_turn_changes_card(
+        &self,
+        a: &Appearance,
+        desktop: &WeakEntity<Self>,
+    ) -> AnyElement {
         if self.active_session.diffs.is_empty() {
             return div().into_any_element();
         }
@@ -701,17 +730,31 @@ impl RedcodeDesktop {
                                 Button::new(a, "turn-changes-view", "View changes")
                                     .variant(ButtonVariant::Secondary)
                                     .size(ControlSize::Sm)
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.open_inspector_ext(InspectorTab::Review, window, cx);
-                                    })),
+                                    .on_click({
+                                        let w = desktop.clone();
+                                        move |_, window, cx| {
+                                            let _ = w.update(cx, |app, cx| {
+                                                app.open_inspector_ext(
+                                                    InspectorTab::Review,
+                                                    window,
+                                                    cx,
+                                                );
+                                            });
+                                        }
+                                    }),
                             )
                             .child(
                                 Button::new(a, "turn-changes-undo", "Undo")
                                     .variant(ButtonVariant::Ghost)
                                     .size(ControlSize::Sm)
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.undo_last_turn(window, cx);
-                                    })),
+                                    .on_click({
+                                        let w = desktop.clone();
+                                        move |_, window, cx| {
+                                            let _ = w.update(cx, |app, cx| {
+                                                app.undo_last_turn(window, cx);
+                                            });
+                                        }
+                                    }),
                             ),
                     ),
             )

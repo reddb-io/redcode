@@ -170,7 +170,7 @@ pub fn render_canonical_timeline_entry(
     is_active_match: bool,
     is_streaming: bool,
     now_ms: u64,
-    cx: &mut Context<RedcodeDesktop>,
+    desktop: &WeakEntity<RedcodeDesktop>,
 ) -> AnyElement {
     let p = a.palette();
     let s = a.spatial();
@@ -217,15 +217,20 @@ pub fn render_canonical_timeline_entry(
                                 "Revert / Edit from here",
                                 false,
                                 false,
-                                cx.listener(move |app, _, window, cx| {
-                                    app.revert_to_message(
-                                        sid_rev.clone(),
-                                        mid_rev.clone(),
-                                        txt_rev.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                }),
+                                {
+                                    let w = desktop.clone();
+                                    move |_, window, cx| {
+                                        let _ = w.update(cx, |app, cx| {
+                                            app.revert_to_message(
+                                                sid_rev.clone(),
+                                                mid_rev.clone(),
+                                                txt_rev.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                },
                             ))
                         })
                         .child(icon_button(
@@ -235,9 +240,14 @@ pub fn render_canonical_timeline_entry(
                             "Fork session from here",
                             false,
                             false,
-                            cx.listener(|app, _, window, cx| {
-                                app.fork_active_session(window, cx);
-                            }),
+                            {
+                                let w = desktop.clone();
+                                move |_, window, cx| {
+                                    let _ = w.update(cx, |app, cx| {
+                                        app.fork_active_session(window, cx);
+                                    });
+                                }
+                            },
                         ))
                         .child(icon_button(
                             a,
@@ -246,9 +256,14 @@ pub fn render_canonical_timeline_entry(
                             "Copy prompt",
                             false,
                             false,
-                            cx.listener(move |app, _, _, cx| {
-                                app.copy_text(txt_copy.clone(), "Prompt", cx);
-                            }),
+                            {
+                                let w = desktop.clone();
+                                move |_, _, cx| {
+                                    let _ = w.update(cx, |app, cx| {
+                                        app.copy_text(txt_copy.clone(), "Prompt", cx);
+                                    });
+                                }
+                            },
                         )),
                 )
                 .into_any_element()
@@ -345,9 +360,14 @@ pub fn render_canonical_timeline_entry(
                         .px(px(6.))
                         .rounded(a.radius())
                         .aria_expanded(expanded)
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.toggle_work_expanded(shell_key.clone(), cx);
-                        }))
+                        .on_click({
+                            let w = desktop.clone();
+                            move |_, _, cx| {
+                                let _ = w.update(cx, |app, cx| {
+                                    app.toggle_work_expanded(shell_key.clone(), cx);
+                                });
+                            }
+                        })
                         .child(
                             Text::new(
                                 a,
@@ -523,9 +543,14 @@ pub fn render_canonical_timeline_entry(
                         .px(px(4.))
                         .rounded(a.radius())
                         .aria_expanded(expanded)
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.toggle_work_expanded(think_key.clone(), cx);
-                        }))
+                        .on_click({
+                            let w = desktop.clone();
+                            move |_, _, cx| {
+                                let _ = w.update(cx, |app, cx| {
+                                    app.toggle_work_expanded(think_key.clone(), cx);
+                                });
+                            }
+                        })
                         .child(header_label),
                 ),
             );
@@ -566,9 +591,14 @@ pub fn render_canonical_timeline_entry(
                         .px(px(4.))
                         .rounded(a.radius())
                         .aria_expanded(expanded)
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.toggle_work_expanded(toggle_id.clone(), cx);
-                        }))
+                        .on_click({
+                            let w = desktop.clone();
+                            move |_, _, cx| {
+                                let _ = w.update(cx, |app, cx| {
+                                    app.toggle_work_expanded(toggle_id.clone(), cx);
+                                });
+                            }
+                        })
                         .child(
                             div()
                                 .flex()
@@ -600,7 +630,7 @@ pub fn render_canonical_timeline_entry(
                     .gap(px(2.));
                 for (s_idx, step) in steps.iter().enumerate() {
                     step_list = step_list.child(render_specialized_tool_step(
-                        app, a, s_idx, step, cx,
+                        app, a, s_idx, step, desktop,
                     ));
                 }
                 work_col = work_col.child(step_list);
@@ -629,9 +659,14 @@ pub fn render_canonical_timeline_entry(
                             "Copy response",
                             false,
                             false,
-                            cx.listener(move |app, _, _, cx| {
-                                app.copy_text(text.clone(), "Assistant response", cx);
-                            }),
+                            {
+                                let w = desktop.clone();
+                                move |_, _, cx| {
+                                    let _ = w.update(cx, |app, cx| {
+                                        app.copy_text(text.clone(), "Assistant response", cx);
+                                    });
+                                }
+                            },
                         ))
                         .when(!footer.trim().is_empty(), |row| {
                             row.child(
@@ -789,9 +824,14 @@ pub fn render_canonical_timeline_entry(
                         .px(px(8.))
                         .rounded(a.radius())
                         .text_color(p.ink.gpui())
-                        .on_click(cx.listener(|app, _, window, cx| {
-                            app.open_inspector_ext(InspectorTab::Review, window, cx);
-                        }))
+                        .on_click({
+                            let w = desktop.clone();
+                            move |_, window, cx| {
+                                let _ = w.update(cx, |app, cx| {
+                                    app.open_inspector_ext(InspectorTab::Review, window, cx);
+                                });
+                            }
+                        })
                         .child(
                             div()
                                 .flex()

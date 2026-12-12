@@ -107,7 +107,7 @@ impl RedcodeDesktop {
     pub fn render_subagent_timeline_strip(
         &self,
         a: &Appearance,
-        cx: &mut Context<Self>,
+        desktop: &WeakEntity<Self>,
     ) -> AnyElement {
         let Some(active_id) = self.selected_session_id.as_deref() else {
             return div().into_any_element();
@@ -158,14 +158,24 @@ impl RedcodeDesktop {
                     "Open subagent tab",
                     false,
                     false,
-                    cx.listener(move |app, _, window, cx| {
-                        cx.stop_propagation();
-                        app.select_session(cid_btn.clone(), window, cx);
-                    }),
+                    {
+                        let w = desktop.clone();
+                        move |_, window, cx| {
+                            cx.stop_propagation();
+                            let _ = w.update(cx, |app, cx| {
+                                app.select_session(cid_btn.clone(), window, cx);
+                            });
+                        }
+                    },
                 ))
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    app.select_session(cid_row.clone(), window, cx);
-                })),
+                .on_click({
+                    let w = desktop.clone();
+                    move |_, window, cx| {
+                        let _ = w.update(cx, |app, cx| {
+                            app.select_session(cid_row.clone(), window, cx);
+                        });
+                    }
+                }),
             );
         }
 

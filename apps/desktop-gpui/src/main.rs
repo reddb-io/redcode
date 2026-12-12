@@ -388,6 +388,12 @@ impl Render for BareDsTestWindow {
 }
 
 fn main() -> Result<()> {
+    reddb_design_system_gpui::gpui::live_perf::init_from_env();
+    if has_cli_flag("--perf-trace") {
+        reddb_design_system_gpui::gpui::live_perf::enable(
+            std::env::temp_dir().join("redcode-gpui-perf.log"),
+        );
+    }
     let bare_ds_test = has_cli_flag("--bare-ds-test");
     let endpoint = resolve_initial_endpoint(parse_cli_url());
     let runtime = Arc::new(

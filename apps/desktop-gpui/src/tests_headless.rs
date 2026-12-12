@@ -700,6 +700,16 @@ fn profile_memory_checkpoints() {
                 parent_id: None,
             }];
             desktop.selected_session_id = Some("s1".into());
+            desktop.inspector_open = false;
+            cx.notify();
+        });
+        window.render_frame(cx);
+    })
+    .expect("session only render");
+    log("8a_SESSION_ONLY", &mut prev);
+
+    app.update_window(handle, |_, window, cx| {
+        entity.update(cx, |desktop, cx| {
             desktop.active_session.messages = vec![SessionMessage::Assistant {
                 id: "m1".into(),
                 agent: Some("build".into()),
@@ -713,6 +723,15 @@ fn profile_memory_checkpoints() {
                 retry: None,
                 snapshot: None,
             }];
+            cx.notify();
+        });
+        window.render_frame(cx);
+    })
+    .expect("md render");
+    log("8b_MD_CODE", &mut prev);
+
+    app.update_window(handle, |_, window, cx| {
+        entity.update(cx, |desktop, cx| {
             desktop.inspector_open = true;
             desktop.inspector_tab = InspectorTab::Review;
             desktop.active_session.diffs = vec![FileDiffInfo {
@@ -726,6 +745,6 @@ fn profile_memory_checkpoints() {
         });
         window.render_frame(cx);
     })
-    .expect("seeded render");
-    log("8_RENDER_MD_CODE_DIFF", &mut prev);
+    .expect("diff render");
+    log("8c_REVIEW_DIFF", &mut prev);
 }

@@ -45,7 +45,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-fn fingerprint_diffs(diffs: &[redcode_client::FileDiffInfo]) -> u64 {
+pub(crate) fn fingerprint_diffs(diffs: &[redcode_client::FileDiffInfo]) -> u64 {
     let mut h = DefaultHasher::new();
     diffs.len().hash(&mut h);
     for d in diffs {

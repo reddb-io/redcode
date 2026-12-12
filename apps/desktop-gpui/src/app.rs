@@ -33,7 +33,6 @@ use reddb_design_system_gpui::gpui::{
     component::{
         diff::{DiffFile, DiffLineRange, DiffState},
         input::{InputEvent, InputState, TextareaState},
-        message_scroller::MessageScrollerState,
     },
     *,
 };
@@ -44,6 +43,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
@@ -347,7 +347,8 @@ pub struct RedcodeDesktop {
     pub draft_agent: String,
     pub draft_model: Option<ModelRef>,
     pub preparing_worktree: bool,
-    pub timeline_scroller: Entity<MessageScrollerState>,
+    pub timeline_list_state: ListState,
+    pub timeline_scrolled_up: Arc<AtomicBool>,
     pub sidebar_scroll_handle: UniformListScrollHandle,
     pub terminal_scroll_handle: UniformListScrollHandle,
     pub review_diff_state: Entity<DiffState>,
@@ -358,6 +359,8 @@ pub struct RedcodeDesktop {
     pub titlebar_view: Entity<crate::views_sub::TitleBarView>,
     pub sidebar_view: Entity<crate::views_sub::SidebarView>,
     pub thread_view: Entity<crate::views_sub::ThreadTimelineView>,
+    pub thread_list_view: Entity<crate::views_sub::ThreadListView>,
+    pub jump_to_latest_view: Entity<crate::views_sub::JumpToLatestView>,
     pub composer_view: Entity<crate::views_sub::ComposerView>,
     pub workbench_view: Entity<crate::views_sub::WorkbenchView>,
     pub(crate) timeline_list_key: RefCell<Option<(String, usize, String)>>,
@@ -470,7 +473,6 @@ pub struct RedcodeDesktop {
     pub sse_task: Option<Task<()>>,
     elapsed_tick_task: Option<AbortOnDrop>,
     persist_prefs_task: Option<AbortOnDrop>,
-    timeline_proj_task: Option<AbortOnDrop>,
 }
 
 impl RedcodeDesktop {
@@ -720,7 +722,9 @@ impl RedcodeDesktop {
         };
 
         let diff_palette = crate::syntax::SyntaxPalette::from_appearance(&skin);
-        let timeline_scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let timeline_list_state = ListState::new(0, ListAlignment::Top, px(400.));
+        timeline_list_state.set_follow_mode(FollowMode::Tail);
+        let timeline_scrolled_up = Arc::new(AtomicBool::new(false));
         let review_diff_state = cx.new(|cx| {
             DiffState::new(Vec::<DiffFile>::new(), cx)
                 .with_context_lines(Some(3))
@@ -737,6 +741,30 @@ impl RedcodeDesktop {
             cx.new(|cx| crate::views_sub::SidebarView::new(desktop_handle.clone(), cx));
         let thread_view =
             cx.new(|cx| crate::views_sub::ThreadTimelineView::new(desktop_handle.clone(), cx));
+        let thread_list_view =
+            cx.new(|cx| crate::views_sub::ThreadListView::new(desktop_handle.clone(), cx));
+        let jump_to_latest_view = cx.new(|_| {
+            crate::views_sub::JumpToLatestView::new(
+                desktop_handle.downgrade(),
+                timeline_list_state.clone(),
+            )
+        });
+        {
+            let scrolled_flag = Arc::clone(&timeline_scrolled_up);
+            let weak_jump = jump_to_latest_view.downgrade();
+            timeline_list_state.set_scroll_handler(move |ev, _, cx| {
+                // Never borrow `timeline_list_state` inside its own scroll handler (list holds
+                // `borrow_mut()` while invoking the callback).
+                let now_scrolled_up =
+                    ev.count > 0 && !ev.is_following_tail && ev.visible_range.end < ev.count;
+                if scrolled_flag.swap(now_scrolled_up, Ordering::Relaxed) != now_scrolled_up {
+                    let weak_jump = weak_jump.clone();
+                    cx.defer(move |cx| {
+                        let _ = weak_jump.update(cx, |v, cx| v.set_scrolled_up(now_scrolled_up, cx));
+                    });
+                }
+            });
+        }
         let composer_view =
             cx.new(|cx| crate::views_sub::ComposerView::new(desktop_handle.clone(), cx));
         let workbench_view = cx.new(|cx| crate::views_sub::WorkbenchView::new(desktop_handle, cx));
@@ -812,7 +840,8 @@ impl RedcodeDesktop {
             draft_agent: "build".into(),
             draft_model: None,
             preparing_worktree: false,
-            timeline_scroller,
+            timeline_list_state,
+            timeline_scrolled_up,
             sidebar_scroll_handle: UniformListScrollHandle::new(),
             terminal_scroll_handle: UniformListScrollHandle::new(),
             review_diff_state,
@@ -823,6 +852,8 @@ impl RedcodeDesktop {
             titlebar_view,
             sidebar_view,
             thread_view,
+            thread_list_view,
+            jump_to_latest_view,
             composer_view,
             workbench_view,
             timeline_list_key: RefCell::new(None),
@@ -931,7 +962,6 @@ impl RedcodeDesktop {
             sse_task: None,
             elapsed_tick_task: None,
             persist_prefs_task: None,
-            timeline_proj_task: None,
         };
         app.refresh_all(window, cx);
         app.start_sse_loop(window, cx);
@@ -948,6 +978,7 @@ impl RedcodeDesktop {
 
     pub fn notify_thread(&self, cx: &mut Context<Self>) {
         self.thread_view.update(cx, |_, cx| cx.notify());
+        self.thread_list_view.update(cx, |_, cx| cx.notify());
     }
 
     pub fn notify_composer(&self, cx: &mut Context<Self>) {
@@ -1016,97 +1047,23 @@ impl RedcodeDesktop {
         self.persist_prefs_task = Some(AbortOnDrop(handle.abort_handle()));
     }
 
-    pub fn schedule_background_timeline_projection(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(session_id) = self.selected_session_id.clone() else {
-            return;
-        };
-        let is_running =
-            self.active_sessions.contains(&session_id) || self.active_session.sending;
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let queued_compaction_ids: Vec<String> = self
-            .active_session
-            .inbox
-            .iter()
-            .filter(|item| {
-                item.kind
-                    .as_deref()
-                    .is_some_and(|k| k.eq_ignore_ascii_case("compaction"))
-            })
-            .map(|item| item.id.clone())
-            .collect();
-        let key = TimelineCacheKey {
-            session_id: session_id.clone(),
-            messages_len: self.active_session.messages.len(),
-            messages_fingerprint: fingerprint_messages(&self.active_session.messages),
-            compaction_count: queued_compaction_ids.len(),
-            timeline_detail: self.timeline_detail.clone(),
-            show_system_notices: self.show_system_notices,
-            is_running,
-            now_bucket_sec: if is_running { now_ms / 1000 } else { 0 },
-        };
-        if let Some(ref cached) = *self.timeline_cache.borrow()
-            && cached.key == key
-        {
-            return;
-        }
-        let messages = self.active_session.messages.clone();
-        let detail = self.timeline_detail.clone();
-        let show_system_notices = self.show_system_notices;
-        let generation = self.generation;
-
-        let handle = self.runtime.spawn_blocking(move || {
-            let projected = project_canonical_timeline(
-                &messages,
-                &detail,
-                show_system_notices,
-                is_running,
-                &queued_compaction_ids,
-                now_ms,
-            );
-            // Pre-warm shared Markdown AST cache for the most recent visible messages off the UI thread.
-            for entry in projected.entries.iter().rev().take(30) {
-                match entry {
-                    crate::timeline_projection::CanonicalTimelineEntry::AssistantReply {
-                        text,
-                        ..
-                    }
-                    | crate::timeline_projection::CanonicalTimelineEntry::User { text, .. } => {
-                        crate::markdown::prewarm_markdown_cache(text);
-                    }
-                    _ => {}
-                }
-            }
-            Arc::new(projected)
-        });
-        let abort = handle.abort_handle();
-        self.timeline_proj_task = Some(AbortOnDrop(abort));
-        cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(projected) = handle.await {
-                let _ = owner.update_in(cx, |app, _, cx| {
-                    if app.generation == generation
-                        && app.selected_session_id.as_deref() == Some(session_id.as_str())
-                    {
-                        *app.timeline_cache.borrow_mut() = Some(TimelineProjectionCache {
-                            key,
-                            projected,
-                        });
-                        app.notify_thread(cx);
-                    }
-                });
-            }
-        })
-        .detach();
+    pub fn list_is_scrolled_up(state: &ListState) -> bool {
+        state.max_offset_for_scrollbar().y > px(0.)
+            && !state.is_following_tail()
+            && !state.is_scrolled_to_end().unwrap_or(false)
     }
 
-    pub fn is_timeline_scrolled_up(&self, cx: &App) -> bool {
-        self.timeline_scroller.read(cx).is_scrolled_up()
+    pub fn is_timeline_scrolled_up(&self, _cx: &App) -> bool {
+        Self::list_is_scrolled_up(&self.timeline_list_state)
+    }
+
+    pub fn scroll_timeline_to_end(&self, cx: &mut App) {
+        self.timeline_list_state.set_follow_mode(FollowMode::Tail);
+        self.timeline_list_state.scroll_to_end();
+        if self.timeline_scrolled_up.swap(false, Ordering::Relaxed) {
+            self.jump_to_latest_view
+                .update(cx, |v, cx| v.set_scrolled_up(false, cx));
+        }
     }
 
     pub fn cached_canonical_timeline(
@@ -1680,16 +1637,93 @@ impl RedcodeDesktop {
         let client = self.client.clone();
         let generation = self.generation;
         let sid = session_id.clone();
+        let detail = self.timeline_detail.clone();
+        let show_system_notices = self.show_system_notices;
+        let is_running =
+            self.active_sessions.contains(&session_id) || self.active_session.sending;
 
         let task = self.runtime.spawn(async move {
-            let messages = client.list_messages(&sid).await?;
+            let mut messages = client
+                .list_messages(&sid)
+                .await
+                .map_err(|e| e.to_string())?;
             let forms = client.list_forms(&sid).await.unwrap_or_default();
             let permissions = client.list_permissions(&sid).await.unwrap_or_default();
             let diffs = client.list_session_diffs(&sid).await.unwrap_or_default();
             let todos = client.list_todos(&sid).await.unwrap_or_default();
             let inbox = client.list_inbox(&sid).await.unwrap_or_default();
             let goal = client.get_goal(&sid).await.ok();
-            Ok::<_, redcode_client::ClientError>((
+
+            let sid_for_proj = sid.clone();
+            let inbox_for_proj = inbox.clone();
+            let diffs_for_parse = diffs.clone();
+            let (messages, timeline_cache, diff_fp, parsed_diffs, had_secret) =
+                tokio::task::spawn_blocking(move || {
+                    compact_session_messages(&mut messages);
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    let queued_compaction_ids: Vec<String> = inbox_for_proj
+                        .iter()
+                        .filter(|item| {
+                            item.kind
+                                .as_deref()
+                                .is_some_and(|k| k.eq_ignore_ascii_case("compaction"))
+                        })
+                        .map(|item| item.id.clone())
+                        .collect();
+                    let key = TimelineCacheKey {
+                        session_id: sid_for_proj,
+                        messages_len: messages.len(),
+                        messages_fingerprint: fingerprint_messages(&messages),
+                        compaction_count: queued_compaction_ids.len(),
+                        timeline_detail: detail.clone(),
+                        show_system_notices,
+                        is_running,
+                        now_bucket_sec: if is_running { now_ms / 1000 } else { 0 },
+                    };
+                    let projected = project_canonical_timeline(
+                        &messages,
+                        &detail,
+                        show_system_notices,
+                        is_running,
+                        &queued_compaction_ids,
+                        now_ms,
+                    );
+                    for entry in projected.entries.iter().rev().take(30) {
+                        match entry {
+                            crate::timeline_projection::CanonicalTimelineEntry::AssistantReply {
+                                text,
+                                ..
+                            }
+                            | crate::timeline_projection::CanonicalTimelineEntry::User {
+                                text,
+                                ..
+                            } => {
+                                crate::markdown::prewarm_markdown_cache(text);
+                            }
+                            _ => {}
+                        }
+                    }
+                    let diff_fp = crate::workbench_deep::fingerprint_diffs(&diffs_for_parse);
+                    let (parsed_diffs, had_secret) =
+                        crate::diff::build_diff_files(&diffs_for_parse);
+                    (
+                        messages,
+                        TimelineProjectionCache {
+                            key,
+                            projected: Arc::new(projected),
+                        },
+                        diff_fp,
+                        parsed_diffs,
+                        had_secret,
+                    )
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+
+            Ok::<_, String>((
                 messages,
                 forms,
                 permissions,
@@ -1697,6 +1731,10 @@ impl RedcodeDesktop {
                 todos,
                 inbox,
                 goal,
+                timeline_cache,
+                diff_fp,
+                parsed_diffs,
+                had_secret,
             ))
         });
 
@@ -1710,15 +1748,25 @@ impl RedcodeDesktop {
                 }
                 app.active_session.loading = false;
                 match result {
-                    Ok(Ok((messages, forms, permissions, diffs, todos, inbox, goal))) => {
+                    Ok(Ok((
+                        messages,
+                        forms,
+                        permissions,
+                        diffs,
+                        todos,
+                        inbox,
+                        goal,
+                        timeline_cache,
+                        diff_fp,
+                        parsed_diffs,
+                        had_secret,
+                    ))) => {
                         app.sync_form_drafts(&forms, window, cx);
                         if forms.is_empty() && permissions.is_empty() {
                             app.attention_sessions.remove(&session_id);
                         } else {
                             app.attention_sessions.insert(session_id.clone());
                         }
-                        let mut messages = messages;
-                        compact_session_messages(&mut messages);
                         app.active_session.messages = messages;
                         app.active_session.forms = forms;
                         app.active_session.permissions = permissions;
@@ -1726,6 +1774,12 @@ impl RedcodeDesktop {
                         app.active_session.todos = todos;
                         app.active_session.inbox = inbox;
                         app.active_session.goal = goal;
+                        *app.timeline_cache.borrow_mut() = Some(timeline_cache);
+                        app.review_diff_fingerprint.set(diff_fp);
+                        app.review_diff_had_secret.set(had_secret);
+                        app.review_diff_state.update(cx, |state, cx| {
+                            state.set_files(parsed_diffs, cx);
+                        });
                         if app.auto_approve {
                             app.sweep_pending_permissions(window, cx);
                         }
@@ -1735,9 +1789,8 @@ impl RedcodeDesktop {
                             app.load_catalog_for_directory(dir, window, cx);
                         }
                         if app.timeline_pinned_bottom {
-                            app.timeline_scroller.update(cx, |s, cx| s.scroll_to_end(cx));
+                            app.scroll_timeline_to_end(cx);
                         }
-                        app.schedule_background_timeline_projection(window, cx);
                     }
                     Ok(Err(err)) => {
                         app.status_banner = Some(format!("Failed to load session: {err}"));
@@ -2453,7 +2506,7 @@ impl RedcodeDesktop {
                 text: final_text.clone(),
             });
             self.timeline_pinned_bottom = true;
-            self.timeline_scroller.update(cx, |s, cx| s.scroll_to_end(cx));
+            self.scroll_timeline_to_end(cx);
         }
         cx.notify();
 
@@ -3354,7 +3407,7 @@ impl RedcodeDesktop {
                             );
                             app.sync_elapsed_tick(window, cx);
                             if fx.scroll_to_bottom && !app.is_timeline_scrolled_up(cx) {
-                                app.timeline_scroller.update(cx, |s, cx| s.scroll_to_end(cx));
+                                app.scroll_timeline_to_end(cx);
                             }
                             if let Some((sid, rid)) = fx.auto_approve_permission {
                                 app.auto_approve_permission(sid, rid, window, cx);
@@ -3383,6 +3436,12 @@ impl RedcodeDesktop {
                                 app.refresh_fleet(window, cx);
                             }
                             if fx.changed {
+                                if live_perf::is_enabled() {
+                                    live_perf::emit(format!(
+                                        "APP_SSE_NOTIFY changed=true msgs={} diffs={} sess={}",
+                                        fx.reload_messages, fx.reload_diffs, fx.reload_sessions
+                                    ));
+                                }
                                 cx.notify();
                             }
                         }
@@ -3433,22 +3492,89 @@ impl RedcodeDesktop {
         let client = self.client.clone();
         let generation = self.generation;
         let sid = session_id.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.list_messages(&sid).await });
+        let detail = self.timeline_detail.clone();
+        let show_system_notices = self.show_system_notices;
+        let is_running =
+            self.active_sessions.contains(&session_id) || self.active_session.sending;
+        let queued_compaction_ids: Vec<String> = self
+            .active_session
+            .inbox
+            .iter()
+            .filter(|item| {
+                item.kind
+                    .as_deref()
+                    .is_some_and(|k| k.eq_ignore_ascii_case("compaction"))
+            })
+            .map(|item| item.id.clone())
+            .collect();
+        let task = self.runtime.spawn(async move {
+            let mut messages = client
+                .list_messages(&sid)
+                .await
+                .map_err(|e| e.to_string())?;
+            let sid_for_proj = sid.clone();
+            let (messages, timeline_cache) = tokio::task::spawn_blocking(move || {
+                compact_session_messages(&mut messages);
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let key = TimelineCacheKey {
+                    session_id: sid_for_proj,
+                    messages_len: messages.len(),
+                    messages_fingerprint: fingerprint_messages(&messages),
+                    compaction_count: queued_compaction_ids.len(),
+                    timeline_detail: detail.clone(),
+                    show_system_notices,
+                    is_running,
+                    now_bucket_sec: if is_running { now_ms / 1000 } else { 0 },
+                };
+                let projected = project_canonical_timeline(
+                    &messages,
+                    &detail,
+                    show_system_notices,
+                    is_running,
+                    &queued_compaction_ids,
+                    now_ms,
+                );
+                for entry in projected.entries.iter().rev().take(30) {
+                    match entry {
+                        crate::timeline_projection::CanonicalTimelineEntry::AssistantReply {
+                            text,
+                            ..
+                        }
+                        | crate::timeline_projection::CanonicalTimelineEntry::User {
+                            text,
+                            ..
+                        } => {
+                            crate::markdown::prewarm_markdown_cache(text);
+                        }
+                        _ => {}
+                    }
+                }
+                (
+                    messages,
+                    TimelineProjectionCache {
+                        key,
+                        projected: Arc::new(projected),
+                    },
+                )
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok::<_, String>((messages, timeline_cache))
+        });
         cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(messages)) = task.await {
-                let _ = owner.update_in(cx, |app, window, cx| {
+            if let Ok(Ok((messages, timeline_cache))) = task.await {
+                let _ = owner.update_in(cx, |app, _window, cx| {
                     if app.generation == generation
                         && app.selected_session_id.as_deref() == Some(session_id.as_str())
                     {
-                        let mut messages = messages;
-                        compact_session_messages(&mut messages);
                         app.active_session.messages = messages;
+                        *app.timeline_cache.borrow_mut() = Some(timeline_cache);
                         if !app.is_timeline_scrolled_up(cx) {
-                            app.timeline_scroller.update(cx, |s, cx| s.scroll_to_end(cx));
+                            app.scroll_timeline_to_end(cx);
                         }
-                        app.schedule_background_timeline_projection(window, cx);
                         app.notify_thread(cx);
                     }
                 });
@@ -3466,17 +3592,35 @@ impl RedcodeDesktop {
         let client = self.client.clone();
         let generation = self.generation;
         let sid = session_id.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.list_session_diffs(&sid).await });
+        let task = self.runtime.spawn(async move {
+            let diffs = client
+                .list_session_diffs(&sid)
+                .await
+                .map_err(|e| e.to_string())?;
+            let diffs_for_parse = diffs.clone();
+            let (diff_fp, parsed_diffs, had_secret) = tokio::task::spawn_blocking(move || {
+                let diff_fp = crate::workbench_deep::fingerprint_diffs(&diffs_for_parse);
+                let (parsed_diffs, had_secret) = crate::diff::build_diff_files(&diffs_for_parse);
+                (diff_fp, parsed_diffs, had_secret)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok::<_, String>((diffs, diff_fp, parsed_diffs, had_secret))
+        });
         cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(diffs)) = task.await {
+            if let Ok(Ok((diffs, diff_fp, parsed_diffs, had_secret))) = task.await {
                 let _ = owner.update_in(cx, |app, _, cx| {
                     if app.generation == generation
                         && app.selected_session_id.as_deref() == Some(session_id.as_str())
                     {
                         app.active_session.diffs = diffs;
-                        cx.notify();
+                        app.review_diff_fingerprint.set(diff_fp);
+                        app.review_diff_had_secret.set(had_secret);
+                        app.review_diff_state.update(cx, |state, cx| {
+                            state.set_files(parsed_diffs, cx);
+                        });
+                        app.notify_workbench(cx);
+                        app.notify_thread(cx);
                     }
                 });
             }
