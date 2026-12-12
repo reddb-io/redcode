@@ -2,12 +2,12 @@
 //! and icon parity with `packages/app/src/` using zero hardcoded colors.
 
 use crate::app::{
-    AttachFiles, CloseActiveTab, CycleAgent, CycleAgentReverse, EnterShellMode, ExitShellMode,
-    InterruptSession, JumpTab1, JumpTab2, JumpTab3, JumpTab4, JumpTab5, JumpTab6, JumpTab7,
-    JumpTab8, JumpTab9, NavigateBack, NavigateForward, NewDraftSession, NextTab, OpenProjectFolder,
-    OpenSettings, PrevTab, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop, RefreshAll,
-    ReopenClosedTab, SendPrompt, SendPromptAlternate, ToggleAutoApprove, ToggleSidebar,
-    ToggleThreadSearch, ToggleWorkbench,
+    AttachFiles, CloseActiveTab, ContextMenuTarget, CycleAgent, CycleAgentReverse, EnterShellMode,
+    ExitShellMode, InterruptSession, JumpTab1, JumpTab2, JumpTab3, JumpTab4, JumpTab5, JumpTab6,
+    JumpTab7, JumpTab8, JumpTab9, NavigateBack, NavigateForward, NewDraftSession, NextTab,
+    OpenProjectFolder, OpenSettings, PrevTab, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop,
+    RefreshAll, ReopenClosedTab, SendPrompt, SendPromptAlternate, ToggleAutoApprove, ToggleSidebar,
+    ToggleThreadSearch, ToggleWorkbench, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::composer::{
     ComposerMode, ComposerPopup, agent_mode_description, agent_series_role,
@@ -52,6 +52,7 @@ use reddb_design_system_gpui::{
 impl Render for RedcodeDesktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let perf_t0 = live_perf::is_enabled().then(std::time::Instant::now);
+        self.track_window_bounds(window);
         let a = self.skin.clone();
         let palette_actions = if self.palette_open {
             self.build_palette_actions(cx)
@@ -161,8 +162,43 @@ impl Render for RedcodeDesktop {
                 app.palette_open = !app.palette_open;
                 cx.notify();
             }))
+            .on_action(cx.listener(|app, _: &ZoomIn, _, cx| {
+                app.zoom_in(cx);
+            }))
+            .on_action(cx.listener(|app, _: &ZoomOut, _, cx| {
+                app.zoom_out(cx);
+            }))
+            .on_action(cx.listener(|app, _: &ZoomReset, _, cx| {
+                app.zoom_reset(cx);
+            }))
+            .on_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
+                let mods = &event.keystroke.modifiers;
+                if mods.control || mods.alt || mods.platform || mods.shift {
+                    return;
+                }
+                if !app.active_session.forms.is_empty()
+                    && app.page == Page::Threads
+                    && !app.palette_open
+                    && !app.settings_modal_open
+                    && !app.model_picker_open
+                    && !app.fork_dialog_open
+                    && let Ok(digit) = event.keystroke.key.parse::<usize>()
+                    && (1..=9).contains(&digit)
+                    && app.pick_active_form_option_by_digit(digit, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(|app, _: &InterruptSession, window, cx| {
-                if app.pending_delete_session_id.is_some() {
+                if app.context_menu.is_some() {
+                    app.close_context_menu(cx);
+                } else if app.model_picker_open {
+                    app.model_picker_open = false;
+                    cx.notify();
+                } else if app.fork_dialog_open {
+                    app.fork_dialog_open = false;
+                    cx.notify();
+                } else if app.pending_delete_session_id.is_some() {
                     app.pending_delete_session_id = None;
                     cx.notify();
                 } else if app.settings_modal_open {
@@ -308,6 +344,18 @@ impl Render for RedcodeDesktop {
                                 ),
                         ),
                 )
+            })
+            .when(self.model_picker_open, |root| {
+                root.child(self.render_model_picker_dialog(&a, cx))
+            })
+            .when(self.fork_dialog_open, |root| {
+                root.child(self.render_fork_turn_dialog(&a, cx))
+            })
+            .when(self.context_menu.is_some(), |root| {
+                root.child(self.render_context_menu_overlay(&a, cx))
+            })
+            .when(!self.toast_queue.is_empty(), |root| {
+                root.child(self.render_toast_overlay(&a, cx))
             });
         if let Some(t0) = perf_t0 {
             live_perf::emit(format!(
@@ -373,6 +421,7 @@ impl RedcodeDesktop {
             let sid_close = id.clone();
 
             let sid_mid_close = id.clone();
+            let sid_ctx = id.clone();
             let pinned = self.is_session_pinned(id);
 
             tab_strip = tab_strip.child(
@@ -400,6 +449,17 @@ impl RedcodeDesktop {
                         MouseButton::Middle,
                         cx.listener(move |app, _, window, cx| {
                             app.close_tab(&sid_mid_close, window, cx);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            app.open_context_menu(
+                                ContextMenuTarget::Tab(sid_ctx.clone()),
+                                event.position,
+                                cx,
+                            );
                         }),
                     )
                     .child(
@@ -1238,6 +1298,7 @@ impl RedcodeDesktop {
 
         #[derive(Clone)]
         enum SidebarRow {
+            PinnedHeader,
             ProjectsHeader,
             ProjectHeader {
                 idx: usize,
@@ -1253,6 +1314,7 @@ impl RedcodeDesktop {
                 active: bool,
                 is_running: bool,
                 needs_attention: bool,
+                pinned: bool,
             },
             ShowMore {
                 idx: usize,
@@ -1290,6 +1352,36 @@ impl RedcodeDesktop {
                 .into_any_element()
         } else {
             let mut rows: Vec<SidebarRow> = Vec::new();
+            let needle_pin = filter.trim().to_lowercase();
+            let pinned_list: Vec<&redcode_client::SessionInfo> = self
+                .sessions
+                .iter()
+                .filter(|s| {
+                    self.pinned_sessions.contains(&s.id)
+                        && (needle_pin.is_empty()
+                            || session_display_title(s)
+                                .to_lowercase()
+                                .contains(&needle_pin)
+                            || s.location.directory.to_lowercase().contains(&needle_pin))
+                })
+                .collect();
+            if !pinned_list.is_empty() {
+                rows.push(SidebarRow::PinnedHeader);
+                for session in pinned_list {
+                    let sid = session.id.clone();
+                    rows.push(SidebarRow::SessionRow {
+                        active: self.selected_session_id.as_deref() == Some(sid.as_str()),
+                        is_running: self.active_sessions.contains(&sid),
+                        needs_attention: self.attention_sessions.contains(&sid),
+                        pinned: true,
+                        title: truncate_chars(&session_display_title(session), 22),
+                        age: format_relative_age(
+                            session.time.as_ref().and_then(|t| t.updated.or(t.created)),
+                        ),
+                        id: sid,
+                    });
+                }
+            }
             let is_by_project = self.sidebar_mode == SidebarMode::ByProject;
             if is_by_project {
                 rows.push(SidebarRow::ProjectsHeader);
@@ -1318,6 +1410,7 @@ impl RedcodeDesktop {
                                 active: self.selected_session_id.as_deref() == Some(sid.as_str()),
                                 is_running: self.active_sessions.contains(&sid),
                                 needs_attention: self.attention_sessions.contains(&sid),
+                                pinned: self.pinned_sessions.contains(&sid),
                                 title: truncate_chars(&session_display_title(session), 24),
                                 age: format_relative_age(
                                     session.time.as_ref().and_then(|t| t.updated.or(t.created)),
@@ -1415,6 +1508,14 @@ impl RedcodeDesktop {
                                 continue;
                             };
                             let el: AnyElement = match row {
+                                SidebarRow::PinnedHeader => div()
+                                    .w_full()
+                                    .h(px(28.))
+                                    .px(inset_x)
+                                    .flex()
+                                    .items_center()
+                                    .child(div().px(px(4.)).child(Eyebrow::new(a, "★ Pinned")))
+                                    .into_any_element(),
                                 SidebarRow::ProjectsHeader => div()
                                     .w_full()
                                     .h(px(32.))
@@ -1444,6 +1545,7 @@ impl RedcodeDesktop {
                                 } => {
                                     let dir_toggle = directory.clone();
                                     let dir_new = directory.clone();
+                                    let dir_ctx = directory.clone();
                                     let collapsed = *collapsed;
                                     let g_idx = *g_idx;
                                     div()
@@ -1454,6 +1556,17 @@ impl RedcodeDesktop {
                                         .items_center()
                                         .justify_between()
                                         .gap(px(4.))
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                app.open_context_menu(
+                                                    ContextMenuTarget::Project(dir_ctx.clone()),
+                                                    ev.position,
+                                                    cx,
+                                                );
+                                            }),
+                                        )
                                         .child(
                                             KitButton::new(SharedString::from(format!(
                                                 "proj-hdr-{g_idx}"
@@ -1548,20 +1661,39 @@ impl RedcodeDesktop {
                                     active,
                                     is_running,
                                     needs_attention,
+                                    pinned,
                                 } => {
                                     let sid = id.clone();
+                                    let sid_ctx = id.clone();
                                     let active = *active;
                                     let is_running = *is_running;
                                     let needs_attention = *needs_attention;
+                                    let pinned = *pinned;
+                                    let row_title = if pinned {
+                                        format!("★ {title}")
+                                    } else {
+                                        title.clone()
+                                    };
                                     div()
                                         .w_full()
                                         .h(px(32.))
                                         .px(inset_x)
                                         .flex()
                                         .items_center()
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                app.open_context_menu(
+                                                    ContextMenuTarget::Session(sid_ctx.clone()),
+                                                    ev.position,
+                                                    cx,
+                                                );
+                                            }),
+                                        )
                                         .child(
                                             KitButton::new(SharedString::from(format!(
-                                                "ses-row-{sid}"
+                                                "ses-row-{idx}-{sid}"
                                             )))
                                             .ghost()
                                             .compact()
@@ -1612,7 +1744,7 @@ impl RedcodeDesktop {
                                                                     .min_w_0()
                                                                     .overflow_hidden()
                                                                     .child(
-                                                                        Text::new(a, title.clone())
+                                                                        Text::new(a, row_title)
                                                                             .role(TextRole::Caption)
                                                                             .medium(
                                                                                 active
@@ -1689,6 +1821,7 @@ impl RedcodeDesktop {
                                     active,
                                 } => {
                                     let sid = id.clone();
+                                    let sid_ctx = id.clone();
                                     let active = *active;
                                     div()
                                         .w_full()
@@ -1696,6 +1829,17 @@ impl RedcodeDesktop {
                                         .px(inset_x)
                                         .flex()
                                         .items_center()
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                app.open_context_menu(
+                                                    ContextMenuTarget::Session(sid_ctx.clone()),
+                                                    ev.position,
+                                                    cx,
+                                                );
+                                            }),
+                                        )
                                         .child(
                                             KitButton::new(SharedString::from(format!("rec-{sid}")))
                                                 .ghost()
@@ -1787,6 +1931,7 @@ impl RedcodeDesktop {
                                 } => {
                                     let sid = id.clone();
                                     let sid_click = sid.clone();
+                                    let sid_ctx = sid.clone();
                                     let active = *active;
                                     let is_running = *is_running;
                                     let needs_attention = *needs_attention;
@@ -1797,6 +1942,17 @@ impl RedcodeDesktop {
                                         .py(px(2.))
                                         .flex()
                                         .items_center()
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                app.open_context_menu(
+                                                    ContextMenuTarget::Session(sid_ctx.clone()),
+                                                    ev.position,
+                                                    cx,
+                                                );
+                                            }),
+                                        )
                                         .child(
                                             KitButton::new(SharedString::from(format!("att-{sid}")))
                                                 .ghost()
@@ -2300,11 +2456,21 @@ impl RedcodeDesktop {
                                 a,
                                 "tb-fork",
                                 RcIcon::BranchOut,
-                                "Fork session",
+                                "Fork session (choose turn)",
                                 false,
                                 false,
                                 cx.listener(|app, _, window, cx| {
-                                    app.fork_active_session(window, cx);
+                                    let has_turns = app
+                                        .active_session
+                                        .messages
+                                        .iter()
+                                        .any(|m| matches!(m, SessionMessage::User { .. }));
+                                    if has_turns {
+                                        app.fork_dialog_open = true;
+                                        cx.notify();
+                                    } else {
+                                        app.fork_active_session(window, cx);
+                                    }
                                 }),
                             ))
                             .child(icon_button(
@@ -2501,11 +2667,21 @@ impl RedcodeDesktop {
                                                 });
                                             }
                                         }),
-                                        GhostMenuItem::new("Fork Session", {
+                                        GhostMenuItem::new("Fork Session…", {
                                             let w_ref = weak.clone();
                                             move |w, cx| {
                                                 let _ = w_ref.update(cx, |app, cx| {
-                                                    app.fork_active_session(w, cx);
+                                                    let has_turns = app
+                                                        .active_session
+                                                        .messages
+                                                        .iter()
+                                                        .any(|m| matches!(m, SessionMessage::User { .. }));
+                                                    if has_turns {
+                                                        app.fork_dialog_open = true;
+                                                        cx.notify();
+                                                    } else {
+                                                        app.fork_active_session(w, cx);
+                                                    }
                                                 });
                                             }
                                         }),
@@ -2827,6 +3003,11 @@ impl RedcodeDesktop {
         let list_hidden_notices = projected.hidden_system_count;
         let list_inset_x = s.inset_lg();
         let list_inset_y = s.inset_md();
+        let conv_max_w = match self.conversation_width.as_str() {
+            "wide" => px(1020.),
+            "full" => px(4096.),
+            _ => px(740.),
+        };
 
         let msg_list = list(self.timeline_list_state.clone(), move |slot_idx, _window, cx| {
             let slot_t0 = live_perf::is_enabled().then(std::time::Instant::now);
@@ -2835,7 +3016,7 @@ impl RedcodeDesktop {
             let inner = if slot_idx == 0 {
                 let mut top_col = div()
                     .w_full()
-                    .max_w(px(740.))
+                    .max_w(conv_max_w)
                     .mx_auto()
                     .pt(list_inset_y)
                     .pb(px(18.))
@@ -2912,7 +3093,7 @@ impl RedcodeDesktop {
                 let is_streaming_tail = is_running && entry_idx + 1 == list_entry_count;
                 div()
                     .w_full()
-                    .max_w(px(740.))
+                    .max_w(conv_max_w)
                     .mx_auto()
                     .pb(px(18.))
                     .child(render_canonical_timeline_entry(
@@ -2930,7 +3111,7 @@ impl RedcodeDesktop {
             } else {
                 div()
                     .w_full()
-                    .max_w(px(740.))
+                    .max_w(conv_max_w)
                     .mx_auto()
                     .pb(list_inset_y)
                     .child(app.render_turn_changes_card(a, &list_weak))
@@ -3021,6 +3202,11 @@ impl RedcodeDesktop {
         let agent_weak = cx.entity().downgrade();
         let model_weak = cx.entity().downgrade();
 
+        let composer_max_w = match self.conversation_width.as_str() {
+            "wide" => px(1020.),
+            "full" => px(4096.),
+            _ => px(740.),
+        };
         div()
             .flex_none()
             .w_full()
@@ -3031,7 +3217,7 @@ impl RedcodeDesktop {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(740.))
+                    .max_w(composer_max_w)
                     .mx_auto()
                     .flex()
                     .flex_col()
@@ -3474,6 +3660,26 @@ impl RedcodeDesktop {
                                                             .iter()
                                                             .filter(|m| m.enabled)
                                                             .collect();
+                                                        let total_enabled = enabled.len();
+                                                        items.push(GhostMenuItem::new(
+                                                            format!("🔍 Search all models ({total_enabled})…"),
+                                                            {
+                                                                let w_search = weak.clone();
+                                                                move |w, cx| {
+                                                                    let _ = w_search.update(cx, |app, cx| {
+                                                                        app.model_picker_open = true;
+                                                                        app.model_picker_input.update(
+                                                                            cx,
+                                                                            |st, cx| {
+                                                                                st.set_value("", w, cx);
+                                                                                st.focus(w, cx);
+                                                                            },
+                                                                        );
+                                                                        cx.notify();
+                                                                    });
+                                                                }
+                                                            },
+                                                        ));
                                                         enabled.sort_by_key(|m| {
                                                             if app.favorite_models.contains(&m.id) {
                                                                 0usize
@@ -3487,7 +3693,7 @@ impl RedcodeDesktop {
                                                                 100
                                                             }
                                                         });
-                                                        enabled.truncate(32);
+                                                        enabled.truncate(64);
                                                         for m in enabled {
                                                             let w_ref = weak.clone();
                                                             let pid = m.provider_id.clone();
@@ -3736,12 +3942,60 @@ impl RedcodeDesktop {
     }
 
     fn render_task_activity_strip(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        if self.active_session.todos.is_empty() {
+        let fallback_todos: Vec<redcode_client::TodoInfo> = if self.active_session.todos.is_empty() {
+            self.task_graph
+                .as_ref()
+                .and_then(|v| {
+                    v.get("tasks")
+                        .or_else(|| v.get("nodes"))
+                        .or_else(|| v.get("todos"))
+                        .and_then(|x| x.as_array())
+                })
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| {
+                            let content = item
+                                .get("content")
+                                .or_else(|| item.get("title"))
+                                .or_else(|| item.get("name"))
+                                .and_then(|x| x.as_str())?
+                                .to_owned();
+                            Some(redcode_client::TodoInfo {
+                                id: item.get("id").and_then(|x| x.as_str()).map(str::to_owned),
+                                title: item.get("title").and_then(|x| x.as_str()).map(str::to_owned),
+                                content,
+                                status: item
+                                    .get("status")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("pending")
+                                    .to_owned(),
+                                priority: item
+                                    .get("priority")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("medium")
+                                    .to_owned(),
+                                phase: item.get("phase").and_then(|x| x.as_str()).map(str::to_owned),
+                                dependencies: Vec::new(),
+                                parent_id: None,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let active_todos: &[redcode_client::TodoInfo] = if !self.active_session.todos.is_empty() {
+            &self.active_session.todos
+        } else {
+            &fallback_todos
+        };
+        if active_todos.is_empty() {
             return div().into_any_element();
         }
         let p = a.palette();
         let s = a.spatial();
-        let summary = summarize_todos(&self.active_session.todos);
+        let summary = summarize_todos(active_todos);
         let mut counts = Vec::new();
         if summary.in_progress > 0 {
             counts.push(format!("{} active", summary.in_progress));
@@ -3822,7 +4076,7 @@ impl RedcodeDesktop {
                 .flex()
                 .flex_col()
                 .gap(px(4.));
-            for (idx, todo) in self.active_session.todos.iter().take(40).enumerate() {
+            for (idx, todo) in active_todos.iter().take(40).enumerate() {
                 let tone = match todo.status.as_str() {
                     "completed" => Tone::Success,
                     "in_progress" => Tone::Info,
@@ -4366,6 +4620,517 @@ impl RedcodeDesktop {
                                 })),
                         )
                     }),
+            )
+            .into_any_element()
+    }
+
+    fn render_toast_overlay(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let s = a.spatial();
+        let mut col = div()
+            .absolute()
+            .right(px(16.))
+            .bottom(px(28.))
+            .w(px(340.))
+            .flex()
+            .flex_col()
+            .gap(px(6.));
+        for toast in &self.toast_queue {
+            let tid = toast.id;
+            let msg = if toast.body.is_empty() {
+                toast.title.clone()
+            } else {
+                format!("{} — {}", toast.title, toast.body)
+            };
+            col = col.child(
+                div()
+                    .w_full()
+                    .rounded(a.panel_radius())
+                    .bg(a.palette().raised.gpui())
+                    .border_1()
+                    .border_color(a.palette().border.gpui())
+                    .p(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(s.gap_sm())
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Alert::new(a, SharedString::from(format!("toast-{tid}")), msg)
+                                .tone(toast.tone),
+                        ),
+                    )
+                    .child(icon_button(
+                        a,
+                        SharedString::from(format!("toast-x-{tid}")),
+                        RcIcon::Close,
+                        "Dismiss notification",
+                        false,
+                        false,
+                        cx.listener(move |app, _, _, cx| {
+                            app.dismiss_toast(tid, cx);
+                        }),
+                    )),
+            );
+        }
+        col.into_any_element()
+    }
+
+    fn render_context_menu_overlay(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let Some((target, pos)) = self.context_menu.clone() else {
+            return div().into_any_element();
+        };
+        let p = a.palette();
+        type MenuActionHandler =
+            Box<dyn Fn(&mut RedcodeDesktop, &mut Window, &mut Context<RedcodeDesktop>) + 'static>;
+        let mut menu_items: Vec<AnyElement> = Vec::new();
+        let mut push_item = |id: String, label: String, handler: MenuActionHandler| {
+            menu_items.push(
+                KitButton::new(SharedString::from(id))
+                    .ghost()
+                    .compact()
+                    .with_size(Size::XSmall)
+                    .w_full()
+                    .h(px(26.))
+                    .px(px(8.))
+                    .rounded(a.radius())
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.close_context_menu(cx);
+                        handler(app, window, cx);
+                    }))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .child(Text::new(a, label).role(TextRole::Caption)),
+                    )
+                    .into_any_element(),
+            );
+        };
+
+        match target {
+            ContextMenuTarget::Tab(sid) => {
+                let pinned = self.is_session_pinned(&sid);
+                let s1 = sid.clone();
+                push_item(
+                    "ctx-tab-pin".into(),
+                    if pinned { "Unpin Session".into() } else { "Pin Session".into() },
+                    Box::new(move |app, _, cx| app.toggle_pin_session(s1.clone(), cx)),
+                );
+                let s2 = sid.clone();
+                push_item(
+                    "ctx-tab-rename".into(),
+                    "Rename Session…".into(),
+                    Box::new(move |app, w, cx| app.begin_rename_session(s2.clone(), w, cx)),
+                );
+                let s3 = sid.clone();
+                push_item(
+                    "ctx-tab-close".into(),
+                    "Close Tab".into(),
+                    Box::new(move |app, w, cx| app.close_tab(&s3, w, cx)),
+                );
+                let s4 = sid.clone();
+                push_item(
+                    "ctx-tab-close-others".into(),
+                    "Close Other Tabs".into(),
+                    Box::new(move |app, w, cx| app.close_other_tabs(&s4, w, cx)),
+                );
+            }
+            ContextMenuTarget::Session(sid) => {
+                let pinned = self.is_session_pinned(&sid);
+                let s1 = sid.clone();
+                push_item(
+                    "ctx-ses-pin".into(),
+                    if pinned { "Unpin Session".into() } else { "Pin Session".into() },
+                    Box::new(move |app, _, cx| app.toggle_pin_session(s1.clone(), cx)),
+                );
+                let s2 = sid.clone();
+                push_item(
+                    "ctx-ses-rename".into(),
+                    "Rename Session…".into(),
+                    Box::new(move |app, w, cx| app.begin_rename_session(s2.clone(), w, cx)),
+                );
+                let s3 = sid.clone();
+                push_item(
+                    "ctx-ses-export".into(),
+                    "Export Transcript…".into(),
+                    Box::new(move |app, w, cx| {
+                        app.select_session(s3.clone(), w, cx);
+                        app.export_active_session(w, cx);
+                    }),
+                );
+                let s4 = sid.clone();
+                push_item(
+                    "ctx-ses-archive".into(),
+                    "Archive Session".into(),
+                    Box::new(move |app, w, cx| app.archive_session(s4.clone(), w, cx)),
+                );
+                let s5 = sid.clone();
+                push_item(
+                    "ctx-ses-delete".into(),
+                    "Delete Session…".into(),
+                    Box::new(move |app, _, cx| app.request_delete_session(s5.clone(), cx)),
+                );
+            }
+            ContextMenuTarget::Project(dir) => {
+                let d1 = dir.clone();
+                push_item(
+                    "ctx-proj-new".into(),
+                    "New Session in Project".into(),
+                    Box::new(move |app, w, cx| app.create_session_in(Some(d1.clone()), None, w, cx)),
+                );
+                let d2 = dir.clone();
+                push_item(
+                    "ctx-proj-open".into(),
+                    "Open Folder in Explorer".into(),
+                    Box::new(move |app, _, cx| app.open_directory_in_os(d2.clone(), cx)),
+                );
+                let d3 = dir.clone();
+                let collapsed = self.collapsed_projects.contains(&dir);
+                push_item(
+                    "ctx-proj-toggle".into(),
+                    if collapsed { "Expand Project".into() } else { "Collapse Project".into() },
+                    Box::new(move |app, _, cx| app.toggle_project_collapsed(d3.clone(), cx)),
+                );
+            }
+        }
+
+        let menu_x = pos.x.max(px(8.));
+        let menu_y = pos.y.max(px(36.));
+
+        div()
+            .id("redcode-context-menu-backdrop")
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, _, _, cx| {
+                    app.close_context_menu(cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|app, _, _, cx| {
+                    app.close_context_menu(cx);
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(menu_x)
+                    .top(menu_y)
+                    .w(px(210.))
+                    .rounded(a.panel_radius())
+                    .bg(p.raised.gpui())
+                    .border_1()
+                    .border_color(p.border.gpui())
+                    .p(px(4.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(menu_items),
+            )
+            .into_any_element()
+    }
+
+    fn render_model_picker_dialog(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let s = a.spatial();
+        let needle = self
+            .model_picker_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let cur_model = self
+            .selected_session_id
+            .as_deref()
+            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
+            .and_then(|s| s.model.clone());
+        let mut models: Vec<&redcode_client::ModelInfo> = self
+            .models
+            .iter()
+            .filter(|m| {
+                m.enabled
+                    && (needle.is_empty()
+                        || m.name.to_lowercase().contains(&needle)
+                        || m.id.to_lowercase().contains(&needle)
+                        || m.provider_id.to_lowercase().contains(&needle))
+            })
+            .collect();
+        models.sort_by(|a_m, b_m| {
+            let rank = |m: &redcode_client::ModelInfo| -> usize {
+                if self.favorite_models.contains(&m.id) {
+                    0
+                } else if let Some(pos) = self.recent_models.iter().position(|r| r == &m.id) {
+                    1 + pos
+                } else {
+                    100
+                }
+            };
+            rank(a_m)
+                .cmp(&rank(b_m))
+                .then_with(|| a_m.provider_id.cmp(&b_m.provider_id))
+                .then_with(|| a_m.name.cmp(&b_m.name))
+        });
+
+        let mut list = div()
+            .id("model-picker-scroll")
+            .w_full()
+            .h(px(420.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(4.));
+
+        for (idx, m) in models.iter().enumerate() {
+            let pid = m.provider_id.clone();
+            let mid = m.id.clone();
+            let mid_fav = m.id.clone();
+            let is_fav = self.favorite_models.contains(&m.id);
+            let is_cur = cur_model
+                .as_ref()
+                .is_some_and(|cur| cur.model_id.as_deref() == Some(m.id.as_str()));
+            let variants = m.variant_ids();
+            let ctx_k = if m.limit.context > 0 {
+                format!("{}k ctx", m.limit.context / 1000)
+            } else {
+                String::new()
+            };
+            let mut row = div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(s.gap_sm())
+                .px(px(6.))
+                .py(px(4.))
+                .rounded(a.radius())
+                .when(is_cur, |d| d.bg(a.palette().selected.gpui()))
+                .child(
+                    KitButton::new(SharedString::from(format!("mp-pick-{idx}")))
+                        .ghost()
+                        .compact()
+                        .with_size(Size::XSmall)
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(28.))
+                        .px(px(6.))
+                        .rounded(a.radius())
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.model_picker_open = false;
+                            app.switch_model(
+                                ModelRef::new(pid.clone(), mid.clone(), None),
+                                window,
+                                cx,
+                            );
+                        }))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(s.gap_sm())
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .child(
+                                            Text::new(
+                                                a,
+                                                if is_cur {
+                                                    format!("✓ {}", m.name)
+                                                } else {
+                                                    m.name.clone()
+                                                },
+                                            )
+                                            .role(TextRole::Caption)
+                                            .medium(is_cur),
+                                        )
+                                        .child(
+                                            Badge::new(
+                                                a,
+                                                SharedString::from(format!("mp-prov-{idx}")),
+                                                m.provider_id.clone(),
+                                            )
+                                            .tone(Tone::Neutral),
+                                        ),
+                                )
+                                .when(!ctx_k.is_empty(), |r| {
+                                    r.child(
+                                        Text::new(a, ctx_k)
+                                            .role(TextRole::Caption)
+                                            .muted(true),
+                                    )
+                                }),
+                        ),
+                )
+                .child(
+                    Button::new(
+                        a,
+                        SharedString::from(format!("mp-fav-{idx}")),
+                        if is_fav { "★" } else { "☆" },
+                    )
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.toggle_favorite_model(mid_fav.clone(), cx);
+                    })),
+                );
+            if !variants.is_empty() {
+                let mut vrow = div().flex().items_center().gap(px(3.));
+                for (vi, v) in variants.iter().take(4).enumerate() {
+                    let pid_v = m.provider_id.clone();
+                    let mid_v = m.id.clone();
+                    let v_clone = v.clone();
+                    vrow = vrow.child(
+                        Button::new(
+                            a,
+                            SharedString::from(format!("mp-v-{idx}-{vi}")),
+                            v.clone(),
+                        )
+                        .variant(ButtonVariant::Secondary)
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.model_picker_open = false;
+                            app.switch_model(
+                                ModelRef::new(pid_v.clone(), mid_v.clone(), Some(v_clone.clone())),
+                                window,
+                                cx,
+                            );
+                        })),
+                    );
+                }
+                row = row.child(vrow);
+            }
+            list = list.child(row);
+        }
+
+        let mp_entity = cx.entity().downgrade();
+        Dialog::new(
+            a,
+            "redcode-model-picker-dialog",
+            format!("Select Model ({} matching)", models.len()),
+        )
+        .size(DialogSize::Medium)
+        .open(true)
+        .on_open_change(move |open, _, cx| {
+            if !*open {
+                let _ = mp_entity.update(cx, |app, cx| {
+                    app.model_picker_open = false;
+                    cx.notify();
+                });
+            }
+        })
+        .content(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(s.gap_sm())
+                .child(a.field(
+                    "model-picker-search",
+                    &self.model_picker_input,
+                    "Filter models",
+                ))
+                .child(list),
+        )
+        .into_any_element()
+    }
+
+    fn render_fork_turn_dialog(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let s = a.spatial();
+        let turns: Vec<(String, String)> = self
+            .active_session
+            .messages
+            .iter()
+            .filter_map(|m| match m {
+                SessionMessage::User { id, text, .. } => Some((id.clone(), text.clone())),
+                _ => None,
+            })
+            .collect();
+
+        let mut list = div()
+            .id("fork-turn-list")
+            .w_full()
+            .max_h(px(360.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                Button::new(a, "fork-entire-session", "Fork entire conversation (latest)")
+                    .variant(ButtonVariant::Primary)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.fork_dialog_open = false;
+                        app.fork_active_session_before(None, window, cx);
+                    })),
+            );
+
+        for (idx, (mid, text)) in turns.iter().enumerate() {
+            let before_id = mid.clone();
+            let preview = truncate_chars(text.lines().next().unwrap_or(text), 72);
+            list = list.child(
+                KitButton::new(SharedString::from(format!("fork-turn-{idx}")))
+                    .ghost()
+                    .compact()
+                    .with_size(Size::XSmall)
+                    .w_full()
+                    .h(px(30.))
+                    .px(px(8.))
+                    .rounded(a.radius())
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.fork_dialog_open = false;
+                        app.fork_active_session_before(Some(before_id.clone()), window, cx);
+                    }))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(
+                                Badge::new(
+                                    a,
+                                    SharedString::from(format!("fork-tidx-{idx}")),
+                                    format!("#{}", idx + 1),
+                                )
+                                .tone(Tone::Neutral),
+                            )
+                            .child(Text::new(a, preview).role(TextRole::Caption)),
+                    ),
+            );
+        }
+
+        let fk_entity = cx.entity().downgrade();
+        Dialog::new(a, "redcode-fork-dialog", "Fork Session from Turn")
+            .size(DialogSize::Medium)
+            .open(true)
+            .on_open_change(move |open, _, cx| {
+                if !*open {
+                    let _ = fk_entity.update(cx, |app, cx| {
+                        app.fork_dialog_open = false;
+                        cx.notify();
+                    });
+                }
+            })
+            .content(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(s.gap_sm())
+                    .child(
+                        Text::new(
+                            a,
+                            "Choose whether to fork the entire session or branch right before a specific user prompt.",
+                        )
+                        .role(TextRole::Caption)
+                        .muted(true),
+                    )
+                    .child(list),
             )
             .into_any_element()
     }

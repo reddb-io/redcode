@@ -610,7 +610,10 @@ impl RedcodeDesktop {
             for (idx, row) in account_rows.into_iter().enumerate() {
                 let cid_act = row.id.clone();
                 let cid_rm = row.id.clone();
+                let cid_ren = row.id.clone();
+                let cur_label = row.label.clone();
                 let is_active = row.active;
+                let renaming = self.renaming_cred_id.as_deref() == Some(row.id.as_str());
                 creds_card = creds_card.child(
                     SettingsRow::new(a, row.label)
                         .description(format!("{} · {}", row.provider, row.method))
@@ -657,6 +660,28 @@ impl RedcodeDesktop {
                                 .child(
                                     Button::new(
                                         a,
+                                        SharedString::from(format!("cred-rename-{idx}")),
+                                        if renaming { "Cancel" } else { "Rename" },
+                                    )
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        if app.renaming_cred_id.as_deref() == Some(cid_ren.as_str())
+                                        {
+                                            app.renaming_cred_id = None;
+                                        } else {
+                                            app.renaming_cred_id = Some(cid_ren.clone());
+                                            app.cred_rename_input.update(cx, |st, cx| {
+                                                st.set_value(cur_label.clone(), window, cx);
+                                                st.focus(window, cx);
+                                            });
+                                        }
+                                        cx.notify();
+                                    })),
+                                )
+                                .child(
+                                    Button::new(
+                                        a,
                                         SharedString::from(format!("cred-remove-{idx}")),
                                         "Remove",
                                     )
@@ -678,6 +703,31 @@ impl RedcodeDesktop {
                                 ),
                         ),
                 );
+                if renaming {
+                    creds_card = creds_card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(div().flex_1().min_w_0().child(a.field(
+                                SharedString::from(format!("cred-ren-in-{idx}")),
+                                &self.cred_rename_input,
+                                "Credential label",
+                            )))
+                            .child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("cred-ren-save-{idx}")),
+                                    "Save",
+                                )
+                                .variant(ButtonVariant::Primary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.commit_rename_credential(window, cx);
+                                })),
+                            ),
+                    );
+                }
             }
         }
 
@@ -1087,12 +1137,20 @@ impl RedcodeDesktop {
         self.oauth_code_input
             .update(cx, |field, cx| field.set_value("", window, cx));
 
-        if let Some((integration_id, attempt_id, false)) = meta {
+        if let Some((integration_id, attempt_id, is_cmd)) = meta {
             let client = self.client.clone();
             self.runtime.spawn(async move {
-                let _ = client.oauth_cancel(&integration_id, &attempt_id).await;
+                if is_cmd {
+                    let _ = client.cancel_command_auth(&integration_id, &attempt_id).await;
+                } else {
+                    let _ = client.oauth_cancel(&integration_id, &attempt_id).await;
+                }
             });
-            self.status_banner = Some("Cancelled OAuth sign-in attempt.".into());
+            self.status_banner = Some(if is_cmd {
+                "Cancelled CLI login attempt.".into()
+            } else {
+                "Cancelled OAuth sign-in attempt.".into()
+            });
         } else {
             self.status_banner = Some("Cancelled auth attempt.".into());
         }
@@ -1233,6 +1291,14 @@ impl RedcodeDesktop {
                             })),
                     )
                     .child(
+                        Button::new(a, "btn-s1s2-discover", "Discover Evaluators")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.discover_evaluator_models_action(window, cx);
+                            })),
+                    )
+                    .child(
                         Button::new(a, "btn-s1s2-inspect", "Open Evaluations Log")
                             .variant(ButtonVariant::Secondary)
                             .size(ControlSize::Sm)
@@ -1241,6 +1307,17 @@ impl RedcodeDesktop {
                             })),
                     ),
             )
+            .when(!self.discovered_eval_models.is_empty(), |card| {
+                let mut chips = div().flex().flex_wrap().gap(px(4.));
+                for (ei, mid) in self.discovered_eval_models.iter().take(16).enumerate() {
+                    chips = chips.child(
+                        Badge::new(a, SharedString::from(format!("eval-mod-{ei}")), mid.clone())
+                            .tone(Tone::Info),
+                    );
+                }
+                card.child(Eyebrow::new(a, "Discovered Evaluator Models"))
+                    .child(chips)
+            })
             .when_some(intel_preview, |card, (pretty, had_secret)| {
                 card.child(
                     div()
@@ -1461,6 +1538,42 @@ impl RedcodeDesktop {
                             div()
                                 .flex()
                                 .gap(px(4.))
+                                .child({
+                                    let tid_en = id.to_owned();
+                                    Button::new(
+                                        a,
+                                        SharedString::from(format!("at-enable-{id}")),
+                                        "Enable",
+                                    )
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.toggle_agent_tool_enabled(
+                                            tid_en.clone(),
+                                            true,
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                })
+                                .child({
+                                    let tid_dis = id.to_owned();
+                                    Button::new(
+                                        a,
+                                        SharedString::from(format!("at-disable-{id}")),
+                                        "Disable",
+                                    )
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.toggle_agent_tool_enabled(
+                                            tid_dis.clone(),
+                                            false,
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                })
                                 .child(
                                     Button::new(
                                         a,
@@ -1585,10 +1698,18 @@ impl RedcodeDesktop {
                     .size(ControlSize::Sm)
                     .on_click(cx.listener(move |app, _, window, cx| {
                         let client = app.client.clone();
-                        let payload = json!({
+                        let model_override =
+                            app.harness_model_input.read(cx).value().trim().to_owned();
+                        let mut payload = json!({
                             "driver": drv,
                             "directory": d,
+                            "permissionMode": app.harness_perm_mode,
                         });
+                        if !model_override.is_empty()
+                            && let Some(obj) = payload.as_object_mut()
+                        {
+                            obj.insert("model".into(), json!(model_override));
+                        }
                         app.runtime.spawn(async move {
                             let _ = client.open_harness_run(payload).await;
                         });
@@ -1608,6 +1729,39 @@ impl RedcodeDesktop {
                     .role(TextRole::Caption)
                     .muted(true),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(s.gap_sm())
+                    .child(div().flex_1().min_w(px(220.)).child(a.field(
+                        "hrn-model-override",
+                        &self.harness_model_input,
+                        "Optional model override",
+                    )))
+                    .child(
+                        ToggleGroup::new(
+                            a,
+                            "hrn-perm-mode",
+                            "Permissions",
+                            [
+                                ToggleOption::new("default", "Ask"),
+                                ToggleOption::new("bypass", "Bypass"),
+                                ToggleOption::new("plan", "Plan"),
+                            ],
+                        )
+                        .value(self.harness_perm_mode)
+                        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+                            app.harness_perm_mode = match val.as_ref() {
+                                "bypass" => "bypass",
+                                "plan" => "plan",
+                                _ => "default",
+                            };
+                            cx.notify();
+                        })),
+                    ),
+            )
             .child(launch_btns)
             .into_any_element()
     }
@@ -1620,7 +1774,11 @@ impl RedcodeDesktop {
             .iter()
             .map(|d| redact_diagnostic_text(d))
             .collect();
-        let ssh_target_cmd = build_ssh_bridge_preview("remote-host", "redcode", "22");
+        let ssh_target_cmd = if let Some(first) = self.ssh_targets.first() {
+            build_ssh_bridge_preview(&first.host, &first.user, &first.port.to_string())
+        } else {
+            build_ssh_bridge_preview("remote-host", "redcode", "22")
+        };
         let ssh_copy = ssh_target_cmd.clone();
 
         let props = PropertyPanel::new(a)
@@ -1635,8 +1793,31 @@ impl RedcodeDesktop {
                 },
             );
 
+        let mut distro_actions = div().flex().flex_wrap().gap(px(4.));
+        for (di, dist) in safe_distros.iter().enumerate() {
+            let d_launch = dist.clone();
+            distro_actions = distro_actions.child(
+                Button::new(
+                    a,
+                    SharedString::from(format!("wsl-launch-{di}")),
+                    format!("Launch {dist}"),
+                )
+                .variant(ButtonVariant::Secondary)
+                .size(ControlSize::Sm)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    #[cfg(target_os = "windows")]
+                    let _ = std::process::Command::new("cmd")
+                        .args(["/C", "start", "wsl", "-d", &d_launch])
+                        .spawn();
+                    app.status_banner = Some(format!("Launched WSL distro `{d_launch}`."));
+                    cx.notify();
+                })),
+            );
+        }
+
         Card::new(a)
             .child(props)
+            .when(!safe_distros.is_empty(), |c| c.child(distro_actions))
             .child(Eyebrow::new(a, "Shell-Free SSH Target Format"))
             .child(CodeBlock::new(a, "wsl-ssh-target-preview", ssh_target_cmd))
             .child(

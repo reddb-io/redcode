@@ -121,6 +121,23 @@ pub async fn stop_local_daemon() -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Fires `redcode service stop` detached so app exit never blocks the UI thread.
+#[cfg(not(test))]
+pub fn stop_local_daemon_detached() {
+    if let Ok(binary) = resolve_daemon_binary() {
+        let mut cmd = Command::new(&binary);
+        cmd.args(["service", "stop"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+        }
+        let _ = cmd.spawn();
+    }
+}
+
 /// Spawns `redcode serve --service` in the background (detached from the GPUI desktop process).
 #[allow(dead_code)]
 pub fn spawn_local_daemon() -> Result<(), String> {

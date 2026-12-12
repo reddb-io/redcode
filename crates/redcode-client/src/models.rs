@@ -228,6 +228,12 @@ pub enum SessionMessage {
     User {
         id: String,
         text: String,
+        #[serde(default)]
+        attachments: Vec<PromptAttachment>,
+        #[serde(default)]
+        files: Vec<Value>,
+        #[serde(default)]
+        comments: Vec<Value>,
     },
     Assistant {
         id: String,
@@ -570,6 +576,8 @@ pub enum FormField {
         options: Option<Vec<FormOption>>,
         #[serde(default)]
         custom: Option<bool>,
+        #[serde(default)]
+        when: Option<Value>,
     },
     Number {
         key: String,
@@ -581,6 +589,8 @@ pub enum FormField {
         required: Option<bool>,
         #[serde(default)]
         default: Option<f64>,
+        #[serde(default)]
+        when: Option<Value>,
     },
     Integer {
         key: String,
@@ -592,6 +602,8 @@ pub enum FormField {
         required: Option<bool>,
         #[serde(default)]
         default: Option<i64>,
+        #[serde(default)]
+        when: Option<Value>,
     },
     Boolean {
         key: String,
@@ -603,6 +615,8 @@ pub enum FormField {
         required: Option<bool>,
         #[serde(default)]
         default: Option<bool>,
+        #[serde(default)]
+        when: Option<Value>,
     },
     Multiselect {
         key: String,
@@ -618,6 +632,8 @@ pub enum FormField {
         custom: Option<bool>,
         #[serde(default)]
         default: Option<Vec<String>>,
+        #[serde(default)]
+        when: Option<Value>,
     },
     External {
         key: String,
@@ -626,12 +642,25 @@ pub enum FormField {
         title: Option<String>,
         #[serde(default)]
         description: Option<String>,
+        #[serde(default)]
+        when: Option<Value>,
     },
     #[serde(other)]
     Other,
 }
 
 impl FormField {
+    pub fn when(&self) -> Option<&Value> {
+        match self {
+            Self::String { when, .. }
+            | Self::Number { when, .. }
+            | Self::Integer { when, .. }
+            | Self::Boolean { when, .. }
+            | Self::Multiselect { when, .. }
+            | Self::External { when, .. } => when.as_ref(),
+            Self::Other => None,
+        }
+    }
     pub fn key(&self) -> Option<&str> {
         match self {
             Self::String { key, .. }

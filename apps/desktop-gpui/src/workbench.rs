@@ -134,7 +134,7 @@ impl RedcodeDesktop {
             InspectorTab::Import => self.render_ext_import(a, cx),
             InspectorTab::Ssh => self.render_ext_ssh(a, cx),
             InspectorTab::Wsl => self.render_ext_wsl(a, cx),
-            InspectorTab::Updater => self.render_ext_updater(a),
+            InspectorTab::Updater => self.render_ext_updater(a, cx),
             InspectorTab::Office => self.render_ext_office(a, cx),
         }
     }
@@ -852,6 +852,32 @@ impl RedcodeDesktop {
             let vt_block = self.render_vt100_terminal_block(a, &active_pty.output, cx);
             let pty_id_sig = active_pty.info.id.clone();
             let pty_id_eof = active_pty.info.id.clone();
+            let pty_id_reconn = active_pty.info.id.clone();
+            let pty_id_ren = active_pty.info.id.clone();
+            let pty_cur_title = active_pty.info.title.clone().unwrap_or_default();
+            let pty_disconnected = !active_pty.connected;
+            let renaming_this = self.renaming_pty_id.as_deref() == Some(active_pty.info.id.as_str());
+            if renaming_this {
+                root = root.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(div().flex_1().min_w_0().child(a.field(
+                            "pty-rename-input",
+                            &self.pty_rename_input,
+                            "PTY title",
+                        )))
+                        .child(
+                            Button::new(a, "pty-rename-save", "Save")
+                                .variant(ButtonVariant::Primary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.commit_rename_pty(window, cx);
+                                })),
+                        ),
+                );
+            }
             root = root.child(vt_block).child(
                 div()
                     .flex()
@@ -870,6 +896,36 @@ impl RedcodeDesktop {
                                 app.send_active_pty_line(window, cx);
                             })),
                     )
+                    .when(pty_disconnected, |row| {
+                        row.child(
+                            Button::new(a, "btn-pty-reconnect", "Reconnect")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.attach_existing_pty(pty_id_reconn.clone(), window, cx);
+                                })),
+                        )
+                    })
+                    .child(icon_button(
+                        a,
+                        "btn-pty-rename",
+                        RcIcon::Sliders,
+                        "Rename active PTY tab",
+                        renaming_this,
+                        false,
+                        cx.listener(move |app, _, window, cx| {
+                            if app.renaming_pty_id.as_deref() == Some(pty_id_ren.as_str()) {
+                                app.renaming_pty_id = None;
+                            } else {
+                                app.renaming_pty_id = Some(pty_id_ren.clone());
+                                app.pty_rename_input.update(cx, |st, cx| {
+                                    st.set_value(pty_cur_title.clone(), window, cx);
+                                    st.focus(window, cx);
+                                });
+                            }
+                            app.notify_workbench(cx);
+                        }),
+                    ))
                     .child(icon_button(
                         a,
                         "btn-pty-ctrlc",
@@ -1064,7 +1120,116 @@ impl RedcodeDesktop {
                                 }),
                             )),
                     ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(div().flex_1().min_w_0().child(a.field(
+                        "fs-fuzzy-search",
+                        &self.file_search_input,
+                        "Fuzzy search files",
+                    )))
+                    .child(
+                        Button::new(a, "fs-search-btn", "Find")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.search_workspace_files_action(window, cx);
+                            })),
+                    )
+                    .when(!self.file_search_results.is_empty(), |row| {
+                        row.child(
+                            Button::new(a, "fs-search-clear", "Clear")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.file_search_results.clear();
+                                    app.file_search_input
+                                        .update(cx, |st, cx| st.set_value("", window, cx));
+                                    app.notify_workbench(cx);
+                                })),
+                        )
+                    }),
             );
+
+        if !self.open_file_tabs.is_empty() {
+            let mut open_tabs_row = div().flex().flex_wrap().items_center().gap(px(4.));
+            for (ti, tab_path) in self.open_file_tabs.iter().enumerate() {
+                let tp_open = tab_path.clone();
+                let tp_close = tab_path.clone();
+                let is_cur = self.active_session.fs_selected_file.as_deref() == Some(tab_path.as_str());
+                open_tabs_row = open_tabs_row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("fs-tab-{ti}")),
+                                directory_basename(tab_path),
+                            )
+                            .variant(if is_cur {
+                                ButtonVariant::Secondary
+                            } else {
+                                ButtonVariant::Ghost
+                            })
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.open_fs_file(tp_open.clone(), window, cx);
+                            })),
+                        )
+                        .child(icon_button(
+                            a,
+                            SharedString::from(format!("fs-tab-x-{ti}")),
+                            RcIcon::Close,
+                            "Close file tab",
+                            false,
+                            false,
+                            cx.listener(move |app, _, window, cx| {
+                                app.close_file_tab(&tp_close, window, cx);
+                            }),
+                        )),
+                );
+            }
+            root = root.child(open_tabs_row);
+        }
+
+        if !self.file_search_results.is_empty() {
+            let mut hits = div().flex().flex_col().gap(px(2.));
+            for (idx, hit) in self.file_search_results.iter().take(40).enumerate() {
+                let hpath = hit.path.clone();
+                let is_dir = hit.is_dir();
+                hits = hits.child(
+                    Button::new(
+                        a,
+                        SharedString::from(format!("fs-hit-{idx}")),
+                        truncate_chars(&hit.path, 56),
+                    )
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Sm)
+                    .block(true)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        if is_dir {
+                            app.open_fs_directory(hpath.clone(), window, cx);
+                        } else {
+                            app.open_file_in_tab(hpath.clone(), window, cx);
+                        }
+                    })),
+                );
+            }
+            root = root.child(
+                Card::new(a)
+                    .padding(CardPadding::Sm)
+                    .child(Eyebrow::new(
+                        a,
+                        format!("Search Results ({})", self.file_search_results.len()),
+                    ))
+                    .child(hits),
+            );
+        }
 
         let changed_files: std::collections::BTreeSet<String> = self
             .active_session
@@ -1123,6 +1288,10 @@ impl RedcodeDesktop {
                 } else {
                     RcIcon::FileCode
                 };
+                let git_badge = self
+                    .vcs_file_statuses
+                    .get(&entry.path.replace('\\', "/"))
+                    .cloned();
                 let row_content = div()
                     .w_full()
                     .flex()
@@ -1148,6 +1317,17 @@ impl RedcodeDesktop {
                                     .medium(is_dir || selected),
                             ),
                     )
+                    .when_some(git_badge, |r, st| {
+                        let tone = match st.to_uppercase().as_str() {
+                            "A" | "ADDED" | "??" | "UNTRACKED" => Tone::Success,
+                            "D" | "DELETED" => Tone::Danger,
+                            _ => Tone::Warning,
+                        };
+                        r.child(
+                            Badge::new(a, SharedString::from(format!("fs-git-{idx}")), st)
+                                .tone(tone),
+                        )
+                    })
                     .when_some(entry.size, |r, sz| {
                         r.child(
                             Text::new(a, format!("{sz} B"))
@@ -1170,7 +1350,7 @@ impl RedcodeDesktop {
                             if is_dir {
                                 app.open_fs_directory(target.clone(), window, cx);
                             } else {
-                                app.open_fs_file(target.clone(), window, cx);
+                                app.open_file_in_tab(target.clone(), window, cx);
                             }
                         }))
                         .child(row_content),
@@ -1183,9 +1363,34 @@ impl RedcodeDesktop {
             self.active_session.fs_selected_file.as_ref(),
             self.active_session.fs_file_content.as_ref(),
         ) {
+            let ws_dir = self.active_directory(cx);
             root = root
-                .child(Eyebrow::new(a, path.clone()))
-                .child(self.render_rich_file_preview(a, path, content));
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(s.gap_sm())
+                        .child(Eyebrow::new(a, path.clone()))
+                        .child(
+                            Button::new(
+                                a,
+                                "fs-preview-source-toggle",
+                                if self.file_preview_source_mode {
+                                    "Rich Preview"
+                                } else {
+                                    "Raw Source"
+                                },
+                            )
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.file_preview_source_mode = !app.file_preview_source_mode;
+                                app.notify_workbench(cx);
+                            })),
+                        ),
+                )
+                .child(self.render_rich_file_preview(a, path, content, &ws_dir));
         }
 
         root.into_any_element()
@@ -1459,14 +1664,101 @@ impl RedcodeDesktop {
         }
 
         if let Some(ref graph) = self.active_session.execution_graph {
-            let pretty = serde_json::to_string_pretty(graph).unwrap_or_default();
-            root = root
-                .child(Eyebrow::new(a, "Execution Graph Snapshot"))
-                .child(CodeBlock::new(
+            let g_root = graph.get("data").unwrap_or(graph);
+            let nodes = g_root
+                .get("nodes")
+                .or_else(|| g_root.get("jobs"))
+                .or_else(|| g_root.get("items"))
+                .and_then(|v| v.as_array());
+            root = root.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(Eyebrow::new(a, "Execution Graph"))
+                    .child(
+                        Button::new(
+                            a,
+                            "exec-raw-toggle",
+                            if self.exec_graph_raw_open {
+                                "Hide Raw JSON"
+                            } else {
+                                "Show Raw JSON"
+                            },
+                        )
+                        .variant(ButtonVariant::Ghost)
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.exec_graph_raw_open = !app.exec_graph_raw_open;
+                            app.notify_workbench(cx);
+                        })),
+                    ),
+            );
+            if let Some(arr) = nodes {
+                for (ni, node) in arr.iter().take(24).enumerate() {
+                    let title = node
+                        .get("title")
+                        .or_else(|| node.get("name"))
+                        .or_else(|| node.get("id"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Execution node")
+                        .to_owned();
+                    let kind = node
+                        .get("kind")
+                        .or_else(|| node.get("type"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("job")
+                        .to_owned();
+                    let st = node
+                        .get("status")
+                        .or_else(|| node.get("state"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("active")
+                        .to_owned();
+                    let tone = match st.as_str() {
+                        "running" | "active" => Tone::Success,
+                        "failed" | "error" => Tone::Danger,
+                        "waiting" | "queued" => Tone::Warning,
+                        _ => Tone::Neutral,
+                    };
+                    root = root.child(
+                        Card::new(a).padding(CardPadding::Sm).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(s.gap_sm())
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .child(
+                                            Badge::new(
+                                                a,
+                                                SharedString::from(format!("eg-k-{ni}")),
+                                                kind,
+                                            )
+                                            .tone(Tone::Neutral),
+                                        )
+                                        .child(Text::new(a, title).role(TextRole::Caption)),
+                                )
+                                .child(
+                                    Badge::new(a, SharedString::from(format!("eg-s-{ni}")), st)
+                                        .tone(tone),
+                                ),
+                        ),
+                    );
+                }
+            }
+            if self.exec_graph_raw_open {
+                let pretty = serde_json::to_string_pretty(graph).unwrap_or_default();
+                root = root.child(CodeBlock::new(
                     a,
                     "exec-graph-json",
                     pretty.chars().take(4000).collect::<String>(),
                 ));
+            }
         }
 
         root.into_any_element()
@@ -2032,6 +2324,91 @@ impl RedcodeDesktop {
                                 app.load_inspector_tab_data(InspectorTab::Design, window, cx);
                             })),
                     ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                Button::new(a, "des-vp-desk", "Desktop")
+                                    .variant(if self.design_viewport == "desktop" {
+                                        ButtonVariant::Secondary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    })
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.design_viewport = "desktop";
+                                        app.notify_workbench(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(a, "des-vp-ios", "iPhone")
+                                    .variant(if self.design_viewport == "iphone" {
+                                        ButtonVariant::Secondary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    })
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.design_viewport = "iphone";
+                                        app.notify_workbench(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(a, "des-vp-and", "Android")
+                                    .variant(if self.design_viewport == "android" {
+                                        ButtonVariant::Secondary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    })
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.design_viewport = "android";
+                                        app.notify_workbench(cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                Button::new(a, "des-zm-fit", "Fit")
+                                    .variant(if self.design_zoom == "fit" {
+                                        ButtonVariant::Secondary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    })
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.design_zoom = "fit";
+                                        app.notify_workbench(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(a, "des-zm-100", "100%")
+                                    .variant(if self.design_zoom == "100%" {
+                                        ButtonVariant::Secondary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    })
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.design_zoom = "100%";
+                                        app.notify_workbench(cx);
+                                    })),
+                            ),
+                    ),
             );
 
         if self.active_session.designs.is_empty() {
@@ -2127,6 +2504,31 @@ impl RedcodeDesktop {
                                                 }
                                             }))
                                         })
+                                        .child({
+                                            let title_note = d.title.clone().unwrap_or_else(|| d.id.clone());
+                                            let vp = self.design_viewport;
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("design-ann-{idx}")),
+                                                "Annotate → Composer",
+                                            )
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                app.add_composer_comment(
+                                                    crate::composer::ComposerCommentChip {
+                                                        id: format!("design-{idx}"),
+                                                        origin: "design".into(),
+                                                        label: format!("Design ({vp}): {title_note}"),
+                                                        comment: format!(
+                                                            "Feedback on design \"{title_note}\" ({vp} viewport):"
+                                                        ),
+                                                        path: None,
+                                                    },
+                                                    cx,
+                                                );
+                                            }))
+                                        })
                                         .when_some(url, |row, u| {
                                             row.child(
                                                 Button::new(
@@ -2152,9 +2554,28 @@ impl RedcodeDesktop {
     }
 
     // ---------- 12. browser ----------
-    fn render_ext_browser(&self, a: &Appearance, _cx: &mut Context<Self>) -> AnyElement {
+    fn render_ext_browser(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let url = self.client.endpoint().url.clone();
+        let can_back = self.browser_history_cursor.is_some_and(|c| c > 0);
+        let can_fwd = self
+            .browser_history_cursor
+            .is_some_and(|c| c + 1 < self.browser_history.len());
+        let mut hist_chips = div().flex().flex_wrap().gap(px(4.));
+        for (idx, u) in self.browser_history.iter().rev().take(8).enumerate() {
+            let target = u.clone();
+            hist_chips = hist_chips.child(
+                Button::new(
+                    a,
+                    SharedString::from(format!("br-hist-{idx}")),
+                    truncate_chars(u, 36),
+                )
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Sm)
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.browser_navigate(target.clone(), window, cx);
+                })),
+            );
+        }
         div()
             .id("ext-browser-scroll")
             .size_full()
@@ -2163,24 +2584,92 @@ impl RedcodeDesktop {
             .flex()
             .flex_col()
             .gap(s.gap_md())
-            .child(Heading::new(a, "Browser Automation & Preview").level(3))
+            .child(Heading::new(a, "Browser Preview & Page Notes").level(3))
             .child(
                 Card::new(a)
+                    .child(Eyebrow::new(a, "URL Bar & Navigation"))
                     .child(
-                        Text::new(
-                            a,
-                            "Open the RedCode web interface or live preview directly in your system browser.",
-                        )
-                        .role(TextRole::Body)
-                        .muted(true),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(icon_button(
+                                a,
+                                "br-back",
+                                RcIcon::ArrowLeft,
+                                "Back",
+                                false,
+                                !can_back,
+                                cx.listener(|app, _, window, cx| {
+                                    app.browser_step_history(-1, window, cx);
+                                }),
+                            ))
+                            .child(icon_button(
+                                a,
+                                "br-fwd",
+                                RcIcon::ArrowRight,
+                                "Forward",
+                                false,
+                                !can_fwd,
+                                cx.listener(|app, _, window, cx| {
+                                    app.browser_step_history(1, window, cx);
+                                }),
+                            ))
+                            .child(div().flex_1().min_w_0().child(a.field(
+                                "br-url-input",
+                                &self.browser_url_input,
+                                "URL",
+                            )))
+                            .child(
+                                Button::new(a, "btn-open-browser-ui", "Open ↗")
+                                    .variant(ButtonVariant::Primary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        let u = app.browser_url_input.read(cx).value().to_string();
+                                        app.browser_navigate(u, window, cx);
+                                    })),
+                            ),
                     )
+                    .when(!self.browser_history.is_empty(), |c| c.child(hist_chips)),
+            )
+            .child(
+                Card::new(a)
+                    .child(Eyebrow::new(a, "Attach Page Note to Composer"))
                     .child(
-                        Button::new(a, "btn-open-browser-ui", format!("Open {url}"))
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Sm)
-                            .on_click(move |_, _, cx| {
-                                cx.open_url(&url);
-                            }),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(div().flex_1().min_w_0().child(a.field(
+                                "br-note-input",
+                                &self.browser_note_input,
+                                "Page note",
+                            )))
+                            .child(
+                                Button::new(a, "br-note-attach", "Attach")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        let note = app.browser_note_input.read(cx).value().trim().to_owned();
+                                        let cur_url = app.browser_url_input.read(cx).value().trim().to_owned();
+                                        if !note.is_empty() {
+                                            app.browser_note_input
+                                                .update(cx, |st, cx| st.set_value("", window, cx));
+                                            app.add_composer_comment(
+                                                crate::composer::ComposerCommentChip {
+                                                    id: format!("browser-{}", app.composer_comments.len() + 1),
+                                                    origin: "browser".into(),
+                                                    label: format!("Page: {}", truncate_chars(&cur_url, 32)),
+                                                    comment: format!("[{cur_url}] {note}"),
+                                                    path: None,
+                                                },
+                                                cx,
+                                            );
+                                            app.status_banner = Some("Attached browser note to Composer.".into());
+                                            cx.notify();
+                                        }
+                                    })),
+                            ),
                     ),
             )
             .into_any_element()
@@ -2217,6 +2706,29 @@ impl RedcodeDesktop {
             .child(props)
             .child(self.render_https_tunnel_card(a, cx))
             .child(
+                Card::new(a)
+                    .child(Eyebrow::new(a, "Custom HTTPS Relay URL"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(div().flex_1().min_w_0().child(a.field(
+                                "pair-relay-url",
+                                &self.relay_url_input,
+                                "Relay URL",
+                            )))
+                            .child(
+                                Button::new(a, "pair-relay-apply", "Configure Relay")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.configure_custom_relay_action(window, cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
                 Button::new(a, "btn-create-pair-code", "Generate Pairing Code (/api/pair)")
                     .variant(ButtonVariant::Primary)
                     .size(ControlSize::Sm)
@@ -2232,14 +2744,30 @@ impl RedcodeDesktop {
                     .child(Eyebrow::new(a, "Active Pairing Code"))
                     .child(Text::new(a, code.clone()).role(TextRole::Code))
                     .child(
-                        Button::new(a, "btn-copy-pair-code", "Copy Code")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy_code.clone()));
-                                app.status_banner = Some("Pairing code copied.".into());
-                                cx.notify();
-                            })),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(
+                                Button::new(a, "btn-copy-pair-code", "Copy Code")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copy_code.clone(),
+                                        ));
+                                        app.status_banner = Some("Pairing code copied.".into());
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new(a, "btn-cancel-pair-code", "Cancel Code")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.cancel_active_pairing_code(window, cx);
+                                    })),
+                            ),
                     ),
             );
         }
@@ -2361,7 +2889,7 @@ impl RedcodeDesktop {
     // ---------- 15. ssh ----------
     fn render_ext_ssh(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        div()
+        let mut root = div()
             .id("ext-ssh-scroll")
             .size_full()
             .overflow_y_scroll()
@@ -2369,34 +2897,117 @@ impl RedcodeDesktop {
             .flex()
             .flex_col()
             .gap(s.gap_md())
-            .child(Heading::new(a, "SSH & Remote Tunnels").level(3))
+            .child(Heading::new(a, "SSH Targets & Remote Tunnels").level(3))
             .child(
-                Text::new(
-                    a,
-                    "Connect remote hosts over SSH port-forwarding or outbound reverse tunnels (K8s/NAT).",
-                )
-                .role(TextRole::Caption)
-                .muted(true),
-            )
-            .child(CodeBlock::new(
-                a,
-                "ssh-tunnel-snippet",
-                "ssh -L 35555:127.0.0.1:35555 user@remote-host\n# Then connect Redcode Desktop to http://127.0.0.1:35555",
-            ))
-            .child(
-                Button::new(a, "btn-ssh-open-servers", "Manage Multi-Server Profiles")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.page = crate::state::Page::Connection;
-                        app.select_settings_section(
-                            crate::state::SettingsSection::Servers,
-                            window,
-                            cx,
-                        );
-                    })),
-            )
-            .into_any_element()
+                Card::new(a)
+                    .child(Eyebrow::new(a, "Add SSH Target"))
+                    .child(a.field("ssh-label", &self.ssh_label_input, "Label"))
+                    .child(a.field("ssh-host", &self.ssh_host_input, "Host / IP"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(s.gap_sm())
+                            .child(div().flex_1().child(a.field(
+                                "ssh-user",
+                                &self.ssh_user_input,
+                                "User",
+                            )))
+                            .child(div().w(px(90.)).child(a.field(
+                                "ssh-port",
+                                &self.ssh_port_input,
+                                "Port",
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(s.gap_sm())
+                            .child(
+                                Button::new(a, "btn-ssh-add", "+ Save SSH Target")
+                                    .variant(ButtonVariant::Primary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.add_ssh_target_from_inputs(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(
+                                    a,
+                                    "btn-ssh-open-servers",
+                                    "Multi-Server Profiles",
+                                )
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.page = crate::state::Page::Connection;
+                                    app.select_settings_section(
+                                        crate::state::SettingsSection::Servers,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                            ),
+                    ),
+            );
+
+        for (idx, t) in self.ssh_targets.iter().enumerate() {
+            let cmd = format!(
+                "ssh -p {} -L 35555:127.0.0.1:35555 {}@{}",
+                t.port, t.user, t.host
+            );
+            let cmd_copy = cmd.clone();
+            let tid_rm = t.id.clone();
+            root = root.child(
+                Card::new(a)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(
+                                Text::new(a, format!("{} ({}@{}:{})", t.label, t.user, t.host, t.port))
+                                    .role(TextRole::Caption)
+                                    .medium(true),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("ssh-copy-{idx}")),
+                                            "Copy Tunnel",
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.copy_text(cmd_copy.clone(), "SSH tunnel command", cx);
+                                        })),
+                                    )
+                                    .child(icon_button(
+                                        a,
+                                        SharedString::from(format!("ssh-rm-{idx}")),
+                                        RcIcon::Trash,
+                                        "Remove SSH target",
+                                        false,
+                                        false,
+                                        cx.listener(move |app, _, _, cx| {
+                                            app.remove_ssh_target(&tid_rm, cx);
+                                        }),
+                                    )),
+                            ),
+                    )
+                    .child(CodeBlock::new(
+                        a,
+                        SharedString::from(format!("ssh-cmd-{idx}")),
+                        cmd,
+                    )),
+            );
+        }
+        root.into_any_element()
     }
 
     // ---------- 16. wsl ----------
@@ -2430,13 +3041,13 @@ impl RedcodeDesktop {
     }
 
     // ---------- 17. updater ----------
-    fn render_ext_updater(&self, a: &Appearance) -> AnyElement {
+    fn render_ext_updater(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
         let daemon_ver = match &self.connection {
             crate::state::ConnectionState::Connected(info) => info.version.clone(),
             _ => "Disconnected".into(),
         };
-        div()
+        let mut root = div()
             .id("ext-updater-scroll")
             .size_full()
             .overflow_y_scroll()
@@ -2449,16 +3060,65 @@ impl RedcodeDesktop {
                 PropertyPanel::new(a)
                     .title("Build & Channel")
                     .property("Client", "redcode-desktop-gpui 0.1.0 (Rust / GPUI)")
-                    .property("Design System", "@reddb-io/design-system v2026.12.22")
+                    .property("Design System", "@reddb-io/design-system v2026.12.30")
                     .property("Daemon Version", daemon_ver)
                     .property("Channel", "Local workspace build"),
             )
-            .into_any_element()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(s.gap_sm())
+                    .child(
+                        Button::new(a, "btn-upd-check", "Check for Updates")
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.check_for_desktop_updates(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(
+                            a,
+                            "btn-upd-notes",
+                            if self.updater_notes_open {
+                                "Hide What's New"
+                            } else {
+                                "What's New"
+                            },
+                        )
+                        .variant(ButtonVariant::Secondary)
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.updater_notes_open = !app.updater_notes_open;
+                            app.notify_workbench(cx);
+                        })),
+                    ),
+            );
+        if let Some(ref st) = self.updater_check_status {
+            root = root.child(
+                Text::new(a, st.clone())
+                    .role(TextRole::Caption)
+                    .muted(true),
+            );
+        }
+        if self.updater_notes_open {
+            root = root.child(
+                Card::new(a)
+                    .child(Eyebrow::new(a, "Release Notes — Native Rust/GPUI Desktop"))
+                    .child(Text::new(
+                        a,
+                        "• Native GPUI Fast engine (~2.2 ms scroll, ~48 MB RAM, 0% idle CPU)\n• Full Home Dashboard charts, 18 Workbench extensions, 12 Agents Hub views, and 16 Settings pages\n• Design System v2026.12.30 with zero-allocation SVG assets and full dark/light tokens",
+                    ).role(TextRole::Caption)),
+            );
+        }
+        root.into_any_element()
     }
 
     // ---------- 18. microsoft-office ----------
-    fn render_ext_office(&self, a: &Appearance, _cx: &mut Context<Self>) -> AnyElement {
+    fn render_ext_office(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
+        let ws_dir = self.active_directory(cx);
         let office_files: Vec<_> = self
             .project_files
             .iter()
@@ -2487,11 +3147,69 @@ impl RedcodeDesktop {
                     .description("Workspace .docx, .xlsx, .pptx, and .csv files appear here."),
             );
         } else {
-            for f in office_files.into_iter().take(20) {
+            for (idx, f) in office_files.into_iter().take(25).enumerate() {
+                let p_prev = f.path.clone();
+                let p_os = if std::path::Path::new(&f.path).is_absolute() {
+                    f.path.clone()
+                } else {
+                    std::path::PathBuf::from(&ws_dir)
+                        .join(&f.path)
+                        .display()
+                        .to_string()
+                };
                 root = root.child(
-                    Card::new(a).child(Text::new(a, f.path.clone()).role(TextRole::Code)),
+                    Card::new(a).padding(CardPadding::Sm).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(Text::new(a, f.path.clone()).role(TextRole::Code))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("off-prev-{idx}")),
+                                            "Preview",
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.open_office_file_preview(
+                                                p_prev.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("off-os-{idx}")),
+                                            "Open in OS",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.open_path_in_app("explorer", &p_os, cx);
+                                        })),
+                                    ),
+                            ),
+                    ),
                 );
             }
+        }
+        if let (Some(sel), Some(content)) = (
+            self.office_selected_file.as_ref(),
+            self.office_preview_content.as_ref(),
+        ) {
+            root = root
+                .child(Eyebrow::new(a, format!("Preview · {sel}")))
+                .child(self.render_rich_file_preview(a, sel, content, &ws_dir));
         }
         root.into_any_element()
     }

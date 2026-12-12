@@ -179,17 +179,45 @@ pub fn render_canonical_timeline_entry(
     let entry_id = SharedString::from(format!("tl-entry-{}", canonical_entry_key(&entry)));
 
     let inner: AnyElement = match entry {
-        CanonicalTimelineEntry::User { id, text } => {
+        CanonicalTimelineEntry::User {
+            id,
+            text,
+            attachments,
+            comments,
+        } => {
             let sid_rev = session.id.clone();
             let mid_rev = id.clone();
             let txt_rev = text.clone();
             let txt_copy = text.clone();
+            let has_chips = !attachments.is_empty() || !comments.is_empty();
+            let mut chips_row = div().pl(px(16.)).flex().flex_wrap().gap(px(4.));
+            for (idx, att) in attachments.iter().enumerate() {
+                chips_row = chips_row.child(
+                    Badge::new(
+                        a,
+                        SharedString::from(format!("u-att-{id}-{idx}")),
+                        format!("📎 {}", truncate_chars(att, 36)),
+                    )
+                    .tone(Tone::Neutral),
+                );
+            }
+            for (idx, cmt) in comments.iter().enumerate() {
+                chips_row = chips_row.child(
+                    Badge::new(
+                        a,
+                        SharedString::from(format!("u-cmt-{id}-{idx}")),
+                        format!("💬 {}", truncate_chars(cmt, 44)),
+                    )
+                    .tone(Tone::Info),
+                );
+            }
             div()
                 .w_full()
                 .py(px(4.))
                 .flex()
                 .flex_col()
                 .gap(px(4.))
+                .when(has_chips, |col| col.child(chips_row))
                 .child(
                     div()
                         .w_full()
@@ -934,6 +962,8 @@ mod tests {
         let user = CanonicalTimelineEntry::User {
             id: "u1".into(),
             text: "Refactor Cargo Workspace".into(),
+            attachments: Vec::new(),
+            comments: Vec::new(),
         };
         assert!(canonical_entry_matches(&user, "cargo"));
         assert!(!canonical_entry_matches(&user, "python"));

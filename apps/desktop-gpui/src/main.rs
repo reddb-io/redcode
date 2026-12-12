@@ -40,7 +40,7 @@ use app::{
     JumpTab8, JumpTab9, NavigateBack, NavigateForward, NewDraftSession, NextTab, OpenProjectFolder,
     OpenSettings, PrevTab, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop, RefreshAll,
     ReopenClosedTab, SendPrompt, SendPromptAlternate, ToggleAutoApprove, ToggleSidebar,
-    ToggleThreadSearch, ToggleWorkbench,
+    ToggleThreadSearch, ToggleWorkbench, ZoomIn, ZoomOut, ZoomReset,
 };
 use persistence::load_prefs_async;
 use redcode_app::shell::commands::keys::{Keybind, parse_keybind_for_platform};
@@ -291,6 +291,9 @@ pub fn apply_keybindings(custom: &BTreeMap<String, String>, cx: &mut App) {
             &["alt-down"],
             || Box::new(PromptHistoryNext),
         ),
+        ("zoom_in", &["ctrl-=", "cmd-=", "ctrl-+", "cmd-+"], || Box::new(ZoomIn)),
+        ("zoom_out", &["ctrl--", "cmd--"], || Box::new(ZoomOut)),
+        ("zoom_reset", &["ctrl-0", "cmd-0"], || Box::new(ZoomReset)),
         (
             "interrupt_session",
             &["escape"],

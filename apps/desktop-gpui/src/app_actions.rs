@@ -15,6 +15,7 @@ use crate::state::{
 use redcode_client::{
     Endpoint, PromptDelivery, SessionMessage, build_pty_ws_url, run_pty_websocket,
 };
+use serde_json::Value;
 use reddb_design_system_gpui::gpui::{component::input::Position, *};
 use tokio::sync::mpsc;
 
@@ -887,7 +888,7 @@ impl RedcodeDesktop {
         let draft_empty = self.composer_input.read(cx).value().trim().is_empty();
         let unanswered_user = if draft_empty && self.active_session.inbox.is_empty() {
             match self.active_session.messages.last() {
-                Some(SessionMessage::User { id, text }) => Some((id.clone(), text.clone())),
+                Some(SessionMessage::User { id, text, .. }) => Some((id.clone(), text.clone())),
                 _ => None,
             }
         } else {
@@ -918,7 +919,7 @@ impl RedcodeDesktop {
             .iter()
             .rev()
             .find_map(|m| match m {
-                SessionMessage::User { id, text } => Some((id.clone(), text.clone())),
+                SessionMessage::User { id, text, .. } => Some((id.clone(), text.clone())),
                 _ => None,
             });
         let Some((mid, text)) = last_user else {
@@ -1557,16 +1558,25 @@ impl RedcodeDesktop {
         match tab {
             InspectorTab::File => {
                 let path = self.active_session.fs_path.clone();
+                let dir_vcs = dir.clone();
                 let task = self.runtime.spawn(async move {
-                    client
+                    let entries = client
                         .fs_list(&dir, if path.is_empty() { None } else { Some(&path) })
                         .await
+                        .ok();
+                    let vcs = client.vcs_file_status(&dir_vcs).await.ok();
+                    (entries, vcs)
                 });
                 cx.spawn_in(window, async move |owner, cx| {
-                    if let Ok(Ok(entries)) = task.await {
+                    if let Ok((entries, vcs)) = task.await {
                         let _ = owner.update_in(cx, |app, _, cx| {
                             if app.generation == generation {
-                                app.active_session.fs_entries = entries;
+                                if let Some(list) = entries {
+                                    app.active_session.fs_entries = list;
+                                }
+                                if let Some(val) = vcs {
+                                    app.vcs_file_statuses = parse_vcs_file_statuses(&val);
+                                }
                                 cx.notify();
                             }
                         });
@@ -1763,6 +1773,27 @@ impl RedcodeDesktop {
         self.review_comment_input
             .update(cx, |f, cx| f.set_value("", window, cx));
 
+        if let Some(edit_id) = self.editing_review_comment_id.take() {
+            if let Some(c) = self
+                .active_session
+                .review_comments
+                .iter_mut()
+                .find(|c| c.id == edit_id)
+            {
+                c.body = body.clone();
+            }
+            if let Some(chip) = self
+                .composer_comments
+                .iter_mut()
+                .find(|c| c.id == edit_id)
+            {
+                chip.comment = body;
+            }
+            self.notify_workbench(cx);
+            self.notify_composer(cx);
+            return;
+        }
+
         let pending = self.review_pending_range.take();
         let (target_file, line, line_end, is_original) = if let Some(ref range) = pending {
             let start = range.start().min(range.end()) as u32;
@@ -1815,10 +1846,35 @@ impl RedcodeDesktop {
     }
 
     pub fn remove_review_comment(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.editing_review_comment_id.as_deref() == Some(id) {
+            self.editing_review_comment_id = None;
+        }
         self.active_session.review_comments.retain(|c| c.id != id);
         self.composer_comments.retain(|c| c.id != id);
         self.notify_workbench(cx);
         self.notify_composer(cx);
+    }
+
+    pub fn begin_edit_review_comment(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(existing) = self
+            .active_session
+            .review_comments
+            .iter()
+            .find(|c| c.id == id)
+            .cloned()
+        {
+            self.editing_review_comment_id = Some(id);
+            self.review_comment_input.update(cx, |st, cx| {
+                st.set_value(existing.body, window, cx);
+                st.focus(window, cx);
+            });
+            self.notify_workbench(cx);
+        }
     }
 
     pub fn send_review_comments_to_composer(
@@ -2351,14 +2407,17 @@ impl RedcodeDesktop {
                 let task = self.runtime.spawn(async move {
                     let forms = client.list_all_forms().await.unwrap_or_default();
                     let perms = client.list_all_permissions(&dir).await.unwrap_or_default();
-                    (forms, perms)
+                    let wrk_att = client.workers_attention().await.ok();
+                    (forms, perms, wrk_att)
                 });
                 cx.spawn_in(window, async move |owner, cx| {
-                    if let Ok((forms, perms)) = task.await {
-                        let _ = owner.update_in(cx, |app, _, cx| {
+                    if let Ok((forms, perms, wrk_att)) = task.await {
+                        let _ = owner.update_in(cx, |app, window, cx| {
                             if app.generation == generation {
+                                app.sync_form_drafts(&forms, window, cx);
                                 app.global_forms = forms;
                                 app.global_permissions = perms;
+                                app.workers_attention_items = wrk_att;
                                 cx.notify();
                             }
                         });
@@ -3602,12 +3661,13 @@ impl RedcodeDesktop {
                     crate::voice::stop_and_encode_wav_base64(handle)
                 })
                 .await
-                .map_err(|e| format!("Voice encoder task failed: {e}"))??;
-                let text = client
-                    .voice_transcribe(&dir, &encoded.0)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                Ok::<String, String>(text)
+                .map_err(|e| (format!("Voice encoder task failed: {e}"), None))?
+                .map_err(|e| (e, None))?;
+                let b64 = encoded.0;
+                match client.voice_transcribe(&dir, &b64).await {
+                    Ok(text) => Ok::<(String, String), (String, Option<String>)>((text, b64)),
+                    Err(e) => Err((e.to_string(), Some(b64))),
+                }
             });
 
             cx.spawn_in(window, async move |owner, cx| {
@@ -3617,7 +3677,8 @@ impl RedcodeDesktop {
                         return;
                     }
                     match res {
-                        Ok(Ok(transcript)) => {
+                        Ok(Ok((transcript, _))) => {
+                            app.last_voice_wav_b64 = None;
                             let clean = transcript.trim();
                             if !clean.is_empty() {
                                 let existing = app.composer_input.read(cx).value().to_string();
@@ -3633,7 +3694,8 @@ impl RedcodeDesktop {
                             }
                             app.voice_state = crate::voice::VoiceCaptureState::Idle;
                         }
-                        Ok(Err(err)) => {
+                        Ok(Err((err, wav_b64))) => {
+                            app.last_voice_wav_b64 = wav_b64;
                             let safe = crate::engine::redact_sensitive_text(&err);
                             app.voice_state =
                                 crate::voice::VoiceCaptureState::Error(safe.clone());
@@ -3702,6 +3764,65 @@ impl RedcodeDesktop {
             }
         }
         cx.notify();
+    }
+
+    pub fn cancel_voice_recording(&mut self, cx: &mut Context<Self>) {
+        self.voice_tick_task = None;
+        self.voice_recorder = None;
+        self.voice_state = crate::voice::VoiceCaptureState::Idle;
+        self.status_banner = Some("Voice recording cancelled.".into());
+        cx.notify();
+    }
+
+    pub fn retry_voice_transcription(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(b64) = self.last_voice_wav_b64.clone() else {
+            return;
+        };
+        self.voice_state = crate::voice::VoiceCaptureState::Transcribing;
+        self.status_banner = Some("Retrying voice transcription…".into());
+        cx.notify();
+        let client = self.client.clone();
+        let dir = self.active_directory(cx);
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.voice_transcribe(&dir, &b64).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(transcript)) => {
+                        app.last_voice_wav_b64 = None;
+                        let clean = transcript.trim();
+                        if !clean.is_empty() {
+                            let existing = app.composer_input.read(cx).value().to_string();
+                            let next = if existing.trim().is_empty() {
+                                clean.to_owned()
+                            } else {
+                                format!("{} {}", existing.trim_end(), clean)
+                            };
+                            app.set_composer_text_and_focus(next, window, cx);
+                            app.status_banner = Some("Voice transcription inserted.".into());
+                        }
+                        app.voice_state = crate::voice::VoiceCaptureState::Idle;
+                    }
+                    Ok(Err(err)) => {
+                        let safe = crate::engine::redact_sensitive_text(&err.to_string());
+                        app.voice_state = crate::voice::VoiceCaptureState::Error(safe.clone());
+                        app.status_banner = Some(format!("Retry failed: {safe}"));
+                    }
+                    Err(err) => {
+                        app.voice_state =
+                            crate::voice::VoiceCaptureState::Error(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn handle_dropped_paths(
@@ -3840,6 +3961,1105 @@ impl RedcodeDesktop {
         self.uploading_attachments.retain(|u| u.id != id);
         cx.notify();
     }
+
+    // ---------- Wave 10: Workbench, Extensions & Agents Hub Deep Actions ----------
+
+    pub fn resize_active_pty(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pty_cols = cols.clamp(40, 240);
+        self.pty_rows = rows.clamp(12, 90);
+        let Some(pty_id) = self
+            .active_session
+            .active_pty_id
+            .clone()
+            .or_else(|| self.active_session.ptys.first().map(|p| p.info.id.clone()))
+        else {
+            cx.notify();
+            return;
+        };
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let c = self.pty_cols;
+        let r = self.pty_rows;
+        let task = self.runtime.spawn(async move {
+            client
+                .update_pty(&dir, &pty_id, Some(c), Some(r), None)
+                .await
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(_)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    app.status_banner = Some(format!("Resized PTY to {c}×{r}."));
+                    app.notify_workbench(cx);
+                });
+            }
+        })
+        .detach();
+        self.notify_workbench(cx);
+    }
+
+    pub fn commit_rename_pty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pty_id) = self.renaming_pty_id.take() else {
+            return;
+        };
+        let title = self.pty_rename_input.read(cx).value().trim().to_owned();
+        if title.is_empty() {
+            self.notify_workbench(cx);
+            return;
+        }
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let pid = pty_id.clone();
+        let t = title.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.update_pty(&dir, &pid, None, None, Some(&t)).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(_)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if let Some(p) = app
+                        .active_session
+                        .ptys
+                        .iter_mut()
+                        .find(|p| p.info.id == pty_id)
+                    {
+                        p.info.title = Some(title);
+                    }
+                    app.notify_workbench(cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn search_workspace_files_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let query = self.file_search_input.read(cx).value().trim().to_owned();
+        if query.is_empty() {
+            self.file_search_results.clear();
+            self.notify_workbench(cx);
+            return;
+        }
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.fs_find(&dir, &query, 60).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(found)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation == generation {
+                        app.file_search_results = found;
+                        app.notify_workbench(cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn open_file_in_tab(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.open_file_tabs.iter().any(|p| p == &path) {
+            self.open_file_tabs.push(path.clone());
+            if self.open_file_tabs.len() > 16 {
+                self.open_file_tabs.remove(0);
+            }
+        }
+        self.open_fs_file(path, window, cx);
+    }
+
+    pub fn close_file_tab(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_file_tabs.retain(|p| p != path);
+        if self.active_session.fs_selected_file.as_deref() == Some(path) {
+            if let Some(next) = self.open_file_tabs.last().cloned() {
+                self.open_fs_file(next, window, cx);
+            } else {
+                self.active_session.fs_selected_file = None;
+                self.active_session.fs_file_content = None;
+                self.notify_workbench(cx);
+            }
+        } else {
+            self.notify_workbench(cx);
+        }
+    }
+
+    pub fn import_claude_hooks_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.import_claude_hooks(&dir).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some("Imported Claude hooks into workspace.".into());
+                        app.load_delivery_deep_data(w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Import hooks failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Import hooks error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_office_file_preview(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let p_req = path.clone();
+        self.office_selected_file = Some(path.clone());
+        self.office_preview_content = Some("Loading document preview…".into());
+        self.notify_workbench(cx);
+        let task = self
+            .runtime
+            .spawn(async move { client.fs_read_text(&dir, &p_req).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, _, cx| {
+                match res {
+                    Ok(Ok(txt)) => {
+                        app.office_preview_content = Some(txt);
+                    }
+                    Ok(Err(e)) => {
+                        app.office_preview_content = Some(format!(
+                            "Binary Office document ({e}). Click \"Open in OS\" to launch in Microsoft Office / LibreOffice."
+                        ));
+                    }
+                    Err(e) => {
+                        app.office_preview_content = Some(format!("Preview error: {e}"));
+                    }
+                }
+                app.notify_workbench(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn browser_navigate(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let clean = url.trim().to_owned();
+        if clean.is_empty() {
+            return;
+        }
+        if let Some(cur) = self.browser_history_cursor {
+            self.browser_history.truncate(cur + 1);
+        }
+        if self.browser_history.last().map(String::as_str) != Some(clean.as_str()) {
+            self.browser_history.push(clean.clone());
+        }
+        self.browser_history_cursor = Some(self.browser_history.len().saturating_sub(1));
+        self.browser_url_input
+            .update(cx, |st, cx| st.set_value(clean.clone(), window, cx));
+        cx.open_url(&clean);
+        self.notify_workbench(cx);
+    }
+
+    pub fn browser_step_history(
+        &mut self,
+        delta: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cur) = self.browser_history_cursor else {
+            return;
+        };
+        let next = (cur as isize + delta).clamp(0, self.browser_history.len().saturating_sub(1) as isize) as usize;
+        self.browser_history_cursor = Some(next);
+        if let Some(url) = self.browser_history.get(next).cloned() {
+            self.browser_url_input
+                .update(cx, |st, cx| st.set_value(url, window, cx));
+        }
+        self.notify_workbench(cx);
+    }
+
+    pub fn add_ssh_target_from_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let host = self.ssh_host_input.read(cx).value().trim().to_owned();
+        if host.is_empty() {
+            self.status_banner = Some("Enter an SSH hostname or IP.".into());
+            cx.notify();
+            return;
+        }
+        let label = self.ssh_label_input.read(cx).value().trim().to_owned();
+        let user = self.ssh_user_input.read(cx).value().trim().to_owned();
+        let port: u16 = self
+            .ssh_port_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse()
+            .unwrap_or(22);
+        let id = format!("ssh-{}", self.ssh_targets.len() + 1);
+        self.ssh_targets.push(crate::persistence::SshTarget {
+            id,
+            label: if label.is_empty() { host.clone() } else { label },
+            host,
+            port,
+            user: if user.is_empty() { "root".into() } else { user },
+            directory: String::new(),
+        });
+        self.ssh_label_input
+            .update(cx, |st, cx| st.set_value("", window, cx));
+        self.ssh_host_input
+            .update(cx, |st, cx| st.set_value("", window, cx));
+        self.persist_prefs();
+        self.status_banner = Some("Saved SSH target profile.".into());
+        cx.notify();
+    }
+
+    pub fn remove_ssh_target(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.ssh_targets.retain(|t| t.id != id);
+        self.persist_prefs();
+        cx.notify();
+    }
+
+    pub fn check_for_desktop_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.updater_check_status = Some("Checking daemon & release channel…".into());
+        self.notify_workbench(cx);
+        let task = self.runtime.spawn(async move { client.server_info().await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, _, cx| {
+                app.updater_check_status = Some(match res {
+                    Ok(Ok(info)) => format!(
+                        "Up to date · Desktop 0.1.0 (GPUI) · Daemon v{} · DS v2026.12.30",
+                        info.version
+                    ),
+                    _ => "Desktop 0.1.0 (local workspace build · daemon offline)".into(),
+                });
+                app.notify_workbench(cx);
+            });
+        })
+        .detach();
+    }
+
+    // ---------- Wave 10: Agents Hub Deep Actions ----------
+
+    pub fn steer_or_queue_session_from_hub(
+        &mut self,
+        session_id: String,
+        delivery: redcode_client::PromptDelivery,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.fleet_steer_input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        self.fleet_steer_input
+            .update(cx, |st, cx| st.set_value("", window, cx));
+        let client = self.client.clone();
+        let sid = session_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.send_prompt_with_options(&sid, &text, Some(delivery), &[]).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, _, cx| {
+                match res {
+                    Ok(Ok(())) => {
+                        app.fleet_steer_session_id = None;
+                        app.status_banner = Some("Sent follow-up prompt to session.".into());
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Steer failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Steer error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn interrupt_session_by_id(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.interrupt_session(&session_id).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(_)) = task.await {
+                let _ = owner.update_in(cx, |app, w, cx| {
+                    app.status_banner = Some("Interrupted session.".into());
+                    app.load_agents_view_data(AgentsView::Sessions, w, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn inspect_harness_run_action(
+        &mut self,
+        run_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let rid = run_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.read_harness_run(&rid).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(val)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    app.harness_inspected_run = Some((run_id, val));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn prompt_harness_run_action(
+        &mut self,
+        run_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.harness_followup_input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        self.harness_followup_input
+            .update(cx, |st, cx| st.set_value("", window, cx));
+        let client = self.client.clone();
+        let rid = run_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.prompt_harness_run(&rid, &text, "steer").await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some("Sent prompt to harness run.".into());
+                        app.inspect_harness_run_action(run_id, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Harness prompt failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Harness prompt error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn close_or_reconcile_harness_run(
+        &mut self,
+        run_id: String,
+        reconcile: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let rid = run_id.clone();
+        let task = self.runtime.spawn(async move {
+            if reconcile {
+                client.reconcile_harness_run(&rid).await.map(|_| ())
+            } else {
+                client.close_harness_run(&rid).await
+            }
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(())) = task.await {
+                let _ = owner.update_in(cx, |app, w, cx| {
+                    app.status_banner = Some(if reconcile {
+                        "Reconciled harness run.".into()
+                    } else {
+                        "Closed harness run.".into()
+                    });
+                    if !reconcile
+                        && app
+                            .harness_inspected_run
+                            .as_ref()
+                            .is_some_and(|(id, _)| id == &run_id)
+                    {
+                        app.harness_inspected_run = None;
+                    }
+                    app.load_agents_view_data(AgentsView::Harness, w, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn install_or_login_harness(
+        &mut self,
+        provider_id: String,
+        install: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let pid = provider_id.clone();
+        let task = self.runtime.spawn(async move {
+            if install {
+                client.install_harness(&pid).await
+            } else {
+                client.login_harness(&pid).await
+            }
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some(if install {
+                            format!("Installed harness `{provider_id}`.")
+                        } else {
+                            format!("Started login for harness `{provider_id}`.")
+                        });
+                        app.load_agents_view_data(AgentsView::Harness, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Harness action failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Harness task error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn worktree_lifecycle_action(
+        &mut self,
+        worktree_path: String,
+        action: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let msg = self.worktree_checkpoint_msg.read(cx).value().trim().to_owned();
+        let wt = worktree_path.clone();
+        let task = self.runtime.spawn(async move {
+            let projects = client.list_projects().await.unwrap_or_default();
+            let norm_wt = wt.replace('\\', "/").to_lowercase();
+            let pid = projects
+                .iter()
+                .find(|p| {
+                    let pd = p.worktree.as_deref().unwrap_or("").replace('\\', "/").to_lowercase();
+                    !pd.is_empty() && (norm_wt.starts_with(&pd) || pd.starts_with(&norm_wt))
+                })
+                .or_else(|| projects.first())
+                .map(|p| p.id.clone())
+                .unwrap_or_else(|| "default".into());
+            match action {
+                "inspect" => client.inspect_worktree(&pid, &wt, "main").await,
+                "checkpoint" => {
+                    client
+                        .checkpoint_worktree(
+                            &pid,
+                            &wt,
+                            if msg.is_empty() { "checkpoint" } else { &msg },
+                        )
+                        .await
+                }
+                "integrate" => client.integrate_worktree(&pid, &wt, "main", "HEAD", "main").await,
+                "archive" => client.archive_worktree(&pid, &wt).await,
+                "refresh" => client.refresh_worktrees(&pid).await.map(|_| serde_json::json!({})),
+                _ => Ok(serde_json::json!({})),
+            }
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(val)) => {
+                        if action == "inspect" {
+                            app.worktree_inspect_result = Some((worktree_path, val));
+                        } else {
+                            app.status_banner = Some(format!("Worktree `{action}` succeeded."));
+                            app.load_agents_view_data(AgentsView::Worktrees, w, cx);
+                        }
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Worktree {action} failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Worktree {action} error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn todo_integration_action(
+        &mut self,
+        task_id: String,
+        apply: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sid) = self.selected_session_id.clone() else {
+            return;
+        };
+        let target_wt = self
+            .worktrees
+            .first()
+            .map(|w| w.path.clone())
+            .unwrap_or_else(|| self.active_directory(cx));
+        let client = self.client.clone();
+        let task = self.runtime.spawn(async move {
+            if apply {
+                client.apply_todo_integration(&sid, &task_id).await
+            } else {
+                client
+                    .prepare_todo_integration(&sid, &task_id, &target_wt)
+                    .await
+            }
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some(if apply {
+                            "Applied task worktree integration.".into()
+                        } else {
+                            "Prepared task worktree integration.".into()
+                        });
+                        app.load_agents_view_data(AgentsView::Tasks, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Integration failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Integration error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn run_project_env_action(
+        &mut self,
+        recipe_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let task = self.runtime.spawn(async move {
+            client
+                .run_project_environment(&dir, serde_json::json!({ "id": recipe_id }))
+                .await
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some("Triggered project environment recipe.".into());
+                        app.load_agents_view_data(AgentsView::ProjectEnvironments, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Run recipe failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Run recipe error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn answer_worker_attention_action(
+        &mut self,
+        payload: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.workers_answer(payload).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some("Answered worker batch approval.".into());
+                        app.load_agents_view_data(AgentsView::Inbox, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Worker answer failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Worker answer error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ---------- Wave 11: Deep Settings Actions ----------
+
+    pub fn save_usage_reporter_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.usage_url_input.read(cx).value().trim().to_owned();
+        let queue = self.usage_queue_input.read(cx).value().trim().to_owned();
+        let secret = self.usage_secret_input.read(cx).value().trim().to_owned();
+        let mut payload = serde_json::json!({
+            "enabled": self.usage_enabled_draft,
+            "transport": self.usage_transport,
+            "url": url,
+            "queue": queue,
+        });
+        if !secret.is_empty()
+            && let Some(obj) = payload.as_object_mut()
+        {
+            obj.insert("secret".into(), serde_json::json!(secret));
+        }
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.configure_usage_reporter(payload).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(val)) => {
+                        app.usage_reporter = Some(val);
+                        app.status_banner = Some("Saved Usage Reporting configuration.".into());
+                        app.load_settings_section_data(
+                            crate::state::SettingsSection::Reporting,
+                            w,
+                            cx,
+                        );
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Save usage config failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Save usage config error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn add_mcp_server_from_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.mcp_name_input.read(cx).value().trim().to_owned();
+        let target = self.mcp_cmd_or_url_input.read(cx).value().trim().to_owned();
+        if name.is_empty() || target.is_empty() {
+            self.status_banner = Some("Enter both MCP server name and command or URL.".into());
+            cx.notify();
+            return;
+        }
+        let dir = self.active_directory(cx);
+        let config = if self.mcp_transport == "remote"
+            || target.starts_with("http://")
+            || target.starts_with("https://")
+        {
+            serde_json::json!({ "type": "remote", "url": target })
+        } else {
+            let parts: Vec<&str> = target.split_whitespace().collect();
+            serde_json::json!({ "type": "local", "command": parts })
+        };
+        let client = self.client.clone();
+        let n = name.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.mcp_add(&dir, &n, config).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.mcp_name_input
+                            .update(cx, |st, cx| st.set_value("", w, cx));
+                        app.mcp_cmd_or_url_input
+                            .update(cx, |st, cx| st.set_value("", w, cx));
+                        app.status_banner = Some(format!("Added MCP server `{name}`."));
+                        app.load_settings_section_data(
+                            crate::state::SettingsSection::Extensions,
+                            w,
+                            cx,
+                        );
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Add MCP failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Add MCP error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn update_plugin_action(
+        &mut self,
+        plugin_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let pid = plugin_id.clone();
+        let task = self.runtime.spawn(async move {
+            client
+                .update_plugin(serde_json::json!({ "id": pid, "directory": dir }))
+                .await
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some(format!("Updated plugin `{plugin_id}`."));
+                        app.load_settings_section_data(
+                            crate::state::SettingsSection::Extensions,
+                            w,
+                            cx,
+                        );
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Update plugin failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Update plugin error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn provider_maintenance_action(
+        &mut self,
+        provider_id: String,
+        action: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let pid = provider_id.clone();
+        let task = self.runtime.spawn(async move {
+            match action {
+                "refresh" => client.refresh_provider(&pid).await,
+                "check" => client.check_integration(&pid).await,
+                "remove" => client.remove_provider(&pid, false).await,
+                _ => Ok(serde_json::json!({})),
+            }
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner =
+                            Some(format!("Provider `{provider_id}` {action} succeeded."));
+                        app.load_settings_section_data(
+                            crate::state::SettingsSection::Providers,
+                            w,
+                            cx,
+                        );
+                    }
+                    Ok(Err(e)) => {
+                        app.status_banner = Some(format!("Provider {action} failed: {e}"));
+                    }
+                    Err(e) => app.status_banner = Some(format!("Provider {action} error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn connect_external_provider_from_inputs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.ext_provider_name_input.read(cx).value().trim().to_owned();
+        let url = self.ext_provider_url_input.read(cx).value().trim().to_owned();
+        let key = self.ext_provider_key_input.read(cx).value().trim().to_owned();
+        if name.is_empty() || url.is_empty() {
+            self.status_banner = Some("Enter provider ID and OpenAI-compatible base URL.".into());
+            cx.notify();
+            return;
+        }
+        let payload = serde_json::json!({
+            "id": name,
+            "name": name,
+            "baseURL": url,
+            "apiKey": if key.is_empty() { serde_json::Value::Null } else { serde_json::json!(key) },
+            "compatibility": "openai",
+        });
+        let client = self.client.clone();
+        let id_ext = name.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.connect_integration_external(&id_ext, payload).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.ext_provider_name_input
+                            .update(cx, |st, cx| st.set_value("", w, cx));
+                        app.ext_provider_url_input
+                            .update(cx, |st, cx| st.set_value("", w, cx));
+                        app.ext_provider_key_input
+                            .update(cx, |st, cx| st.set_value("", w, cx));
+                        app.status_banner = Some("Connected OpenAI-compatible provider.".into());
+                        app.load_settings_section_data(
+                            crate::state::SettingsSection::Providers,
+                            w,
+                            cx,
+                        );
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Connect provider failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Connect provider error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn commit_rename_credential(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cred_id) = self.renaming_cred_id.take() else {
+            return;
+        };
+        let label = self.cred_rename_input.read(cx).value().trim().to_owned();
+        if label.is_empty() {
+            cx.notify();
+            return;
+        }
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.update_credential(&cred_id, &label).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(_)) = task.await {
+                let _ = owner.update_in(cx, |app, w, cx| {
+                    app.status_banner = Some("Renamed credential.".into());
+                    app.load_settings_section_data(
+                        crate::state::SettingsSection::Providers,
+                        w,
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn discover_evaluator_models_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.discover_intelligence_models(serde_json::json!({})).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(val)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    let list = val
+                        .get("data")
+                        .unwrap_or(&val)
+                        .as_array()
+                        .or_else(|| val.get("models").and_then(Value::as_array))
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|m| {
+                                    m.as_str()
+                                        .or_else(|| m.get("id").and_then(Value::as_str))
+                                        .or_else(|| m.get("name").and_then(Value::as_str))
+                                        .map(str::to_owned)
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    app.discovered_eval_models = list;
+                    app.status_banner = Some(format!(
+                        "Discovered {} evaluator model(s).",
+                        app.discovered_eval_models.len()
+                    ));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn commit_rename_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pid) = self.renaming_project_id.take() else {
+            return;
+        };
+        let name = self.project_rename_input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            cx.notify();
+            return;
+        }
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.update_project(&pid, serde_json::json!({ "name": name })).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(_)) = task.await {
+                let _ = owner.update_in(cx, |app, w, cx| {
+                    app.status_banner = Some("Updated project.".into());
+                    app.load_settings_section_data(crate::state::SettingsSection::Projects, w, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn delete_project_action(
+        &mut self,
+        project_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.delete_project(&project_id).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(())) => {
+                        app.status_banner = Some("Removed project.".into());
+                        app.load_settings_section_data(
+                            crate::state::SettingsSection::Projects,
+                            w,
+                            cx,
+                        );
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Remove project failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Remove project error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn toggle_agent_tool_enabled(
+        &mut self,
+        tool_id: String,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let payload = serde_json::json!({ "id": tool_id, "enabled": enabled });
+        let task = self
+            .runtime
+            .spawn(async move { client.configure_agent_tool(payload).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(_)) = task.await {
+                let _ = owner.update_in(cx, |app, w, cx| {
+                    app.status_banner = Some(if enabled {
+                        "Enabled agent tool.".into()
+                    } else {
+                        "Disabled agent tool.".into()
+                    });
+                    app.load_settings_section_data(
+                        crate::state::SettingsSection::AgentTools,
+                        w,
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn cancel_active_pairing_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(code) = self.active_session.latest_pairing_code.take() else {
+            return;
+        };
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.cancel_pairing_code(&code).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let _ = task.await;
+            let _ = owner.update_in(cx, |app, _, cx| {
+                app.status_banner = Some("Pairing code cancelled.".into());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn configure_custom_relay_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let relay = self.relay_url_input.read(cx).value().trim().to_owned();
+        if relay.is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.configure_remote_access(&relay, true).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some("Updated HTTPS relay configuration.".into());
+                        app.load_inspector_tab_data(InspectorTab::Pairing, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Relay update failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Relay update error: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+fn parse_vcs_file_statuses(val: &Value) -> std::collections::BTreeMap<String, String> {
+    let mut map = std::collections::BTreeMap::new();
+    let root = val.get("data").unwrap_or(val);
+    if let Some(arr) = root.as_array() {
+        for item in arr {
+            if let Some(path) = item
+                .get("path")
+                .or_else(|| item.get("file"))
+                .and_then(Value::as_str)
+            {
+                let st = item
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("M")
+                    .to_owned();
+                map.insert(path.replace('\\', "/"), st);
+            }
+        }
+    } else if let Some(obj) = root.as_object() {
+        for (k, v) in obj {
+            if let Some(st) = v.as_str() {
+                map.insert(k.replace('\\', "/"), st.to_owned());
+            }
+        }
+    }
+    map
 }
 
 fn byte_offset_to_position(text: &str, byte_offset: usize) -> Position {

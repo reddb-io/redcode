@@ -51,6 +51,8 @@ pub enum CanonicalTimelineEntry {
     User {
         id: String,
         text: String,
+        attachments: Vec<String>,
+        comments: Vec<String>,
     },
     Shell {
         id: String,
@@ -128,6 +130,7 @@ struct RetryMeta {
 struct ConvertedMessages {
     infos: Vec<Info>,
     retry_meta_by_id: HashMap<String, RetryMeta>,
+    user_meta_by_id: HashMap<String, (Vec<String>, Vec<String>)>,
     pre_hidden_system_count: usize,
 }
 
@@ -297,9 +300,16 @@ pub fn project_canonical_timeline(
                 if let Some(Info::User(user)) =
                     projection.session_message_by_id.get(user_message_id)
                 {
+                    let (attachments, comments) = converted
+                        .user_meta_by_id
+                        .get(user.id.as_str())
+                        .cloned()
+                        .unwrap_or_default();
                     entries.push(CanonicalTimelineEntry::User {
                         id: user.id.as_str().to_owned(),
                         text: user.text.clone(),
+                        attachments,
+                        comments,
                     });
                 }
             }
@@ -547,11 +557,59 @@ fn convert_client_messages(
 ) -> ConvertedMessages {
     let mut infos = Vec::with_capacity(messages.len());
     let mut retry_meta_by_id = HashMap::new();
+    let mut user_meta_by_id: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
     let mut pre_hidden_system_count = 0usize;
 
     for message in messages {
         match message {
-            SessionMessage::User { id, text, .. } => {
+            SessionMessage::User {
+                id,
+                text,
+                attachments,
+                files,
+                comments,
+            } => {
+                let mut att_labels: Vec<String> = attachments
+                    .iter()
+                    .map(|a| {
+                        if !a.name.trim().is_empty() {
+                            a.name.clone()
+                        } else {
+                            a.path.clone()
+                        }
+                    })
+                    .collect();
+                for f in files {
+                    if let Some(label) = f
+                        .get("name")
+                        .or_else(|| f.get("path"))
+                        .or_else(|| f.get("filename"))
+                        .and_then(Value::as_str)
+                        && !att_labels.iter().any(|existing| existing == label)
+                    {
+                        att_labels.push(label.to_owned());
+                    }
+                }
+                let comment_labels: Vec<String> = comments
+                    .iter()
+                    .filter_map(|c| {
+                        let file = c.get("file").or_else(|| c.get("path")).and_then(Value::as_str);
+                        let body = c
+                            .get("comment")
+                            .or_else(|| c.get("body"))
+                            .or_else(|| c.get("text"))
+                            .and_then(Value::as_str);
+                        match (file, body) {
+                            (Some(f), Some(b)) => Some(format!("{f}: {}", truncate_chars(b, 64))),
+                            (None, Some(b)) => Some(truncate_chars(b, 64)),
+                            (Some(f), None) => Some(f.to_owned()),
+                            (None, None) => None,
+                        }
+                    })
+                    .collect();
+                if !att_labels.is_empty() || !comment_labels.is_empty() {
+                    user_meta_by_id.insert(id.clone(), (att_labels, comment_labels));
+                }
                 infos.push(Info::User(User {
                     id: MessageId::make(id.clone()),
                     metadata: None,
@@ -862,6 +920,7 @@ fn convert_client_messages(
     ConvertedMessages {
         infos,
         retry_meta_by_id,
+        user_meta_by_id,
         pre_hidden_system_count,
     }
 }
@@ -2135,6 +2194,8 @@ mod tests {
             CanonicalTimelineEntry::User {
                 id: "msg_u1".to_owned(),
                 text: "Inspect the timeline projection".to_owned(),
+                attachments: Vec::new(),
+                comments: Vec::new(),
             }
         );
 

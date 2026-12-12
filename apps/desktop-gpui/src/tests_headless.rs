@@ -111,6 +111,9 @@ fn open_headless_desktop() -> (
                 SessionMessage::User {
                     id: "m1".into(),
                     text: "Verify all 18 workbench extensions, 12 Agents views, and 16 Settings pages.".into(),
+                    attachments: Vec::new(),
+                    files: Vec::new(),
+                    comments: Vec::new(),
                 },
                 SessionMessage::Assistant {
                     id: "m2".into(),
@@ -178,6 +181,7 @@ fn open_headless_desktop() -> (
                         evidence: Some("16/16 tests green".into()),
                     }]),
                     custom: Some(false),
+                    when: None,
                 }],
             }];
             let forms = desktop.active_session.forms.clone();
@@ -348,6 +352,9 @@ fn bench_render_and_resize_frame_times() {
                 messages.push(SessionMessage::User {
                     id: format!("u_{i}"),
                     text: format!("Question #{i}: please inspect `apps/desktop-gpui/src/view.rs` and explain how resize works."),
+                    attachments: Vec::new(),
+                    files: Vec::new(),
+                    comments: Vec::new(),
                 });
                 messages.push(SessionMessage::Assistant {
                     id: format!("a_{i}"),

@@ -456,6 +456,7 @@ impl RedcodeDesktop {
                             .or_else(|| art.kind.clone())
                             .unwrap_or_else(|| "artifact".to_owned());
                         let safe_path = art.path.as_deref().map(redact_text_preview);
+                        let open_path = art.path.clone();
                         body = body.child(
                             Card::new(a)
                                 .child(
@@ -470,12 +471,47 @@ impl RedcodeDesktop {
                                                 .medium(true),
                                         )
                                         .child(
-                                            Badge::new(
-                                                a,
-                                                SharedString::from(format!("deliv-art-kind-{idx}")),
-                                                kind_label,
-                                            )
-                                            .tone(Tone::Info),
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(4.))
+                                                .child(
+                                                    Badge::new(
+                                                        a,
+                                                        SharedString::from(format!(
+                                                            "deliv-art-kind-{idx}"
+                                                        )),
+                                                        kind_label,
+                                                    )
+                                                    .tone(Tone::Info),
+                                                )
+                                                .when_some(open_path, |r, p_open| {
+                                                    r.child(
+                                                        Button::new(
+                                                            a,
+                                                            SharedString::from(format!(
+                                                                "deliv-art-open-{idx}"
+                                                            )),
+                                                            "Preview",
+                                                        )
+                                                        .variant(ButtonVariant::Ghost)
+                                                        .size(ControlSize::Sm)
+                                                        .on_click(cx.listener(
+                                                            move |app, _, window, cx| {
+                                                                app.open_inspector_ext(
+                                                                    InspectorTab::File,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                                app.open_file_in_tab(
+                                                                    p_open.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                    )
+                                                }),
                                         ),
                                 )
                                 .when_some(safe_path, |c, path| {
@@ -758,6 +794,14 @@ impl RedcodeDesktop {
                                     .flex()
                                     .gap(px(4.))
                                     .child(
+                                        Button::new(a, "btn-hooks-import-claude", "Import Claude Hooks")
+                                            .variant(ButtonVariant::Secondary)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.import_claude_hooks_action(window, cx);
+                                            })),
+                                    )
+                                    .child(
                                         Button::new(a, "btn-hooks-trust", "Trust Hooks")
                                             .variant(ButtonVariant::Primary)
                                             .size(ControlSize::Sm)
@@ -804,7 +848,35 @@ impl RedcodeDesktop {
                 } else {
                     &self.automations
                 };
-                body = body.child(Eyebrow::new(a, format!("Automations ({})", list.len())));
+                body = body
+                    .child(
+                        Card::new(a)
+                            .child(Eyebrow::new(a, "Quick Create Automation"))
+                            .child(a.field(
+                                "deliv-auto-name",
+                                &self.automation_name_input,
+                                "Automation name",
+                            ))
+                            .child(a.field(
+                                "deliv-auto-sched",
+                                &self.automation_schedule_input,
+                                "Cron schedule",
+                            ))
+                            .child(a.field(
+                                "deliv-auto-prompt",
+                                &self.automation_prompt_input,
+                                "Prompt to run",
+                            ))
+                            .child(
+                                Button::new(a, "deliv-auto-create", "+ Create Automation")
+                                    .variant(ButtonVariant::Primary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.create_automation_from_inputs(window, cx);
+                                    })),
+                            ),
+                    )
+                    .child(Eyebrow::new(a, format!("Automations ({})", list.len())));
                 if list.is_empty() {
                     body = body.child(
                         Text::new(a, "No automations configured for this session.")
@@ -998,6 +1070,22 @@ impl RedcodeDesktop {
                     .flex()
                     .items_center()
                     .gap(px(2.))
+                    .child(icon_button(
+                        a,
+                        "rev-toggle-tree",
+                        RcIcon::FileTree,
+                        if self.review_tree_open {
+                            "Hide changed files sidebar"
+                        } else {
+                            "Show changed files sidebar"
+                        },
+                        self.review_tree_open,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.review_tree_open = !app.review_tree_open;
+                            app.notify_workbench(cx);
+                        }),
+                    ))
                     .child(icon_button(
                         a,
                         "rev-mode-unified",
@@ -1357,19 +1445,46 @@ impl RedcodeDesktop {
                                                 .role(TextRole::Caption),
                                         ),
                                 )
-                                .child(icon_button(
-                                    &ann_a,
-                                    SharedString::from(format!("rev-ann-rm-{cid}")),
-                                    RcIcon::Trash,
-                                    "Remove review comment",
-                                    false,
-                                    false,
-                                    move |_, _, cx| {
-                                        let _ = rm_weak.update(cx, |app, cx| {
-                                            app.remove_review_comment(&rm_id, cx);
-                                        });
-                                    },
-                                )),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(2.))
+                                        .child({
+                                            let ed_weak = ann_weak.clone();
+                                            let ed_id = cid.clone();
+                                            icon_button(
+                                                &ann_a,
+                                                SharedString::from(format!("rev-ann-ed-{cid}")),
+                                                RcIcon::Sliders,
+                                                "Edit review comment",
+                                                false,
+                                                false,
+                                                move |_, window, cx| {
+                                                    let _ = ed_weak.update(cx, |app, cx| {
+                                                        app.begin_edit_review_comment(
+                                                            ed_id.clone(),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            )
+                                        })
+                                        .child(icon_button(
+                                            &ann_a,
+                                            SharedString::from(format!("rev-ann-rm-{cid}")),
+                                            RcIcon::Trash,
+                                            "Remove review comment",
+                                            false,
+                                            false,
+                                            move |_, _, cx| {
+                                                let _ = rm_weak.update(cx, |app, cx| {
+                                                    app.remove_review_comment(&rm_id, cx);
+                                                });
+                                            },
+                                        )),
+                                ),
                         ),
                     )
                     .into_any_element()
@@ -1385,18 +1500,95 @@ impl RedcodeDesktop {
                 });
             });
 
-        root = root.child(
-            div()
+        let diff_surface_box = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .rounded(a.radius())
+            .border_1()
+            .border_color(p.border.gpui())
+            .bg(p.sunken.gpui())
+            .overflow_hidden()
+            .child(diff_surface);
+
+        if self.review_tree_open {
+            let filter_q = self
+                .review_filter_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_lowercase();
+            let mut tree_list = div()
+                .id("rev-file-tree-list")
                 .flex_1()
                 .min_h_0()
-                .w_full()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(2.));
+            for (idx, d) in self.active_session.diffs.iter().enumerate() {
+                if !filter_q.is_empty() && !d.file.to_lowercase().contains(&filter_q) {
+                    continue;
+                }
+                let f = d.file.clone();
+                let is_sel = idx == selected_idx;
+                tree_list = tree_list.child(
+                    Button::new(
+                        a,
+                        SharedString::from(format!("rev-tree-f-{idx}")),
+                        format!("{} (+{} -{})", directory_basename(&d.file), d.additions, d.deletions),
+                    )
+                    .variant(if is_sel {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ControlSize::Sm)
+                    .block(true)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        let normalized = f.replace('\\', "/");
+                        let scroll_path = normalized.trim_start_matches("./");
+                        app.active_session.selected_diff_file = Some(f.clone());
+                        app.review_diff_state.update(cx, |state, cx| {
+                            state.set_file_collapsed(scroll_path, false, cx);
+                            state.scroll_to_file(scroll_path, cx);
+                        });
+                        app.notify_workbench(cx);
+                    })),
+                );
+            }
+            let tree_col = div()
+                .w(px(200.))
+                .flex_none()
+                .h_full()
                 .rounded(a.radius())
                 .border_1()
                 .border_color(p.border.gpui())
-                .bg(p.sunken.gpui())
-                .overflow_hidden()
-                .child(diff_surface),
-        );
+                .bg(p.canvas.gpui())
+                .p(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(a.field(
+                    "rev-file-filter",
+                    &self.review_filter_input,
+                    "Filter files",
+                ))
+                .child(tree_list);
+            root = root.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .gap(s.gap_sm())
+                    .child(tree_col)
+                    .child(diff_surface_box),
+            );
+        } else {
+            root = root.child(diff_surface_box);
+        }
 
         // Active line-range target badge when user clicked `+` on a line or selection
         if let Some(ref range) = self.review_pending_range {
@@ -1461,13 +1653,34 @@ impl RedcodeDesktop {
                     },
                 )))
                 .child(
-                    Button::new(a, "btn-rev-add-comment", "Attach")
-                        .variant(ButtonVariant::Primary)
-                        .size(ControlSize::Sm)
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.add_review_comment(file_for_comment.clone(), window, cx);
-                        })),
-                ),
+                    Button::new(
+                        a,
+                        "btn-rev-add-comment",
+                        if self.editing_review_comment_id.is_some() {
+                            "Update"
+                        } else {
+                            "Attach"
+                        },
+                    )
+                    .variant(ButtonVariant::Primary)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.add_review_comment(file_for_comment.clone(), window, cx);
+                    })),
+                )
+                .when(self.editing_review_comment_id.is_some(), |row| {
+                    row.child(
+                        Button::new(a, "btn-rev-cancel-edit", "Cancel")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.editing_review_comment_id = None;
+                                app.review_comment_input
+                                    .update(cx, |st, cx| st.set_value("", window, cx));
+                                app.notify_workbench(cx);
+                            })),
+                    )
+                }),
         );
 
         if !self.active_session.review_comments.is_empty() {
@@ -1523,8 +1736,8 @@ impl RedcodeDesktop {
         let safe_output = redact_text_preview(raw);
         let screen = parse_vt100_screen_cached(
             &safe_output,
-            DEFAULT_TERM_COLS,
-            DEFAULT_TERM_ROWS,
+            usize::from(self.pty_cols).max(DEFAULT_TERM_COLS),
+            usize::from(self.pty_rows).max(DEFAULT_TERM_ROWS),
             DEFAULT_SCROLLBACK_LIMIT,
         );
 
@@ -1567,6 +1780,42 @@ impl RedcodeDesktop {
         }
 
         controls = controls
+            .child(
+                Button::new(a, "vt100-sz-80", "80×24")
+                    .variant(if self.pty_cols == 80 {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.resize_active_pty(80, 24, window, cx);
+                    })),
+            )
+            .child(
+                Button::new(a, "vt100-sz-120", "120×32")
+                    .variant(if self.pty_cols == 120 {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.resize_active_pty(120, 32, window, cx);
+                    })),
+            )
+            .child(
+                Button::new(a, "vt100-sz-160", "160×44")
+                    .variant(if self.pty_cols == 160 {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.resize_active_pty(160, 44, window, cx);
+                    })),
+            )
             .child(icon_button(
                 a,
                 "vt100-btn-copy",
@@ -1847,22 +2096,45 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    /// Renders Rich Artifact Preview for Markdown / CSV / JSON / Code in the File viewer with automatic secret redaction.
+    /// Renders Rich Artifact Preview for Images / Markdown / CSV / JSON / Code in the File viewer with automatic secret redaction.
     pub fn render_rich_file_preview(
         &self,
         a: &Appearance,
         path: &str,
         content: &str,
+        workspace_dir: &str,
     ) -> AnyElement {
         let lower = path.to_lowercase();
+        let is_raster_img = lower.ends_with(".png")
+            || lower.ends_with(".jpg")
+            || lower.ends_with(".jpeg")
+            || lower.ends_with(".gif")
+            || lower.ends_with(".webp")
+            || lower.ends_with(".bmp");
+        if is_raster_img && !self.file_preview_source_mode {
+            let full_path = if std::path::Path::new(path).is_absolute() {
+                std::path::PathBuf::from(path)
+            } else {
+                std::path::PathBuf::from(workspace_dir).join(path)
+            };
+            return Card::new(a)
+                .child(
+                    img(full_path)
+                        .max_w_full()
+                        .max_h(px(360.))
+                        .rounded(a.radius())
+                        .object_fit(ObjectFit::Contain),
+                )
+                .into_any_element();
+        }
         let kind = artifact_kind(path);
-        if kind == ArtifactKind::Markdown {
+        if !self.file_preview_source_mode && kind == ArtifactKind::Markdown {
             let safe = redact_text_preview(content);
             return Card::new(a)
                 .child(render_markdown_body(a, "file-md-preview", &safe))
                 .into_any_element();
         }
-        if kind == ArtifactKind::Table {
+        if !self.file_preview_source_mode && kind == ArtifactKind::Table {
             let safe = redact_text_preview(content);
             let sep = if lower.ends_with(".tsv") { '\t' } else { ',' };
             let mut table = div().flex().flex_col().gap(px(4.));
@@ -2053,6 +2325,106 @@ impl RedcodeDesktop {
                         ),
                 ),
             );
+        }
+
+        if !self.server_plugins.is_empty() {
+            root = root.child(Eyebrow::new(
+                a,
+                format!("Workspace Plugins ({})", self.server_plugins.len()),
+            ));
+            for (idx, plug) in self.server_plugins.iter().take(12).enumerate() {
+                let pid = plug.id.clone();
+                root = root.child(
+                    Card::new(a).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(
+                                Text::new(
+                                    a,
+                                    redact_text_preview(plug.name.as_deref().unwrap_or(&plug.id)),
+                                )
+                                .role(TextRole::Caption)
+                                .medium(true),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        Badge::new(
+                                            a,
+                                            SharedString::from(format!("det-plug-v-{idx}")),
+                                            plug.version.clone().unwrap_or_else(|| "active".into()),
+                                        )
+                                        .tone(Tone::Success),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("det-plug-upd-{idx}")),
+                                            "Update",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.update_plugin_action(pid.clone(), window, cx);
+                                        })),
+                                    ),
+                            ),
+                    ),
+                );
+            }
+        }
+
+        if !self.skills.is_empty() {
+            root = root.child(Eyebrow::new(a, format!("Skills ({})", self.skills.len())));
+            for (idx, sk) in self.skills.iter().take(12).enumerate() {
+                let sname = sk.name.clone();
+                root = root.child(
+                    Card::new(a).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(
+                                Text::new(a, redact_text_preview(&sk.name))
+                                    .role(TextRole::Caption),
+                            )
+                            .child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("det-sk-load-{idx}")),
+                                    "Load",
+                                )
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    if let Some(sid) = app.selected_session_id.clone() {
+                                        let client = app.client.clone();
+                                        let n = sname.clone();
+                                        app.runtime.spawn(async move {
+                                            let _ = client.session_load_skill(&sid, &n).await;
+                                        });
+                                        app.status_banner = Some(format!("Loaded skill `{sname}`."));
+                                        cx.notify();
+                                    }
+                                })),
+                            ),
+                    ),
+                );
+            }
+        }
+
+        if let Some(ref lsp) = self.lsp_status {
+            let (pretty, _) = redact_json_preview(lsp, 1200);
+            root = root
+                .child(Eyebrow::new(a, "LSP Language Servers"))
+                .child(CodeBlock::new(a, "det-lsp-status", pretty));
         }
 
         root.into_any_element()

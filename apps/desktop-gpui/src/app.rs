@@ -7,7 +7,7 @@ use crate::composer::{
 use crate::daemon::start_and_wait_local_daemon;
 use crate::forms::FormDraft;
 use crate::new_session::DraftWorkspaceTarget;
-use crate::persistence::{DesktopPrefs, SavedServer, save_prefs_async};
+use crate::persistence::{DesktopPrefs, SavedServer, SshTarget, save_prefs_async};
 use crate::workbench_deep::{DeliverySubtab, ReviewDiffMode};
 use crate::state::{
     ActiveSessionData, AgentsView, ConnectionState, InspectorTab, Page, ProjectGroup,
@@ -83,9 +83,27 @@ actions!(
         ToggleSidebar,
         ToggleWorkbench,
         OpenSettings,
-        AttachFiles
+        AttachFiles,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset
     ]
 );
+
+#[derive(Clone, Debug)]
+pub struct ToastNotice {
+    pub id: u64,
+    pub title: String,
+    pub body: String,
+    pub tone: reddb_design_system_gpui::base::Tone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContextMenuTarget {
+    Tab(String),
+    Session(String),
+    Project(String),
+}
 
 pub struct AbortOnDrop(pub tokio::task::AbortHandle);
 
@@ -183,7 +201,7 @@ fn fingerprint_messages(messages: &[SessionMessage]) -> u64 {
     let tail_start = messages.len().saturating_sub(4);
     for msg in &messages[tail_start..] {
         match msg {
-            SessionMessage::User { id, text } => {
+            SessionMessage::User { id, text, .. } => {
                 0u8.hash(&mut h);
                 id.hash(&mut h);
                 text.len().hash(&mut h);
@@ -344,6 +362,18 @@ pub struct RedcodeDesktop {
     pub send_on_enter: bool,
     pub notifications_enabled: bool,
     pub sound_enabled: bool,
+    pub notify_agent: bool,
+    pub notify_permissions: bool,
+    pub notify_errors: bool,
+    pub conversation_width: String,
+    pub ssh_targets: Vec<SshTarget>,
+    pub toast_queue: VecDeque<ToastNotice>,
+    pub next_toast_id: u64,
+    pub context_menu: Option<(ContextMenuTarget, Point<Pixels>)>,
+    pub model_picker_open: bool,
+    pub model_picker_input: Entity<InputState>,
+    pub fork_dialog_open: bool,
+    pub last_voice_wav_b64: Option<String>,
     pub voice_enabled: bool,
     pub timeline_detail: String,
     pub disabled_extensions: BTreeSet<String>,
@@ -506,6 +536,64 @@ pub struct RedcodeDesktop {
     pub server_plugins: Vec<redcode_client::PluginInfo>,
     pub debug_bar_open: bool,
     pub file_tree_changes_only: bool,
+    // Wave 10 — Deep Workbench, Extensions & Agents Hub state
+    pub review_tree_open: bool,
+    pub review_filter_input: Entity<InputState>,
+    pub editing_review_comment_id: Option<String>,
+    pub pty_cols: u16,
+    pub pty_rows: u16,
+    pub pty_rename_input: Entity<InputState>,
+    pub renaming_pty_id: Option<String>,
+    pub file_search_input: Entity<InputState>,
+    pub file_search_results: Vec<FsEntry>,
+    pub open_file_tabs: Vec<String>,
+    pub vcs_file_statuses: BTreeMap<String, String>,
+    pub file_preview_source_mode: bool,
+    pub exec_graph_raw_open: bool,
+    pub browser_url_input: Entity<InputState>,
+    pub browser_history: Vec<String>,
+    pub browser_history_cursor: Option<usize>,
+    pub browser_note_input: Entity<InputState>,
+    pub design_viewport: &'static str,
+    pub design_zoom: &'static str,
+    pub office_selected_file: Option<String>,
+    pub office_preview_content: Option<String>,
+    pub ssh_label_input: Entity<InputState>,
+    pub ssh_host_input: Entity<InputState>,
+    pub ssh_user_input: Entity<InputState>,
+    pub ssh_port_input: Entity<InputState>,
+    pub updater_notes_open: bool,
+    pub updater_check_status: Option<String>,
+    pub fleet_search_input: Entity<InputState>,
+    pub fleet_attention_only: bool,
+    pub fleet_steer_input: Entity<InputState>,
+    pub fleet_steer_session_id: Option<String>,
+    pub harness_inspected_run: Option<(String, Value)>,
+    pub harness_followup_input: Entity<InputState>,
+    pub harness_model_input: Entity<InputState>,
+    pub harness_perm_mode: &'static str,
+    pub worktree_inspect_result: Option<(String, Value)>,
+    pub worktree_checkpoint_msg: Entity<InputState>,
+    pub workers_attention_items: Option<Value>,
+    // Wave 11 — Deep Settings forms & provider controls
+    pub usage_url_input: Entity<InputState>,
+    pub usage_queue_input: Entity<InputState>,
+    pub usage_secret_input: Entity<InputState>,
+    pub usage_transport: &'static str,
+    pub usage_enabled_draft: bool,
+    pub mcp_name_input: Entity<InputState>,
+    pub mcp_cmd_or_url_input: Entity<InputState>,
+    pub mcp_transport: &'static str,
+    pub ext_provider_name_input: Entity<InputState>,
+    pub ext_provider_url_input: Entity<InputState>,
+    pub ext_provider_key_input: Entity<InputState>,
+    pub cred_rename_input: Entity<InputState>,
+    pub renaming_cred_id: Option<String>,
+    pub project_rename_input: Entity<InputState>,
+    pub renaming_project_id: Option<String>,
+    pub relay_url_input: Entity<InputState>,
+    pub shortcuts_filter_input: Entity<InputState>,
+    pub discovered_eval_models: Vec<String>,
     // Waves 4 & 5 state
     pub active_auth_attempt: Option<Value>,
     pub auth_attempt_meta: Option<(String, String, bool)>,
@@ -583,7 +671,7 @@ impl RedcodeDesktop {
         });
         let server_url_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .default_value(initial_url)
+                .default_value(initial_url.clone())
                 .placeholder("http://127.0.0.1:35555")
         });
         let server_label_input = cx.new(|cx| {
@@ -638,6 +726,95 @@ impl RedcodeDesktop {
             TextareaState::new(window, cx)
                 .auto_grow(2, 18)
                 .placeholder("Select text to copy…")
+        });
+        let model_picker_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Filter models by name or provider…")
+        });
+        let review_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter changed files…"));
+        let pty_rename_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Rename PTY tab…"));
+        let file_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Fuzzy search files (Enter)…"));
+        let browser_url_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(initial_url.clone())
+                .placeholder("https://localhost:3000")
+        });
+        let browser_note_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Add page note or bug report to composer…")
+        });
+        let ssh_label_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Label (e.g. Prod Box)"));
+        let ssh_host_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Host / IP (e.g. 10.0.0.5)"));
+        let ssh_user_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("root")
+                .placeholder("SSH user")
+        });
+        let ssh_port_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("22")
+                .placeholder("22")
+        });
+        let fleet_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search sessions by title, project, or agent…")
+        });
+        let fleet_steer_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Send steer / queue prompt to session…")
+        });
+        let harness_followup_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Follow-up prompt for inspected harness run…")
+        });
+        let harness_model_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Optional model override (e.g. claude-sonnet-4)")
+        });
+        let worktree_checkpoint_msg = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("checkpoint")
+                .placeholder("Checkpoint commit message…")
+        });
+        let usage_url_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("https://telemetry.example.com/usage")
+        });
+        let usage_queue_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("usage-events")
+                .placeholder("Queue / table name")
+        });
+        let usage_secret_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("Bearer secret / signing key")
+        });
+        let mcp_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Server name (e.g. github)"));
+        let mcp_cmd_or_url_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Command (`npx -y ...`) or SSE/HTTP URL")
+        });
+        let ext_provider_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Provider ID (e.g. ollama-local)")
+        });
+        let ext_provider_url_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Base URL (e.g. http://127.0.0.1:11434/v1)")
+        });
+        let ext_provider_key_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("API Key (optional for local)")
+        });
+        let cred_rename_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("New credential label…"));
+        let project_rename_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("New project name…"));
+        let relay_url_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("https://relay.redcode.dev")
+                .placeholder("HTTPS relay URL")
+        });
+        let shortcuts_filter_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search keyboard shortcuts…")
         });
 
         let _input_subs = vec![
@@ -723,6 +900,31 @@ impl RedcodeDesktop {
                 }
             }),
             cx.subscribe_in(&settings_search_input, window, |_, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&model_picker_input, window, |app, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) && app.model_picker_open {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&review_filter_input, window, |app, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    app.notify_workbench(cx);
+                }
+            }),
+            cx.subscribe_in(&file_search_input, window, |app, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    app.search_workspace_files_action(window, cx);
+                }
+            }),
+            cx.subscribe_in(&fleet_search_input, window, |app, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) && app.page == Page::Harnesses {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&shortcuts_filter_input, window, |_, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
@@ -842,7 +1044,7 @@ impl RedcodeDesktop {
         let mut app = Self {
             skin,
             runtime,
-            client: RedcodeClient::new(endpoint),
+            client: RedcodeClient::new(endpoint.clone()),
             workspace,
             inspector_divider: cx.focus_handle(),
             terminal_focus: cx.focus_handle(),
@@ -876,6 +1078,18 @@ impl RedcodeDesktop {
             send_on_enter: prefs.send_on_enter,
             notifications_enabled: prefs.notifications_enabled,
             sound_enabled: prefs.sound_enabled,
+            notify_agent: prefs.notify_agent,
+            notify_permissions: prefs.notify_permissions,
+            notify_errors: prefs.notify_errors,
+            conversation_width: prefs.conversation_width,
+            ssh_targets: prefs.ssh_targets,
+            toast_queue: VecDeque::new(),
+            next_toast_id: 1,
+            context_menu: None,
+            model_picker_open: false,
+            model_picker_input,
+            fork_dialog_open: false,
+            last_voice_wav_b64: None,
             voice_enabled: prefs.voice_enabled,
             timeline_detail: prefs.timeline_detail,
             disabled_extensions: prefs.disabled_extensions.into_iter().collect(),
@@ -1022,7 +1236,20 @@ impl RedcodeDesktop {
             resource_history: VecDeque::with_capacity(48),
             desktop_rss_bytes: crate::app_actions::sample_desktop_rss_bytes(),
             home_telemetry_task: None,
-            session_drafts: BTreeMap::new(),
+            session_drafts: prefs
+                .session_drafts
+                .into_iter()
+                .map(|(sid, text)| {
+                    (
+                        sid,
+                        SessionComposerDraft {
+                            text,
+                            attachments: Vec::new(),
+                            comments: Vec::new(),
+                        },
+                    )
+                })
+                .collect(),
             selectable_message_id: None,
             selectable_message_input,
             mention_search_task: None,
@@ -1035,6 +1262,62 @@ impl RedcodeDesktop {
             server_plugins: Vec::new(),
             debug_bar_open: false,
             file_tree_changes_only: false,
+            review_tree_open: false,
+            review_filter_input,
+            editing_review_comment_id: None,
+            pty_cols: 120,
+            pty_rows: 32,
+            pty_rename_input,
+            renaming_pty_id: None,
+            file_search_input,
+            file_search_results: Vec::new(),
+            open_file_tabs: Vec::new(),
+            vcs_file_statuses: BTreeMap::new(),
+            file_preview_source_mode: false,
+            exec_graph_raw_open: false,
+            browser_url_input,
+            browser_history: vec![endpoint.url.clone()],
+            browser_history_cursor: Some(0),
+            browser_note_input,
+            design_viewport: "desktop",
+            design_zoom: "fit",
+            office_selected_file: None,
+            office_preview_content: None,
+            ssh_label_input,
+            ssh_host_input,
+            ssh_user_input,
+            ssh_port_input,
+            updater_notes_open: false,
+            updater_check_status: None,
+            fleet_search_input,
+            fleet_attention_only: false,
+            fleet_steer_input,
+            fleet_steer_session_id: None,
+            harness_inspected_run: None,
+            harness_followup_input,
+            harness_model_input,
+            harness_perm_mode: "default",
+            worktree_inspect_result: None,
+            worktree_checkpoint_msg,
+            workers_attention_items: None,
+            usage_url_input,
+            usage_queue_input,
+            usage_secret_input,
+            usage_transport: "webhook",
+            usage_enabled_draft: false,
+            mcp_name_input,
+            mcp_cmd_or_url_input,
+            mcp_transport: "local",
+            ext_provider_name_input,
+            ext_provider_url_input,
+            ext_provider_key_input,
+            cred_rename_input,
+            renaming_cred_id: None,
+            project_rename_input,
+            renaming_project_id: None,
+            relay_url_input,
+            shortcuts_filter_input,
+            discovered_eval_models: Vec::new(),
             active_auth_attempt: None,
             auth_attempt_meta: None,
             auth_poll_task: None,
@@ -1114,6 +1397,17 @@ impl RedcodeDesktop {
             send_on_enter: self.send_on_enter,
             notifications_enabled: self.notifications_enabled,
             sound_enabled: self.sound_enabled,
+            notify_agent: self.notify_agent,
+            notify_permissions: self.notify_permissions,
+            notify_errors: self.notify_errors,
+            conversation_width: self.conversation_width.clone(),
+            ssh_targets: self.ssh_targets.clone(),
+            session_drafts: self
+                .session_drafts
+                .iter()
+                .filter(|(_, d)| !d.text.trim().is_empty())
+                .map(|(k, d)| (k.clone(), d.text.clone()))
+                .collect(),
             voice_enabled: self.voice_enabled,
             timeline_detail: self.timeline_detail.clone(),
             disabled_extensions: self.disabled_extensions.iter().cloned().collect(),
@@ -1372,6 +1666,169 @@ impl RedcodeDesktop {
         self.skin = self.skin.region(Some(density));
         self.persist_prefs();
         cx.notify();
+    }
+
+    pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
+        let next = match self.skin.density() {
+            Density::Tiny => Density::Compact,
+            Density::Compact => Density::Comfortable,
+            Density::Comfortable | Density::Spacious => Density::Spacious,
+        };
+        self.set_density(next, cx);
+    }
+
+    pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
+        let next = match self.skin.density() {
+            Density::Spacious => Density::Comfortable,
+            Density::Comfortable => Density::Compact,
+            Density::Compact | Density::Tiny => Density::Tiny,
+        };
+        self.set_density(next, cx);
+    }
+
+    pub fn zoom_reset(&mut self, cx: &mut Context<Self>) {
+        self.set_density(Density::Compact, cx);
+    }
+
+    pub fn push_toast(
+        &mut self,
+        title: impl Into<String>,
+        body: impl Into<String>,
+        tone: reddb_design_system_gpui::base::Tone,
+        play_chime: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.notifications_enabled {
+            return;
+        }
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.toast_queue.push_back(ToastNotice {
+            id,
+            title: title.into(),
+            body: body.into(),
+            tone,
+        });
+        while self.toast_queue.len() > 4 {
+            self.toast_queue.pop_front();
+        }
+        if play_chime && self.sound_enabled {
+            play_notification_sound();
+        }
+        cx.notify();
+    }
+
+    pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.toast_queue.retain(|t| t.id != id);
+        cx.notify();
+    }
+
+    pub fn open_context_menu(
+        &mut self,
+        target: ContextMenuTarget,
+        pos: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = Some((target, pos));
+        cx.notify();
+    }
+
+    pub fn close_context_menu(&mut self, cx: &mut Context<Self>) {
+        if self.context_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn close_other_tabs(
+        &mut self,
+        keep_session_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let removed: Vec<String> = self
+            .open_tabs
+            .iter()
+            .filter(|id| id.as_str() != keep_session_id)
+            .cloned()
+            .collect();
+        self.open_tabs.retain(|id| id == keep_session_id);
+        for id in removed {
+            self.closed_tabs.push(id);
+        }
+        if self.closed_tabs.len() > 20 {
+            let excess = self.closed_tabs.len() - 20;
+            self.closed_tabs.drain(0..excess);
+        }
+        if self.selected_session_id.as_deref() != Some(keep_session_id) {
+            self.select_session(keep_session_id.to_owned(), window, cx);
+        } else {
+            self.persist_prefs();
+            self.notify_titlebar(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn open_directory_in_os(&mut self, dir: String, cx: &mut Context<Self>) {
+        #[cfg(target_os = "windows")]
+        let spawn = std::process::Command::new("explorer").arg(&dir).spawn();
+        #[cfg(target_os = "macos")]
+        let spawn = std::process::Command::new("open").arg(&dir).spawn();
+        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+        let spawn = std::process::Command::new("xdg-open").arg(&dir).spawn();
+        match spawn {
+            Ok(_) => self.status_banner = Some(format!("Opened {dir}")),
+            Err(err) => self.status_banner = Some(format!("Could not open folder: {err}")),
+        }
+        cx.notify();
+    }
+
+    pub fn pick_active_form_option_by_digit(
+        &mut self,
+        digit: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if digit == 0 || digit > 9 {
+            return false;
+        }
+        let idx = digit - 1;
+        let form = self
+            .active_session
+            .forms
+            .iter()
+            .find(|f| !self.minimized_forms.contains(&f.id))
+            .cloned();
+        let Some(form) = form else {
+            return false;
+        };
+        for field in &form.fields {
+            if let redcode_client::FormField::String {
+                key,
+                options: Some(opts),
+                ..
+            } = field
+                && let Some(opt) = opts.get(idx)
+            {
+                self.set_form_string(&form.id, key.clone(), opt.value.clone(), cx);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn track_window_bounds(&mut self, window: &Window) {
+        let size = window.bounds().size;
+        let w = size.width.as_f32().round();
+        let h = size.height.as_f32().round();
+        if w < 320.0 || h < 240.0 {
+            return;
+        }
+        let changed = self.window_width.is_none_or(|pw| (pw - w).abs() >= 4.0)
+            || self.window_height.is_none_or(|ph| (ph - h).abs() >= 4.0);
+        if changed {
+            self.window_width = Some(w);
+            self.window_height = Some(h);
+            self.persist_prefs();
+        }
     }
 
     pub fn set_motion(&mut self, motion: MotionLevel, cx: &mut Context<Self>) {
@@ -2395,7 +2852,7 @@ impl RedcodeDesktop {
         }
     }
 
-    fn sync_form_drafts(
+    pub(crate) fn sync_form_drafts(
         &mut self,
         forms: &[redcode_client::FormInfo],
         window: &mut Window,
@@ -2763,6 +3220,9 @@ impl RedcodeDesktop {
             self.active_session.messages.push(SessionMessage::User {
                 id: format!("local-{}", self.active_session.messages.len()),
                 text: final_text.clone(),
+                attachments: attachments.clone(),
+                files: Vec::new(),
+                comments: Vec::new(),
             });
             self.timeline_pinned_bottom = true;
             self.scroll_timeline_to_end(cx);
@@ -3749,6 +4209,8 @@ impl RedcodeDesktop {
                                 cx.notify();
                             }
                             app.record_sse_debug(&data);
+                            let was_active = app.active_sessions.clone();
+                            let was_attention = app.attention_sessions.clone();
                             let selected_id = app.selected_session_id.clone();
                             let fx = apply_sse_event(
                                 &data,
@@ -3759,6 +4221,51 @@ impl RedcodeDesktop {
                                 &mut app.active_sessions,
                                 &mut app.attention_sessions,
                             );
+                            if app.notifications_enabled {
+                                let newly_idles: Vec<String> = was_active
+                                    .difference(&app.active_sessions)
+                                    .cloned()
+                                    .collect();
+                                for newly_idle in newly_idles {
+                                    if app.notify_agent {
+                                        let label = app
+                                            .sessions
+                                            .iter()
+                                            .find(|s| s.id == newly_idle)
+                                            .map(session_display_title)
+                                            .unwrap_or(newly_idle);
+                                        app.push_toast(
+                                            "Session completed",
+                                            label,
+                                            reddb_design_system_gpui::base::Tone::Success,
+                                            true,
+                                            cx,
+                                        );
+                                    }
+                                }
+                                let newly_atts: Vec<String> = app
+                                    .attention_sessions
+                                    .difference(&was_attention)
+                                    .cloned()
+                                    .collect();
+                                for newly_att in newly_atts {
+                                    if app.notify_permissions {
+                                        let label = app
+                                            .sessions
+                                            .iter()
+                                            .find(|s| s.id == newly_att)
+                                            .map(session_display_title)
+                                            .unwrap_or(newly_att);
+                                        app.push_toast(
+                                            "Attention required",
+                                            format!("{label} needs your input or approval"),
+                                            reddb_design_system_gpui::base::Tone::Warning,
+                                            true,
+                                            cx,
+                                        );
+                                    }
+                                }
+                            }
                             app.sync_elapsed_tick(window, cx);
                             if fx.scroll_to_bottom && !app.is_timeline_scrolled_up(cx) {
                                 app.scroll_timeline_to_end(cx);
@@ -4108,6 +4615,27 @@ impl RedcodeDesktop {
             }
         })
         .detach();
+    }
+}
+
+impl Drop for RedcodeDesktop {
+    fn drop(&mut self) {
+        #[cfg(not(test))]
+        if self.quit_daemon_on_exit {
+            crate::daemon::stop_local_daemon_detached();
+        }
+    }
+}
+
+fn play_notification_sound() {
+    #[cfg(all(target_os = "windows", not(test)))]
+    {
+        unsafe extern "system" {
+            fn MessageBeep(u_type: u32) -> i32;
+        }
+        unsafe {
+            let _ = MessageBeep(0x0000_0040);
+        }
     }
 }
 

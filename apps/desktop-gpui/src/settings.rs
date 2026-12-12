@@ -1101,6 +1101,28 @@ impl RedcodeDesktop {
                         SettingsRow::new(a, "Timeline Detail")
                             .description("Choose how much reasoning and tool output appears inline.")
                             .control(detail_toggle),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Conversation Width")
+                            .description("Adjust thread reading width across ultrawide displays.")
+                            .control(
+                                ToggleGroup::new(
+                                    a,
+                                    "set-app-conv-width",
+                                    "Width",
+                                    [
+                                        ToggleOption::new("comfortable", "Comfortable"),
+                                        ToggleOption::new("wide", "Wide"),
+                                        ToggleOption::new("full", "Full"),
+                                    ],
+                                )
+                                .value(self.conversation_width.clone())
+                                .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+                                    app.conversation_width = val.to_string();
+                                    app.persist_prefs();
+                                    cx.notify();
+                                })),
+                            ),
                     ),
             )
             .into_any_element()
@@ -1362,6 +1384,75 @@ impl RedcodeDesktop {
                                     cx.notify();
                                 })),
                             ),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Agent Completions")
+                            .description("Notify when a background agent run settles.")
+                            .control(
+                                Switch::new(
+                                    a,
+                                    "set-notif-agent",
+                                    if self.notify_agent { "On" } else { "Off" },
+                                    self.notify_agent,
+                                )
+                                .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                    app.notify_agent = *checked;
+                                    app.persist_prefs();
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Permissions & Forms")
+                            .description("Notify when a tool permission or decision form needs input.")
+                            .control(
+                                Switch::new(
+                                    a,
+                                    "set-notif-perm",
+                                    if self.notify_permissions { "On" } else { "Off" },
+                                    self.notify_permissions,
+                                )
+                                .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                    app.notify_permissions = *checked;
+                                    app.persist_prefs();
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Errors & Disconnects")
+                            .description("Notify when a session fails or daemon loses connection.")
+                            .control(
+                                Switch::new(
+                                    a,
+                                    "set-notif-err",
+                                    if self.notify_errors { "On" } else { "Off" },
+                                    self.notify_errors,
+                                )
+                                .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                    app.notify_errors = *checked;
+                                    app.persist_prefs();
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Test Notification")
+                            .description("Preview a desktop toast and completion chime.")
+                            .control(
+                                Button::new(a, "set-notif-test", "Send Test Toast")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.push_toast(
+                                            "Test Notification",
+                                            "Redcode Desktop notifications are active.",
+                                            Tone::Info,
+                                            true,
+                                            cx,
+                                        );
+                                    })),
+                            ),
                     ),
             )
             .into_any_element()
@@ -1399,7 +1490,19 @@ impl RedcodeDesktop {
                                 app.reset_custom_shortcuts(cx);
                             })),
                     ),
-            );
+            )
+            .child(a.field(
+                "sc-filter-input",
+                &self.shortcuts_filter_input,
+                "Search keyboard shortcuts",
+            ));
+
+        let sc_needle = self
+            .shortcuts_filter_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
 
         if let Some(active_id) = self.recording_shortcut_id.as_deref() {
             let action_label = SHORTCUT_SPECS
@@ -1439,7 +1542,13 @@ impl RedcodeDesktop {
         for group in KEYBIND_GROUPS {
             let group_specs: Vec<&ShortcutSpec> = SHORTCUT_SPECS
                 .iter()
-                .filter(|spec| spec.group == group)
+                .filter(|spec| {
+                    spec.group == group
+                        && (sc_needle.is_empty()
+                            || spec.label.to_lowercase().contains(&sc_needle)
+                            || spec.description.to_lowercase().contains(&sc_needle)
+                            || spec.default_combo.to_lowercase().contains(&sc_needle))
+                })
                 .collect();
             if group_specs.is_empty() {
                 continue;
@@ -1592,29 +1701,159 @@ impl RedcodeDesktop {
                     ),
             );
 
-        for proj in &self.projects {
-            root = root.child(
-                Card::new(a)
+        for (p_idx, proj) in self.projects.iter().enumerate() {
+            let pid_ren = proj.id.clone();
+            let pid_del = proj.id.clone();
+            let cur_name = proj.name.clone().unwrap_or_else(|| proj.id.clone());
+            let renaming = self.renaming_project_id.as_deref() == Some(proj.id.as_str());
+            let mut card = Card::new(a).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(s.gap_sm())
                     .child(
-                        Text::new(a, proj.name.clone().unwrap_or_else(|| proj.id.clone()))
-                            .role(TextRole::Body)
-                            .medium(true),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(Text::new(a, cur_name.clone()).role(TextRole::Body).medium(true))
+                            .when_some(
+                                proj.directory.clone().or(proj.worktree.clone()),
+                                |c, d| c.child(Text::new(a, d).role(TextRole::Code).muted(true)),
+                            ),
                     )
-                    .when_some(proj.directory.clone().or(proj.worktree.clone()), |c, d| {
-                        c.child(Text::new(a, d).role(TextRole::Code).muted(true))
-                    }),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("proj-ren-btn-{p_idx}")),
+                                    if renaming { "Cancel" } else { "Rename" },
+                                )
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    if app.renaming_project_id.as_deref() == Some(pid_ren.as_str())
+                                    {
+                                        app.renaming_project_id = None;
+                                    } else {
+                                        app.renaming_project_id = Some(pid_ren.clone());
+                                        app.project_rename_input.update(cx, |st, cx| {
+                                            st.set_value(cur_name.clone(), window, cx);
+                                            st.focus(window, cx);
+                                        });
+                                    }
+                                    cx.notify();
+                                })),
+                            )
+                            .child(icon_button(
+                                a,
+                                SharedString::from(format!("proj-del-btn-{p_idx}")),
+                                RcIcon::Trash,
+                                "Remove project from daemon registry",
+                                false,
+                                false,
+                                cx.listener(move |app, _, window, cx| {
+                                    app.delete_project_action(pid_del.clone(), window, cx);
+                                }),
+                            )),
+                    ),
             );
+            if renaming {
+                card = card.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(s.gap_sm())
+                        .child(div().flex_1().min_w_0().child(a.field(
+                            SharedString::from(format!("proj-ren-in-{p_idx}")),
+                            &self.project_rename_input,
+                            "Project name",
+                        )))
+                        .child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("proj-ren-save-{p_idx}")),
+                                "Save",
+                            )
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.commit_rename_project(window, cx);
+                            })),
+                        ),
+                );
+            }
+            root = root.child(card);
         }
 
         if let Some(ref lsp) = self.lsp_status {
-            let pretty = serde_json::to_string_pretty(lsp).unwrap_or_default();
-            root = root
-                .child(Eyebrow::new(a, "Active Language Servers (/api/lsp)"))
-                .child(CodeBlock::new(
+            root = root.child(Eyebrow::new(a, "Active Language Servers (/api/lsp)"));
+            let arr = lsp
+                .get("data")
+                .unwrap_or(lsp)
+                .as_array()
+                .or_else(|| lsp.get("servers").and_then(Value::as_array));
+            if let Some(servers) = arr
+                && !servers.is_empty()
+            {
+                for (li, srv) in servers.iter().take(20).enumerate() {
+                    let name = srv
+                        .get("name")
+                        .or_else(|| srv.get("id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("LSP")
+                        .to_owned();
+                    let status = srv
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("connected")
+                        .to_owned();
+                    let root_dir = srv.get("root").and_then(Value::as_str).map(str::to_owned);
+                    root = root.child(
+                        Card::new(a).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(s.gap_sm())
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(Text::new(a, name).role(TextRole::Caption).medium(true))
+                                        .when_some(root_dir, |c, r| {
+                                            c.child(Text::new(a, r).role(TextRole::Code).muted(true))
+                                        }),
+                                )
+                                .child(
+                                    Badge::new(
+                                        a,
+                                        SharedString::from(format!("lsp-st-{li}")),
+                                        status.clone(),
+                                    )
+                                    .tone(if status == "connected" || status == "ready" {
+                                        Tone::Success
+                                    } else {
+                                        Tone::Warning
+                                    }),
+                                ),
+                        ),
+                    );
+                }
+            } else {
+                let pretty = serde_json::to_string_pretty(lsp).unwrap_or_default();
+                root = root.child(CodeBlock::new(
                     a,
                     "set-lsp-json",
                     pretty.chars().take(3000).collect::<String>(),
                 ));
+            }
         }
         root.into_any_element()
     }
@@ -1884,6 +2123,33 @@ impl RedcodeDesktop {
                                 );
                             })),
                     ),
+            )
+            .child(
+                Card::new(a)
+                    .child(Heading::new(a, "Connect OpenAI-Compatible / Custom Provider").level(4))
+                    .child(a.field(
+                        "ext-prov-name",
+                        &self.ext_provider_name_input,
+                        "Provider ID",
+                    ))
+                    .child(a.field(
+                        "ext-prov-url",
+                        &self.ext_provider_url_input,
+                        "Base URL",
+                    ))
+                    .child(a.field(
+                        "ext-prov-key",
+                        &self.ext_provider_key_input,
+                        "API Key",
+                    ))
+                    .child(
+                        Button::new(a, "ext-prov-connect", "+ Connect Custom Provider")
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.connect_external_provider_from_inputs(window, cx);
+                            })),
+                    ),
             );
 
         if self.providers.is_empty() {
@@ -1939,7 +2205,8 @@ impl RedcodeDesktop {
                                             Tone::Neutral
                                         }),
                                     )
-                                    .child(
+                                    .child({
+                                        let pid_conn = pid.clone();
                                         Button::new(
                                             a,
                                             SharedString::from(format!("prov-conn-{idx}")),
@@ -1949,12 +2216,67 @@ impl RedcodeDesktop {
                                         .size(ControlSize::Sm)
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.connect_provider_key_action(
-                                                pid.clone(),
+                                                pid_conn.clone(),
                                                 window,
                                                 cx,
                                             );
-                                        })),
-                                    ),
+                                        }))
+                                    })
+                                    .child({
+                                        let pid_ref = pid.clone();
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("prov-ref-{idx}")),
+                                            "Refresh",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.provider_maintenance_action(
+                                                pid_ref.clone(),
+                                                "refresh",
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                    })
+                                    .child({
+                                        let pid_chk = pid.clone();
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("prov-chk-{idx}")),
+                                            "Check",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.provider_maintenance_action(
+                                                pid_chk.clone(),
+                                                "check",
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                    })
+                                    .when(connected, |row| {
+                                        let pid_rm = pid.clone();
+                                        row.child(icon_button(
+                                            a,
+                                            SharedString::from(format!("prov-rm-{idx}")),
+                                            RcIcon::Trash,
+                                            "Remove provider configuration",
+                                            false,
+                                            false,
+                                            cx.listener(move |app, _, window, cx| {
+                                                app.provider_maintenance_action(
+                                                    pid_rm.clone(),
+                                                    "remove",
+                                                    window,
+                                                    cx,
+                                                );
+                                            }),
+                                        ))
+                                    }),
                             ),
                     ),
                 );
@@ -2081,6 +2403,26 @@ impl RedcodeDesktop {
                                         .role(TextRole::Code)
                                         .muted(true),
                                 )
+                                .child({
+                                    let pid_def = pid.clone();
+                                    let mid_def = mid.clone();
+                                    Button::new(
+                                        a,
+                                        SharedString::from(format!("set-def-mod-{idx}")),
+                                        "Set Default",
+                                    )
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        let spec = format!("{pid_def}/{mid_def}");
+                                        app.patch_server_config(
+                                            json!({ "model": spec }),
+                                            format!("Global default model saved as {spec}."),
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                })
                                 .child(
                                     Button::new(
                                         a,
@@ -2188,6 +2530,65 @@ impl RedcodeDesktop {
                     .property("Transport", transport)
                     .property("Destination URL", endpoint)
                     .property("Failed Deliveries", failed_deliveries.len().to_string()),
+            )
+            .child(
+                Card::new(a)
+                    .child(Heading::new(a, "Configure Usage Reporter").level(4))
+                    .child(
+                        SettingsRow::new(a, "Enable Reporting")
+                            .description("Stream anonymized or full usage events to your endpoint.")
+                            .control(
+                                Switch::new(
+                                    a,
+                                    "set-rep-en-draft",
+                                    if self.usage_enabled_draft {
+                                        "Enabled"
+                                    } else {
+                                        "Disabled"
+                                    },
+                                    self.usage_enabled_draft,
+                                )
+                                .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                    app.usage_enabled_draft = *checked;
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Transport")
+                            .description("Choose Webhook HTTP POST or RedDB Queue sink.")
+                            .control(
+                                ToggleGroup::new(
+                                    a,
+                                    "set-rep-transport",
+                                    "Transport",
+                                    [
+                                        ToggleOption::new("webhook", "Webhook"),
+                                        ToggleOption::new("reddb", "RedDB"),
+                                    ],
+                                )
+                                .value(self.usage_transport)
+                                .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+                                    app.usage_transport = if val.as_ref() == "reddb" {
+                                        "reddb"
+                                    } else {
+                                        "webhook"
+                                    };
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .child(a.field("set-rep-url", &self.usage_url_input, "Destination URL"))
+                    .child(a.field("set-rep-queue", &self.usage_queue_input, "Queue / Table"))
+                    .child(a.field("set-rep-secret", &self.usage_secret_input, "Secret / Token"))
+                    .child(
+                        Button::new(a, "set-rep-save", "Save Configuration")
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.save_usage_reporter_config(window, cx);
+                            })),
+                    ),
             );
 
         if !failed_deliveries.is_empty() {
@@ -2425,6 +2826,44 @@ impl RedcodeDesktop {
                                 app.check_plugins_action(window, cx);
                             })),
                     ),
+            )
+            .child(
+                Card::new(a)
+                    .child(Heading::new(a, "Add / Replace MCP Server").level(4))
+                    .child(
+                        ToggleGroup::new(
+                            a,
+                            "mcp-add-transport",
+                            "Transport",
+                            [
+                                ToggleOption::new("local", "Local Stdio Command"),
+                                ToggleOption::new("remote", "Remote HTTP / SSE URL"),
+                            ],
+                        )
+                        .value(self.mcp_transport)
+                        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+                            app.mcp_transport = if val.as_ref() == "remote" {
+                                "remote"
+                            } else {
+                                "local"
+                            };
+                            cx.notify();
+                        })),
+                    )
+                    .child(a.field("mcp-add-name", &self.mcp_name_input, "Server Name"))
+                    .child(a.field(
+                        "mcp-add-target",
+                        &self.mcp_cmd_or_url_input,
+                        "Command or URL",
+                    ))
+                    .child(
+                        Button::new(a, "mcp-add-submit", "+ Add MCP Server")
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.add_mcp_server_from_inputs(window, cx);
+                            })),
+                    ),
             );
 
         if self.mcp_servers.is_empty() {
@@ -2529,6 +2968,55 @@ impl RedcodeDesktop {
                         ),
                     )
                     .role(TextRole::Caption),
+                );
+            }
+        }
+        if !self.server_plugins.is_empty() {
+            root = root.child(Eyebrow::new(
+                a,
+                format!("Installed Plugins ({})", self.server_plugins.len()),
+            ));
+            for (pi, plug) in self.server_plugins.iter().enumerate() {
+                let pid = plug.id.clone();
+                root = root.child(
+                    Card::new(a).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(
+                                Text::new(a, plug.name.clone().unwrap_or_else(|| plug.id.clone()))
+                                    .role(TextRole::Body)
+                                    .medium(true),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        Badge::new(
+                                            a,
+                                            SharedString::from(format!("set-plug-v-{pi}")),
+                                            plug.version.clone().unwrap_or_else(|| "installed".into()),
+                                        )
+                                        .tone(Tone::Success),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("set-plug-upd-{pi}")),
+                                            "Update",
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.update_plugin_action(pid.clone(), window, cx);
+                                        })),
+                                    ),
+                            ),
+                    ),
                 );
             }
         }
@@ -2866,7 +3354,7 @@ impl RedcodeDesktop {
                 PropertyPanel::new(a)
                     .title("Runtime & Licensing")
                     .property("Application", "RedCode Desktop Native (Rust / GPUI)")
-                    .property("Design System", "@reddb-io/design-system v2026.12.22")
+                    .property("Design System", "@reddb-io/design-system v2026.12.30")
                     .property("GUI Extensions", "18 built-in")
                     .property("Agents Views", "12 built-in")
                     .property("Settings Pages", "16 built-in")

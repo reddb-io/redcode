@@ -20,6 +20,27 @@ pub struct SavedServer {
     pub password: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshTarget {
+    pub id: String,
+    pub label: String,
+    pub host: String,
+    #[serde(default = "default_ssh_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub directory: String,
+}
+
+fn default_ssh_port() -> u16 {
+    22
+}
+
+fn default_conversation_width() -> String {
+    "comfortable".into()
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DesktopPrefs {
@@ -60,6 +81,18 @@ pub struct DesktopPrefs {
     pub window_width: Option<f32>,
     #[serde(default)]
     pub window_height: Option<f32>,
+    #[serde(default)]
+    pub session_drafts: BTreeMap<String, String>,
+    #[serde(default = "default_conversation_width")]
+    pub conversation_width: String,
+    #[serde(default = "default_true")]
+    pub notify_agent: bool,
+    #[serde(default = "default_true")]
+    pub notify_permissions: bool,
+    #[serde(default = "default_true")]
+    pub notify_errors: bool,
+    #[serde(default)]
+    pub ssh_targets: Vec<SshTarget>,
 }
 
 impl Default for DesktopPrefs {
@@ -94,6 +127,12 @@ impl Default for DesktopPrefs {
             pinned_sessions: Vec::new(),
             window_width: None,
             window_height: None,
+            session_drafts: BTreeMap::new(),
+            conversation_width: default_conversation_width(),
+            notify_agent: true,
+            notify_permissions: true,
+            notify_errors: true,
+            ssh_targets: Vec::new(),
         }
     }
 }

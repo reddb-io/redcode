@@ -369,6 +369,35 @@ impl RedcodeDesktop {
                 PageHeading::new(a, "Sessions Fleet")
                     .eyebrow("EXECUTION")
                     .description("All active, waiting, and recent agent sessions across projects.")
+                    .action(
+                        Button::new(a, "btn-fleet-new-ses", "+ New Session")
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.open_new_session_draft(window, cx);
+                            })),
+                    )
+                    .action(
+                        Button::new(
+                            a,
+                            "btn-fleet-att-only",
+                            if self.fleet_attention_only {
+                                "Showing Needs Attention"
+                            } else {
+                                "Needs Attention Only"
+                            },
+                        )
+                        .variant(if self.fleet_attention_only {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Ghost
+                        })
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.fleet_attention_only = !app.fleet_attention_only;
+                            cx.notify();
+                        })),
+                    )
                     .action(icon_button(
                         a,
                         "btn-refresh-sessions",
@@ -381,6 +410,11 @@ impl RedcodeDesktop {
                         }),
                     )),
             )
+            .child(a.field(
+                "fleet-search-input",
+                &self.fleet_search_input,
+                "Search fleet sessions",
+            ))
             .child(
                 MetricStrip::new(a, "fleet-metrics", "Fleet metrics")
                     .child(KpiCard::new(
@@ -414,17 +448,50 @@ impl RedcodeDesktop {
                     .child(journey),
             );
 
-        if self.sessions.is_empty() {
+        let fleet_needle = self
+            .fleet_search_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let filtered_sessions: Vec<&redcode_client::SessionInfo> = self
+            .sessions
+            .iter()
+            .filter(|ses| {
+                if self.fleet_attention_only && !self.attention_sessions.contains(&ses.id) {
+                    return false;
+                }
+                if fleet_needle.is_empty() {
+                    return true;
+                }
+                session_display_title(ses)
+                    .to_lowercase()
+                    .contains(&fleet_needle)
+                    || ses.location.directory.to_lowercase().contains(&fleet_needle)
+                    || ses
+                        .agent
+                        .as_deref()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(&fleet_needle)
+            })
+            .collect();
+
+        if filtered_sessions.is_empty() {
             root = root.child(
-                EmptyState::new(a, "fleet-empty", "No agent sessions recorded yet")
-                    .description("Start a session to track live runs, spend, and approvals here."),
+                EmptyState::new(a, "fleet-empty", "No matching agent sessions")
+                    .description("Adjust search/filter or start a new session to track live runs here."),
             );
         } else {
-            for ses in self.sessions.iter().take(30) {
+            for ses in filtered_sessions.into_iter().take(150) {
                 let sid = ses.id.clone();
                 let sid_arch = sid.clone();
+                let sid_steer_toggle = sid.clone();
+                let sid_int = sid.clone();
+                let is_child = ses.parent_id.is_some();
                 let is_running = self.active_sessions.contains(&sid);
                 let needs_att = self.attention_sessions.contains(&sid);
+                let steering_this = self.fleet_steer_session_id.as_deref() == Some(sid.as_str());
                 let safe_title = sanitize_text(&session_display_title(ses));
                 let elapsed_label = ses
                     .time
@@ -458,83 +525,181 @@ impl RedcodeDesktop {
                     ),
                 };
 
-                root = root.child(
-                    Card::new(a).padding(CardPadding::Sm).child(
+                let mut ses_card = Card::new(a).padding(CardPadding::Sm).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(s.gap_sm())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    Text::new(
+                                        a,
+                                        if is_child {
+                                            format!("↳ {safe_title}")
+                                        } else {
+                                            safe_title
+                                        },
+                                    )
+                                    .role(TextRole::Body)
+                                    .medium(true),
+                                )
+                                .child(Text::new(a, subtitle).role(TextRole::Caption).muted(true)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(
+                                    Pill::new(
+                                        a,
+                                        ses.agent.clone().unwrap_or_else(|| "build".into()),
+                                    )
+                                    .tone(Tone::Neutral),
+                                )
+                                .when(needs_att, |r| {
+                                    r.child(
+                                        Badge::new(
+                                            a,
+                                            SharedString::from(format!("fl-att-{sid}")),
+                                            "Needs input",
+                                        )
+                                        .tone(Tone::Warning),
+                                    )
+                                })
+                                .when(!needs_att && is_running, |r| {
+                                    r.child(
+                                        Badge::new(
+                                            a,
+                                            SharedString::from(format!("fl-run-{sid}")),
+                                            "Running",
+                                        )
+                                        .tone(Tone::Success),
+                                    )
+                                })
+                                .child(
+                                    Button::new(
+                                        a,
+                                        SharedString::from(format!("fl-steer-{sid}")),
+                                        "Steer",
+                                    )
+                                    .variant(if steering_this {
+                                        ButtonVariant::Secondary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    })
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        if app.fleet_steer_session_id.as_deref()
+                                            == Some(sid_steer_toggle.as_str())
+                                        {
+                                            app.fleet_steer_session_id = None;
+                                        } else {
+                                            app.fleet_steer_session_id =
+                                                Some(sid_steer_toggle.clone());
+                                            app.fleet_steer_input
+                                                .update(cx, |st, cx| st.focus(window, cx));
+                                        }
+                                        cx.notify();
+                                    })),
+                                )
+                                .when(is_running, |r| {
+                                    r.child(icon_button(
+                                        a,
+                                        SharedString::from(format!("fl-stop-{sid}")),
+                                        RcIcon::Stop,
+                                        "Interrupt running session",
+                                        false,
+                                        false,
+                                        cx.listener(move |app, _, window, cx| {
+                                            app.interrupt_session_by_id(
+                                                sid_int.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                    ))
+                                })
+                                .child(icon_button(
+                                    a,
+                                    SharedString::from(format!("fl-open-{sid}")),
+                                    RcIcon::ArrowRight,
+                                    "Open session",
+                                    false,
+                                    false,
+                                    cx.listener(move |app, _, window, cx| {
+                                        app.select_session(sid.clone(), window, cx);
+                                    }),
+                                ))
+                                .child(icon_button(
+                                    a,
+                                    SharedString::from(format!("fl-arch-{sid_arch}")),
+                                    RcIcon::Trash,
+                                    "Archive session",
+                                    false,
+                                    false,
+                                    cx.listener(move |app, _, window, cx| {
+                                        app.archive_session(sid_arch.clone(), window, cx);
+                                    }),
+                                )),
+                        ),
+                );
+                if steering_this {
+                    let s_steer = ses.id.clone();
+                    let s_queue = ses.id.clone();
+                    ses_card = ses_card.child(
                         div()
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .gap(s.gap_sm())
+                            .gap(px(4.))
+                            .child(div().flex_1().min_w_0().child(a.field(
+                                SharedString::from(format!("fl-steer-in-{}", ses.id)),
+                                &self.fleet_steer_input,
+                                "Follow-up prompt",
+                            )))
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        Text::new(a, safe_title)
-                                            .role(TextRole::Body)
-                                            .medium(true),
-                                    )
-                                    .child(Text::new(a, subtitle).role(TextRole::Caption).muted(true)),
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("fl-send-steer-{}", ses.id)),
+                                    "Steer Now",
+                                )
+                                .variant(ButtonVariant::Primary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.steer_or_queue_session_from_hub(
+                                        s_steer.clone(),
+                                        redcode_client::PromptDelivery::Steer,
+                                        window,
+                                        cx,
+                                    );
+                                })),
                             )
                             .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .child(
-                                        Pill::new(
-                                            a,
-                                            ses.agent.clone().unwrap_or_else(|| "build".into()),
-                                        )
-                                        .tone(Tone::Neutral),
-                                    )
-                                    .when(needs_att, |r| {
-                                        r.child(
-                                            Badge::new(
-                                                a,
-                                                SharedString::from(format!("fl-att-{sid}")),
-                                                "Needs input",
-                                            )
-                                            .tone(Tone::Warning),
-                                        )
-                                    })
-                                    .when(!needs_att && is_running, |r| {
-                                        r.child(
-                                            Badge::new(
-                                                a,
-                                                SharedString::from(format!("fl-run-{sid}")),
-                                                "Running",
-                                            )
-                                            .tone(Tone::Success),
-                                        )
-                                    })
-                                    .child(icon_button(
-                                        a,
-                                        SharedString::from(format!("fl-open-{sid}")),
-                                        RcIcon::ArrowRight,
-                                        "Open session",
-                                        false,
-                                        false,
-                                        cx.listener(move |app, _, window, cx| {
-                                            app.select_session(sid.clone(), window, cx);
-                                        }),
-                                    ))
-                                    .child(icon_button(
-                                        a,
-                                        SharedString::from(format!("fl-arch-{sid_arch}")),
-                                        RcIcon::Trash,
-                                        "Archive session",
-                                        false,
-                                        false,
-                                        cx.listener(move |app, _, window, cx| {
-                                            app.archive_session(sid_arch.clone(), window, cx);
-                                        }),
-                                    )),
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("fl-send-queue-{}", ses.id)),
+                                    "Queue",
+                                )
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.steer_or_queue_session_from_hub(
+                                        s_queue.clone(),
+                                        redcode_client::PromptDelivery::Queue,
+                                        window,
+                                        cx,
+                                    );
+                                })),
                             ),
-                    ),
-                );
+                    );
+                }
+                root = root.child(div().when(is_child, |d| d.pl(px(20.))).child(ses_card));
             }
         }
 
@@ -694,7 +859,45 @@ impl RedcodeDesktop {
         } else {
             if total_tasks > 0 {
                 let pct = (completed as f32 / total_tasks as f32) * 100.0;
+                let waiting = total_tasks
+                    .saturating_sub(completed)
+                    .saturating_sub(in_progress)
+                    .saturating_sub(blocked);
+                let dist_items = vec![
+                    BreakdownItem::new("tsk-done", "Completed", completed as f64)
+                        .series(SeriesRole::One),
+                    BreakdownItem::new("tsk-prog", "In Progress", in_progress as f64)
+                        .series(SeriesRole::Two),
+                    BreakdownItem::new("tsk-blk", "Blocked", blocked as f64)
+                        .series(SeriesRole::Three),
+                    BreakdownItem::new("tsk-wait", "Waiting", waiting as f64)
+                        .series(SeriesRole::Four),
+                ];
+                let mut ses_pills = div().flex().flex_wrap().gap(px(4.));
+                for (si, ses) in self.sessions.iter().take(8).enumerate() {
+                    let s_pick = ses.id.clone();
+                    let active = self.selected_session_id.as_deref() == Some(ses.id.as_str());
+                    ses_pills = ses_pills.child(
+                        Button::new(
+                            a,
+                            SharedString::from(format!("tsk-ses-{si}")),
+                            truncate_chars(&session_display_title(ses), 22),
+                        )
+                        .variant(if active {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Ghost
+                        })
+                        .size(ControlSize::Sm)
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.select_session(s_pick.clone(), window, cx);
+                            app.page = crate::state::Page::Harnesses;
+                            app.select_agents_view(AgentsView::Tasks, window, cx);
+                        })),
+                    );
+                }
                 root = root
+                    .child(ses_pills)
                     .child(
                         MetricStrip::new(a, "tasks-metrics", "Task summary")
                             .child(KpiCard::new(
@@ -723,27 +926,38 @@ impl RedcodeDesktop {
                             )),
                     )
                     .child(
-                        Card::new(a).child(
-                            Progress::new(
-                                a,
-                                "hub-tasks-progress",
-                                "Task Graph Completion",
-                                Some(pct),
+                        Card::new(a)
+                            .child(
+                                Progress::new(
+                                    a,
+                                    "hub-tasks-progress",
+                                    "Task Graph Completion",
+                                    Some(pct),
+                                )
+                                .tone(if completed == total_tasks {
+                                    Tone::Success
+                                } else if blocked > 0 {
+                                    Tone::Warning
+                                } else {
+                                    Tone::Info
+                                })
+                                .summary(true),
                             )
-                            .tone(if completed == total_tasks {
-                                Tone::Success
-                            } else if blocked > 0 {
-                                Tone::Warning
-                            } else {
-                                Tone::Info
-                            })
-                            .summary(true),
-                        ),
+                            .when_some(
+                                BreakdownBar::new(
+                                    a,
+                                    "hub-tasks-dist-bar",
+                                    "Task status distribution",
+                                    dist_items,
+                                )
+                                .ok(),
+                                |c, bar| c.child(bar),
+                            ),
                     );
 
                 let mut task_list =
                     TaskList::new(a).title(format!("Session Tasks ({total_tasks})"));
-                for todo in self.active_session.todos.iter().take(40) {
+                for (t_idx, todo) in self.active_session.todos.iter().take(40).enumerate() {
                     let tone = match todo.status.as_str() {
                         "completed" => Tone::Success,
                         "in_progress" => Tone::Info,
@@ -756,21 +970,73 @@ impl RedcodeDesktop {
                         .filter(|p| !p.trim().is_empty())
                         .map(|p| format!("Phase: {}", sanitize_text(p)))
                         .unwrap_or_else(|| "Unassigned phase".into());
-                    let meta = format!(
-                        "priority: {} · deps: {}",
-                        todo.priority,
-                        todo.dependencies.len()
-                    );
-                    task_list = task_list.child(
-                        TaskCard::new(
-                            a,
-                            truncate_chars(&sanitize_text(todo.display_label()), 80),
-                            todo.status.clone(),
-                        )
-                        .tone(tone)
-                        .assignee(assignee)
-                        .meta(meta),
-                    );
+                    let deps_txt = if todo.dependencies.is_empty() {
+                        "0 deps".into()
+                    } else {
+                        format!("deps: {}", todo.dependencies.join(", "))
+                    };
+                    let meta = format!("priority: {} · {deps_txt}", todo.priority);
+                    let tid_opt = todo.id.clone();
+                    let card_el = TaskCard::new(
+                        a,
+                        truncate_chars(&sanitize_text(todo.display_label()), 80),
+                        todo.status.clone(),
+                    )
+                    .tone(tone)
+                    .assignee(assignee)
+                    .meta(meta);
+                    if let Some(tid) = tid_opt {
+                        let tid_apply = tid.clone();
+                        task_list = task_list.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.))
+                                .child(card_el)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .child(
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("tsk-prep-{t_idx}")),
+                                                "Prepare Integration",
+                                            )
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.todo_integration_action(
+                                                    tid.clone(),
+                                                    false,
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                        )
+                                        .child(
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("tsk-apply-{t_idx}")),
+                                                "Apply to Worktree",
+                                            )
+                                            .variant(ButtonVariant::Secondary)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.todo_integration_action(
+                                                    tid_apply.clone(),
+                                                    true,
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                        ),
+                                ),
+                        );
+                    } else {
+                        task_list = task_list.child(card_el);
+                    }
                 }
                 root = root.child(task_list);
             }
@@ -1188,52 +1454,122 @@ impl RedcodeDesktop {
 
             for form in &self.global_forms {
                 let sid = form.session_id.clone();
-                let kind_label = form.kind().unwrap_or("form");
                 root = root.child(
-                    Card::new(a).child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(s.gap_sm())
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        Text::new(a, sanitize_text(&form.title))
-                                            .role(TextRole::Body)
-                                            .medium(true),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    Text::new(a, format!("Session {}", form.session_id))
+                                        .role(TextRole::Caption)
+                                        .muted(true),
+                                )
+                                .child(
+                                    Button::new(
+                                        a,
+                                        SharedString::from(format!("ibx-form-open-{}", form.id)),
+                                        "Open Session →",
                                     )
-                                    .child(
-                                        Text::new(a, format!("Session {}", form.session_id))
-                                            .role(TextRole::Caption)
-                                            .muted(true),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(Pill::new(a, kind_label.to_owned()).tone(Tone::Warning))
-                                    .child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("ibx-form-{}", form.id)),
-                                            "Answer in Session →",
-                                        )
-                                        .variant(ButtonVariant::Primary)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.select_session(sid.clone(), window, cx);
-                                        })),
-                                    ),
-                            ),
-                    ),
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.select_session(sid.clone(), window, cx);
+                                    })),
+                                ),
+                        )
+                        .child(self.render_rich_form_card(a, form, cx)),
                 );
+            }
+        }
+
+        if let Some(ref wrk_att) = self.workers_attention_items {
+            let items = wrk_att
+                .get("data")
+                .unwrap_or(wrk_att)
+                .as_array()
+                .or_else(|| wrk_att.get("items").and_then(Value::as_array));
+            if let Some(arr) = items
+                && !arr.is_empty()
+            {
+                root = root.child(Eyebrow::new(
+                    a,
+                    format!("Distributed Worker Batch Approvals ({})", arr.len()),
+                ));
+                for (wi, item) in arr.iter().take(20).enumerate() {
+                    let wid = item
+                        .get("id")
+                        .or_else(|| item.get("requestID"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("worker-req")
+                        .to_owned();
+                    let label = item
+                        .get("message")
+                        .or_else(|| item.get("title"))
+                        .or_else(|| item.get("action"))
+                        .and_then(Value::as_str)
+                        .map(sanitize_text)
+                        .unwrap_or_else(|| wid.clone());
+                    let id_ok = wid.clone();
+                    let id_no = wid.clone();
+                    root = root.child(
+                        Card::new(a).padding(CardPadding::Sm).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(s.gap_sm())
+                                .child(Text::new(a, label).role(TextRole::Caption).medium(true))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap(px(4.))
+                                        .child(
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("wrk-att-ok-{wi}")),
+                                                "Approve",
+                                            )
+                                            .variant(ButtonVariant::Primary)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.answer_worker_attention_action(
+                                                    serde_json::json!({
+                                                        "id": id_ok,
+                                                        "decision": "approve",
+                                                    }),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                        )
+                                        .child(
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("wrk-att-no-{wi}")),
+                                                "Deny",
+                                            )
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.answer_worker_attention_action(
+                                                    serde_json::json!({
+                                                        "id": id_no,
+                                                        "decision": "reject",
+                                                    }),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                        ),
+                                ),
+                        ),
+                    );
+                }
             }
         }
 
@@ -1357,7 +1693,8 @@ impl RedcodeDesktop {
                                         Tone::Warning
                                     }),
                                 )
-                                .child(
+                                .child({
+                                    let pid_probe = pid.clone();
                                     Button::new(
                                         a,
                                         SharedString::from(format!("btn-probe-h-{idx}")),
@@ -1366,9 +1703,49 @@ impl RedcodeDesktop {
                                     .variant(ButtonVariant::Secondary)
                                     .size(ControlSize::Sm)
                                     .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.probe_harness_provider(pid.clone(), window, cx);
-                                    })),
-                                ),
+                                        app.probe_harness_provider(pid_probe.clone(), window, cx);
+                                    }))
+                                })
+                                .when(!prov.installed, |row| {
+                                    let pid_inst = pid.clone();
+                                    row.child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("btn-inst-h-{idx}")),
+                                            "Install",
+                                        )
+                                        .variant(ButtonVariant::Primary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.install_or_login_harness(
+                                                pid_inst.clone(),
+                                                true,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    )
+                                })
+                                .when(prov.installed && prov.authenticated != Some(true), |row| {
+                                    let pid_login = pid.clone();
+                                    row.child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("btn-login-h-{idx}")),
+                                            "Login",
+                                        )
+                                        .variant(ButtonVariant::Primary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.install_or_login_harness(
+                                                pid_login.clone(),
+                                                false,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    )
+                                }),
                         ),
                 ),
             );
@@ -1431,7 +1808,43 @@ impl RedcodeDesktop {
                                                 .tone(Tone::Warning),
                                         )
                                     })
-                                    .child(
+                                    .child({
+                                        let rid_insp = rid.clone();
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("btn-insp-hrun-{idx}")),
+                                            "Inspect",
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.inspect_harness_run_action(
+                                                rid_insp.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                    })
+                                    .child({
+                                        let rid_rec = rid.clone();
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("btn-rec-hrun-{idx}")),
+                                            "Reconcile",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.close_or_reconcile_harness_run(
+                                                rid_rec.clone(),
+                                                true,
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                    })
+                                    .child({
+                                        let rid_int = rid.clone();
                                         Button::new(
                                             a,
                                             SharedString::from(format!("btn-int-hrun-{idx}")),
@@ -1441,7 +1854,24 @@ impl RedcodeDesktop {
                                         .size(ControlSize::Sm)
                                         .on_click(cx.listener(move |app, _, window, cx| {
                                             app.interrupt_harness_run_action(
+                                                rid_int.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                    })
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("btn-cls-hrun-{idx}")),
+                                            "Close",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.close_or_reconcile_harness_run(
                                                 rid.clone(),
+                                                false,
                                                 window,
                                                 cx,
                                             );
@@ -1451,6 +1881,56 @@ impl RedcodeDesktop {
                     ),
                 );
             }
+        }
+
+        if let Some((ref run_id, ref val)) = self.harness_inspected_run {
+            let rid_send = run_id.clone();
+            root = root.child(
+                Card::new(a)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(Eyebrow::new(a, format!("Run Inspector · {run_id}")))
+                            .child(
+                                Button::new(a, "btn-close-hrun-insp", "Dismiss")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.harness_inspected_run = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(div().flex_1().min_w_0().child(a.field(
+                                "hrun-followup-input",
+                                &self.harness_followup_input,
+                                "Follow-up prompt",
+                            )))
+                            .child(
+                                Button::new(a, "btn-hrun-followup-send", "Send Follow-Up")
+                                    .variant(ButtonVariant::Primary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.prompt_harness_run_action(
+                                            rid_send.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            ),
+                    )
+                    .child(
+                        CodeBlock::new(a, "hrun-insp-json", sanitize_json_pretty(val, 4000))
+                            .language("json"),
+                    ),
+            );
         }
         root.into_any_element()
     }
@@ -1728,6 +2208,77 @@ impl RedcodeDesktop {
             );
 
         if let Some(ref envs) = self.project_envs {
+            let recipes = envs
+                .get("data")
+                .unwrap_or(envs)
+                .get("recipes")
+                .or_else(|| envs.get("recipes"))
+                .or_else(|| envs.get("data"))
+                .and_then(Value::as_array);
+            if let Some(arr) = recipes
+                && !arr.is_empty()
+            {
+                for (ri, item) in arr.iter().take(24).enumerate() {
+                    let rid = item
+                        .get("id")
+                        .or_else(|| item.get("name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("recipe")
+                        .to_owned();
+                    let label = item
+                        .get("name")
+                        .or_else(|| item.get("title"))
+                        .and_then(Value::as_str)
+                        .map(sanitize_text)
+                        .unwrap_or_else(|| rid.clone());
+                    let cmd = item
+                        .get("command")
+                        .or_else(|| item.get("script"))
+                        .and_then(Value::as_str)
+                        .map(sanitize_text);
+                    let rid_run = rid.clone();
+                    root = root.child(
+                        Card::new(a).padding(CardPadding::Sm).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(s.gap_sm())
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            Text::new(a, label)
+                                                .role(TextRole::Body)
+                                                .medium(true),
+                                        )
+                                        .when_some(cmd, |c, sc| {
+                                            c.child(
+                                                Text::new(a, truncate_chars(&sc, 72))
+                                                    .role(TextRole::Code)
+                                                    .muted(true),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    Button::new(
+                                        a,
+                                        SharedString::from(format!("penv-run-{ri}")),
+                                        "Run Recipe",
+                                    )
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.run_project_env_action(rid_run.clone(), window, cx);
+                                    })),
+                                ),
+                        ),
+                    );
+                }
+            }
             root = root.child(
                 CodeBlock::new(a, "proj-envs-json", sanitize_json_pretty(envs, 5000))
                     .language("json"),
@@ -1827,25 +2378,31 @@ impl RedcodeDesktop {
                     )),
             )
             .child(
-                Card::new(a).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(s.gap_sm())
-                        .child(div().flex_1().min_w_0().child(a.field(
-                            "wt-name-input",
-                            &self.worktree_name_input,
-                            "Worktree branch name",
-                        )))
-                        .child(
-                            Button::new(a, "btn-create-wt", "+ Create Worktree")
-                                .variant(ButtonVariant::Primary)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.create_worktree_from_input(window, cx);
-                                })),
-                        ),
-                ),
+                Card::new(a)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(div().flex_1().min_w_0().child(a.field(
+                                "wt-name-input",
+                                &self.worktree_name_input,
+                                "Worktree branch name",
+                            )))
+                            .child(
+                                Button::new(a, "btn-create-wt", "+ Create Worktree")
+                                    .variant(ButtonVariant::Primary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.create_worktree_from_input(window, cx);
+                                    })),
+                            ),
+                    )
+                    .child(a.field(
+                        "wt-checkpoint-msg",
+                        &self.worktree_checkpoint_msg,
+                        "Checkpoint commit message",
+                    )),
             );
 
         if self.worktrees.is_empty() {
@@ -1904,6 +2461,96 @@ impl RedcodeDesktop {
                                                 }),
                                         )
                                     })
+                                    .child({
+                                        let p_insp = path.clone();
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("wt-insp-{idx}")),
+                                            "Inspect",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.worktree_lifecycle_action(
+                                                p_insp.clone(),
+                                                "inspect",
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                    })
+                                    .child({
+                                        let p_cp = path.clone();
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("wt-cp-{idx}")),
+                                            "Checkpoint",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.worktree_lifecycle_action(
+                                                p_cp.clone(),
+                                                "checkpoint",
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                    })
+                                    .child({
+                                        let p_int = path.clone();
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("wt-int-{idx}")),
+                                            "Integrate",
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.worktree_lifecycle_action(
+                                                p_int.clone(),
+                                                "integrate",
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                    })
+                                    .when(wt.primary != Some(true), |row| {
+                                        let p_arch = path.clone();
+                                        let p_rm = path.clone();
+                                        row.child(
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("wt-arch-{idx}")),
+                                                "Archive",
+                                            )
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.worktree_lifecycle_action(
+                                                    p_arch.clone(),
+                                                    "archive",
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                        )
+                                        .child(icon_button(
+                                            a,
+                                            SharedString::from(format!("wt-rm-{idx}")),
+                                            RcIcon::Trash,
+                                            "Remove worktree",
+                                            false,
+                                            false,
+                                            cx.listener(move |app, _, window, cx| {
+                                                app.remove_worktree_action(
+                                                    p_rm.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }),
+                                        ))
+                                    })
                                     .child(icon_button(
                                         a,
                                         SharedString::from(format!("wt-open-{idx}")),
@@ -1924,6 +2571,34 @@ impl RedcodeDesktop {
                     ),
                 );
             }
+        }
+        if let Some((ref wt_path, ref val)) = self.worktree_inspect_result {
+            root = root.child(
+                Card::new(a)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(Eyebrow::new(
+                                a,
+                                format!("Worktree Inspection · {}", directory_basename(wt_path)),
+                            ))
+                            .child(
+                                Button::new(a, "wt-insp-dismiss", "Close")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.worktree_inspect_result = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        CodeBlock::new(a, "wt-insp-json", sanitize_json_pretty(val, 4000))
+                            .language("json"),
+                    ),
+            );
         }
         root.into_any_element()
     }

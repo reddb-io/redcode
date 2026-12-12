@@ -2,7 +2,7 @@
 //! Checkpoint, Plan Approval, MCP OAuth/Elicitation, Vault, WebSearch) & Subagent Timeline Cards.
 
 use crate::app::RedcodeDesktop;
-use crate::forms::{extract_checkpoint_details, option_is_recommended};
+use crate::forms::{extract_checkpoint_details, field_is_visible, option_is_recommended};
 use crate::icons::{RcIcon, icon_button};
 use crate::state::{session_display_title, session_tree_ids, truncate_chars};
 use redcode_client::{FormField, FormInfo, PermissionReply, PermissionRequest};
@@ -355,7 +355,7 @@ impl RedcodeDesktop {
         stack.into_any_element()
     }
 
-    fn render_rich_form_card(
+    pub(crate) fn render_rich_form_card(
         &self,
         a: &Appearance,
         form: &FormInfo,
@@ -700,14 +700,67 @@ impl RedcodeDesktop {
         }
 
         let draft = self.form_drafts.get(&form.id);
+        let empty_values = crate::forms::FormDraftValues::default();
+        let draft_vals = draft.map(|d| &d.values).unwrap_or(&empty_values);
+        let empty_overrides = BTreeMap::new();
+        let visible_fields: Vec<&FormField> = form
+            .fields
+            .iter()
+            .filter(|f| field_is_visible(f, draft_vals, &empty_overrides))
+            .collect();
+        if visible_fields.len() > 1 {
+            let answered = visible_fields
+                .iter()
+                .filter(|f| match f {
+                    FormField::String { key, .. } => draft_vals
+                        .strings
+                        .get(key)
+                        .is_some_and(|v| !v.trim().is_empty()),
+                    FormField::Boolean { key, .. } => draft_vals.bools.contains_key(key),
+                    FormField::Number { key, .. } | FormField::Integer { key, .. } => draft_vals
+                        .strings
+                        .get(key)
+                        .is_some_and(|v| !v.trim().is_empty()),
+                    FormField::Multiselect { key, .. } => draft_vals
+                        .multiselects
+                        .get(key)
+                        .is_some_and(|s| !s.is_empty()),
+                    _ => true,
+                })
+                .count();
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .child(
+                        Text::new(
+                            a,
+                            format!(
+                                "Progress: {answered} of {} questions ready",
+                                visible_fields.len()
+                            ),
+                        )
+                        .role(TextRole::Caption)
+                        .muted(true),
+                    )
+                    .child(
+                        Text::new(a, "Keys 1–9 pick options")
+                            .role(TextRole::Caption)
+                            .muted(true),
+                    ),
+            );
+        }
 
-        for field in &form.fields {
+        for field in visible_fields {
             match field {
                 FormField::String {
                     key,
                     title,
                     description,
                     options,
+                    custom,
                     ..
                 } => {
                     let label = title.clone().unwrap_or_else(|| key.clone());
@@ -825,6 +878,15 @@ impl RedcodeDesktop {
                             opts_col = opts_col.child(opt_card);
                         }
                         fcol = fcol.child(opts_col);
+                        if custom.unwrap_or(false)
+                            && let Some(input_state) = draft.and_then(|d| d.inputs.get(key))
+                        {
+                            fcol = fcol.child(a.field(
+                                SharedString::from(format!("fstr-custom-{}-{}", form.id, key)),
+                                input_state,
+                                "Other (custom answer)",
+                            ));
+                        }
                     } else if let Some(input_state) = draft.and_then(|d| d.inputs.get(key)) {
                         fcol = fcol.child(a.field(
                             SharedString::from(format!("fstr-{}-{}", form.id, key)),
@@ -911,6 +973,7 @@ impl RedcodeDesktop {
                     key,
                     title,
                     options,
+                    custom,
                     ..
                 } => {
                     let chosen = draft.and_then(|d| d.values.multiselects.get(key));
@@ -937,24 +1000,33 @@ impl RedcodeDesktop {
                             })),
                         );
                     }
-                    card = card.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(
-                                Text::new(a, title.clone().unwrap_or_else(|| key.clone()))
-                                    .role(TextRole::Caption)
-                                    .medium(true),
-                            )
-                            .child(chips),
-                    );
+                    let mut ms_col = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            Text::new(a, title.clone().unwrap_or_else(|| key.clone()))
+                                .role(TextRole::Caption)
+                                .medium(true),
+                        )
+                        .child(chips);
+                    if custom.unwrap_or(false)
+                        && let Some(input_state) = draft.and_then(|d| d.inputs.get(key))
+                    {
+                        ms_col = ms_col.child(a.field(
+                            SharedString::from(format!("fms-custom-{}-{}", form.id, key)),
+                            input_state,
+                            "Add custom option",
+                        ));
+                    }
+                    card = card.child(ms_col);
                 }
                 FormField::External {
                     key,
                     url,
                     title,
                     description,
+                    ..
                 } => {
                     let open_url = url.clone();
                     card = card.child(

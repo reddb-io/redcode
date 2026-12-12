@@ -363,34 +363,56 @@ pub fn render_voice_capture_control(
 
         VoiceCaptureState::Recording { started_epoch_ms } => {
             let elapsed = format_recording_elapsed(*started_epoch_ms, now_ms);
-            KitButton::new("composer-voice-btn")
-                .danger()
-                .compact()
-                .with_size(Size::XSmall)
-                .h(px(24.))
-                .px(px(6.))
-                .rounded(a.radius())
-                .bg(p.danger.gpui())
-                .border_color(p.danger.gpui())
-                .text_color(p.on_primary.gpui())
-                .accessibility_label("Stop recording & transcribe")
-                .tooltip("Stop recording & transcribe")
-                .on_click(cx.listener(|app, _, window, cx| {
-                    app.toggle_voice_recording(window, cx);
-                }))
+            div()
+                .flex()
+                .items_center()
+                .gap(px(3.))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .child(RcIcon::Stop.render(px(12.)))
+                    KitButton::new("composer-voice-btn")
+                        .danger()
+                        .compact()
+                        .with_size(Size::XSmall)
+                        .h(px(24.))
+                        .px(px(6.))
+                        .rounded(a.radius())
+                        .bg(p.danger.gpui())
+                        .border_color(p.danger.gpui())
+                        .text_color(p.on_primary.gpui())
+                        .accessibility_label("Stop recording & transcribe")
+                        .tooltip("Stop recording & transcribe")
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.toggle_voice_recording(window, cx);
+                        }))
                         .child(
                             div()
-                                .text_size(a.text_size(TextRole::Caption))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.on_primary.gpui())
-                                .child(elapsed),
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(RcIcon::Stop.render(px(12.)))
+                                .child(
+                                    div()
+                                        .text_size(a.text_size(TextRole::Caption))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.on_primary.gpui())
+                                        .child(elapsed),
+                                ),
                         ),
+                )
+                .child(
+                    KitButton::new("composer-voice-cancel")
+                        .ghost()
+                        .compact()
+                        .with_size(Size::XSmall)
+                        .size(px(22.))
+                        .p_0()
+                        .rounded(a.radius())
+                        .text_color(p.muted.gpui())
+                        .accessibility_label("Cancel recording")
+                        .tooltip("Cancel recording without transcribing")
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.cancel_voice_recording(cx);
+                        }))
+                        .child(RcIcon::Close.render(px(12.))),
                 )
                 .into_any_element()
         }
@@ -411,20 +433,37 @@ pub fn render_voice_capture_control(
 
         VoiceCaptureState::Error(msg) => {
             let tip = SharedString::from(msg.clone());
-            KitButton::new("composer-voice-btn")
-                .ghost()
-                .compact()
-                .with_size(Size::XSmall)
-                .size(px(24.))
-                .p_0()
-                .rounded(a.radius())
-                .text_color(p.danger.gpui())
-                .accessibility_label(tip.clone())
-                .tooltip(tip)
-                .on_click(cx.listener(|app, _, window, cx| {
-                    app.toggle_voice_recording(window, cx);
-                }))
-                .child(RcIcon::Microphone.render(px(14.)))
+            let can_retry = app.last_voice_wav_b64.is_some();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(3.))
+                .child(
+                    KitButton::new("composer-voice-btn")
+                        .ghost()
+                        .compact()
+                        .with_size(Size::XSmall)
+                        .size(px(24.))
+                        .p_0()
+                        .rounded(a.radius())
+                        .text_color(p.danger.gpui())
+                        .accessibility_label(tip.clone())
+                        .tooltip(tip)
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.toggle_voice_recording(window, cx);
+                        }))
+                        .child(RcIcon::Microphone.render(px(14.))),
+                )
+                .when(can_retry, |row| {
+                    row.child(
+                        Button::new(a, "composer-voice-retry", "Retry")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.retry_voice_transcription(window, cx);
+                            })),
+                    )
+                })
                 .into_any_element()
         }
     }

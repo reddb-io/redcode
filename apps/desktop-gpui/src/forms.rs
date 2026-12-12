@@ -68,6 +68,9 @@ impl FormDraftValues {
     ) -> Result<BTreeMap<String, Value>, String> {
         let mut answer = BTreeMap::new();
         for field in &form.fields {
+            if !field_is_visible(field, self, text_overrides) {
+                continue;
+            }
             match field {
                 FormField::String {
                     key,
@@ -324,6 +327,75 @@ pub fn option_is_recommended(form: &FormInfo, field_key: &str, option_value: &st
         .unwrap_or(false)
 }
 
+/// Evaluates an optional `field.when` conditional visibility predicate against current form values.
+pub fn field_is_visible(
+    field: &FormField,
+    values: &FormDraftValues,
+    text_overrides: &BTreeMap<String, String>,
+) -> bool {
+    let Some(when) = field.when() else {
+        return true;
+    };
+    let resolve = |k: &str| -> Value {
+        if let Some(b) = values.bools.get(k) {
+            return Value::Bool(*b);
+        }
+        if let Some(ms) = values.multiselects.get(k) {
+            return Value::Array(ms.iter().map(|s| Value::String(s.clone())).collect());
+        }
+        if let Some(s) = text_overrides
+            .get(k)
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| values.strings.get(k))
+        {
+            return Value::String(s.clone());
+        }
+        Value::Null
+    };
+    let eval_one = |cond: &Value| -> bool {
+        let Some(obj) = cond.as_object() else {
+            return true;
+        };
+        if let Some(fk) = obj
+            .get("field")
+            .or_else(|| obj.get("key"))
+            .and_then(Value::as_str)
+        {
+            let cur = resolve(fk);
+            if let Some(eq) = obj.get("equals").or_else(|| obj.get("eq")).or_else(|| obj.get("value")) {
+                return &cur == eq;
+            }
+            if let Some(neq) = obj.get("notEquals").or_else(|| obj.get("neq")) {
+                return &cur != neq;
+            }
+            if let Some(arr) = obj.get("in").and_then(Value::as_array) {
+                return arr.iter().any(|v| v == &cur);
+            }
+            if let Some(t) = obj.get("truthy").and_then(Value::as_bool) {
+                let is_truthy = match &cur {
+                    Value::Null => false,
+                    Value::Bool(b) => *b,
+                    Value::String(s) => !s.trim().is_empty(),
+                    Value::Array(a) => !a.is_empty(),
+                    _ => true,
+                };
+                return is_truthy == t;
+            }
+            return true;
+        }
+        // Fallback: direct { "other_key": expected_value } map
+        obj.iter().all(|(k, expected)| {
+            let cur = resolve(k);
+            &cur == expected
+        })
+    };
+    match when {
+        Value::Array(list) => list.iter().all(eval_one),
+        Value::Object(_) => eval_one(when),
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,6 +433,7 @@ mod tests {
                         },
                     ]),
                     custom: Some(true),
+                    when: None,
                 },
                 FormField::Boolean {
                     key: "dry_run".into(),
@@ -368,6 +441,7 @@ mod tests {
                     description: None,
                     required: None,
                     default: Some(true),
+                    when: None,
                 },
                 FormField::Integer {
                     key: "replicas".into(),
@@ -375,6 +449,7 @@ mod tests {
                     description: None,
                     required: Some(true),
                     default: Some(3),
+                    when: None,
                 },
                 FormField::Multiselect {
                     key: "tags".into(),
@@ -390,6 +465,7 @@ mod tests {
                     }],
                     custom: Some(true),
                     default: Some(vec!["arm64".into()]),
+                    when: None,
                 },
             ],
         };
