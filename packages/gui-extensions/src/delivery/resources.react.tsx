@@ -2,6 +2,7 @@
 import { useState } from "react"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { Badge } from "@reddb-io/design-system/base/Badge"
+import { Card } from "@reddb-io/design-system/base/Card"
 import { Input } from "@reddb-io/design-system/base/Input"
 import { Select } from "@reddb-io/design-system/base/Select"
 import { pullRequestURL } from "./resources-model"
@@ -158,10 +159,7 @@ export function LinkedResources(props: Props) {
           </Button>
         </form>
         {view.inspecting && (
-          <article
-            aria-label={copy.externalDetails}
-            className="mt-3 rounded-lg border border-elevation-raised-border p-3"
-          >
+          <Card padding="sm" role="region" aria-label={copy.externalDetails} className="mt-3">
             <div className="flex items-center justify-between gap-2">
               <h4 className="m-0 text-body">{copy.externalDetails}</h4>
               <Button variant="ghost" size="sm" onClick={() => props.actions.inspect("")}>
@@ -188,7 +186,7 @@ export function LinkedResources(props: Props) {
                 </pre>
               </>
             )}
-          </article>
+          </Card>
         )}
       </section>
     </div>

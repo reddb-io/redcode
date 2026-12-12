@@ -2,6 +2,7 @@
 import { useState, type ComponentProps } from "react"
 import { TaskList } from "@reddb-io/design-system/app/TaskList"
 import { Button } from "@reddb-io/design-system/base/Button"
+import { Card } from "@reddb-io/design-system/base/Card"
 import { DescriptionList } from "@reddb-io/design-system/base/DescriptionList"
 import { CodeBlock } from "@reddb-io/design-system/base/CodeBlock"
 import { Field } from "@reddb-io/design-system/base/Field"
@@ -59,10 +60,7 @@ export function DeliveryMonitorView(props: {
         </p>
       )}
       {monitor && (
-        <section
-          aria-label={copy.monitorDetails}
-          className="min-w-0 rounded-lg border border-elevation-raised-border p-3"
-        >
+        <Card padding="sm" role="region" aria-label={copy.monitorDetails} className="min-w-0">
           <h3 className="m-0 break-words text-body font-medium">{monitor.command}</h3>
           <DescriptionList
             className="my-3 min-w-0 [&_dd]:min-w-0 [&_dd]:break-all"
@@ -118,7 +116,7 @@ export function DeliveryMonitorView(props: {
             </div>
           )}
           {monitor.status !== "running" && <p className="mb-0 text-caption text-ink-muted">{copy.monitorStopNote}</p>}
-        </section>
+        </Card>
       )}
       <section aria-label={copy.nativeTasks} className="min-w-0 border-t border-elevation-raised-border pt-3">
         <h3 className="mb-2 mt-0 text-body font-medium">{copy.nativeTasks}</h3>
@@ -189,10 +187,7 @@ function NativeTaskList(props: { tasks: readonly HarnessTask[]; copy: Record<str
         )}
       />
       {task && (
-        <section
-          aria-label={copy.nativeDetails}
-          className="mt-3 min-w-0 rounded-lg border border-elevation-raised-border p-3"
-        >
+        <Card padding="sm" role="region" aria-label={copy.nativeDetails} className="mt-3 min-w-0">
           <h4 className="m-0 break-words text-body font-medium">{task.title}</h4>
           <DescriptionList
             className="my-3 [&_dd]:break-all"
@@ -237,7 +232,7 @@ function NativeTaskList(props: { tasks: readonly HarnessTask[]; copy: Record<str
             <p className="text-caption text-ink-muted">{copy.nativeNoOutput}</p>
           )}
           {task.truncated && <p className="text-caption text-ink-muted">{copy.monitorTruncated}</p>}
-        </section>
+        </Card>
       )}
     </>
   )

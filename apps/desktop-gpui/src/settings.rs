@@ -21,8 +21,8 @@ use reddb_design_system_gpui::{
     Appearance, ControlSize, Density, MotionLevel, Scheme, TextRole,
     app::{PageHeading, PropertyPanel, SettingsRow, SidebarNavigation},
     base::{
-        Alert, Badge, Button, ButtonVariant, Card, CodeBlock, Disclosure, Divider, EmptyState,
-        Eyebrow, Heading, Kbd, KbdSize, StatusIndicator, Switch, Text, ToggleGroup, ToggleOption,
+        Alert, Badge, Button, ButtonVariant, Card, CodeBlock, Disclosure, Divider, DropdownMenu,
+        EmptyState, Eyebrow, Heading, Kbd, KbdSize, MenuAction, StatusIndicator, Switch, Text,
         Tone,
     },
     gpui::{
@@ -509,8 +509,32 @@ fn settings_section_icon(sec: SettingsSection) -> RcIcon {
     }
 }
 
+/// Canonical DS single-choice selector matching Electron's `<Select size="sm">` in `SettingsRow`.
+/// Inherits `ControlSize`, `Density`, `Scheme`, `Theme`, and `Motion` directly from `Appearance`
+/// with zero duplicated legend text.
+pub(crate) fn settings_select(
+    a: &Appearance,
+    id: impl Into<ElementId>,
+    current_label: impl Into<SharedString>,
+    options: Vec<(String, String)>,
+    on_select: impl Fn(String, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let current = current_label.into();
+    let cb = std::rc::Rc::new(on_select);
+    let actions = options
+        .into_iter()
+        .map(|(val, label)| {
+            let cb = cb.clone();
+            MenuAction::new(label, move |window, cx| cb(val.clone(), window, cx))
+        })
+        .collect();
+    DropdownMenu::new(a, id, format!("{current} ▾"), actions).into_any_element()
+}
+
 impl RedcodeDesktop {
     pub fn render_full_settings_page(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let surface_a = a.with_control_size(ControlSize::Sm);
+        let a = &surface_a;
         let p = a.palette();
         let s = a.spatial();
         let needle = self
@@ -777,50 +801,57 @@ impl RedcodeDesktop {
     // ---------- 1. general ----------
     fn render_set_general(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let active_preset = match self.timeline_detail.as_str() {
-            "balanced" => "compact",
-            other => other,
+        let active_preset_label = match self.timeline_detail.as_str() {
+            "everything" => "Everything",
+            "detailed" => "Detailed",
+            "quiet" => "Quiet",
+            "text-only" => "Text only",
+            _ => "Compact",
         };
-        let timeline_detail_toggle = ToggleGroup::new(
+        let weak_gen_preset = cx.entity().downgrade();
+        let timeline_detail_toggle = settings_select(
             a,
             "set-gen-timeline-detail",
-            "Preset",
-            [
-                ToggleOption::new("everything", "Everything"),
-                ToggleOption::new("detailed", "Detailed"),
-                ToggleOption::new("compact", "Compact"),
-                ToggleOption::new("quiet", "Quiet"),
-                ToggleOption::new("text-only", "Text only"),
+            active_preset_label,
+            vec![
+                ("everything".into(), "Everything".into()),
+                ("detailed".into(), "Detailed".into()),
+                ("compact".into(), "Compact".into()),
+                ("quiet".into(), "Quiet".into()),
+                ("text-only".into(), "Text only".into()),
             ],
-        )
-        .value(active_preset)
-        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
-            app.timeline_detail = val.to_string();
-            app.persist_prefs();
-            cx.notify();
-        }));
+            move |val, _, cx| {
+                let _ = weak_gen_preset.update(cx, |app, cx| {
+                    app.timeline_detail = val;
+                    app.persist_prefs();
+                    cx.notify();
+                });
+            },
+        );
 
-        let delivery_value = match self.delivery_mode {
-            PromptDelivery::Queue => "queue",
-            PromptDelivery::Steer => "steer",
+        let delivery_label = match self.delivery_mode {
+            PromptDelivery::Queue => "Queue",
+            PromptDelivery::Steer => "Steer",
         };
-        let delivery_toggle = ToggleGroup::new(
+        let weak_gen_deliv = cx.entity().downgrade();
+        let delivery_toggle = settings_select(
             a,
             "set-gen-delivery-mode",
-            "Delivery",
-            [
-                ToggleOption::new("queue", "Queue"),
-                ToggleOption::new("steer", "Steer"),
+            delivery_label,
+            vec![
+                ("queue".into(), "Queue".into()),
+                ("steer".into(), "Steer".into()),
             ],
-        )
-        .value(delivery_value)
-        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
-            app.delivery_mode = match val.as_ref() {
-                "steer" => PromptDelivery::Steer,
-                _ => PromptDelivery::Queue,
-            };
-            cx.notify();
-        }));
+            move |val, _, cx| {
+                let _ = weak_gen_deliv.update(cx, |app, cx| {
+                    app.delivery_mode = match val.as_str() {
+                        "steer" => PromptDelivery::Steer,
+                        _ => PromptDelivery::Queue,
+                    };
+                    cx.notify();
+                });
+            },
+        );
 
         let (shell_options, current_shell) =
             resolve_default_shell_options(self.server_config.as_ref());
@@ -829,46 +860,56 @@ impl RedcodeDesktop {
         } else {
             current_shell
         };
-        let shell_toggle = ToggleGroup::new(
-            a,
-            "set-gen-default-shell",
-            "Shell",
-            shell_options.iter().map(|opt| {
-                let (value, label) = if opt.id == "auto" {
+        let shell_pairs: Vec<(String, String)> = shell_options
+            .iter()
+            .map(|opt| {
+                if opt.id == "auto" {
                     ("auto".to_owned(), "Auto".to_owned())
                 } else if opt.terminal_only {
                     (opt.value.clone(), format!("{} (Terminal)", opt.name))
                 } else {
                     (opt.value.clone(), opt.name.clone())
-                };
-                ToggleOption::new(value, label)
-            }),
-        )
-        .value(shell_selected)
-        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
-            let root = app.server_config.get_or_insert_with(|| json!({}));
-            if !root.is_object() {
-                *root = json!({});
-            }
-            let patch = if val.as_ref() == "auto" || val.is_empty() {
-                if let Some(obj) = root.as_object_mut() {
-                    obj.remove("shell");
                 }
-                json!({ "shell": Value::Null })
-            } else {
-                if let Some(obj) = root.as_object_mut() {
-                    obj.insert("shell".to_owned(), Value::String(val.to_string()));
-                }
-                json!({ "shell": val.as_ref() })
-            };
-            let ok_msg = if val.as_ref() == "auto" || val.is_empty() {
-                "Default shell saved to Auto (system default).".to_owned()
-            } else {
-                format!("Default shell saved as `{val}`.")
-            };
-            app.patch_server_config(patch, ok_msg, window, cx);
-            cx.notify();
-        }));
+            })
+            .collect();
+        let shell_current_label = shell_pairs
+            .iter()
+            .find(|(v, _)| v == &shell_selected)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| "Auto".to_owned());
+        let weak_gen_shell = cx.entity().downgrade();
+        let shell_toggle = settings_select(
+            a,
+            "set-gen-default-shell",
+            shell_current_label,
+            shell_pairs,
+            move |val, window, cx| {
+                let _ = weak_gen_shell.update(cx, |app, cx| {
+                    let root = app.server_config.get_or_insert_with(|| json!({}));
+                    if !root.is_object() {
+                        *root = json!({});
+                    }
+                    let patch = if val == "auto" || val.is_empty() {
+                        if let Some(obj) = root.as_object_mut() {
+                            obj.remove("shell");
+                        }
+                        json!({ "shell": Value::Null })
+                    } else {
+                        if let Some(obj) = root.as_object_mut() {
+                            obj.insert("shell".to_owned(), Value::String(val.clone()));
+                        }
+                        json!({ "shell": val.clone() })
+                    };
+                    let ok_msg = if val == "auto" || val.is_empty() {
+                        "Default shell saved to Auto (system default).".to_owned()
+                    } else {
+                        format!("Default shell saved as `{val}`.")
+                    };
+                    app.patch_server_config(patch, ok_msg, window, cx);
+                    cx.notify();
+                });
+            },
+        );
 
         div()
             .flex()
@@ -972,108 +1013,143 @@ impl RedcodeDesktop {
     // ---------- 2. appearance ----------
     fn render_set_appearance(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let scheme_val = match self.skin.scheme() {
-            Scheme::Dark => "dark",
-            Scheme::Light => "light",
+        let scheme_label = match self.skin.scheme() {
+            Scheme::Dark => "Dark",
+            Scheme::Light => "Light",
         };
-        let scheme_toggle = ToggleGroup::new(
+        let weak_scheme = cx.entity().downgrade();
+        let scheme_select = settings_select(
             a,
             "set-app-scheme",
-            "Scheme",
-            [
-                ToggleOption::new("dark", "Dark"),
-                ToggleOption::new("light", "Light"),
+            scheme_label,
+            vec![
+                ("dark".into(), "Dark".into()),
+                ("light".into(), "Light".into()),
             ],
-        )
-        .value(scheme_val)
-        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
-            let target = match val.as_ref() {
-                "light" => Scheme::Light,
-                _ => Scheme::Dark,
-            };
-            if app.skin.scheme() != target {
-                app.toggle_scheme(cx);
-            }
-        }));
+            move |val, _, cx| {
+                let _ = weak_scheme.update(cx, |app, cx| {
+                    let target = match val.as_str() {
+                        "light" => Scheme::Light,
+                        _ => Scheme::Dark,
+                    };
+                    if app.skin.scheme() != target {
+                        app.toggle_scheme(cx);
+                    }
+                });
+            },
+        );
 
-        let density_val = match self.skin.density() {
-            Density::Tiny => "tiny",
-            Density::Compact => "compact",
-            Density::Comfortable => "comfortable",
-            Density::Spacious => "spacious",
+        let density_label = match self.skin.density() {
+            Density::Tiny => "Tiny",
+            Density::Compact => "Compact",
+            Density::Comfortable => "Comfortable",
+            Density::Spacious => "Spacious",
         };
-        let density_toggle = ToggleGroup::new(
+        let weak_density = cx.entity().downgrade();
+        let density_select = settings_select(
             a,
             "set-app-density",
-            "Density",
-            [
-                ToggleOption::new("tiny", "Tiny"),
-                ToggleOption::new("compact", "Compact"),
-                ToggleOption::new("comfortable", "Comfortable"),
-                ToggleOption::new("spacious", "Spacious"),
+            density_label,
+            vec![
+                ("tiny".into(), "Tiny".into()),
+                ("compact".into(), "Compact".into()),
+                ("comfortable".into(), "Comfortable".into()),
+                ("spacious".into(), "Spacious".into()),
             ],
-        )
-        .value(density_val)
-        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
-            let next = match val.as_ref() {
-                "tiny" => Density::Tiny,
-                "compact" => Density::Compact,
-                "spacious" => Density::Spacious,
-                _ => Density::Comfortable,
-            };
-            app.set_density(next, cx);
-        }));
+            move |val, _, cx| {
+                let _ = weak_density.update(cx, |app, cx| {
+                    let next = match val.as_str() {
+                        "tiny" => Density::Tiny,
+                        "compact" => Density::Compact,
+                        "spacious" => Density::Spacious,
+                        _ => Density::Comfortable,
+                    };
+                    app.set_density(next, cx);
+                });
+            },
+        );
 
-        let motion_val = match self.skin.motion() {
-            MotionLevel::Calm => "calm",
-            MotionLevel::Tactile => "tactile",
-            MotionLevel::Expressive => "expressive",
-            MotionLevel::Playful => "playful",
+        let motion_label = match self.skin.motion() {
+            MotionLevel::Calm => "Calm",
+            MotionLevel::Tactile => "Tactile",
+            MotionLevel::Expressive => "Expressive",
+            MotionLevel::Playful => "Playful",
         };
-        let motion_toggle = ToggleGroup::new(
+        let weak_motion = cx.entity().downgrade();
+        let motion_select = settings_select(
             a,
             "set-app-motion",
-            "Motion",
-            [
-                ToggleOption::new("calm", "Calm"),
-                ToggleOption::new("tactile", "Tactile"),
-                ToggleOption::new("expressive", "Expressive"),
-                ToggleOption::new("playful", "Playful"),
+            motion_label,
+            vec![
+                ("calm".into(), "Calm".into()),
+                ("tactile".into(), "Tactile".into()),
+                ("expressive".into(), "Expressive".into()),
+                ("playful".into(), "Playful".into()),
             ],
-        )
-        .value(motion_val)
-        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
-            let next = match val.as_ref() {
-                "calm" => MotionLevel::Calm,
-                "expressive" => MotionLevel::Expressive,
-                "playful" => MotionLevel::Playful,
-                _ => MotionLevel::Tactile,
-            };
-            app.set_motion(next, cx);
-        }));
+            move |val, _, cx| {
+                let _ = weak_motion.update(cx, |app, cx| {
+                    let next = match val.as_str() {
+                        "calm" => MotionLevel::Calm,
+                        "expressive" => MotionLevel::Expressive,
+                        "playful" => MotionLevel::Playful,
+                        _ => MotionLevel::Tactile,
+                    };
+                    app.set_motion(next, cx);
+                });
+            },
+        );
 
-        let active_preset = match self.timeline_detail.as_str() {
-            "balanced" => "compact",
-            other => other,
+        let detail_label = match self.timeline_detail.as_str() {
+            "everything" => "Everything",
+            "detailed" => "Detailed",
+            "quiet" => "Quiet",
+            "text-only" => "Text only",
+            _ => "Compact",
         };
-        let detail_toggle = ToggleGroup::new(
+        let weak_detail = cx.entity().downgrade();
+        let detail_select = settings_select(
             a,
             "set-app-timeline-detail",
-            "Detail",
-            [
-                ToggleOption::new("everything", "Everything"),
-                ToggleOption::new("detailed", "Detailed"),
-                ToggleOption::new("compact", "Compact"),
-                ToggleOption::new("quiet", "Quiet"),
-                ToggleOption::new("text-only", "Text only"),
+            detail_label,
+            vec![
+                ("everything".into(), "Everything".into()),
+                ("detailed".into(), "Detailed".into()),
+                ("compact".into(), "Compact".into()),
+                ("quiet".into(), "Quiet".into()),
+                ("text-only".into(), "Text only".into()),
             ],
-        )
-        .value(active_preset)
-        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
-            app.timeline_detail = val.to_string();
-            app.persist_prefs();
-            cx.notify();
-        }));
+            move |val, _, cx| {
+                let _ = weak_detail.update(cx, |app, cx| {
+                    app.timeline_detail = val;
+                    app.persist_prefs();
+                    cx.notify();
+                });
+            },
+        );
+
+        let width_label = match self.conversation_width.as_str() {
+            "wide" => "Wide",
+            "full" => "Full",
+            _ => "Comfortable",
+        };
+        let weak_width = cx.entity().downgrade();
+        let width_select = settings_select(
+            a,
+            "set-app-conv-width",
+            width_label,
+            vec![
+                ("comfortable".into(), "Comfortable".into()),
+                ("wide".into(), "Wide".into()),
+                ("full".into(), "Full".into()),
+            ],
+            move |val, _, cx| {
+                let _ = weak_width.update(cx, |app, cx| {
+                    app.conversation_width = val;
+                    app.persist_prefs();
+                    cx.notify();
+                });
+            },
+        );
 
         div()
             .flex()
@@ -1085,44 +1161,27 @@ impl RedcodeDesktop {
                     .child(
                         SettingsRow::new(a, "Color Scheme")
                             .description("Switch between Dark and Light palette tokens.")
-                            .control(scheme_toggle),
+                            .control(scheme_select),
                     )
                     .child(
                         SettingsRow::new(a, "Interface Density")
                             .description("Live @reddb-io/design-system spatial density tokens.")
-                            .control(density_toggle),
+                            .control(density_select),
                     )
                     .child(
                         SettingsRow::new(a, "Motion Level")
                             .description("Control animation expressiveness across surfaces.")
-                            .control(motion_toggle),
+                            .control(motion_select),
                     )
                     .child(
                         SettingsRow::new(a, "Timeline Detail")
                             .description("Choose how much reasoning and tool output appears inline.")
-                            .control(detail_toggle),
+                            .control(detail_select),
                     )
                     .child(
                         SettingsRow::new(a, "Conversation Width")
                             .description("Adjust thread reading width across ultrawide displays.")
-                            .control(
-                                ToggleGroup::new(
-                                    a,
-                                    "set-app-conv-width",
-                                    "Width",
-                                    [
-                                        ToggleOption::new("comfortable", "Comfortable"),
-                                        ToggleOption::new("wide", "Wide"),
-                                        ToggleOption::new("full", "Full"),
-                                    ],
-                                )
-                                .value(self.conversation_width.clone())
-                                .on_change(cx.listener(|app, val: &SharedString, _, cx| {
-                                    app.conversation_width = val.to_string();
-                                    app.persist_prefs();
-                                    cx.notify();
-                                })),
-                            ),
+                            .control(width_select),
                     ),
             )
             .into_any_element()
@@ -1135,73 +1194,80 @@ impl RedcodeDesktop {
         let mode = active_voice_mode(self.server_config.as_ref());
         let default_model = default_model_for_provider(provider);
 
-        let provider_toggle = ToggleGroup::new(
+        let weak_vprov = cx.entity().downgrade();
+        let provider_toggle = settings_select(
             a,
             "set-voice-provider",
-            "Provider",
+            voice_provider_label(provider),
             VOICE_PROVIDERS
                 .iter()
                 .copied()
-                .map(|p| ToggleOption::new(voice_provider_id(p), voice_provider_label(p))),
-        )
-        .value(voice_provider_id(provider))
-        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
-            let next_provider = voice_provider_from_id(val.as_ref());
-            update_voice_config(&mut app.server_config, next_provider, VoiceMode::Batch);
-            let voice_patch = app
-                .server_config
-                .as_ref()
-                .and_then(|c| c.get("voice"))
-                .cloned()
-                .unwrap_or_else(|| json!({ "provider": voice_provider_id(next_provider), "mode": "batch" }));
-            app.patch_server_config(
-                json!({ "voice": voice_patch }),
-                format!(
-                    "Voice provider saved as {} (default model: {}).",
-                    voice_provider_label(next_provider),
-                    default_model_for_provider(next_provider)
-                ),
-                window,
-                cx,
-            );
-            cx.notify();
-        }));
+                .map(|p| (voice_provider_id(p).to_owned(), voice_provider_label(p).to_owned()))
+                .collect(),
+            move |val, window, cx| {
+                let _ = weak_vprov.update(cx, |app, cx| {
+                    let next_provider = voice_provider_from_id(val.as_str());
+                    update_voice_config(&mut app.server_config, next_provider, VoiceMode::Batch);
+                    let voice_patch = app
+                        .server_config
+                        .as_ref()
+                        .and_then(|c| c.get("voice"))
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            json!({ "provider": voice_provider_id(next_provider), "mode": "batch" })
+                        });
+                    app.patch_server_config(
+                        json!({ "voice": voice_patch }),
+                        format!(
+                            "Voice provider saved as {} (default model: {}).",
+                            voice_provider_label(next_provider),
+                            default_model_for_provider(next_provider)
+                        ),
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                });
+            },
+        );
 
-        let mode_val = match mode {
-            VoiceMode::Batch => "batch",
-            VoiceMode::Realtime => "realtime",
+        let mode_label = match mode {
+            VoiceMode::Batch => "Batch",
+            VoiceMode::Realtime => "Realtime",
         };
-        let mode_toggle = ToggleGroup::new(
+        let weak_vmode = cx.entity().downgrade();
+        let mode_toggle = settings_select(
             a,
             "set-voice-mode",
-            "Mode",
-            [
-                ToggleOption::new("batch", "Batch"),
-                ToggleOption::new("realtime", "Realtime"),
+            mode_label,
+            vec![
+                ("batch".into(), "Batch".into()),
+                ("realtime".into(), "Realtime".into()),
             ],
-        )
-        .value(mode_val)
-        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
-            let current_provider = active_voice_provider(app.server_config.as_ref());
-            let next_mode = match val.as_ref() {
-                "realtime" => VoiceMode::Realtime,
-                _ => VoiceMode::Batch,
-            };
-            update_voice_config(&mut app.server_config, current_provider, next_mode);
-            let voice_patch = app
-                .server_config
-                .as_ref()
-                .and_then(|c| c.get("voice"))
-                .cloned()
-                .unwrap_or_else(|| json!({ "mode": val.as_ref() }));
-            app.patch_server_config(
-                json!({ "voice": voice_patch }),
-                format!("Voice transcription mode saved ({val})."),
-                window,
-                cx,
-            );
-            cx.notify();
-        }));
+            move |val, window, cx| {
+                let _ = weak_vmode.update(cx, |app, cx| {
+                    let current_provider = active_voice_provider(app.server_config.as_ref());
+                    let next_mode = match val.as_str() {
+                        "realtime" => VoiceMode::Realtime,
+                        _ => VoiceMode::Batch,
+                    };
+                    update_voice_config(&mut app.server_config, current_provider, next_mode);
+                    let voice_patch = app
+                        .server_config
+                        .as_ref()
+                        .and_then(|c| c.get("voice"))
+                        .cloned()
+                        .unwrap_or_else(|| json!({ "mode": val }));
+                    app.patch_server_config(
+                        json!({ "voice": voice_patch }),
+                        format!("Voice transcription mode saved ({val})."),
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                });
+            },
+        );
 
         let (mic_status_label, mic_status_tone, is_recording, is_transcribing) =
             match &self.voice_state {
@@ -1861,32 +1927,34 @@ impl RedcodeDesktop {
     // ---------- 7. workspaces ----------
     fn render_set_workspaces(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let target_val = match self.draft_workspace {
-            DraftWorkspaceTarget::Local => "local",
+        let target_label = match self.draft_workspace {
+            DraftWorkspaceTarget::Local => "Local",
             DraftWorkspaceTarget::CreateWorktree | DraftWorkspaceTarget::ExistingWorktree(_) => {
-                "worktree"
+                "Worktree"
             }
         };
-        let target_toggle = ToggleGroup::new(
+        let weak_ws_target = cx.entity().downgrade();
+        let target_toggle = settings_select(
             a,
             "set-ws-default-target",
-            "Destination",
-            [
-                ToggleOption::new("local", "Local"),
-                ToggleOption::new("worktree", "Worktree"),
+            target_label,
+            vec![
+                ("local".into(), "Local".into()),
+                ("worktree".into(), "Worktree".into()),
             ],
-        )
-        .value(target_val)
-        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
-            app.draft_workspace = match val.as_ref() {
-                "worktree" => {
-                    app.load_draft_branches(window, cx);
-                    DraftWorkspaceTarget::CreateWorktree
-                }
-                _ => DraftWorkspaceTarget::Local,
-            };
-            cx.notify();
-        }));
+            move |val, window, cx| {
+                let _ = weak_ws_target.update(cx, |app, cx| {
+                    app.draft_workspace = match val.as_str() {
+                        "worktree" => {
+                            app.load_draft_branches(window, cx);
+                            DraftWorkspaceTarget::CreateWorktree
+                        }
+                        _ => DraftWorkspaceTarget::Local,
+                    };
+                    cx.notify();
+                });
+            },
+        );
 
         let mut root = div()
             .flex()
@@ -2557,26 +2625,33 @@ impl RedcodeDesktop {
                     .child(
                         SettingsRow::new(a, "Transport")
                             .description("Choose Webhook HTTP POST or RedDB Queue sink.")
-                            .control(
-                                ToggleGroup::new(
+                            .control({
+                                let weak_rep = cx.entity().downgrade();
+                                let label = if self.usage_transport == "reddb" {
+                                    "RedDB"
+                                } else {
+                                    "Webhook"
+                                };
+                                settings_select(
                                     a,
                                     "set-rep-transport",
-                                    "Transport",
-                                    [
-                                        ToggleOption::new("webhook", "Webhook"),
-                                        ToggleOption::new("reddb", "RedDB"),
+                                    label,
+                                    vec![
+                                        ("webhook".into(), "Webhook".into()),
+                                        ("reddb".into(), "RedDB".into()),
                                     ],
+                                    move |val, _, cx| {
+                                        let _ = weak_rep.update(cx, |app, cx| {
+                                            app.usage_transport = if val == "reddb" {
+                                                "reddb"
+                                            } else {
+                                                "webhook"
+                                            };
+                                            cx.notify();
+                                        });
+                                    },
                                 )
-                                .value(self.usage_transport)
-                                .on_change(cx.listener(|app, val: &SharedString, _, cx| {
-                                    app.usage_transport = if val.as_ref() == "reddb" {
-                                        "reddb"
-                                    } else {
-                                        "webhook"
-                                    };
-                                    cx.notify();
-                                })),
-                            ),
+                            }),
                     )
                     .child(a.field("set-rep-url", &self.usage_url_input, "Destination URL"))
                     .child(a.field("set-rep-queue", &self.usage_queue_input, "Queue / Table"))
@@ -2831,24 +2906,35 @@ impl RedcodeDesktop {
                 Card::new(a)
                     .child(Heading::new(a, "Add / Replace MCP Server").level(4))
                     .child(
-                        ToggleGroup::new(
-                            a,
-                            "mcp-add-transport",
-                            "Transport",
-                            [
-                                ToggleOption::new("local", "Local Stdio Command"),
-                                ToggleOption::new("remote", "Remote HTTP / SSE URL"),
-                            ],
-                        )
-                        .value(self.mcp_transport)
-                        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
-                            app.mcp_transport = if val.as_ref() == "remote" {
-                                "remote"
-                            } else {
-                                "local"
-                            };
-                            cx.notify();
-                        })),
+                        SettingsRow::new(a, "Transport")
+                            .description("Local stdio command or remote HTTP/SSE endpoint.")
+                            .control({
+                                let weak_mcp = cx.entity().downgrade();
+                                let label = if self.mcp_transport == "remote" {
+                                    "Remote HTTP / SSE URL"
+                                } else {
+                                    "Local Stdio Command"
+                                };
+                                settings_select(
+                                    a,
+                                    "mcp-add-transport",
+                                    label,
+                                    vec![
+                                        ("local".into(), "Local Stdio Command".into()),
+                                        ("remote".into(), "Remote HTTP / SSE URL".into()),
+                                    ],
+                                    move |val, _, cx| {
+                                        let _ = weak_mcp.update(cx, |app, cx| {
+                                            app.mcp_transport = if val == "remote" {
+                                                "remote"
+                                            } else {
+                                                "local"
+                                            };
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
                     )
                     .child(a.field("mcp-add-name", &self.mcp_name_input, "Server Name"))
                     .child(a.field(

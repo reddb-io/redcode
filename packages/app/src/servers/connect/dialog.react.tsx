@@ -168,7 +168,6 @@ export function ServerDialog(props: {
             (view.cameraAvailable || view.cameraLoading ? (
               <Button
                 variant="secondary"
-                size="lg"
                 className="w-full self-stretch"
                 disabled={view.busy || !view.cameraAvailable}
                 onClick={props.scan.start}

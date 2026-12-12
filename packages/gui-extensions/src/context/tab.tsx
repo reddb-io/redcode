@@ -1,5 +1,6 @@
 import { createMemo, on, onCleanup, For, Show } from "solid-js"
 import { sectionHeading } from "@reddb-io/design-system/contracts/section-heading"
+import { card } from "@reddb-io/design-system/base/recipes"
 import { SectionHeading } from "@reddb-io/design-system/base/SectionHeading"
 import { ReactView } from "@opencode/ui/react-view"
 import { checksum } from "@opencode/util/encode"
@@ -393,7 +394,7 @@ export default function SessionContextTab(props: { session: MountedSession }) {
           {(prompt) => (
             <div class="flex flex-col gap-2">
               <ReactView component={SectionHeading} props={{ title: ctx.t("systemPrompt.title"), size: "sm" }} />
-              <div class="border border-elevation-base-border rounded-md bg-elevation-sunken-surface px-3 py-2">
+              <div class={`${card({ padding: "sm" }).root()} px-3 py-2`}>
                 <Markdown text={prompt()} class="text-12-regular" />
               </div>
             </div>

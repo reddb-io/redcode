@@ -1,6 +1,7 @@
 import { Button } from "@opencode/ui/button"
 import { disclosure } from "@reddb-io/design-system/contracts/disclosure"
 import { quietControl } from "@reddb-io/design-system/contracts/quiet-control"
+import { card } from "@reddb-io/design-system/base/recipes"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Dialog, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
@@ -131,7 +132,7 @@ export function TurnChangesCard(props: {
     <section
       data-component="turn-changes"
       aria-label={i18n.t("ui.sessionTurn.changes.label")}
-      class="mt-3 w-full max-w-[72ch] overflow-hidden rounded-lg border border-muted bg-background font-sans text-[13px]"
+      class={`${card({ padding: "none" }).root()} mt-3 w-full max-w-[72ch] overflow-hidden font-sans text-[13px]`}
     >
       <header class="flex min-h-9 items-center gap-2 border-b border-muted px-3 py-1.5">
         <Icon name="edit" size="small" class="shrink-0 text-ink-muted" />

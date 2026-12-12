@@ -1,13 +1,12 @@
 /** @jsxImportSource react */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { Cpu, MemoryStick, Activity, Layers } from "lucide-react"
 import type { HostResourcesSnapshot } from "@opencode/client/promise"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { Card } from "@reddb-io/design-system/base/Card"
 import { Statistic } from "@reddb-io/design-system/base/Statistic"
 import { Select } from "@reddb-io/design-system/base/Select"
-import { Icon } from "@reddb-io/design-system/base/Icon"
 import { RadialProgress } from "@reddb-io/design-system/base/RadialProgress"
+import { Icon as CatalogIcon } from "@/runtime/react/icon.react"
 import type { ColorToken } from "@reddb-io/design-system/base/recipes"
 import { ErrorBoundary } from "@reddb-io/design-system/app/ErrorBoundary"
 import { CompositeChart } from "@reddb-io/design-system/data/CompositeChart"
@@ -152,7 +151,7 @@ export function HostHistory(props: {
                       value={sample.cpu.utilization * 100}
                       color="--reddb-color-series-1"
                     >
-                      <Icon icon={Cpu} size="md" />
+                      <CatalogIcon name="monitor" />
                     </ResourceGauge>
                   )}
                 </div>
@@ -185,7 +184,7 @@ export function HostHistory(props: {
                         value={(sample.memory.freeBytes / sample.memory.totalBytes) * 100}
                         color="--reddb-color-series-2"
                       >
-                        <Icon icon={MemoryStick} size="md" />
+                        <CatalogIcon name="status-active" />
                       </ResourceGauge>
                     )}
                 </div>
@@ -206,7 +205,7 @@ export function HostHistory(props: {
                     )}
                   </div>
                   <span aria-hidden="true" className="text-ink-muted">
-                    <Icon icon={Activity} size="lg" />
+                    <CatalogIcon name="window-analytics" />
                   </span>
                 </div>
               </Card>
@@ -219,7 +218,7 @@ export function HostHistory(props: {
                     animate
                   />
                   <span aria-hidden="true" className="text-ink-muted">
-                    <Icon icon={Layers} size="lg" />
+                    <CatalogIcon name="filetree" />
                   </span>
                 </div>
               </Card>

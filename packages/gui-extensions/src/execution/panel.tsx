@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { nodeBadge, type NodeStatus } from "@reddb-io/design-system/contracts/node-badge"
 import { listRow } from "@reddb-io/design-system/contracts/list-row"
+import { card } from "@reddb-io/design-system/base/recipes"
 import { Icon } from "@opencode/ui/icon"
 import { Spinner } from "@opencode/ui/spinner"
 import type { ExecutionGraphNode } from "@opencode/client/promise"
@@ -118,7 +119,7 @@ export default function ExecutionPanel(props: { session: MountedSession; visible
         <Show
           when={!result.error}
           fallback={
-            <div class="mx-1 rounded-lg border border-elevation-base-border bg-elevation-sunken-surface p-3">
+            <div class={`${card({ padding: "sm" }).root()} mx-1 p-3`}>
               <div class="text-12-medium text-foreground">{ctx.t("unavailable")}</div>
               <div class="mt-1 text-11-regular leading-relaxed text-ink-muted">{ctx.t("unavailable.description")}</div>
             </div>

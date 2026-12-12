@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import { useState, useSyncExternalStore } from "react"
 import type { ModelRef, SessionStatsInfo } from "@opencode/client/promise"
+import { Card } from "@reddb-io/design-system/base/Card"
 import { Select } from "@reddb-io/design-system/base/Select"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { ErrorBoundary } from "@reddb-io/design-system/app/ErrorBoundary"
@@ -43,9 +44,11 @@ export function HomeActivityView(props: {
       timeZone: "UTC",
     })
   return (
-    <section
+    <Card
+      padding="sm"
+      role="region"
       aria-label={language.t("home.activity.title")}
-      className="mt-3 min-w-0 rounded-lg border border-muted px-3 py-2"
+      className="mt-3 min-w-0"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <h2 className="m-0 text-eyebrow uppercase text-ink-muted">{language.t("home.activity.title")}</h2>
@@ -251,6 +254,6 @@ export function HomeActivityView(props: {
           )}
         </>
       )}
-    </section>
+    </Card>
   )
 }

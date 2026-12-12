@@ -1,6 +1,9 @@
 import { Portal } from "solid-js/web"
+import { card } from "@reddb-io/design-system/base/recipes"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Icon } from "@opencode/ui/icon"
+
+const searchSurface = card({ padding: "none" })
 
 export function FileSearchBar(props: {
   pos: { top: number; right: number }
@@ -19,7 +22,7 @@ export function FileSearchBar(props: {
   return (
     <Portal>
       <div
-        class="fixed z-50 flex h-8 items-center gap-2 rounded-md border border-border-base bg-background-base px-3 shadow-md"
+        class={`${searchSurface.root()} fixed z-50 flex h-8 items-center gap-2 px-3 shadow-elevation-overlay`}
         style={{
           top: `${props.pos.top}px`,
           right: `${props.pos.right}px`,

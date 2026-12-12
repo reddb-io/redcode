@@ -1,5 +1,6 @@
 import { createEffect, createMemo, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
+import { card } from "@reddb-io/design-system/base/recipes"
 import { useLocation } from "@solidjs/router"
 import { createVoiceInput, type VoiceState } from "@opencode/util/voice-input"
 import { VoiceRecorder, voiceAudioBase64 } from "@opencode/util/voice-recorder"
@@ -123,7 +124,7 @@ export function ComposerVoiceControl(props: { voice: ReturnType<typeof createCom
         <Show when={state.phase === "error" && state.detail}>
           <details class="relative text-caption text-ink-muted">
             <summary class="cursor-pointer">{language.t("voice.error.details")}</summary>
-            <div class="absolute bottom-full right-0 z-50 mb-2 w-80 max-w-[80vw] whitespace-normal break-words rounded-md border border-stroke-base bg-surface-base p-3 text-body text-ink-base" role="alert">{state.detail}</div>
+            <div class={`${card({ padding: "sm" }).root()} absolute bottom-full right-0 z-50 mb-2 w-80 max-w-[80vw] whitespace-normal break-words p-3 text-body`} role="alert">{state.detail}</div>
           </details>
         </Show>
         <Show when={state.live}>

@@ -176,6 +176,8 @@ fn short_day_label(iso_date: &str) -> String {
 
 impl RedcodeDesktop {
     pub fn render_home_dashboard(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let surface_a = a.with_control_size(ControlSize::Sm);
+        let a = &surface_a;
         let p = a.palette();
         let s = a.spatial();
         let weak = cx.entity().downgrade();

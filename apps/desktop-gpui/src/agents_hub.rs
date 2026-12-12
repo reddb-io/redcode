@@ -19,11 +19,11 @@ use reddb_design_system_gpui::{
     Appearance, ControlSize, SeriesRole, TextRole,
     app::{
         ActivityFeed, ActivityItem, EntityJourney, PageHeading, Pill, PropertyPanel,
-        SidebarNavigation, TaskCard, TaskList, UsageMeter,
+        SidebarNavigation, TaskCard, TaskList,
     },
     base::{
         Badge, Button, ButtonVariant, Card, CardPadding, CodeBlock, EmptyState, Eyebrow, Heading,
-        Progress, RadialProgress, StatusIndicator, Switch, Text, ToggleGroup, ToggleOption, Tone,
+        Meter, Progress, RadialProgress, StatusIndicator, Switch, Text, Tone,
     },
     data::{
         BarCategory, BarChart, BreakdownBar, BreakdownItem, ChartSize, CompositeChart, KpiCard,
@@ -167,6 +167,8 @@ fn extract_percent_metric(value: &Value, paths: &[&[&str]]) -> Option<f64> {
 
 impl RedcodeDesktop {
     pub fn render_agents_hub_page(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let surface_a = a.with_control_size(ControlSize::Sm);
+        let a = &surface_a;
         let p = a.palette();
         let s = a.spatial();
 
@@ -2046,27 +2048,34 @@ impl RedcodeDesktop {
                 PageHeading::new(a, "Usage & Cost Analytics")
                     .eyebrow("EXECUTION")
                     .description("Real-time session spend, token mix, daily steps, and daemon statistics.")
-                    .action(
-                        ToggleGroup::new(
+                    .action({
+                        let period_label = match self.home_period {
+                            "last_7d" => "Last 7d",
+                            "last_30d" => "Last 30d",
+                            _ => "All time",
+                        };
+                        let weak_usage = cx.entity().downgrade();
+                        crate::settings::settings_select(
                             a,
                             "usage-period-toggle",
-                            "Usage period",
-                            [
-                                ToggleOption::new("last_7d", "7d"),
-                                ToggleOption::new("last_30d", "30d"),
-                                ToggleOption::new("all", "All"),
+                            period_label,
+                            vec![
+                                ("last_7d".into(), "Last 7d".into()),
+                                ("last_30d".into(), "Last 30d".into()),
+                                ("all".into(), "All time".into()),
                             ],
+                            move |val, window, cx| {
+                                let _ = weak_usage.update(cx, |app, cx| {
+                                    let next: &'static str = match val.as_str() {
+                                        "last_7d" => "last_7d",
+                                        "last_30d" => "last_30d",
+                                        _ => "all",
+                                    };
+                                    app.set_home_period(next, window, cx);
+                                });
+                            },
                         )
-                        .value(self.home_period)
-                        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
-                            let next: &'static str = match val.as_ref() {
-                                "last_7d" => "last_7d",
-                                "last_30d" => "last_30d",
-                                _ => "all",
-                            };
-                            app.set_home_period(next, window, cx);
-                        })),
-                    )
+                    })
                     .action(icon_button(
                         a,
                         "btn-refresh-usage",
@@ -2110,34 +2119,32 @@ impl RedcodeDesktop {
                             card
                         }
                     })
-                    .child(
-                        UsageMeter::new(
-                            a,
-                            "usage-cache-meter",
-                            "Prompt Cache Reuse",
-                            cache_read_tokens,
-                            total_tokens.max(1.0),
-                        )
-                        .summary(format!(
-                            "{:.1}k / {:.1}k tokens",
+                    .child({
+                        let pct = ((cache_read_tokens / total_tokens.max(1.0)) * 100.0)
+                            .clamp(0.0, 100.0);
+                        let summary: SharedString = format!(
+                            "{:.1}k / {:.1}k tokens ({pct:.0}%)",
                             cache_read_tokens / 1000.0,
                             total_tokens / 1000.0
-                        )),
-                    )
-                    .child(
-                        UsageMeter::new(
-                            a,
-                            "usage-output-meter",
-                            "Output & Reasoning Share",
-                            output_tokens,
-                            total_tokens.max(1.0),
                         )
-                        .summary(format!(
-                            "{:.1}k / {:.1}k tokens",
+                        .into();
+                        Meter::new(a, "usage-cache-meter", "Prompt Cache Reuse", pct)
+                            .tone(Tone::Success)
+                            .format_value(move |_| summary.clone())
+                    })
+                    .child({
+                        let pct = ((output_tokens / total_tokens.max(1.0)) * 100.0)
+                            .clamp(0.0, 100.0);
+                        let summary: SharedString = format!(
+                            "{:.1}k / {:.1}k tokens ({pct:.0}%)",
                             output_tokens / 1000.0,
                             total_tokens / 1000.0
-                        )),
-                    ),
+                        )
+                        .into();
+                        Meter::new(a, "usage-output-meter", "Output & Reasoning Share", pct)
+                            .tone(Tone::Info)
+                            .format_value(move |_| summary.clone())
+                    }),
             );
 
         if !daily_steps_bars.is_empty() {

@@ -1,10 +1,10 @@
 /** @jsxImportSource react */
 import { useSyncExternalStore } from "react"
-import { MemoryStick } from "lucide-react"
 import { ErrorBoundary } from "@reddb-io/design-system/app/ErrorBoundary"
 import { Button } from "@reddb-io/design-system/base/Button"
-import { Icon } from "@reddb-io/design-system/base/Icon"
+import { Card } from "@reddb-io/design-system/base/Card"
 import { RadialProgress } from "@reddb-io/design-system/base/RadialProgress"
+import { Icon as CatalogIcon } from "@/runtime/react/icon.react"
 import { CompositeChart } from "@reddb-io/design-system/data/CompositeChart"
 import { KpiCard } from "@reddb-io/design-system/data/KpiCard"
 import { Sparkline } from "@reddb-io/design-system/data/Sparkline"
@@ -147,7 +147,7 @@ export function HomeRuntimeView(props: { source: SharedSource<Snapshot>; open: (
                 diameter={34}
                 thickness={0.05}
                 color="--reddb-color-series-2"
-                center={() => <Icon icon={MemoryStick} size="sm" />}
+                center={() => <CatalogIcon name="monitor" size="small" />}
               />
             ) : view.trend.length > 1 ? (
               <Sparkline values={view.trend} height={24} strokeWidth={1} series={2} loading="eager" />
@@ -216,7 +216,7 @@ export function HomeRuntimeView(props: { source: SharedSource<Snapshot>; open: (
       </div>
 
       {view.performance && view.performance.requests > 0 && (
-        <div className="mt-2 rounded-lg border border-muted px-3 py-2">
+        <Card padding="sm" className="mt-2">
           <div className="mb-2 flex min-w-0 items-baseline justify-between gap-3">
             <h3 className="m-0 text-caption font-medium">{language.t("home.performance.title")}</h3>
             <span className="truncate text-caption text-ink-muted">
@@ -269,7 +269,7 @@ export function HomeRuntimeView(props: { source: SharedSource<Snapshot>; open: (
               language={language}
             />
           </div>
-        </div>
+        </Card>
       )}
 
       {hasChart && (
@@ -278,7 +278,7 @@ export function HomeRuntimeView(props: { source: SharedSource<Snapshot>; open: (
           retryLabel={language.t("common.retry")}
           resetKey={`${view.server}:${view.sampledAt ?? 0}`}
         >
-          <div className="mt-2 rounded-lg border border-muted px-3 pb-2 pt-2">
+          <Card padding="sm" className="mt-2">
             <div className="mb-1 flex items-baseline justify-between gap-3">
               <h3 className="m-0 text-caption font-medium">{language.t("home.runtime.chart")}</h3>
               <span className="text-caption text-ink-muted">{language.t("home.runtime.chartDescription")}</span>
@@ -335,7 +335,7 @@ export function HomeRuntimeView(props: { source: SharedSource<Snapshot>; open: (
                 <span key={index}>{value}</span>
               ))}
             </div>
-          </div>
+          </Card>
         </ErrorBoundary>
       )}
 

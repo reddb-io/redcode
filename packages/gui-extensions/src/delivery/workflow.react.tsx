@@ -4,6 +4,7 @@ import type { SessionInfo, Todo, TodoAssignment, TodoGraphNode } from "@opencode
 import { WorkflowDiagram, type WorkflowData } from "@reddb-io/design-system/data/WorkflowDiagram"
 import { Badge } from "@reddb-io/design-system/base/Badge"
 import { Button } from "@reddb-io/design-system/base/Button"
+import { Card } from "@reddb-io/design-system/base/Card"
 
 export default function DeliveryTaskFlow(props: {
   tasks: readonly Todo[]
@@ -74,10 +75,7 @@ export default function DeliveryTaskFlow(props: {
         onselectedchange={setSelected}
       />
       {task && (
-        <section
-          aria-label={props.copy.taskDetails}
-          className="min-w-0 rounded-lg border border-elevation-raised-border p-3"
-        >
+        <Card padding="sm" role="region" aria-label={props.copy.taskDetails} className="min-w-0">
           <h4 className="m-0 break-words text-body font-medium">{task.title ?? task.content}</h4>
           {task.criterion && (
             <div className="mt-3">
@@ -148,7 +146,7 @@ export default function DeliveryTaskFlow(props: {
           ) : (
             <p className="m-0 text-caption text-ink-muted">{props.copy.noAssignments}</p>
           )}
-        </section>
+        </Card>
       )}
     </div>
   )

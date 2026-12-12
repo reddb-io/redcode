@@ -595,6 +595,8 @@ impl RedcodeDesktop {
     }
 
     pub fn render_workbench_pane(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let surface_a = a.with_control_size(ControlSize::Sm);
+        let a = &surface_a;
         let p = a.palette();
         let s = a.spatial();
 

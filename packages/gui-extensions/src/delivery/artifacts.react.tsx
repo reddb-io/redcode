@@ -180,7 +180,7 @@ export function DeliveryArtifactsView(props: {
                     <iframe
                       title={copy.artifactPreview}
                       sandbox=""
-                      className="min-h-64 w-full bg-white"
+                      className="min-h-64 w-full bg-elevation-base-surface"
                       srcDoc={preview}
                     />
                   )}

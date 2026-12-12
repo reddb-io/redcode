@@ -2,6 +2,7 @@
 import { useCallback, useSyncExternalStore } from "react"
 import { Badge } from "@reddb-io/design-system/base/Badge"
 import { Button } from "@reddb-io/design-system/base/Button"
+import { Card } from "@reddb-io/design-system/base/Card"
 import { Dialog } from "@reddb-io/design-system/base/Dialog"
 import { Input } from "@reddb-io/design-system/base/Input"
 import { listRow } from "@reddb-io/design-system/app/recipes"
@@ -233,27 +234,30 @@ export function IntegrationConnectionsView(props: {
         )}
       </div>
       {state.report && (
-        <div
+        <Card
           role="status"
+          padding="sm"
           data-component="connection-check-report"
           data-ok={state.report.ok ? "" : undefined}
-          className="flex flex-col gap-2 rounded-md border border-muted p-3 text-body"
+          className="text-body"
         >
-          <div className="flex items-center gap-2 font-medium text-foreground">
-            <Icon
-              name={state.report.ok ? "circle-check" : "circle-ban-sign"}
-              size="small"
-              className={state.report.ok ? "text-feedback-success-foreground" : "text-feedback-danger-foreground"}
-            />
-            {language.t(state.report.ok ? "provider.manage.check.passed" : "provider.manage.check.failed")}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2 font-medium text-foreground">
+              <Icon
+                name={state.report.ok ? "circle-check" : "circle-ban-sign"}
+                size="small"
+                className={state.report.ok ? "text-feedback-success-foreground" : "text-feedback-danger-foreground"}
+              />
+              {language.t(state.report.ok ? "provider.manage.check.passed" : "provider.manage.check.failed")}
+            </div>
+            <p className="m-0 text-ink-muted">{state.report.message}</p>
+            {ConnectionCheck.describe(state.report.requests) && (
+              <pre className="m-0 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[12px] leading-4 text-ink-muted">
+                {ConnectionCheck.describe(state.report.requests)}
+              </pre>
+            )}
           </div>
-          <p className="m-0 text-ink-muted">{state.report.message}</p>
-          {ConnectionCheck.describe(state.report.requests) && (
-            <pre className="m-0 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[12px] leading-4 text-ink-muted">
-              {ConnectionCheck.describe(state.report.requests)}
-            </pre>
-          )}
-        </div>
+        </Card>
       )}
     </div>
   )

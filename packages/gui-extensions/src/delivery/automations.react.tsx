@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import { Automation } from "@opencode/schema/automation"
 import { TaskList } from "@reddb-io/design-system/app/TaskList"
 import { Button } from "@reddb-io/design-system/base/Button"
+import { Card } from "@reddb-io/design-system/base/Card"
 import { CodeBlock } from "@reddb-io/design-system/base/CodeBlock"
 import { DescriptionList } from "@reddb-io/design-system/base/DescriptionList"
 import { Dialog } from "@reddb-io/design-system/base/Dialog"
@@ -145,7 +146,7 @@ export function DeliveryAutomationsView(props: {
         />
       )}
       {task && (
-        <section aria-label={copy.autoDetails} className="min-w-0 rounded-lg border border-elevation-raised-border p-3">
+        <Card padding="sm" role="region" aria-label={copy.autoDetails} className="min-w-0">
           <h3 className="m-0 text-body font-medium">{task.title}</h3>
           <DescriptionList
             className="my-3 [&_dd]:break-words"
@@ -302,7 +303,7 @@ export function DeliveryAutomationsView(props: {
               }}
             />
           )}
-        </section>
+        </Card>
       )}
       <Dialog
         open={!!draft}

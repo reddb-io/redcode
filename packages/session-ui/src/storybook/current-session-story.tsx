@@ -6,6 +6,7 @@ import type { SessionUserPresentation } from "../timeline/session-timeline"
 import { SessionTimeline } from "../timeline/session-timeline"
 import { FileComponentProvider } from "@opencode/ui/context/file"
 import { Button } from "@opencode/ui/button"
+import { card } from "@reddb-io/design-system/base/recipes"
 import { Show, createMemo, createSignal, type JSX } from "solid-js"
 import { CURRENT_SESSION_ID, STORY_TIME } from "./current-session-fixtures"
 
@@ -107,7 +108,7 @@ export function CurrentSessionTimelineStory(props: {
           Reset
         </Button>
       </header>
-      <div class="min-h-24 overflow-hidden rounded-lg border border-border-weak-base bg-background-base py-4">
+      <div class={`${card({ padding: "none" }).root()} min-h-24 overflow-hidden py-4`}>
         <Show when={revision()} keyed>
           {(revision) => (
             <div data-story-revision={revision}>

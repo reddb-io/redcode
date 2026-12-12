@@ -17,6 +17,7 @@ import { Button } from "@opencode/ui/button"
 import { FileIcon } from "@opencode/ui/file-icon"
 import { ReactView } from "@opencode/ui/react-view"
 import { ToggleGroup } from "@reddb-io/design-system/base/ToggleGroup"
+import { card } from "@reddb-io/design-system/base/recipes"
 import { ScrollView } from "@opencode/ui/scroll-view"
 import { Markdown } from "@opencode/session-ui/markdown"
 import { MarkdownProvider, useMarkdown } from "@opencode/session-ui/context/markdown"
@@ -397,7 +398,7 @@ function ArtifactVideo(props: MediaProps) {
       <div class="absolute inset-0 flex items-center justify-center p-6">
         <video
           data-slot="artifact-media"
-          class="w-full bg-black"
+          class="w-full bg-elevation-sunken-surface"
           controls
           preload="metadata"
           playsinline
@@ -419,7 +420,7 @@ function ArtifactAudio(props: MediaProps) {
   return (
     <div data-slot="artifact-stage" class="relative min-h-0 flex-1 overflow-auto">
       <div class="absolute inset-0 flex items-center justify-center p-6">
-        <div class="flex w-full max-w-lg flex-col items-center gap-5 rounded-lg border border-elevation-base-border bg-elevation-base-surface px-8 py-8">
+        <div class={`${card({ padding: "md" }).root()} flex w-full max-w-lg flex-col items-center gap-5 px-8 py-8`}>
           <div class="flex size-14 items-center justify-center rounded-full bg-v2-background-bg-layer-02">
             <FileIcon node={{ path: props.path, type: "file" }} class="size-7" />
           </div>
@@ -445,7 +446,7 @@ function ArtifactFrame(props: { path: string; content: FileContent; kind: "pdf" 
 
   return (
     <iframe
-      class="block h-full w-full flex-1 border-0 bg-white"
+      class="block h-full w-full flex-1 border-0 bg-elevation-base-surface"
       title={getFilename(props.path)}
       src={src()}
       // The PDF viewer is Chromium's own and does not run in a sandboxed frame. HTML runs as an

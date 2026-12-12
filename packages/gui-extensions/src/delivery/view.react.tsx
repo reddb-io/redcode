@@ -5,6 +5,7 @@ import { SidebarPanel } from "@reddb-io/design-system/app/SidebarPanel"
 import { TaskList } from "@reddb-io/design-system/app/TaskList"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { Badge } from "@reddb-io/design-system/base/Badge"
+import { Card } from "@reddb-io/design-system/base/Card"
 import { RadialProgress } from "@reddb-io/design-system/base/RadialProgress"
 import { RadialContent } from "@reddb-io/design-system/base/RadialContent"
 import { Tabs } from "@reddb-io/design-system/base/Tabs"
@@ -211,10 +212,7 @@ function DeliveryContent(props: Parameters<typeof DeliveryView>[0]) {
                   {copy.loading}
                 </p>
               )}
-              <section
-                aria-label={copy.objective}
-                className="rounded-lg border border-elevation-raised-border bg-elevation-raised-surface p-3"
-              >
+              <Card padding="sm" role="region" aria-label={copy.objective}>
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <h3 className="m-0 text-eyebrow text-ink-muted">{copy.objective}</h3>
                   {view.goal && (
@@ -227,7 +225,7 @@ function DeliveryContent(props: Parameters<typeof DeliveryView>[0]) {
                   {view.goal?.objective ?? copy.noObjective}
                 </p>
                 {view.goal?.reason && <p className="mb-0 mt-2 text-caption text-ink-muted">{view.goal.reason}</p>}
-              </section>
+              </Card>
               <dl className="m-0 grid min-w-0 gap-2 text-caption">
                 {[
                   [copy.project, view.project],
@@ -274,10 +272,7 @@ function DeliveryContent(props: Parameters<typeof DeliveryView>[0]) {
                   }}
                 />
                 {agent && (
-                  <div
-                    aria-label={copy.agentDetails}
-                    className="mt-2 rounded-lg border border-elevation-raised-border p-3"
-                  >
+                  <Card padding="sm" role="region" aria-label={copy.agentDetails} className="mt-2">
                     <div className="text-caption text-ink-muted">{copy.native}</div>
                     <p className="my-1 break-words text-body font-medium">{agent.title ?? agent.id}</p>
                     <p className="mb-2 mt-0 break-all text-caption text-ink-muted">
@@ -291,7 +286,7 @@ function DeliveryContent(props: Parameters<typeof DeliveryView>[0]) {
                     >
                       {copy.openAgent}
                     </Button>
-                  </div>
+                  </Card>
                 )}
               </section>
               <section aria-label={copy.tasks}>
@@ -359,7 +354,7 @@ function DeliveryContent(props: Parameters<typeof DeliveryView>[0]) {
                       }}
                     />
                     {selectedTaskInfo && (
-                      <div className="rounded-lg border border-elevation-raised-border p-3">
+                      <Card padding="sm">
                         <p className="m-0 whitespace-pre-wrap text-caption">{selectedTaskInfo.content}</p>
                         {selectedTaskInfo.criterion && (
                           <p className="mb-0 mt-2 whitespace-pre-wrap text-caption text-ink-muted">
@@ -374,7 +369,7 @@ function DeliveryContent(props: Parameters<typeof DeliveryView>[0]) {
                         >
                           {copy.discuss}
                         </Button>
-                      </div>
+                      </Card>
                     )}
                   </div>
                 ) : (

@@ -3,6 +3,7 @@ import { Button } from "@opencode/ui/button"
 import { Menu } from "@opencode/ui/menu"
 import { ReactView } from "@opencode/ui/react-view"
 import { ToggleGroup } from "@reddb-io/design-system/base/ToggleGroup"
+import { card } from "@reddb-io/design-system/base/recipes"
 import { DiffChanges } from "@opencode/ui/diff-changes"
 import { FileIcon } from "@opencode/ui/file-icon"
 import { Icon } from "@opencode/ui/icon"
@@ -645,7 +646,7 @@ export const SessionReview = (props: SessionReviewProps) => {
                                 <Match when={!mounted() && !tooLarge()}>
                                   <div
                                     data-slot="session-review-diff-placeholder"
-                                    class="rounded-lg border border-border-weak-base bg-background-stronger/40"
+                                    class={`${card({ padding: "none" }).root()} bg-elevation-sunken-surface`}
                                     style={{ height: "160px" }}
                                   />
                                 </Match>

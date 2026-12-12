@@ -1,6 +1,9 @@
 import { For, Show } from "solid-js"
+import { card } from "@reddb-io/design-system/base/recipes"
 import type { Design } from "@opencode/schema/design"
 import { useLanguage } from "@/runtime/i18n/language"
+
+const designCard = card({ padding: "sm" })
 
 /**
  * Transcript card for admitted browser feedback, in place of the rendered `<design-review>` prompt the
@@ -36,7 +39,7 @@ export function DesignFeedbackCard(props: {
   return (
     <div
       data-component="design-feedback-card"
-      class="flex min-w-0 flex-col gap-2 rounded-lg border border-elevation-base-border bg-elevation-sunken-surface px-4 py-3"
+      class={`${designCard.root()} flex min-w-0 flex-col gap-2 px-4 py-3`}
     >
       <div class="flex min-w-0 items-center gap-2 text-12-medium">
         <span class="shrink-0 text-v2-text-text-base">{language.t("session.design.feedback.title")}</span>
@@ -108,7 +111,7 @@ export function DesignApprovalCard(props: {
   return (
     <div
       data-component="design-approval-card"
-      class="flex min-w-0 flex-col items-start gap-1 rounded-lg border border-elevation-base-border bg-elevation-sunken-surface px-4 py-3"
+      class={`${designCard.root()} flex min-w-0 flex-col items-start gap-1 px-4 py-3`}
     >
       <div class="flex min-w-0 max-w-full items-center gap-2 text-13-medium">
         <span class="shrink-0 text-v2-text-text-accent">{language.t("session.design.approval.title")}</span>

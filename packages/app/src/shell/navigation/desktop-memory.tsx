@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/solid-query"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { card } from "@reddb-io/design-system/base/recipes"
 import { useLanguage } from "@/runtime/i18n/language"
 import { displayNumberFormat } from "@/runtime/i18n/numbers"
 import { executionHistory, recordExecutions } from "./resource-history"
@@ -55,7 +56,7 @@ export function DesktopMemory() {
   return (
     <section
       aria-label={language.t("agents.memory.desktop")}
-      class="mb-4 rounded-lg border border-v2-border-border-base p-3"
+      class={`${card({ padding: "sm" }).root()} mb-4 p-3`}
     >
       <h2 class="text-13-medium">{language.t("agents.memory.desktop")}</h2>
       <p class="text-caption text-ink-muted">{language.t("agents.memory.desktopNote")}</p>

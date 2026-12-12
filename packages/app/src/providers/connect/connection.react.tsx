@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react"
 import { Badge } from "@reddb-io/design-system/base/Badge"
 import { Button } from "@reddb-io/design-system/base/Button"
+import { Card } from "@reddb-io/design-system/base/Card"
 import { Disclosure } from "@reddb-io/design-system/base/Disclosure"
 import { Field } from "@reddb-io/design-system/base/Field"
 import { Input } from "@reddb-io/design-system/base/Input"
@@ -39,12 +40,12 @@ export function ProviderConnectionView(props: { services: Services }) {
         className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-4"
       >
         {view.remoteName && (
-          <div role="note" className="mx-3 rounded-md border border-muted bg-v2-background-bg-layer-02 p-3 text-body">
+          <Card role="note" padding="sm" className="mx-3 text-body">
             <p className="font-medium text-foreground">
               {language.t("provider.connect.remote.title", { server: view.remoteName })}
             </p>
             <p className="text-ink-muted">{language.t("provider.connect.remote.description")}</p>
-          </div>
+          </Card>
         )}
         {view.state.noModels && view.authState !== "error" ? (
           <div role="status" className="flex flex-col items-start gap-5 px-3 text-body text-ink-muted">

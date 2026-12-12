@@ -19,7 +19,7 @@ use reddb_design_system_gpui::{
     app::{PropertyPanel, SettingsRow},
     base::{
         Badge, Button, ButtonVariant, Card, CodeBlock, Divider, Eyebrow, Heading, StatusIndicator,
-        Switch, Text, ToggleGroup, ToggleOption, Tone,
+        Switch, Text, Tone,
     },
     gpui::{prelude::FluentBuilder as _, *},
 };
@@ -1216,30 +1216,40 @@ impl RedcodeDesktop {
             .child(
                 SettingsRow::new(a, "Reasoning Mode")
                     .description(self.reasoning_mode.menu_label())
-                    .control(
-                        ToggleGroup::new(
+                    .control({
+                        let current_label = match self.reasoning_mode {
+                            ReasoningMode::Default => "Default",
+                            ReasoningMode::Single => "Single",
+                            ReasoningMode::Observe => "Observe",
+                            ReasoningMode::Dual => "Dual",
+                        };
+                        let weak_s1s2 = cx.entity().downgrade();
+                        crate::settings::settings_select(
                             a,
                             "set-s1s2-mode",
-                            "Mode",
-                            REASONING_CHOICES.iter().copied().map(|choice| {
-                                let mode = ReasoningMode::from_choice(choice);
-                                let label = match mode {
-                                    ReasoningMode::Default => "Default",
-                                    ReasoningMode::Single => "Single",
-                                    ReasoningMode::Observe => "Observe",
-                                    ReasoningMode::Dual => "Dual",
-                                };
-                                ToggleOption::new(mode.api_value(), label)
-                            }),
-                        )
-                        .value(self.reasoning_mode.api_value())
-                        .on_change(cx.listener(
-                            |app, val: &SharedString, window, cx| {
-                                let mode = ReasoningMode::from_api(val.as_ref());
-                                app.set_reasoning_mode(mode, window, cx);
+                            current_label,
+                            REASONING_CHOICES
+                                .iter()
+                                .copied()
+                                .map(|choice| {
+                                    let mode = ReasoningMode::from_choice(choice);
+                                    let label = match mode {
+                                        ReasoningMode::Default => "Default",
+                                        ReasoningMode::Single => "Single",
+                                        ReasoningMode::Observe => "Observe",
+                                        ReasoningMode::Dual => "Dual",
+                                    };
+                                    (mode.api_value().to_owned(), label.to_owned())
+                                })
+                                .collect(),
+                            move |val, window, cx| {
+                                let _ = weak_s1s2.update(cx, |app, cx| {
+                                    let mode = ReasoningMode::from_api(val.as_str());
+                                    app.set_reasoning_mode(mode, window, cx);
+                                });
                             },
-                        )),
-                    ),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -1740,27 +1750,34 @@ impl RedcodeDesktop {
                         &self.harness_model_input,
                         "Optional model override",
                     )))
-                    .child(
-                        ToggleGroup::new(
+                    .child({
+                        let label = match self.harness_perm_mode {
+                            "bypass" => "Permissions: Bypass",
+                            "plan" => "Permissions: Plan",
+                            _ => "Permissions: Ask",
+                        };
+                        let weak_hrn = cx.entity().downgrade();
+                        crate::settings::settings_select(
                             a,
                             "hrn-perm-mode",
-                            "Permissions",
-                            [
-                                ToggleOption::new("default", "Ask"),
-                                ToggleOption::new("bypass", "Bypass"),
-                                ToggleOption::new("plan", "Plan"),
+                            label,
+                            vec![
+                                ("default".into(), "Ask".into()),
+                                ("bypass".into(), "Bypass".into()),
+                                ("plan".into(), "Plan".into()),
                             ],
+                            move |val, _, cx| {
+                                let _ = weak_hrn.update(cx, |app, cx| {
+                                    app.harness_perm_mode = match val.as_str() {
+                                        "bypass" => "bypass",
+                                        "plan" => "plan",
+                                        _ => "default",
+                                    };
+                                    cx.notify();
+                                });
+                            },
                         )
-                        .value(self.harness_perm_mode)
-                        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
-                            app.harness_perm_mode = match val.as_ref() {
-                                "bypass" => "bypass",
-                                "plan" => "plan",
-                                _ => "default",
-                            };
-                            cx.notify();
-                        })),
-                    ),
+                    }),
             )
             .child(launch_btns)
             .into_any_element()

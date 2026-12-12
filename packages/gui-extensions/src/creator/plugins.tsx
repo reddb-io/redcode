@@ -1,5 +1,6 @@
 import { createMemo, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
+import { card } from "@reddb-io/design-system/base/recipes"
 import type {
   ServerCreatorPluginCreatorPluginCandidatesOutput,
   ServerCreatorPluginCreatorPluginInstallOutput,
@@ -262,7 +263,7 @@ function Library(props: { server: ServerRef; location: LocationRef; session?: Se
         </Show>
         <For each={filtered()}>
           {(item) => (
-            <article class="rounded-md border border-elevation-base-border px-3 py-2">
+            <article class={`${card({ padding: "sm" }).root()} px-3 py-2`}>
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="min-w-0 flex-1">
                   <p class="truncate text-13-medium text-foreground">{item.name}</p>
@@ -503,7 +504,7 @@ export function Installer(props: {
   return (
     <div
       data-slot="creator-plugin-installer"
-      class="space-y-3 rounded-md border border-elevation-base-border bg-elevation-raised-surface p-3"
+      class={`${card({ padding: "sm" }).root()} space-y-3 p-3`}
     >
       <p class="text-13-medium text-foreground">
         {ctx.t(

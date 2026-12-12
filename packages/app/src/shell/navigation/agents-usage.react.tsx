@@ -1,9 +1,10 @@
 /** @jsxImportSource react */
 import { lazy, Suspense, useState, useSyncExternalStore } from "react"
 import type { ComponentProps } from "react"
-import { Maximize2, Receipt, RefreshCw } from "lucide-react"
 import { Button } from "@reddb-io/design-system/base/Button"
+import { Card } from "@reddb-io/design-system/base/Card"
 import { Icon } from "@reddb-io/design-system/base/Icon"
+import { Icon as CatalogIcon } from "@/runtime/react/icon.react"
 import { tokenColor } from "@reddb-io/design-system/base/recipes"
 import { RadialProgress } from "@reddb-io/design-system/base/RadialProgress"
 import { KpiCard } from "@reddb-io/design-system/data/KpiCard"
@@ -137,7 +138,7 @@ export function AgentUsageView(props: { services: Services }) {
             disabled={!view.connected}
             onClick={props.services.refresh}
           >
-            <Icon icon={RefreshCw} size="sm" />
+            <CatalogIcon name="refresh" size="small" />
           </Button>
         </div>
       </div>
@@ -146,7 +147,7 @@ export function AgentUsageView(props: { services: Services }) {
       {view.loading && <p role="status">{language.t("common.loading")}</p>}
       {view.data && (
         <>
-          <div className="overflow-hidden rounded-xl border border-muted bg-elevation-raised-surface">
+          <Card padding="none" className="overflow-hidden">
             <div
               role="group"
               aria-label={language.t("usage.totals", {
@@ -338,7 +339,7 @@ export function AgentUsageView(props: { services: Services }) {
                           thickness={0.05}
                           color="--reddb-color-series-1"
                           formatValue={(value) => percent(value / accounted)}
-                          center={() => <Icon icon={Receipt} size="sm" />}
+                          center={() => <CatalogIcon name="window-analytics" size="small" />}
                         />
                       )}
                       <div className="min-w-0 flex-1">
@@ -396,7 +397,7 @@ export function AgentUsageView(props: { services: Services }) {
                 </div>
               </div>
             </ErrorBoundary>
-          </div>
+          </Card>
 
           {!points.length && <p role="status">{language.t("usage.empty")}</p>}
           {points.length > 0 && view.connected && !view.error && !view.loading && (
@@ -497,7 +498,7 @@ function UsagePlot(props: {
           aria-label={props.language.t("usage.expandChart", { name: props.chart.label })}
           onClick={() => setExpanded(true)}
         >
-          <Icon icon={Maximize2} size="sm" />
+          <Icon icon="maximize" size="sm" />
         </Button>
       </header>
       <CompositeChart

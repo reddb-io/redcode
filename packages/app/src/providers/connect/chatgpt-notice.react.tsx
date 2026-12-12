@@ -44,7 +44,6 @@ export function ChatGPTNotice(props: {
         <div className="mt-8 flex w-full flex-col gap-2">
           <Button
             variant="primary"
-            size="lg"
             className="w-full"
             onClick={props.kind === "welcome" ? props.close : props.manage}
           >
@@ -55,7 +54,7 @@ export function ChatGPTNotice(props: {
             )}
           </Button>
           {props.kind === "usage" && (
-            <Button variant="ghost" size="lg" className="w-full" onClick={props.close}>
+            <Button variant="ghost" className="w-full" onClick={props.close}>
               {language.t("provider.connect.chatgptUsageLimit.close")}
             </Button>
           )}
