@@ -3190,8 +3190,7 @@ impl RedcodeDesktop {
             .child(
                 PropertyPanel::new(a)
                     .title("Build & Channel")
-                    .property("Client", "redcode-desktop-gpui 0.1.0 (Rust / GPUI)")
-                    .property("Design System", "@reddb-io/design-system v2026.12.30")
+                    .property("Client", "RedCode Desktop 0.1.0")
                     .property("Daemon Version", daemon_ver)
                     .property("Channel", "Local workspace build"),
             )
@@ -3236,10 +3235,10 @@ impl RedcodeDesktop {
         if self.updater_notes_open {
             root = root.child(
                 Card::new(a)
-                    .child(Eyebrow::new(a, "Release Notes — Native Rust/GPUI Desktop"))
+                    .child(Eyebrow::new(a, "Release Notes — RedCode Desktop"))
                     .child(Text::new(
                         a,
-                        "• Native GPUI Fast engine (~2.2 ms scroll, ~48 MB RAM, 0% idle CPU)\n• Full Home Dashboard charts, 18 Workbench extensions, 12 Agents Hub views, and 16 Settings pages\n• Design System v2026.12.30 with zero-allocation SVG assets and full dark/light tokens",
+                        "• Native desktop engine with low memory footprint and smooth scrolling\n• Full Home Dashboard charts, 18 Workbench extensions, 12 Agents Hub views, and 16 Settings pages\n• Full Dark & Light themes with configurable density and motion",
                     ).role(TextRole::Caption)),
             );
         }

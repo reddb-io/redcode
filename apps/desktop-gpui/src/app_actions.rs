@@ -4248,7 +4248,7 @@ impl RedcodeDesktop {
             let _ = owner.update_in(cx, |app, _, cx| {
                 app.updater_check_status = Some(match res {
                     Ok(Ok(info)) => format!(
-                        "Up to date · Desktop 0.1.0 (GPUI) · Daemon v{} · DS v2026.12.30",
+                        "Up to date · Desktop 0.1.0 · Daemon v{}",
                         info.version
                     ),
                     _ => "Desktop 0.1.0 (local workspace build · daemon offline)".into(),

@@ -1155,17 +1155,17 @@ impl RedcodeDesktop {
             .flex()
             .flex_col()
             .gap(s.gap_md())
-            .child(PageHeading::new(a, "Appearance & Design System").eyebrow("SETTINGS"))
+            .child(PageHeading::new(a, "Appearance").eyebrow("SETTINGS"))
             .child(
                 Card::new(a)
                     .child(
                         SettingsRow::new(a, "Color Scheme")
-                            .description("Switch between Dark and Light palette tokens.")
+                            .description("Switch between Dark and Light color palettes.")
                             .control(scheme_select),
                     )
                     .child(
                         SettingsRow::new(a, "Interface Density")
-                            .description("Live @reddb-io/design-system spatial density tokens.")
+                            .description("Adjust spacing and control density across the interface.")
                             .control(density_select),
                     )
                     .child(
@@ -3439,8 +3439,7 @@ impl RedcodeDesktop {
             .child(
                 PropertyPanel::new(a)
                     .title("Runtime & Licensing")
-                    .property("Application", "RedCode Desktop Native (Rust / GPUI)")
-                    .property("Design System", "@reddb-io/design-system v2026.12.30")
+                    .property("Application", "RedCode Desktop Native")
                     .property("GUI Extensions", "18 built-in")
                     .property("Agents Views", "12 built-in")
                     .property("Settings Pages", "16 built-in")
