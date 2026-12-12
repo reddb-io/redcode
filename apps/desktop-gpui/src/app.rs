@@ -30,12 +30,16 @@ use serde_json::Value;
 use reddb_design_system_gpui::app::ApplicationWorkspace;
 use reddb_design_system_gpui::base::MenuAction;
 use reddb_design_system_gpui::gpui::{
-    component::input::{InputEvent, InputState, TextareaState},
+    component::{
+        diff::{DiffFile, DiffLineRange, DiffState},
+        input::{InputEvent, InputState, TextareaState},
+        message_scroller::MessageScrollerState,
+    },
     *,
 };
 use reddb_design_system_gpui::{Appearance, Density, MotionLevel, Scheme};
 use serde_json::json;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
@@ -300,9 +304,14 @@ pub struct RedcodeDesktop {
     pub draft_agent: String,
     pub draft_model: Option<ModelRef>,
     pub preparing_worktree: bool,
-    pub timeline_list: ListState,
+    pub timeline_scroller: Entity<MessageScrollerState>,
     pub sidebar_scroll_handle: UniformListScrollHandle,
-    pub review_diff_scroll_handle: UniformListScrollHandle,
+    pub terminal_scroll_handle: UniformListScrollHandle,
+    pub review_diff_state: Entity<DiffState>,
+    pub review_diff_fingerprint: Cell<u64>,
+    pub review_diff_had_secret: Cell<bool>,
+    pub review_pending_range: Option<DiffLineRange>,
+    pub review_soft_wrap: bool,
     pub titlebar_view: Entity<crate::views_sub::TitleBarView>,
     pub sidebar_view: Entity<crate::views_sub::SidebarView>,
     pub thread_view: Entity<crate::views_sub::ThreadTimelineView>,
@@ -636,9 +645,10 @@ impl RedcodeDesktop {
             cx.subscribe_in(&review_comment_input, window, |app, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. })
                     && let Some(file) = app
-                        .active_session
-                        .selected_diff_file
-                        .clone()
+                        .review_pending_range
+                        .as_ref()
+                        .map(|r| r.path().to_string())
+                        .or_else(|| app.active_session.selected_diff_file.clone())
                         .or_else(|| app.active_session.diffs.first().map(|d| d.file.clone()))
                 {
                     app.add_review_comment(file, window, cx);
@@ -666,6 +676,12 @@ impl RedcodeDesktop {
             }
         };
 
+        let timeline_scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let review_diff_state = cx.new(|cx| {
+            DiffState::new(Vec::<DiffFile>::new(), cx)
+                .with_context_lines(Some(3))
+                .with_expansion_lines(20)
+        });
         let workspace = ApplicationWorkspace::new("redcode-workspace", "Redcode", "Sessions", cx);
         let desktop_handle = cx.entity();
         let titlebar_view =
@@ -749,13 +765,14 @@ impl RedcodeDesktop {
             draft_agent: "build".into(),
             draft_model: None,
             preparing_worktree: false,
-            timeline_list: {
-                let state = ListState::new(0, ListAlignment::Bottom, px(360.));
-                state.set_follow_mode(FollowMode::Tail);
-                state
-            },
+            timeline_scroller,
             sidebar_scroll_handle: UniformListScrollHandle::new(),
-            review_diff_scroll_handle: UniformListScrollHandle::new(),
+            terminal_scroll_handle: UniformListScrollHandle::new(),
+            review_diff_state,
+            review_diff_fingerprint: Cell::new(0),
+            review_diff_had_secret: Cell::new(false),
+            review_pending_range: None,
+            review_soft_wrap: false,
             titlebar_view,
             sidebar_view,
             thread_view,
@@ -1041,24 +1058,8 @@ impl RedcodeDesktop {
         .detach();
     }
 
-    pub fn scroll_timeline_to_bottom(&mut self, cx: &mut Context<Self>) {
-        self.timeline_pinned_bottom = true;
-        self.timeline_list.set_follow_mode(FollowMode::Tail);
-        let count = self.timeline_list.item_count();
-        self.timeline_list.scroll_to(ListOffset {
-            item_ix: count,
-            offset_in_item: px(0.),
-        });
-        self.notify_thread(cx);
-    }
-
-    pub fn is_timeline_scrolled_up(&self) -> bool {
-        let count = self.timeline_list.item_count();
-        if count == 0 || self.timeline_list.is_following_tail() {
-            return false;
-        }
-        let top = self.timeline_list.logical_scroll_top();
-        top.item_ix + 1 < count
+    pub fn is_timeline_scrolled_up(&self, cx: &App) -> bool {
+        self.timeline_scroller.read(cx).is_scrolled_up()
     }
 
     pub fn cached_canonical_timeline(
@@ -1671,7 +1672,7 @@ impl RedcodeDesktop {
                             app.load_catalog_for_directory(dir, window, cx);
                         }
                         if app.timeline_pinned_bottom {
-                            app.timeline_list.set_follow_mode(FollowMode::Tail);
+                            app.timeline_scroller.update(cx, |s, cx| s.scroll_to_end(cx));
                         }
                         app.schedule_background_timeline_projection(window, cx);
                     }
@@ -2389,7 +2390,7 @@ impl RedcodeDesktop {
                 text: final_text.clone(),
             });
             self.timeline_pinned_bottom = true;
-            self.timeline_list.set_follow_mode(FollowMode::Tail);
+            self.timeline_scroller.update(cx, |s, cx| s.scroll_to_end(cx));
         }
         cx.notify();
 
@@ -3289,8 +3290,8 @@ impl RedcodeDesktop {
                                 &mut app.attention_sessions,
                             );
                             app.sync_elapsed_tick(window, cx);
-                            if fx.scroll_to_bottom && !app.is_timeline_scrolled_up() {
-                                app.timeline_list.set_follow_mode(FollowMode::Tail);
+                            if fx.scroll_to_bottom && !app.is_timeline_scrolled_up(cx) {
+                                app.timeline_scroller.update(cx, |s, cx| s.scroll_to_end(cx));
                             }
                             if let Some((sid, rid)) = fx.auto_approve_permission {
                                 app.auto_approve_permission(sid, rid, window, cx);
@@ -3379,8 +3380,8 @@ impl RedcodeDesktop {
                         && app.selected_session_id.as_deref() == Some(session_id.as_str())
                     {
                         app.active_session.messages = messages;
-                        if !app.is_timeline_scrolled_up() {
-                            app.timeline_list.set_follow_mode(FollowMode::Tail);
+                        if !app.is_timeline_scrolled_up(cx) {
+                            app.timeline_scroller.update(cx, |s, cx| s.scroll_to_end(cx));
                         }
                         app.schedule_background_timeline_projection(window, cx);
                         app.notify_thread(cx);

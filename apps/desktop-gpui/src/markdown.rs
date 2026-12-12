@@ -1,16 +1,18 @@
 //! Editorial Markdown + `ReviewReport` + LaTeX math parser and GPUI renderer with inline
 //! **bold**, `code`, `$...$` / `\(...\)` inline math, and `$$...$$` / `\[...\]` display math.
 
+use crate::icons::{RcIcon, icon_button};
 use redcode_app::ui::context::marked_base::{ExtensionLevel, GenericToken, MarkedExtension};
 use redcode_app::ui::context::marked_parser::markdown_math;
 use redcode_client::{ReviewReport, ReviewSeverity, ReviewVerdict};
 use reddb_design_system_gpui::{
-    Appearance, TextRole,
+    Appearance, Scheme, TextRole,
     app::Pill,
-    base::{Badge, Card, CodeBlock, Eyebrow, Heading, MathExpression, Text, Tone},
+    base::{Badge, Card, MathExpression, Text, Tone},
     gpui::{
-        AnyElement, FontWeight, HighlightStyle, IntoElement as _, ParentElement as _, SharedString,
-        Styled as _, StyledText, div, px,
+        AnyElement, ClipboardItem, ElementId, FontWeight, HighlightStyle, IntoElement as _,
+        ParentElement as _, SharedString, Styled as _, StyledText, component::text::TextView, div,
+        prelude::FluentBuilder as _, px,
     },
 };
 use std::collections::HashMap;
@@ -22,27 +24,35 @@ use std::sync::{Arc, LazyLock, RwLock};
 const MD_CACHE_MAX_ENTRIES: usize = 512;
 const MD_INLINE_CACHE_MAX_ENTRIES: usize = 1024;
 
-type MarkdownBlockCacheMap = HashMap<(u64, usize), (String, Arc<Vec<MarkdownBlock>>)>;
+type MarkdownSegmentCacheMap = HashMap<(u64, usize), (String, Arc<Vec<MarkdownSegment>>)>;
 type MarkdownInlineCacheMap = HashMap<(u64, usize), (String, Arc<Vec<InlineRun>>)>;
 
-static MD_BLOCK_CACHE: LazyLock<RwLock<MarkdownBlockCacheMap>> =
+static MD_SEGMENT_CACHE: LazyLock<RwLock<MarkdownSegmentCacheMap>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
 static MD_INLINE_CACHE: LazyLock<RwLock<MarkdownInlineCacheMap>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-fn parse_markdown_blocks_cached(text: &str) -> Arc<Vec<MarkdownBlock>> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum MarkdownSegment {
+    RichMarkdown(String),
+    InlineMath(String),
+    Math { expression: String, display: bool },
+    Review(ReviewReport),
+}
+
+fn split_markdown_segments_cached(text: &str) -> Arc<Vec<MarkdownSegment>> {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     let key = (hasher.finish(), text.len());
-    if let Ok(map) = MD_BLOCK_CACHE.read()
-        && let Some((cached_src, cached_blocks)) = map.get(&key)
+    if let Ok(map) = MD_SEGMENT_CACHE.read()
+        && let Some((cached_src, cached_segments)) = map.get(&key)
         && cached_src == text
     {
-        return Arc::clone(cached_blocks);
+        return Arc::clone(cached_segments);
     }
-    let parsed = Arc::new(parse_markdown_blocks(text));
-    if let Ok(mut map) = MD_BLOCK_CACHE.write() {
+    let parsed = Arc::new(split_markdown_segments(text));
+    if let Ok(mut map) = MD_SEGMENT_CACHE.write() {
         if map.len() >= MD_CACHE_MAX_ENTRIES {
             map.clear();
         }
@@ -71,26 +81,112 @@ fn parse_inline_runs_cached(input: &str) -> Arc<Vec<InlineRun>> {
     parsed
 }
 
-/// Pre-warms the shared Markdown AST & inline run caches from a background worker thread so
+/// Pre-warms the shared Markdown segment & inline math caches from a background worker thread so
 /// the GPUI UI thread hits O(1) read locks during frame rendering.
 pub fn prewarm_markdown_cache(text: &str) {
     if text.is_empty() {
         return;
     }
-    let blocks = parse_markdown_blocks_cached(text);
-    for block in blocks.iter() {
-        match block {
-            MarkdownBlock::Paragraph(p) | MarkdownBlock::Quote(p) => {
-                let _ = parse_inline_runs_cached(p);
-            }
-            MarkdownBlock::BulletList(items) => {
-                for item in items {
-                    let _ = parse_inline_runs_cached(item);
-                }
-            }
-            _ => {}
+    let segments = split_markdown_segments_cached(text);
+    for seg in segments.iter() {
+        if let MarkdownSegment::InlineMath(line) = seg {
+            let _ = parse_inline_runs_cached(line);
         }
     }
+}
+
+fn flush_markdown_buffer(buf: &mut String, out: &mut Vec<MarkdownSegment>) {
+    let trimmed = buf.trim();
+    if !trimmed.is_empty() {
+        out.push(MarkdownSegment::RichMarkdown(trimmed.to_owned()));
+    }
+    buf.clear();
+}
+
+fn line_has_inline_math(line: &str) -> bool {
+    if !line.contains('$') && !line.contains(r"\(") {
+        return false;
+    }
+    parse_inline_runs_cached(line)
+        .iter()
+        .any(|run| matches!(run, InlineRun::Math { .. }))
+}
+
+/// Splits Markdown into contiguous CommonMark/GFM segments (for selectable `TextView::markdown`)
+/// while carving out structured `ReviewReport` JSON cards and LaTeX math expressions for DS
+/// `Card` and `MathExpression`.
+fn split_markdown_segments(input: &str) -> Vec<MarkdownSegment> {
+    let mut out = Vec::new();
+    let mut md_buf = String::with_capacity(input.len());
+    let lines: Vec<&str> = input.lines().collect();
+    let mut i = 0;
+
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+
+        if let Some((fence, rest)) = trimmed
+            .strip_prefix("```")
+            .map(|r| ("```", r))
+            .or_else(|| trimmed.strip_prefix("~~~").map(|r| ("~~~", r)))
+        {
+            let start_i = i;
+            let lang = rest.trim();
+            let maybe_json = lang.is_empty() || lang.eq_ignore_ascii_case("json");
+            i += 1;
+            let code_start = i;
+            while i < lines.len() && !lines[i].trim().starts_with(fence) {
+                i += 1;
+            }
+            let code_end = i;
+            if i < lines.len() {
+                i += 1;
+            }
+            if maybe_json {
+                let code = lines[code_start..code_end].join("\n");
+                if let Ok(report) = serde_json::from_str::<ReviewReport>(code.trim()) {
+                    flush_markdown_buffer(&mut md_buf, &mut out);
+                    out.push(MarkdownSegment::Review(report));
+                    continue;
+                }
+            }
+            for line in &lines[start_i..i] {
+                md_buf.push_str(line);
+                md_buf.push('\n');
+            }
+            continue;
+        }
+
+        if let Some((
+            MarkdownBlock::Math {
+                expression,
+                display,
+            },
+            next_i,
+        )) = parse_math_block_at(&lines, i)
+        {
+            flush_markdown_buffer(&mut md_buf, &mut out);
+            out.push(MarkdownSegment::Math {
+                expression,
+                display,
+            });
+            i = next_i;
+            continue;
+        }
+
+        if !trimmed.is_empty() && line_has_inline_math(lines[i]) {
+            flush_markdown_buffer(&mut md_buf, &mut out);
+            out.push(MarkdownSegment::InlineMath(lines[i].to_owned()));
+            i += 1;
+            continue;
+        }
+
+        md_buf.push_str(lines[i]);
+        md_buf.push('\n');
+        i += 1;
+    }
+
+    flush_markdown_buffer(&mut md_buf, &mut out);
+    out
 }
 
 static MATH_EXTENSION: LazyLock<MarkedExtension> = LazyLock::new(markdown_math);
@@ -111,6 +207,7 @@ fn try_inline_math_token(src: &str) -> Option<GenericToken> {
         .find_map(|ext| (ext.tokenizer)(src))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MarkdownBlock {
     Heading { level: u8, text: String },
@@ -258,6 +355,7 @@ fn parse_math_block_at(lines: &[&str], start: usize) -> Option<(MarkdownBlock, u
 
 /// Parses assistant Markdown text into structured blocks, promoting valid fenced `ReviewReport`
 /// JSON blocks into native review cards and `$$...$$` / `\[...\]` blocks into native math blocks.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
     let mut blocks = Vec::new();
     let lines: Vec<&str> = input.lines().collect();
@@ -670,79 +768,75 @@ fn verdict_badge(verdict: ReviewVerdict) -> (&'static str, Tone) {
 }
 
 pub fn render_markdown_body(a: &Appearance, id_prefix: &str, text: &str) -> AnyElement {
-    let s = a.spatial();
-    let p = a.palette();
-    let blocks = parse_markdown_blocks_cached(text);
+    render_markdown_body_streaming(a, id_prefix, text, false)
+}
+
+/// Renders Markdown using native selectable `gpui_kit::component::text::TextView::markdown`
+/// (with 200-language syntect code highlighting, GFM tables, links, task lists, one-click
+/// copy buttons on fenced code blocks, and optional Claude-style streaming fade), while
+/// preserving DS `MathExpression` blocks and autonomous `ReviewReport` cards.
+pub fn render_markdown_body_streaming(
+    a: &Appearance,
+    id_prefix: &str,
+    text: &str,
+    streaming: bool,
+) -> AnyElement {
+    let segments = split_markdown_segments_cached(text);
     let mut col = div().w_full().flex().flex_col().gap(px(10.));
 
-    for (idx, block) in blocks.iter().cloned().enumerate() {
-        match block {
-            MarkdownBlock::Heading { level, text } => {
-                if level == 1 {
-                    col = col.child(div().pt(px(4.)).child(Heading::new(a, text)));
-                } else if level == 2 {
-                    col = col.child(
+    for (idx, seg) in segments.iter().cloned().enumerate() {
+        match seg {
+            MarkdownSegment::RichMarkdown(md) => {
+                let seg_id = ElementId::Name(SharedString::from(format!("{id_prefix}-md-{idx}")));
+                let mut view = TextView::markdown(seg_id, md)
+                    .selectable(true)
+                    .code_block_actions(|block, _, cx| {
+                        let a = Appearance::initialize(cx, Scheme::Dark);
+                        let code = block.code().to_string();
+                        let lang = block
+                            .lang()
+                            .map(|l| l.to_string())
+                            .filter(|l| !l.trim().is_empty());
+                        let mut hasher = DefaultHasher::new();
+                        code.hash(&mut hasher);
+                        let copy_id =
+                            SharedString::from(format!("md-cb-copy-{:x}", hasher.finish()));
                         div()
-                            .pt(px(4.))
-                            .child(Text::new(a, text).role(TextRole::Heading).medium(true)),
-                    );
-                } else {
-                    col = col.child(div().pt(px(2.)).child(Eyebrow::new(a, text)));
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .when_some(lang, |row, l| {
+                                row.child(Text::new(&a, l).role(TextRole::Caption).muted(true))
+                            })
+                            .child(icon_button(
+                                &a,
+                                copy_id,
+                                RcIcon::Copy,
+                                "Copy code",
+                                false,
+                                false,
+                                move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                                },
+                            ))
+                    })
+                    .w_full();
+                if streaming {
+                    view = view.stream_fade(true);
                 }
+                col = col.child(view);
             }
-            MarkdownBlock::Code { language, code } => {
-                let mut cb = CodeBlock::new(
-                    a,
-                    SharedString::from(format!("{id_prefix}-code-{idx}")),
-                    code,
-                );
-                if let Some(lang) = language {
-                    cb = cb.language(lang);
-                }
-                col = col.child(cb);
+            MarkdownSegment::InlineMath(line) => {
+                col = col.child(render_inline_text(a, &line, false));
             }
-            MarkdownBlock::Math {
+            MarkdownSegment::Math {
                 expression,
                 display,
             } => {
                 col = col.child(render_math_block(a, expression, display));
             }
-            MarkdownBlock::Review(report) => {
+            MarkdownSegment::Review(report) => {
                 col = col.child(render_review_card(a, id_prefix, idx, report));
-            }
-            MarkdownBlock::BulletList(items) => {
-                let mut list = div().w_full().flex().flex_col().gap(px(5.));
-                for item in items {
-                    list = list.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_start()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .pt(px(1.))
-                                    .text_size(px(13.))
-                                    .text_color(p.muted.gpui())
-                                    .child("•"),
-                            )
-                            .child(div().flex_1().min_w_0().child(render_inline_text(a, &item, false))),
-                    );
-                }
-                col = col.child(list);
-            }
-            MarkdownBlock::Quote(text) => {
-                col = col.child(
-                    div()
-                        .w_full()
-                        .pl(s.inset_sm())
-                        .border_l_2()
-                        .border_color(p.border.gpui())
-                        .child(render_inline_text(a, &text, true)),
-                );
-            }
-            MarkdownBlock::Paragraph(text) => {
-                col = col.child(render_inline_text(a, &text, false));
             }
         }
     }

@@ -1303,23 +1303,63 @@ impl RedcodeDesktop {
         }
         self.review_comment_input
             .update(cx, |f, cx| f.set_value("", window, cx));
-        let chip_id = format!("rev-{}", self.composer_comments.len() + 1);
+
+        let pending = self.review_pending_range.take();
+        let (target_file, line, line_end, is_original) = if let Some(ref range) = pending {
+            let start = range.start().min(range.end()) as u32;
+            let end = range.start().max(range.end()) as u32;
+            let end_opt = (end != start).then_some(end);
+            (
+                range.path().to_string(),
+                Some(start),
+                end_opt,
+                matches!(
+                    range.side(),
+                    reddb_design_system_gpui::gpui::component::diff::DiffSide::Original
+                ),
+            )
+        } else {
+            (file, None, None, false)
+        };
+
+        let label = match (line, line_end) {
+            (Some(s), Some(e)) => format!("{target_file}:L{s}-{e}"),
+            (Some(s), None) => format!("{target_file}:L{s}"),
+            _ => target_file.clone(),
+        };
+
+        let comment_id = format!(
+            "rev-{}-{}",
+            self.active_session.review_comments.len() + 1,
+            self.composer_comments.len() + 1
+        );
         self.add_composer_comment(
             ComposerCommentChip {
-                id: chip_id,
+                id: comment_id.clone(),
                 origin: "review".into(),
-                label: file.clone(),
+                label,
                 comment: body.clone(),
-                path: Some(file.clone()),
+                path: Some(target_file.clone()),
             },
             cx,
         );
         self.active_session.review_comments.push(ReviewComment {
-            file,
-            line: None,
+            id: comment_id,
+            file: target_file,
+            line,
+            line_end,
+            is_original,
             body,
         });
-        cx.notify();
+        self.notify_workbench(cx);
+        self.notify_composer(cx);
+    }
+
+    pub fn remove_review_comment(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.active_session.review_comments.retain(|c| c.id != id);
+        self.composer_comments.retain(|c| c.id != id);
+        self.notify_workbench(cx);
+        self.notify_composer(cx);
     }
 
     pub fn send_review_comments_to_composer(
@@ -1332,14 +1372,18 @@ impl RedcodeDesktop {
         }
         let mut draft = String::from("Please address these review comments:\n");
         for c in &self.active_session.review_comments {
-            match c.line {
-                Some(ln) => draft.push_str(&format!("- `{}:{}`: {}\n", c.file, ln, c.body)),
-                None => draft.push_str(&format!("- `{}`: {}\n", c.file, c.body)),
+            match (c.line, c.line_end) {
+                (Some(s), Some(e)) => {
+                    draft.push_str(&format!("- `{}:L{}-{}`: {}\n", c.file, s, e, c.body))
+                }
+                (Some(ln), None) => draft.push_str(&format!("- `{}:L{}`: {}\n", c.file, ln, c.body)),
+                _ => draft.push_str(&format!("- `{}`: {}\n", c.file, c.body)),
             }
         }
         self.active_session.review_comments.clear();
         self.set_composer_text_and_focus(draft, window, cx);
-        cx.notify();
+        self.notify_workbench(cx);
+        self.notify_composer(cx);
     }
 
     // ---------- M3: Interactive WebSocket PTY ----------
@@ -2398,9 +2442,9 @@ impl RedcodeDesktop {
             let step = delta.rem_euclid(total);
             self.thread_search_match_index = ((current + step) % total) as usize;
             let reveal_ix = 1 + self.thread_search_match_index;
-            if reveal_ix < self.timeline_list.item_count() {
-                self.timeline_list.scroll_to_reveal_item(reveal_ix);
-            }
+            self.timeline_scroller.update(cx, |s, cx| {
+                s.scroll_to_item(reveal_ix, cx);
+            });
         }
         self.notify_thread(cx);
     }

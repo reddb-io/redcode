@@ -40,6 +40,7 @@ use reddb_design_system_gpui::{
             Disableable as _, Selectable as _, Sizable as _, Size, TitleBar,
             button::{Button as KitButton, ButtonVariants as _},
             input::Textarea,
+            message_scroller::MessageScroller,
         },
         prelude::FluentBuilder as _,
         *,
@@ -2525,24 +2526,29 @@ impl RedcodeDesktop {
                         && prev_needle == &search_needle
                         && total_slots == *prev_slots =>
                 {
-                    // Same session & slot count (e.g. window resize): keep existing ListState
-                    // measurements intact so GPUI only re-layouts visible viewport items!
+                    // Same session & slot count (e.g. window resize): keep existing
+                    // MessageScrollerState measurements intact so GPUI only re-layouts
+                    // visible viewport items!
                 }
                 Some((prev_sid, prev_slots, prev_needle))
                     if prev_sid == &session.id
                         && prev_needle == &search_needle
                         && total_slots > *prev_slots =>
                 {
-                    let prev_n = *prev_slots;
-                    self.timeline_list
-                        .splice(prev_n..prev_n, total_slots - prev_n);
+                    let delta = total_slots - *prev_slots;
+                    self.timeline_scroller.update(cx, |s, cx| {
+                        s.append(delta, cx);
+                    });
                     *prev_key = Some(next_key);
                 }
                 _ => {
-                    self.timeline_list.reset(total_slots);
-                    if search_needle.is_empty() && self.timeline_pinned_bottom {
-                        self.timeline_list.set_follow_mode(FollowMode::Tail);
-                    }
+                    let pin_bottom = search_needle.is_empty() && self.timeline_pinned_bottom;
+                    self.timeline_scroller.update(cx, |s, cx| {
+                        s.reset(total_slots, cx);
+                        if pin_bottom {
+                            s.scroll_to_end(cx);
+                        }
+                    });
                     *prev_key = Some(next_key);
                 }
             }
@@ -2559,117 +2565,126 @@ impl RedcodeDesktop {
         let list_inset_x = s.inset_lg();
         let list_inset_y = s.inset_md();
 
-        let scroll_area = list(self.timeline_list.clone(), move |slot_idx, _window, cx| {
-            list_entity.update(cx, |app, cx| {
-                let a = &list_appearance;
-                let inner = if slot_idx == 0 {
-                    let mut top_col = div()
-                        .w_full()
-                        .max_w(px(740.))
-                        .mx_auto()
-                        .pt(list_inset_y)
-                        .pb(px(18.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(14.))
-                        .child(app.render_outputs_summary_card(a, cx))
-                        .child(app.render_subagent_timeline_strip(a, cx));
+        let scroll_area = MessageScroller::new(
+            "thread-message-scroller",
+            self.timeline_scroller.clone(),
+            move |slot_idx, _window, cx| {
+                list_entity.update(cx, |app, cx| {
+                    let a = &list_appearance;
+                    let inner = if slot_idx == 0 {
+                        let mut top_col = div()
+                            .w_full()
+                            .max_w(px(740.))
+                            .mx_auto()
+                            .pt(list_inset_y)
+                            .pb(px(18.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(14.))
+                            .child(app.render_outputs_summary_card(a, cx))
+                            .child(app.render_subagent_timeline_strip(a, cx));
 
-                    if list_hidden_notices > 0 {
-                        top_col = top_col.child(
-                            div().flex().items_center().justify_end().child(
-                                Button::new(
-                                    a,
-                                    "btn-show-hidden-notices",
-                                    format!(
-                                        "{} internal notice{} hidden · Show",
-                                        list_hidden_notices,
-                                        if list_hidden_notices == 1 { "" } else { "s" }
-                                    ),
-                                )
-                                .variant(ButtonVariant::Ghost)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.toggle_system_notices(cx);
-                                })),
-                            ),
-                        );
-                    }
-
-                    if list_entry_count == 0 {
-                        if app.active_session.loading {
+                        if list_hidden_notices > 0 {
                             top_col = top_col.child(
-                                Text::new(a, "Loading conversation…")
-                                    .role(TextRole::Body)
-                                    .muted(true),
-                            );
-                        } else if list_search_needle.is_empty() {
-                            top_col = top_col.child(
-                                EmptyState::new(
-                                    a,
-                                    "empty-thread",
-                                    session_display_title(&list_session),
-                                )
-                                .description(
-                                    "Ask anything below with Ctrl+Enter (Shift+Enter for new line).",
-                                ),
-                            );
-                        } else {
-                            top_col = top_col.child(
-                                EmptyState::new(
-                                    a,
-                                    "empty-thread-search",
-                                    "No matching messages",
-                                )
-                                .description(
-                                    "Try a different search query or close search to view the full thread.",
+                                div().flex().items_center().justify_end().child(
+                                    Button::new(
+                                        a,
+                                        "btn-show-hidden-notices",
+                                        format!(
+                                            "{} internal notice{} hidden · Show",
+                                            list_hidden_notices,
+                                            if list_hidden_notices == 1 { "" } else { "s" }
+                                        ),
+                                    )
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.toggle_system_notices(cx);
+                                    })),
                                 ),
                             );
                         }
-                    }
-                    top_col.into_any_element()
-                } else if slot_idx <= list_entry_count {
-                    let entry_idx = slot_idx - 1;
-                    let raw_idx = list_filtered_indices
-                        .as_ref()
-                        .map_or(entry_idx, |indices| indices[entry_idx]);
-                    let entry = list_projected.entries[raw_idx].clone();
-                    let is_active_match =
-                        !list_search_needle.is_empty() && entry_idx == current_match_idx;
-                    div()
-                        .w_full()
-                        .max_w(px(740.))
-                        .mx_auto()
-                        .pb(px(18.))
-                        .child(render_canonical_timeline_entry(
-                            app,
-                            &list_session,
-                            a,
-                            entry,
-                            &list_search_needle,
-                            is_active_match,
-                            now_ms,
-                            cx,
-                        ))
-                        .into_any_element()
-                } else {
-                    div()
-                        .w_full()
-                        .max_w(px(740.))
-                        .mx_auto()
-                        .pb(list_inset_y)
-                        .child(app.render_turn_changes_card(a, cx))
-                        .into_any_element()
-                };
 
-                div().w_full().px(list_inset_x).child(inner).into_any_element()
-            })
-        })
+                        if list_entry_count == 0 {
+                            if app.active_session.loading {
+                                top_col = top_col.child(
+                                    Text::new(a, "Loading conversation…")
+                                        .role(TextRole::Body)
+                                        .muted(true),
+                                );
+                            } else if list_search_needle.is_empty() {
+                                top_col = top_col.child(
+                                    EmptyState::new(
+                                        a,
+                                        "empty-thread",
+                                        session_display_title(&list_session),
+                                    )
+                                    .description(
+                                        "Ask anything below with Ctrl+Enter (Shift+Enter for new line).",
+                                    ),
+                                );
+                            } else {
+                                top_col = top_col.child(
+                                    EmptyState::new(
+                                        a,
+                                        "empty-thread-search",
+                                        "No matching messages",
+                                    )
+                                    .description(
+                                        "Try a different search query or close search to view the full thread.",
+                                    ),
+                                );
+                            }
+                        }
+                        top_col.into_any_element()
+                    } else if slot_idx <= list_entry_count {
+                        let entry_idx = slot_idx - 1;
+                        let raw_idx = list_filtered_indices
+                            .as_ref()
+                            .map_or(entry_idx, |indices| indices[entry_idx]);
+                        let entry = list_projected.entries[raw_idx].clone();
+                        let is_active_match =
+                            !list_search_needle.is_empty() && entry_idx == current_match_idx;
+                        let is_streaming_tail =
+                            is_running && entry_idx + 1 == list_entry_count;
+                        div()
+                            .w_full()
+                            .max_w(px(740.))
+                            .mx_auto()
+                            .pb(px(18.))
+                            .child(render_canonical_timeline_entry(
+                                app,
+                                &list_session,
+                                a,
+                                entry,
+                                &list_search_needle,
+                                is_active_match,
+                                is_streaming_tail,
+                                now_ms,
+                                cx,
+                            ))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .w_full()
+                            .max_w(px(740.))
+                            .mx_auto()
+                            .pb(list_inset_y)
+                            .child(app.render_turn_changes_card(a, cx))
+                            .into_any_element()
+                    };
+
+                    div().w_full().px(list_inset_x).child(inner).into_any_element()
+                })
+            },
+        )
+        .scrollbar(true)
+        .jump_button(true)
+        .with_jump_button_label("Jump to latest")
+        .with_bottom_fade(p.canvas.gpui())
         .flex_1()
         .min_h_0()
         .w_full();
-
-        let scrolled_up = self.is_timeline_scrolled_up();
 
         div()
             .size_full()
@@ -2680,23 +2695,6 @@ impl RedcodeDesktop {
             .flex_col()
             .child(header)
             .child(scroll_area)
-            .when(scrolled_up, |col| {
-                col.child(
-                    div()
-                        .flex_none()
-                        .py(px(4.))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            Button::new(a, "btn-jump-latest", "↓ Jump to latest")
-                                .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.scroll_timeline_to_bottom(cx);
-                                })),
-                        ),
-                )
-            })
             .into_any_element()
     }
 

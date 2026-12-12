@@ -336,8 +336,11 @@ impl SettingsSection {
 
 #[derive(Clone, Debug)]
 pub struct ReviewComment {
+    pub id: String,
     pub file: String,
     pub line: Option<u32>,
+    pub line_end: Option<u32>,
+    pub is_original: bool,
     pub body: String,
 }
 

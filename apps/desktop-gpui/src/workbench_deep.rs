@@ -7,7 +7,7 @@
 //! - `debug`: `window.bottom` live performance & SSE metrics strip.
 
 use crate::app::RedcodeDesktop;
-use crate::diff::parse_unified_patch;
+use crate::diff::build_diff_files;
 use crate::icons::{
     GhostMenuItem, RcIcon, ghost_chip_dropdown, ghost_chip_dropdown_with_suffix_lazy,
     ghost_icon_dropdown, icon_button,
@@ -16,103 +16,52 @@ use crate::markdown::render_markdown_body;
 use crate::state::{
     ConnectionState, InspectorTab, directory_basename, session_display_title, truncate_chars,
 };
-use crate::vt100::{AnsiTone, KeyModifiers, encode_key_to_pty, parse_vt100_lines};
+use crate::vt100::{
+    AnsiTone, DEFAULT_SCROLLBACK_LIMIT, DEFAULT_TERM_COLS, DEFAULT_TERM_ROWS, KeyModifiers,
+    encode_key_to_pty, parse_vt100_screen_cached,
+};
 use redcode_app::gui_extensions::pairing::routes::{PairingRoute, RouteKind, pairing_routes};
 use redcode_app::util::artifact::{ArtifactKind, artifact_kind};
 use redcode_app::util::monitor_label::{MonitorDescriptor, monitor_label};
 use redcode_app::util::redact::{contains_secret, redact, redact_deep, redact_url};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, SeriesRole, TextRole,
-    app::{DiffLine, PropertyPanel},
+    app::PropertyPanel,
     base::{
         Badge, Button, ButtonVariant, Card, CodeBlock, EmptyState, Eyebrow, StatusIndicator,
         Switch, Text, Tone,
     },
-    gpui::{prelude::FluentBuilder as _, *},
+    gpui::{
+        component::diff::{
+            Diff, DiffAnnotation, DiffChangeIndicator, DiffHoverHighlight, DiffLinePosition,
+            DiffMode, DiffSide,
+        },
+        prelude::FluentBuilder as _,
+        *,
+    },
 };
 use serde_json::Value;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, LazyLock, RwLock};
 
-struct CachedReviewDiff {
-    had_secret: bool,
-    truncated: bool,
-    unified: Vec<DiffLine>,
-    split_left: Vec<DiffLine>,
-    split_right: Vec<DiffLine>,
-}
-
-type ReviewDiffCacheMap = HashMap<(u64, usize), Arc<CachedReviewDiff>>;
-
-static REVIEW_DIFF_CACHE: LazyLock<RwLock<ReviewDiffCacheMap>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
-
-fn cached_review_diff(file: &str, patch: &str) -> Arc<CachedReviewDiff> {
+fn fingerprint_diffs(diffs: &[redcode_client::FileDiffInfo]) -> u64 {
     let mut h = DefaultHasher::new();
-    file.hash(&mut h);
-    patch.hash(&mut h);
-    let key = (h.finish(), patch.len());
-    if let Ok(map) = REVIEW_DIFF_CACHE.read()
-        && let Some(entry) = map.get(&key)
-    {
-        return Arc::clone(entry);
-    }
-    let had_secret = contains_secret(patch);
-    let safe_patch = redact_text_preview(patch);
-    let (unified, truncated) = parse_unified_patch(&safe_patch, 2000);
-    let (split_left, split_right) = split_diff_columns(&unified);
-    let entry = Arc::new(CachedReviewDiff {
-        had_secret,
-        truncated,
-        unified,
-        split_left,
-        split_right,
-    });
-    if let Ok(mut map) = REVIEW_DIFF_CACHE.write() {
-        if map.len() >= 128 {
-            map.clear();
+    diffs.len().hash(&mut h);
+    for d in diffs {
+        d.file.hash(&mut h);
+        d.status.hash(&mut h);
+        d.additions.hash(&mut h);
+        d.deletions.hash(&mut h);
+        d.patch.len().hash(&mut h);
+        if d.patch.len() <= 4096 {
+            d.patch.hash(&mut h);
+        } else {
+            d.patch[..2048].hash(&mut h);
+            d.patch[d.patch.len() - 2048..].hash(&mut h);
         }
-        map.insert(key, Arc::clone(&entry));
     }
-    entry
-}
-
-fn render_diff_line_cell(a: &Appearance, line: &DiffLine) -> AnyElement {
-    let p = a.palette();
-    let s = a.spatial();
-    let (prefix, text, bg, fg) = match line {
-        DiffLine::Context(t) => (" ", t.clone(), p.sunken.gpui(), p.ink.gpui()),
-        DiffLine::Added(t) => (
-            "+",
-            t.clone(),
-            p.success.gpui().opacity(0.14),
-            p.success.gpui(),
-        ),
-        DiffLine::Removed(t) => (
-            "-",
-            t.clone(),
-            p.danger.gpui().opacity(0.14),
-            p.danger.gpui(),
-        ),
-    };
-    div()
-        .w_full()
-        .h(px(20.))
-        .px(s.inset_sm())
-        .bg(bg)
-        .overflow_hidden()
-        .flex()
-        .items_center()
-        .child(
-            a.text(TextRole::Code)
-                .font_family(a.mono_family())
-                .text_color(fg)
-                .whitespace_nowrap()
-                .child(format!("{prefix} {text}")),
-        )
-        .into_any_element()
+    h.finish()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -227,29 +176,6 @@ fn route_kind_badge(kind: RouteKind) -> (&'static str, Tone) {
         RouteKind::Vpn => ("Mesh VPN", Tone::Warning),
         RouteKind::Other => ("Public", Tone::Neutral),
     }
-}
-
-/// Splits unified diff lines into aligned left ("Before") and right ("After") columns for side-by-side DS `Diff`.
-fn split_diff_columns(lines: &[DiffLine]) -> (Vec<DiffLine>, Vec<DiffLine>) {
-    let mut left = Vec::with_capacity(lines.len());
-    let mut right = Vec::with_capacity(lines.len());
-    for line in lines {
-        match line {
-            DiffLine::Removed(text) => {
-                left.push(DiffLine::Removed(text.clone()));
-                right.push(DiffLine::Context("".into()));
-            }
-            DiffLine::Added(text) => {
-                left.push(DiffLine::Context("".into()));
-                right.push(DiffLine::Added(text.clone()));
-            }
-            DiffLine::Context(text) => {
-                left.push(DiffLine::Context(text.clone()));
-                right.push(DiffLine::Context(text.clone()));
-            }
-        }
-    }
-    (left, right)
 }
 
 impl RedcodeDesktop {
@@ -995,10 +921,33 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    /// Deep Review panel: 3 modes (`Last Turn` | `Git` | `Branch`), Unified/Split toggle, Init Git, inline comments.
+    /// Deep Review panel: Pierre-inspired virtualized `Diff` with Unified/Split modes,
+    /// background Tree-Sitter syntax + word-level inline highlighting, hunk folding, text/line-range
+    /// selection (`Ctrl+C`/`Ctrl+A`), and inline line-range review annotations.
     pub fn render_review_deep(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let p = a.palette();
         let s = a.spatial();
+
+        // Sync DiffState only when the underlying session diffs actually change.
+        let fp = fingerprint_diffs(&self.active_session.diffs);
+        if fp != self.review_diff_fingerprint.get() {
+            let (parsed_files, had_secret) = build_diff_files(&self.active_session.diffs);
+            self.review_diff_fingerprint.set(fp);
+            self.review_diff_had_secret.set(had_secret);
+            self.review_diff_state.update(cx, |state, cx| {
+                state.set_files(parsed_files, cx);
+            });
+        }
+        let target_mode = if self.review_split_mode {
+            DiffMode::Split
+        } else {
+            DiffMode::Unified
+        };
+        if self.review_diff_state.read(cx).mode() != target_mode {
+            self.review_diff_state.update(cx, |state, cx| {
+                state.set_mode(target_mode, cx);
+            });
+        }
 
         let rev_weak = cx.entity().downgrade();
         let mode_items: Vec<GhostMenuItem> = [
@@ -1058,6 +1007,8 @@ impl RedcodeDesktop {
                         false,
                         cx.listener(|app, _, _, cx| {
                             app.review_split_mode = false;
+                            app.review_diff_state
+                                .update(cx, |s, cx| s.set_mode(DiffMode::Unified, cx));
                             app.notify_workbench(cx);
                         }),
                     ))
@@ -1070,6 +1021,41 @@ impl RedcodeDesktop {
                         false,
                         cx.listener(|app, _, _, cx| {
                             app.review_split_mode = true;
+                            app.review_diff_state
+                                .update(cx, |s, cx| s.set_mode(DiffMode::Split, cx));
+                            app.notify_workbench(cx);
+                        }),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "rev-soft-wrap",
+                        RcIcon::WrapText,
+                        if self.review_soft_wrap {
+                            "Disable soft wrap"
+                        } else {
+                            "Enable soft wrap"
+                        },
+                        self.review_soft_wrap,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.review_soft_wrap = !app.review_soft_wrap;
+                            app.notify_workbench(cx);
+                        }),
+                    ))
+                    .child(icon_button(
+                        a,
+                        "rev-collapse-all",
+                        RcIcon::ChevronsUpDown,
+                        "Collapse or expand all files",
+                        false,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            let all_collapsed = app.review_diff_state.read(cx).files().iter().all(
+                                |f| app.review_diff_state.read(cx).is_file_collapsed(f.path()),
+                            );
+                            app.review_diff_state.update(cx, |s, cx| {
+                                s.set_all_files_collapsed(!all_collapsed, cx);
+                            });
                             app.notify_workbench(cx);
                         }),
                     ))
@@ -1091,7 +1077,7 @@ impl RedcodeDesktop {
             .id("ext-review-deep-body")
             .flex_1()
             .min_h_0()
-            .p(s.inset_md())
+            .p(s.inset_sm())
             .flex()
             .flex_col()
             .gap(s.gap_sm())
@@ -1139,6 +1125,8 @@ impl RedcodeDesktop {
             .unwrap_or(0);
         let diff_item = &self.active_session.diffs[selected_idx];
         let total_files = self.active_session.diffs.len();
+        let total_additions: u32 = self.active_session.diffs.iter().map(|d| d.additions).sum();
+        let total_deletions: u32 = self.active_session.diffs.iter().map(|d| d.deletions).sum();
 
         let file_weak = cx.entity().downgrade();
         let file_picker = ghost_chip_dropdown_with_suffix_lazy(
@@ -1148,15 +1136,12 @@ impl RedcodeDesktop {
             Some((RcIcon::FileCode, None)),
             directory_basename(&diff_item.file),
             Some(SharedString::from(format!(
-                "+{} -{} · {} {}",
-                diff_item.additions,
-                diff_item.deletions,
-                total_files,
+                "+{total_additions} -{total_deletions} · {total_files} {}",
                 if total_files == 1 { "file" } else { "files" }
             ))),
             true,
             true,
-            "Select changed file",
+            "Jump to changed file",
             Anchor::TopLeft,
             move |_, cx| {
                 let Some(entity) = file_weak.upgrade() else {
@@ -1186,7 +1171,13 @@ impl RedcodeDesktop {
                         );
                         GhostMenuItem::new(label, move |_, cx| {
                             let _ = w.update(cx, |app, cx| {
+                                let normalized = f.replace('\\', "/");
+                                let scroll_path = normalized.trim_start_matches("./");
                                 app.active_session.selected_diff_file = Some(f.clone());
+                                app.review_diff_state.update(cx, |state, cx| {
+                                    state.set_file_collapsed(scroll_path, false, cx);
+                                    state.scroll_to_file(scroll_path, cx);
+                                });
                                 app.notify_workbench(cx);
                             });
                         })
@@ -1216,15 +1207,21 @@ impl RedcodeDesktop {
                 .justify_between()
                 .gap(s.gap_sm())
                 .child(file_picker)
-                .when(total_files > 1, |row| {
-                    let prev = prev_file.clone();
-                    let next = next_file.clone();
-                    row.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .child(icon_button(
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .when(self.review_diff_had_secret.get(), |row| {
+                            row.child(
+                                Badge::new(a, "rev-diff-redacted", "Secrets redacted")
+                                    .tone(Tone::Warning),
+                            )
+                        })
+                        .when(total_files > 1, |row| {
+                            let prev = prev_file.clone();
+                            let next = next_file.clone();
+                            row.child(icon_button(
                                 a,
                                 "rev-file-prev",
                                 RcIcon::ArrowLeft,
@@ -1233,7 +1230,13 @@ impl RedcodeDesktop {
                                 false,
                                 cx.listener(move |app, _, _, cx| {
                                     if let Some(f) = prev.clone() {
+                                        let normalized = f.replace('\\', "/");
+                                        let scroll_path = normalized.trim_start_matches("./");
                                         app.active_session.selected_diff_file = Some(f);
+                                        app.review_diff_state.update(cx, |state, cx| {
+                                            state.set_file_collapsed(scroll_path, false, cx);
+                                            state.scroll_to_file(scroll_path, cx);
+                                        });
                                         app.notify_workbench(cx);
                                     }
                                 }),
@@ -1247,174 +1250,244 @@ impl RedcodeDesktop {
                                 false,
                                 cx.listener(move |app, _, _, cx| {
                                     if let Some(f) = next.clone() {
+                                        let normalized = f.replace('\\', "/");
+                                        let scroll_path = normalized.trim_start_matches("./");
                                         app.active_session.selected_diff_file = Some(f);
+                                        app.review_diff_state.update(cx, |state, cx| {
+                                            state.set_file_collapsed(scroll_path, false, cx);
+                                            state.scroll_to_file(scroll_path, cx);
+                                        });
                                         app.notify_workbench(cx);
                                     }
                                 }),
-                            )),
-                    )
-                }),
+                            ))
+                        }),
+                ),
         );
 
-        {
-            let file_for_comment = diff_item.file.clone();
-            let cached = cached_review_diff(&diff_item.file, &diff_item.patch);
+        // Build inline Pierre-style review annotations anchored to their exact diff line/file.
+        let mut comment_lookup: HashMap<SharedString, (String, Option<u32>, Option<u32>, String)> =
+            HashMap::with_capacity(self.active_session.review_comments.len());
+        let annotations: Vec<DiffAnnotation> = self
+            .active_session
+            .review_comments
+            .iter()
+            .map(|c| {
+                let id = SharedString::from(c.id.clone());
+                let normalized = c.file.replace('\\', "/");
+                let path = SharedString::from(normalized.trim_start_matches("./").to_owned());
+                comment_lookup.insert(id.clone(), (c.id.clone(), c.line, c.line_end, c.body.clone()));
+                if let Some(ln) = c.line {
+                    let anchor_line = c.line_end.unwrap_or(ln) as usize;
+                    let side = if c.is_original {
+                        DiffSide::Original
+                    } else {
+                        DiffSide::Modified
+                    };
+                    DiffAnnotation::line(
+                        ElementId::Name(id),
+                        DiffLinePosition::new(path, side, anchor_line),
+                    )
+                } else {
+                    DiffAnnotation::file(ElementId::Name(id), path)
+                }
+            })
+            .collect();
 
+        let ann_a = a.clone();
+        let ann_weak = cx.entity().downgrade();
+        let add_weak = cx.entity().downgrade();
+        let file_for_comment = self
+            .review_pending_range
+            .as_ref()
+            .map(|r| r.path().to_string())
+            .unwrap_or_else(|| diff_item.file.clone());
+
+        let diff_surface = Diff::new(&self.review_diff_state)
+            .size_full()
+            .line_number(true)
+            .syntax_highlight(true)
+            .hover_highlight(DiffHoverHighlight::Both)
+            .change_indicator(DiffChangeIndicator::Bars)
+            .change_background(true)
+            .soft_wrap(self.review_soft_wrap)
+            .annotations(annotations)
+            .render_annotation(move |ann, _, _| {
+                let key: SharedString = match ann.id() {
+                    ElementId::Name(name) => name.clone(),
+                    other => SharedString::from(format!("{other:?}")),
+                };
+                let Some((cid, line, line_end, body)) = comment_lookup.get(&key).cloned() else {
+                    return div().into_any_element();
+                };
+                let loc = match (line, line_end) {
+                    (Some(s), Some(e)) => format!("L{s}–L{e}"),
+                    (Some(s), None) => format!("L{s}"),
+                    _ => "File".into(),
+                };
+                let rm_weak = ann_weak.clone();
+                let rm_id = cid.clone();
+                div()
+                    .px(ann_a.spatial().inset_sm())
+                    .py(px(4.))
+                    .child(
+                        Card::new(&ann_a).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .child(
+                                            Badge::new(
+                                                &ann_a,
+                                                SharedString::from(format!("rev-ann-b-{cid}")),
+                                                loc,
+                                            )
+                                            .tone(Tone::Info),
+                                        )
+                                        .child(
+                                            Text::new(&ann_a, body)
+                                                .role(TextRole::Caption),
+                                        ),
+                                )
+                                .child(icon_button(
+                                    &ann_a,
+                                    SharedString::from(format!("rev-ann-rm-{cid}")),
+                                    RcIcon::Trash,
+                                    "Remove review comment",
+                                    false,
+                                    false,
+                                    move |_, _, cx| {
+                                        let _ = rm_weak.update(cx, |app, cx| {
+                                            app.remove_review_comment(&rm_id, cx);
+                                        });
+                                    },
+                                )),
+                        ),
+                    )
+                    .into_any_element()
+            })
+            .on_add_annotation(move |range, window, cx| {
+                let range_owned = range.clone();
+                let _ = add_weak.update(cx, |app, cx| {
+                    app.active_session.selected_diff_file = Some(range_owned.path().to_string());
+                    app.review_pending_range = Some(range_owned);
+                    let focus = app.review_comment_input.read(cx).focus_handle(cx);
+                    window.focus(&focus, cx);
+                    app.notify_workbench(cx);
+                });
+            });
+
+        root = root.child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .rounded(a.radius())
+                .border_1()
+                .border_color(p.border.gpui())
+                .bg(p.sunken.gpui())
+                .overflow_hidden()
+                .child(diff_surface),
+        );
+
+        // Active line-range target badge when user clicked `+` on a line or selection
+        if let Some(ref range) = self.review_pending_range {
+            let start = range.start().min(range.end());
+            let end = range.start().max(range.end());
+            let target_label = if start == end {
+                format!("{}:L{start}", directory_basename(range.path()))
+            } else {
+                format!("{}:L{start}–L{end}", directory_basename(range.path()))
+            };
             root = root.child(
                 div()
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(s.gap_sm())
-                    .child(Text::new(a, redact_text_preview(&diff_item.file)).role(TextRole::Code))
+                    .gap(px(6.))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(4.))
+                            .gap(px(6.))
                             .child(
-                                Badge::new(
-                                    a,
-                                    "rev-diff-stats",
-                                    format!("+{} -{}", diff_item.additions, diff_item.deletions),
-                                )
-                                .tone(Tone::Info),
+                                Badge::new(a, "rev-pending-target", target_label)
+                                    .tone(Tone::Info),
                             )
-                            .when(cached.had_secret, |row| {
-                                row.child(
-                                    Badge::new(a, "rev-diff-redacted", "Secrets redacted")
-                                        .tone(Tone::Warning),
-                                )
-                            })
-                            .when(cached.truncated, |row| {
-                                row.child(
-                                    Badge::new(a, "rev-diff-truncated", "Truncated")
-                                        .tone(Tone::Neutral),
-                                )
-                            }),
-                    ),
-            );
-
-            let split_mode = self.review_split_mode;
-            let row_count = if split_mode {
-                cached.split_left.len().max(cached.split_right.len())
-            } else {
-                cached.unified.len()
-            };
-            let diff_a = a.clone();
-            let diff_data = Arc::clone(&cached);
-            let diff_ulist = uniform_list("review-diff-ulist", row_count, move |range, _, _| {
-                let mut rows = Vec::with_capacity(range.len());
-                let p = diff_a.palette();
-                for idx in range {
-                    if split_mode {
-                        let left_el = diff_data
-                            .split_left
-                            .get(idx)
-                            .map(|l| render_diff_line_cell(&diff_a, l))
-                            .unwrap_or_else(|| div().w_full().h(px(20.)).into_any_element());
-                        let right_el = diff_data
-                            .split_right
-                            .get(idx)
-                            .map(|l| render_diff_line_cell(&diff_a, l))
-                            .unwrap_or_else(|| div().w_full().h(px(20.)).into_any_element());
-                        rows.push(
-                            div()
-                                .w_full()
-                                .h(px(20.))
-                                .flex()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .border_r_1()
-                                        .border_color(p.border.gpui())
-                                        .child(left_el),
-                                )
-                                .child(div().flex_1().min_w_0().child(right_el))
-                                .into_any_element(),
-                        );
-                    } else if let Some(line) = diff_data.unified.get(idx) {
-                        rows.push(render_diff_line_cell(&diff_a, line));
-                    }
-                }
-                rows
-            })
-            .track_scroll(&self.review_diff_scroll_handle)
-            .size_full();
-
-            root = root.child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .rounded(a.radius())
-                    .border_1()
-                    .border_color(p.border.gpui())
-                    .bg(p.sunken.gpui())
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .when(split_mode, |box_div| {
-                        box_div.child(
-                            div()
-                                .flex_none()
-                                .h(px(24.))
-                                .px(s.inset_sm())
-                                .border_b_1()
-                                .border_color(p.border.gpui())
-                                .bg(p.raised.gpui())
-                                .flex()
-                                .items_center()
-                                .child(div().flex_1().child(Eyebrow::new(a, "Before")))
-                                .child(div().flex_1().child(Eyebrow::new(a, "After"))),
-                        )
-                    })
-                    .child(div().flex_1().min_h_0().w_full().overflow_hidden().child(diff_ulist)),
-            );
-
-            // Inline review comment bar attaching straight to ComposerCommentChips
-            root = root.child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(s.gap_sm())
-                    .child(div().flex_1().min_w_0().child(a.field(
-                        "rev-inline-comment",
-                        &self.review_comment_input,
-                        "Add review comment on this file (attaches to composer)…",
-                    )))
-                    .child(
-                        Button::new(a, "btn-rev-add-comment", "Attach Comment")
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.add_review_comment(file_for_comment.clone(), window, cx);
-                            })),
-                    ),
-            );
-
-            if !self.active_session.review_comments.is_empty() {
-                root = root.child(
-                    div().flex_none().flex().justify_end().child(
-                        Button::new(
-                            a,
-                            "btn-rev-send-comments",
-                            format!(
-                                "Send {} review comment(s) to Composer",
-                                self.active_session.review_comments.len()
+                            .child(
+                                Text::new(a, "Commenting on selected diff lines")
+                                    .role(TextRole::Caption)
+                                    .muted(true),
                             ),
-                        )
-                        .variant(ButtonVariant::Secondary)
+                    )
+                    .child(icon_button(
+                        a,
+                        "rev-pending-clear",
+                        RcIcon::Close,
+                        "Clear selected line range",
+                        false,
+                        false,
+                        cx.listener(|app, _, _, cx| {
+                            app.review_pending_range = None;
+                            app.notify_workbench(cx);
+                        }),
+                    )),
+            );
+        }
+
+        // Inline review comment bar attaching straight to ComposerCommentChips & DiffAnnotations
+        root = root.child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(s.gap_sm())
+                .child(div().flex_1().min_w_0().child(a.field(
+                    "rev-inline-comment",
+                    &self.review_comment_input,
+                    if self.review_pending_range.is_some() {
+                        "Comment on selected lines (Enter to attach)…"
+                    } else {
+                        "Hover any diff line & click + to annotate, or comment on file…"
+                    },
+                )))
+                .child(
+                    Button::new(a, "btn-rev-add-comment", "Attach")
+                        .variant(ButtonVariant::Primary)
                         .size(ControlSize::Sm)
-                        .on_click(cx.listener(|app, _, window, cx| {
-                            app.send_review_comments_to_composer(window, cx);
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.add_review_comment(file_for_comment.clone(), window, cx);
                         })),
-                    ),
-                );
-            }
+                ),
+        );
+
+        if !self.active_session.review_comments.is_empty() {
+            root = root.child(
+                div().flex_none().flex().justify_end().child(
+                    Button::new(
+                        a,
+                        "btn-rev-send-comments",
+                        format!(
+                            "Send {} review comment(s) to Composer",
+                            self.active_session.review_comments.len()
+                        ),
+                    )
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.send_review_comments_to_composer(window, cx);
+                    })),
+                ),
+            );
         }
 
         div()
@@ -1426,8 +1499,10 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    /// Renders an interactive, focusable VT100/ANSI color-aware terminal surface using 100% DS
-    /// tokens, automatic secret redaction, a quick-key DS toolbar, and direct PTY keyboard forwarding.
+    /// Renders an interactive, virtualized 2D VT100/xterm terminal emulator powered by `vte`,
+    /// with 2,000-line scrollback, alternate screen (`vim`/`htop`), 16/256/TrueColor semantic
+    /// styling, `Ctrl+Shift+C`/`Ctrl+Shift+V` copy/paste, automatic secret redaction, and live PTY
+    /// keyboard forwarding.
     pub fn render_vt100_terminal_block(
         &self,
         a: &Appearance,
@@ -1446,7 +1521,12 @@ impl RedcodeDesktop {
         let p = a.palette();
         let s = a.spatial();
         let safe_output = redact_text_preview(raw);
-        let parsed = parse_vt100_lines(&safe_output, 250);
+        let screen = parse_vt100_screen_cached(
+            &safe_output,
+            DEFAULT_TERM_COLS,
+            DEFAULT_TERM_ROWS,
+            DEFAULT_SCROLLBACK_LIMIT,
+        );
 
         let active_pty = self
             .active_session
@@ -1456,6 +1536,9 @@ impl RedcodeDesktop {
             .or_else(|| self.active_session.ptys.first());
         let has_active_pty = active_pty.is_some();
         let pty_connected = active_pty.is_some_and(|pty| pty.connected);
+
+        let copy_plain = screen.plain_text.clone();
+        let key_copy_plain = screen.plain_text.clone();
 
         let mut controls = div()
             .flex()
@@ -1468,7 +1551,7 @@ impl RedcodeDesktop {
                     .size(ControlSize::Sm)
                     .on_click(cx.listener(|app, _, window, cx| {
                         app.terminal_focus.focus(window, cx);
-                        cx.notify();
+                        app.notify_workbench(cx);
                     })),
             );
 
@@ -1483,6 +1566,32 @@ impl RedcodeDesktop {
             );
         }
 
+        controls = controls
+            .child(icon_button(
+                a,
+                "vt100-btn-copy",
+                RcIcon::Copy,
+                "Copy terminal output (Ctrl+Shift+C)",
+                false,
+                false,
+                cx.listener(move |app, _, _, cx| {
+                    app.copy_text(copy_plain.clone(), "Terminal output", cx);
+                }),
+            ))
+            .child(
+                Button::new(a, "vt100-btn-paste", "Paste")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        if let Some(clip) = cx.read_from_clipboard()
+                            && let Some(text) = clip.text()
+                            && !text.is_empty()
+                        {
+                            app.send_pty_raw_bytes(text, window, cx);
+                        }
+                    })),
+            );
+
         let toolbar = div()
             .w_full()
             .flex()
@@ -1491,44 +1600,89 @@ impl RedcodeDesktop {
             .justify_between()
             .gap(s.gap_sm())
             .child(controls)
-            .when(has_active_pty, |row| {
-                row.child(
-                    Badge::new(a, "vt100-live-pty-badge", "Live PTY").tone(if pty_connected {
-                        Tone::Success
-                    } else {
-                        Tone::Neutral
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .when_some(screen.title.clone(), |row, title| {
+                        row.child(
+                            Badge::new(a, "vt100-osc-title", truncate_chars(&title, 28))
+                                .tone(Tone::Neutral),
+                        )
+                    })
+                    .when(screen.alt_screen, |row| {
+                        row.child(Badge::new(a, "vt100-alt-badge", "TUI").tone(Tone::Info))
+                    })
+                    .when(has_active_pty, |row| {
+                        row.child(
+                            Text::new(
+                                a,
+                                format!("Ln {}, Col {}", screen.cursor_line + 1, screen.cursor_col + 1),
+                            )
+                            .role(TextRole::Caption)
+                            .muted(true),
+                        )
+                        .child(
+                            Badge::new(a, "vt100-live-pty-badge", "Live PTY").tone(
+                                if pty_connected {
+                                    Tone::Success
+                                } else {
+                                    Tone::Neutral
+                                },
+                            ),
+                        )
                     }),
-                )
-            });
+            );
 
         let focus_color = p.primary.gpui();
         let click_focus = self.terminal_focus.clone();
-        let mut col = div()
+        let line_count = screen.lines.len();
+        let is_empty_screen = line_count == 0
+            || (line_count == 1 && screen.lines[0].spans.is_empty());
+
+        let mut container = div()
             .id("vt100-screen-scroll")
             .track_focus(&self.terminal_focus)
             .tab_stop(true)
             .w_full()
-            .max_h(px(360.))
-            .overflow_y_scroll()
+            .h(px(360.))
             .rounded(a.radius())
             .bg(p.sunken.gpui())
             .border_1()
             .border_color(p.border.gpui())
             .focus_visible(move |style| style.border_color(focus_color))
-            .p(px(10.))
-            .flex()
-            .flex_col()
-            .gap(px(2.))
+            .p(px(8.))
+            .overflow_hidden()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 click_focus.focus(window, cx);
             })
-            .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
                 let mods = KeyModifiers {
                     control: event.keystroke.modifiers.control,
                     alt: event.keystroke.modifiers.alt,
                     shift: event.keystroke.modifiers.shift,
                     platform: event.keystroke.modifiers.platform,
                 };
+                // Ctrl+Shift+C copies visible terminal buffer; Ctrl+Shift+V pastes clipboard to PTY
+                if mods.control && mods.shift && !mods.alt {
+                    let k = event.keystroke.key.to_ascii_lowercase();
+                    if k == "c" {
+                        app.copy_text(key_copy_plain.clone(), "Terminal output", cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if k == "v" {
+                        if let Some(clip) = cx.read_from_clipboard()
+                            && let Some(text) = clip.text()
+                            && !text.is_empty()
+                        {
+                            app.send_pty_raw_bytes(text, window, cx);
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
                 if let Some(seq) = encode_key_to_pty(
                     event.keystroke.key.as_str(),
                     event.keystroke.key_char.as_deref(),
@@ -1539,8 +1693,8 @@ impl RedcodeDesktop {
                 }
             }));
 
-        if parsed.is_empty() || (parsed.len() == 1 && parsed[0].spans.is_empty()) {
-            col = col.child(
+        if is_empty_screen {
+            container = container.child(
                 Text::new(
                     a,
                     "Terminal ready — click Focus PTY to type directly, or launch a PTY session.",
@@ -1549,38 +1703,80 @@ impl RedcodeDesktop {
                 .muted(true),
             );
         } else {
-            for line in parsed {
-                if line.spans.is_empty() {
-                    col = col.child(div().h(px(14.)));
-                    continue;
-                }
-                let mut row = div().flex().flex_wrap().items_baseline();
-                for span in line.spans {
-                    let fg = match span.tone {
-                        AnsiTone::Normal => p.ink.gpui(),
-                        AnsiTone::Bold => p.ink.gpui(),
-                        AnsiTone::Muted => p.muted.gpui(),
-                        AnsiTone::Success => p.success.gpui(),
-                        AnsiTone::Warning => a.series_color(SeriesRole::Five).gpui(),
-                        AnsiTone::Danger => p.danger.gpui(),
-                        AnsiTone::Info => a.series_color(SeriesRole::Two).gpui(),
-                        AnsiTone::Accent => p.primary.gpui(),
+            let term_a = a.clone();
+            let term_screen = std::sync::Arc::clone(&screen);
+            let term_ulist = uniform_list("vt100-grid-ulist", line_count, move |range, _, _| {
+                let p = term_a.palette();
+                let font_size = term_a.text_size(TextRole::Code);
+                let mono = term_a.mono_family();
+                let tone_color = |tone: AnsiTone| match tone {
+                    AnsiTone::Normal | AnsiTone::Bold => p.ink.gpui(),
+                    AnsiTone::Muted => p.muted.gpui(),
+                    AnsiTone::Success => p.success.gpui(),
+                    AnsiTone::Warning => term_a.series_color(SeriesRole::Five).gpui(),
+                    AnsiTone::Danger => p.danger.gpui(),
+                    AnsiTone::Info => term_a.series_color(SeriesRole::Two).gpui(),
+                    AnsiTone::Accent => p.primary.gpui(),
+                };
+                let mut rows = Vec::with_capacity(range.len());
+                for idx in range {
+                    let Some(line) = term_screen.lines.get(idx) else {
+                        continue;
                     };
-                    row = row.child(
-                        div()
-                            .font_family(a.mono_family())
-                            .text_size(a.text_size(TextRole::Code))
-                            .font_weight(if span.tone == AnsiTone::Bold {
+                    let is_cursor_line =
+                        term_screen.cursor_visible && idx == term_screen.cursor_line;
+                    let mut row = div()
+                        .w_full()
+                        .h(px(18.))
+                        .overflow_hidden()
+                        .flex()
+                        .items_center();
+                    for span in &line.spans {
+                        let base_fg = tone_color(span.tone);
+                        let base_bg = span.bg.map(|t| tone_color(t).opacity(0.22));
+                        let (fg, bg) = if span.inverse {
+                            (p.sunken.gpui(), Some(base_fg))
+                        } else {
+                            (base_fg, base_bg)
+                        };
+                        let mut cell = div()
+                            .font_family(mono.clone())
+                            .text_size(font_size)
+                            .font_weight(if span.bold || span.tone == AnsiTone::Bold {
                                 FontWeight::SEMIBOLD
                             } else {
                                 FontWeight::NORMAL
                             })
                             .text_color(fg)
-                            .child(span.text),
-                    );
+                            .whitespace_nowrap();
+                        if let Some(bg_color) = bg {
+                            cell = cell.bg(bg_color);
+                        }
+                        if span.italic {
+                            cell = cell.italic();
+                        }
+                        if span.underline {
+                            cell = cell.underline();
+                        }
+                        row = row.child(cell.child(span.text.clone()));
+                    }
+                    if is_cursor_line {
+                        row = row.child(
+                            div()
+                                .w(px(7.))
+                                .h(px(14.))
+                                .ml(px(1.))
+                                .bg(p.primary.gpui().opacity(0.65)),
+                        );
+                    }
+                    rows.push(row.into_any_element());
                 }
-                col = col.child(row);
-            }
+                rows
+            })
+            .track_scroll(&self.terminal_scroll_handle)
+            .size_full();
+
+            container = container.child(term_ulist);
         }
 
         div()
@@ -1589,7 +1785,7 @@ impl RedcodeDesktop {
             .flex_col()
             .gap(px(6.))
             .child(toolbar)
-            .child(col)
+            .child(container)
             .into_any_element()
     }
 
@@ -2013,16 +2209,17 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn splits_unified_diff_lines_into_aligned_columns() {
-        let lines = vec![
-            DiffLine::Context("fn a() {}".into()),
-            DiffLine::Removed("fn old() {}".into()),
-            DiffLine::Added("fn new() {}".into()),
-        ];
-        let (left, right) = split_diff_columns(&lines);
-        assert_eq!(left.len(), 3);
-        assert_eq!(right.len(), 3);
-        assert!(matches!(left[1], DiffLine::Removed(_)));
-        assert!(matches!(right[2], DiffLine::Added(_)));
+    fn fingerprints_diffs_deterministically() {
+        let a = vec![redcode_client::FileDiffInfo {
+            file: "src/lib.rs".into(),
+            patch: "@@ -1,1 +1,1 @@\n-fn a() {}\n+fn b() {}\n".into(),
+            additions: 1,
+            deletions: 1,
+            status: "modified".into(),
+        }];
+        let mut b = a.clone();
+        assert_eq!(fingerprint_diffs(&a), fingerprint_diffs(&b));
+        b[0].patch.push_str("+fn c() {}\n");
+        assert_ne!(fingerprint_diffs(&a), fingerprint_diffs(&b));
     }
 }

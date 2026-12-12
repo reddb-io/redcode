@@ -19,3 +19,8 @@ opt-level = 3
 
 [profile.test]
 debug = 0
+
+[patch.crates-io]
+# Coalesce high-frequency Windows WM_SIZE ResizeBuffers + Window::bounds_changed during
+# WM_ENTERSIZEMOVE drag-resize to once-per-painted-frame, and fix release HLSL build.rs rerun loop.
+gpui-fast-windows = { path = "vendor/gpui-fast-windows" }

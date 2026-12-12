@@ -88,6 +88,8 @@ pub enum RcIcon {
     Info,
     Cpu,
     Flask,
+    WrapText,
+    ChevronsUpDown,
 }
 
 impl RcIcon {
@@ -159,10 +161,12 @@ impl RcIcon {
             Self::Info => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.2V11.2M8 5H8.01"/></svg>"#,
             Self::Cpu => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><rect x="4" y="4" width="8" height="8"/><path d="M6.5 1.5V4M9.5 1.5V4M6.5 12V14.5M9.5 12V14.5M1.5 6.5H4M1.5 9.5H4M12 6.5H14.5M12 9.5H14.5"/></svg>"#,
             Self::Flask => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M6 2H10M6.8 2V6L3 13.2H13L9.2 6V2"/></svg>"#,
+            Self::WrapText => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M2 4H14M2 8H11.5A2 2 0 0 1 11.5 12H8.5M10 10.5L8.5 12L10 13.5M2 12H6"/></svg>"#,
+            Self::ChevronsUpDown => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M5 6L8 3L11 6M5 10L8 13L11 10"/></svg>"#,
         }
     }
 
-    pub const ALL: [Self; 66] = [
+    pub const ALL: [Self; 68] = [
         Self::Home,
         Self::Server,
         Self::Activity,
@@ -229,6 +233,8 @@ impl RcIcon {
         Self::Info,
         Self::Cpu,
         Self::Flask,
+        Self::WrapText,
+        Self::ChevronsUpDown,
     ];
 
     pub const fn asset_path(self) -> &'static str {
@@ -299,6 +305,8 @@ impl RcIcon {
             Self::Info => "redcode/icons/info.svg",
             Self::Cpu => "redcode/icons/cpu.svg",
             Self::Flask => "redcode/icons/flask.svg",
+            Self::WrapText => "redcode/icons/wrap-text.svg",
+            Self::ChevronsUpDown => "redcode/icons/chevrons-up-down.svg",
         }
     }
 
@@ -371,6 +379,8 @@ impl RcIcon {
             "info.svg" => Self::Info,
             "cpu.svg" => Self::Cpu,
             "flask.svg" => Self::Flask,
+            "wrap-text.svg" => Self::WrapText,
+            "chevrons-up-down.svg" => Self::ChevronsUpDown,
             _ => return None,
         })
     }

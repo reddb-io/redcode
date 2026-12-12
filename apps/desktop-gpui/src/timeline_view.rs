@@ -6,7 +6,7 @@
 
 use crate::app::RedcodeDesktop;
 use crate::icons::{RcIcon, icon_button};
-use crate::markdown::render_markdown_body;
+use crate::markdown::render_markdown_body_streaming;
 use crate::state::{InspectorTab, ToolStep, truncate_chars};
 use crate::timeline_projection::{CanonicalTimelineEntry, format_retry_countdown};
 use crate::timeline_tools::render_specialized_tool_step;
@@ -168,6 +168,7 @@ pub fn render_canonical_timeline_entry(
     entry: CanonicalTimelineEntry,
     search_needle: &str,
     is_active_match: bool,
+    is_streaming: bool,
     now_ms: u64,
     cx: &mut Context<RedcodeDesktop>,
 ) -> AnyElement {
@@ -609,7 +610,7 @@ pub fn render_canonical_timeline_entry(
         }
 
         CanonicalTimelineEntry::AssistantReply { id, text, footer } => {
-            let rendered_body = render_markdown_body(a, &id, &text);
+            let rendered_body = render_markdown_body_streaming(a, &id, &text, is_streaming);
             div()
                 .w_full()
                 .flex()
