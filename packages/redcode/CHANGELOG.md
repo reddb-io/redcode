@@ -1,5 +1,25 @@
 # @reddb-io/redcode
 
+## 0.93.0
+
+### Minor Changes
+
+- Add an ACP client harness runtime adapter (`driver: "acp"`) so Redcode can configure, probe, run, resume, and delegate work to any external ACP-compatible coding agent alongside Claude Code and Codex.
+- Add first-class Google Antigravity CLI harness integration (`driver: "antigravity"`) over ACP v1 (`agy acp`), including a managed SHA-512 verified CLI installer, Google OAuth sign-in flow, official `agy usage --json` 5-hour and weekly quota tracking, interactive question routing, and full UI support across Electron and the native Rust GPUI desktop beta (`apps/desktop-gpui`).
+
+  Port major performance optimizations across Electron and Rust GPUI (rAF scroll and SSE coalescing, SQLite fast-path draft storage, bounded terminal scrollback and caches, unified Design System density and control sizing) along with upstream resilience and DX improvements: enriched ACP approval cards with real file paths, commands, and security warnings; default remote MCP connection pooling (`pool: false` opt-out); `ui://` MCP App resource catalog filtering; OpenAI structured refusal `content-filter` handling; password-protected PDF detection and Gemini native audio/video `read` support; plan-limit quota detection without retry loops; 25-second persistent PTY WebSocket keepalive; automatic Keep-Awake locks while agents run; per-session composer undo/redo history preserved across tab switches; `tok/s` burst spike suppression; and partial `.git` directory guards.
+
+- Add autonomous PR review workflows: a dedicated read-only `review` built-in agent, portable `Review.Report` schema, `AutonomousReview` prompt builder/parser with `present_view` + `checkpoint` gating, and the `redcode review` CLI supporting local reviews, Worker Pool offloading (`--worker`/`--tag`), and durable Automation PR watchers (`--watch`).
+- Add Kubernetes/Pod standalone mode (`--standalone`, `--token-file`, `--health-port`) to `redcode workers connect`, unlock concurrent batch dispatch and reverse-tunnel invitation UX in Desktop Workers, and include a multi-arch ARM64/AMD64 Kubernetes worker deployment bundle (`deploy/k8s-worker/`).
+- Add the `present_view` inline sandboxed HTML/SVG widget tool and the structured `checkpoint` review card tool with native thread dock, ACP elicitation support, and immutable timeline receipts.
+- Enable continuous slot-level multi-batch worker scheduling (removing the single-batch global bottleneck and allowing idle workers to join or leave mid-run) and add outbound reverse WebSocket worker tunnels (`/api/workers/tunnel` + `redcode workers connect`) with scoped worker reconnect tokens for NAT and Kubernetes workers.
+- Update the shared Design System across both React and Rust GPUI, including unified spatial density tokens, motion levels, and regenerated Design Mode styles.
+
+### Patch Changes
+
+- Connect `redcode acp` to the managed background service by default (adding `--server` and `--standalone` flags) so editor sessions share live state with Desktop and TUI without spawning competing local servers. Replace unconditional 5-second TUI sidebar polling with live SSE event invalidation, skip write-lock fencing transactions on unfenced interactive sessions, serialize coordinator worker recovery against the observation pump, and clean up Claude harness streamed-message tracking on abnormal run exits.
+- Emit ACP `plan` updates from `SessionTodo` (live and on `session/load`) and publish Redcode branch/goal/design context metadata on ACP session attach. Upgrade thread decision cards with optional rationale, trade-offs, evidence badges, `1-9` keyboard shortcuts, and structured timeline receipts using the shared Design System agent primitives. Add the `ask_form` tool so agents can collect typed structured inputs (`boolean`, `number`, `integer`, `string`, `multiselect`) natively across Desktop, Web, TUI, and ACP.
+
 ## 0.92.16
 
 ### Patch Changes
