@@ -21,6 +21,7 @@ use reddb_design_system_gpui::{
         component::{
             Sizable as _, Size,
             button::{Button as KitButton, ButtonVariants as _},
+            input::Textarea,
         },
         prelude::FluentBuilder as _,
         *,
@@ -242,9 +243,14 @@ pub fn render_canonical_timeline_entry(
                             false,
                             {
                                 let w = desktop.clone();
+                                let mid_fork = id.clone();
                                 move |_, window, cx| {
                                     let _ = w.update(cx, |app, cx| {
-                                        app.fork_active_session(window, cx);
+                                        app.fork_active_session_before(
+                                            Some(mid_fork.clone()),
+                                            window,
+                                            cx,
+                                        );
                                     });
                                 }
                             },
@@ -640,7 +646,23 @@ pub fn render_canonical_timeline_entry(
         }
 
         CanonicalTimelineEntry::AssistantReply { id, text, footer } => {
-            let rendered_body = render_markdown_body_streaming(a, &id, &text, is_streaming);
+            let is_selecting = app.selectable_message_id.as_deref() == Some(id.as_str());
+            let rendered_body = if is_selecting {
+                div()
+                    .w_full()
+                    .rounded(a.panel_radius())
+                    .border_1()
+                    .border_color(p.primary.gpui())
+                    .bg(p.sunken.gpui())
+                    .p(px(6.))
+                    .child(Textarea::new(&app.selectable_message_input).appearance(false))
+                    .into_any_element()
+            } else {
+                render_markdown_body_streaming(a, &id, &text, is_streaming)
+            };
+            let copy_txt = text.clone();
+            let select_txt = text.clone();
+            let select_id = id.clone();
             div()
                 .w_full()
                 .flex()
@@ -663,11 +685,37 @@ pub fn render_canonical_timeline_entry(
                                 let w = desktop.clone();
                                 move |_, _, cx| {
                                     let _ = w.update(cx, |app, cx| {
-                                        app.copy_text(text.clone(), "Assistant response", cx);
+                                        app.copy_text(copy_txt.clone(), "Assistant response", cx);
                                     });
                                 }
                             },
                         ))
+                        .child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("ast-select-{id}")),
+                                if is_selecting { "Done" } else { "Select" },
+                            )
+                            .variant(if is_selecting {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Ghost
+                            })
+                            .size(ControlSize::Sm)
+                            .on_click({
+                                let w = desktop.clone();
+                                move |_, window, cx| {
+                                    let _ = w.update(cx, |app, cx| {
+                                        app.toggle_selectable_message(
+                                            select_id.clone(),
+                                            select_txt.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }
+                            }),
+                        )
                         .when(!footer.trim().is_empty(), |row| {
                             row.child(
                                 Text::new(a, footer)
@@ -929,9 +977,12 @@ mod tests {
             summary: "Worked · 2 steps".into(),
             failed_count: 0,
             steps: vec![ToolStep {
+                id: "tc_1".into(),
                 name: "grep".into(),
                 status: "completed".into(),
                 detail: Some("timeline_projection".into()),
+                full_input: None,
+                full_output: None,
             }],
         };
         assert!(canonical_entry_matches(&work, "WORKED"));

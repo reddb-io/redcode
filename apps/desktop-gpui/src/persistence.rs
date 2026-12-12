@@ -52,6 +52,14 @@ pub struct DesktopPrefs {
     pub agent_models: BTreeMap<String, ModelRef>,
     #[serde(default = "default_true")]
     pub auto_spawn_daemon: bool,
+    #[serde(default)]
+    pub quit_daemon_on_exit: bool,
+    #[serde(default)]
+    pub pinned_sessions: Vec<String>,
+    #[serde(default)]
+    pub window_width: Option<f32>,
+    #[serde(default)]
+    pub window_height: Option<f32>,
 }
 
 impl Default for DesktopPrefs {
@@ -82,6 +90,10 @@ impl Default for DesktopPrefs {
             recent_models: Vec::new(),
             agent_models: BTreeMap::new(),
             auto_spawn_daemon: true,
+            quit_daemon_on_exit: false,
+            pinned_sessions: Vec::new(),
+            window_width: None,
+            window_height: None,
         }
     }
 }

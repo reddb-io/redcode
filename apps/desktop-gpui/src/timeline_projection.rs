@@ -1870,10 +1870,63 @@ fn tool_to_step(tool: &AssistantTool) -> ToolStep {
 
     let detail = extract_tool_detail(tool).map(|d| redact_sensitive_text(&d));
 
+    let input_val = current_tool_input(tool);
+    let full_input = if input_val.is_empty() {
+        None
+    } else {
+        serde_json::to_string_pretty(&input_val)
+            .ok()
+            .map(|s| redact_sensitive_text(&truncate_chars(&s, 4000)))
+    };
+
+    let full_output = match &tool.state {
+        ToolState::Completed(done) => {
+            let mut parts: Vec<String> = Vec::new();
+            for item in &done.content {
+                if let Ok(val) = serde_json::to_value(item) {
+                    if let Some(txt) = val.get("text").and_then(Value::as_str) {
+                        if !txt.trim().is_empty() {
+                            parts.push(txt.to_owned());
+                        }
+                    } else if let Some(s) = val.as_str()
+                        && !s.trim().is_empty()
+                    {
+                        parts.push(s.to_owned());
+                    }
+                }
+            }
+            if parts.is_empty()
+                && let Some(meta) = &done.metadata
+                && let Some(diff) = meta.get("diff").and_then(Value::as_str)
+            {
+                parts.push(diff.to_owned());
+            }
+            let joined = parts.join("\n");
+            let text = joined.trim();
+            if text.is_empty() {
+                None
+            } else {
+                Some(redact_sensitive_text(&truncate_chars(text, 6000)))
+            }
+        }
+        ToolState::Error(err) => {
+            let msg = unwrap_error_message(&err.error.message);
+            if msg.trim().is_empty() {
+                None
+            } else {
+                Some(redact_sensitive_text(&truncate_chars(&msg, 4000)))
+            }
+        }
+        _ => None,
+    };
+
     ToolStep {
+        id: tool.id.clone(),
         name: tool.name.clone(),
         status,
         detail,
+        full_input,
+        full_output,
     }
 }
 

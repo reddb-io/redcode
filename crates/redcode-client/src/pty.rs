@@ -57,7 +57,7 @@ pub fn build_pty_ws_url(endpoint: &Endpoint, pty_id: &str, ticket: &str, directo
     let encoded_dir = url_encode_component(directory);
     let encoded_ticket = url_encode_component(ticket);
     format!(
-        "{}/api/pty/{pty_id}/connect?directory={encoded_dir}&ticket={encoded_ticket}",
+        "{}/api/pty/{pty_id}/connect?location%5Bdirectory%5D={encoded_dir}&ticket={encoded_ticket}",
         base.trim_end_matches('/')
     )
 }
@@ -103,15 +103,13 @@ pub async fn run_pty_websocket(
             next = read.next() => {
                 match next {
                     Some(Ok(Message::Text(text))) => {
-                        let clean = strip_ansi_escapes(&text);
-                        if !clean.is_empty() && stdout_tx.send(clean).is_err() {
+                        if !text.is_empty() && stdout_tx.send(text.to_string()).is_err() {
                             break;
                         }
                     }
                     Some(Ok(Message::Binary(bytes))) => {
-                        let text = String::from_utf8_lossy(&bytes);
-                        let clean = strip_ansi_escapes(&text);
-                        if !clean.is_empty() && stdout_tx.send(clean).is_err() {
+                        let text = String::from_utf8_lossy(&bytes).into_owned();
+                        if !text.is_empty() && stdout_tx.send(text).is_err() {
                             break;
                         }
                     }

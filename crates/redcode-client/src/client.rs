@@ -78,6 +78,14 @@ impl RedcodeClient {
         req
     }
 
+    fn with_location(&self, req: RequestBuilder, directory: &str) -> RequestBuilder {
+        if directory.trim().is_empty() {
+            req
+        } else {
+            req.query(&[("location[directory]", directory)])
+        }
+    }
+
     async fn send_json<T: DeserializeOwned>(&self, req: RequestBuilder) -> Result<T, ClientError> {
         let response = req.send().await?;
         let status = response.status();
@@ -87,6 +95,22 @@ impl RedcodeClient {
                 status: status.as_u16(),
                 body: text,
             });
+        }
+        Ok(serde_json::from_str(&text)?)
+    }
+
+    async fn send_json_or_empty(&self, req: RequestBuilder) -> Result<Value, ClientError> {
+        let response = req.send().await?;
+        let status = response.status();
+        let text = response.text().await?;
+        if !status.is_success() {
+            return Err(ClientError::Status {
+                status: status.as_u16(),
+                body: text,
+            });
+        }
+        if status.as_u16() == 204 || text.trim().is_empty() {
+            return Ok(Value::Null);
         }
         Ok(serde_json::from_str(&text)?)
     }
@@ -106,9 +130,22 @@ impl RedcodeClient {
     }
 
     pub async fn list_sessions(&self) -> Result<Vec<SessionInfo>, ClientError> {
-        let envelope: DataEnvelope<Vec<SessionInfo>> = self
-            .send_json(self.request(Method::GET, "/api/session?limit=50&order=desc"))
-            .await?;
+        self.list_sessions_filtered(None, 100).await
+    }
+
+    pub async fn list_sessions_filtered(
+        &self,
+        archived: Option<bool>,
+        limit: usize,
+    ) -> Result<Vec<SessionInfo>, ClientError> {
+        let mut req = self.request(Method::GET, "/api/session").query(&[
+            ("limit", limit.to_string()),
+            ("order", "desc".to_owned()),
+        ]);
+        if let Some(arch) = archived {
+            req = req.query(&[("archived", if arch { "true" } else { "false" })]);
+        }
+        let envelope: DataEnvelope<Vec<SessionInfo>> = self.send_json(req).await?;
         Ok(envelope.data)
     }
 
@@ -123,20 +160,14 @@ impl RedcodeClient {
 
     pub async fn list_agents(&self, directory: &str) -> Result<Vec<AgentInfo>, ClientError> {
         let envelope: DataEnvelope<Vec<AgentInfo>> = self
-            .send_json(
-                self.request(Method::GET, "/api/agent")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/agent"), directory))
             .await?;
         Ok(envelope.data)
     }
 
     pub async fn list_models(&self, directory: &str) -> Result<Vec<ModelInfo>, ClientError> {
         let envelope: DataEnvelope<Vec<ModelInfo>> = self
-            .send_json(
-                self.request(Method::GET, "/api/model")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/model"), directory))
             .await?;
         Ok(envelope.data)
     }
@@ -144,8 +175,7 @@ impl RedcodeClient {
     pub async fn default_model(&self, directory: &str) -> Result<Option<ModelInfo>, ClientError> {
         let envelope: DataEnvelope<Option<ModelInfo>> = self
             .send_json(
-                self.request(Method::GET, "/api/model/default")
-                    .query(&[("directory", directory)]),
+                self.with_location(self.request(Method::GET, "/api/model/default"), directory),
             )
             .await?;
         Ok(envelope.data)
@@ -309,10 +339,7 @@ impl RedcodeClient {
 
     pub async fn list_commands(&self, directory: &str) -> Result<Vec<CommandInfo>, ClientError> {
         let envelope: DataEnvelope<Vec<CommandInfo>> = self
-            .send_json(
-                self.request(Method::GET, "/api/command")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/command"), directory))
             .await?;
         Ok(envelope.data)
     }
@@ -333,10 +360,7 @@ impl RedcodeClient {
 
     pub async fn list_skills(&self, directory: &str) -> Result<Vec<SkillInfo>, ClientError> {
         let envelope: DataEnvelope<Vec<SkillInfo>> = self
-            .send_json(
-                self.request(Method::GET, "/api/skill")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/skill"), directory))
             .await?;
         Ok(envelope.data)
     }
@@ -417,10 +441,7 @@ impl RedcodeClient {
 
     pub async fn list_ptys(&self, directory: &str) -> Result<Vec<PtyInfo>, ClientError> {
         let envelope: DataEnvelope<Vec<PtyInfo>> = self
-            .send_json(
-                self.request(Method::GET, "/api/pty")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/pty"), directory))
             .await?;
         Ok(envelope.data)
     }
@@ -436,8 +457,32 @@ impl RedcodeClient {
         }
         let envelope: DataEnvelope<PtyInfo> = self
             .send_json(
-                self.request(Method::POST, "/api/pty")
-                    .query(&[("directory", directory)])
+                self.with_location(self.request(Method::POST, "/api/pty"), directory)
+                    .json(&Value::Object(payload)),
+            )
+            .await?;
+        Ok(envelope.data)
+    }
+
+    pub async fn update_pty(
+        &self,
+        directory: &str,
+        pty_id: &str,
+        cols: Option<u16>,
+        rows: Option<u16>,
+        title: Option<&str>,
+    ) -> Result<PtyInfo, ClientError> {
+        let path = format!("/api/pty/{pty_id}");
+        let mut payload = serde_json::Map::new();
+        if let Some(t) = title {
+            payload.insert("title".to_owned(), json!(t));
+        }
+        if let (Some(c), Some(r)) = (cols, rows) {
+            payload.insert("size".to_owned(), json!({ "cols": c, "rows": r }));
+        }
+        let envelope: DataEnvelope<PtyInfo> = self
+            .send_json(
+                self.with_location(self.request(Method::PUT, &path), directory)
                     .json(&Value::Object(payload)),
             )
             .await?;
@@ -452,8 +497,7 @@ impl RedcodeClient {
         let path = format!("/api/pty/{pty_id}/connect-token");
         let envelope: DataEnvelope<PtyConnectToken> = self
             .send_json(
-                self.request(Method::POST, &path)
-                    .query(&[("directory", directory)])
+                self.with_location(self.request(Method::POST, &path), directory)
                     .header("x-opencode-ticket", "1"),
             )
             .await?;
@@ -462,11 +506,8 @@ impl RedcodeClient {
 
     pub async fn remove_pty(&self, directory: &str, pty_id: &str) -> Result<(), ClientError> {
         let path = format!("/api/pty/{pty_id}");
-        self.send_empty(
-            self.request(Method::DELETE, &path)
-                .query(&[("directory", directory)]),
-        )
-        .await
+        self.send_empty(self.with_location(self.request(Method::DELETE, &path), directory))
+            .await
     }
 
     pub async fn fs_list(
@@ -474,9 +515,7 @@ impl RedcodeClient {
         directory: &str,
         subpath: Option<&str>,
     ) -> Result<Vec<FsEntry>, ClientError> {
-        let mut req = self
-            .request(Method::GET, "/api/fs/list")
-            .query(&[("directory", directory)]);
+        let mut req = self.with_location(self.request(Method::GET, "/api/fs/list"), directory);
         if let Some(p) = subpath.filter(|s| !s.is_empty()) {
             req = req.query(&[("path", p)]);
         }
@@ -491,11 +530,10 @@ impl RedcodeClient {
         limit: usize,
     ) -> Result<Vec<FsEntry>, ClientError> {
         let envelope: DataEnvelope<Vec<FsEntry>> = self
-            .send_json(self.request(Method::GET, "/api/fs/find").query(&[
-                ("directory", directory),
-                ("query", query),
-                ("limit", &limit.to_string()),
-            ]))
+            .send_json(
+                self.with_location(self.request(Method::GET, "/api/fs/find"), directory)
+                    .query(&[("query", query), ("limit", &limit.to_string())]),
+            )
             .await?;
         Ok(envelope.data)
     }
@@ -504,8 +542,7 @@ impl RedcodeClient {
         let clean = rel_path.trim_start_matches(['/', '\\']).replace('\\', "/");
         let path = format!("/api/fs/read/{clean}");
         let resp = self
-            .request(Method::GET, &path)
-            .query(&[("directory", directory)])
+            .with_location(self.request(Method::GET, &path), directory)
             .send()
             .await?;
         let status = resp.status();
@@ -577,10 +614,7 @@ impl RedcodeClient {
 
     pub async fn vcs_status(&self, directory: &str) -> Result<VcsInfo, ClientError> {
         let body: Value = self
-            .send_json(
-                self.request(Method::GET, "/api/vcs")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/vcs"), directory))
             .await?;
         let target = body.get("data").cloned().unwrap_or(body);
         Ok(serde_json::from_value(target).unwrap_or(VcsInfo {
@@ -590,6 +624,11 @@ impl RedcodeClient {
             ahead: None,
             behind: None,
         }))
+    }
+
+    pub async fn vcs_file_status(&self, directory: &str) -> Result<Value, ClientError> {
+        self.send_json(self.with_location(self.request(Method::GET, "/api/vcs/status"), directory))
+            .await
     }
 
     pub async fn generate_btw(
@@ -620,8 +659,7 @@ impl RedcodeClient {
     ) -> Result<Vec<CreatorComponentInfo>, ClientError> {
         let body: Value = self
             .send_json(
-                self.request(Method::GET, "/api/creator/component")
-                    .query(&[("directory", directory)]),
+                self.with_location(self.request(Method::GET, "/api/creator/component"), directory),
             )
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
@@ -634,8 +672,7 @@ impl RedcodeClient {
     ) -> Result<Vec<CreatorPluginInfo>, ClientError> {
         let body: Value = self
             .send_json(
-                self.request(Method::GET, "/api/creator/plugin")
-                    .query(&[("directory", directory)]),
+                self.with_location(self.request(Method::GET, "/api/creator/plugin"), directory),
             )
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
@@ -658,8 +695,26 @@ impl RedcodeClient {
     }
 
     pub async fn list_foreign_sessions(&self) -> Result<Vec<ForeignSessionInfo>, ClientError> {
+        let sources = self.list_foreign_sources().await.unwrap_or_default();
+        let mut all = Vec::new();
+        for src in sources {
+            let source_id = src.id;
+            if let Ok(mut items) = self.list_foreign_sessions_for(&source_id).await {
+                all.append(&mut items);
+            }
+        }
+        Ok(all)
+    }
+
+    pub async fn list_foreign_sessions_for(
+        &self,
+        source: &str,
+    ) -> Result<Vec<ForeignSessionInfo>, ClientError> {
         let body: Value = self
-            .send_json(self.request(Method::GET, "/api/experimental/session/import/sessions"))
+            .send_json(
+                self.request(Method::GET, "/api/experimental/session/import/sessions")
+                    .query(&[("source", source)]),
+            )
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
         Ok(serde_json::from_value(arr).unwrap_or_default())
@@ -728,7 +783,18 @@ impl RedcodeClient {
         automation_id: &str,
     ) -> Result<(), ClientError> {
         let path = format!("/api/session/{session_id}/automation/{automation_id}/run");
-        self.send_empty(self.request(Method::POST, &path)).await
+        let run_id = format!(
+            "run_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        );
+        self.send_empty(
+            self.request(Method::POST, &path)
+                .json(&json!({ "id": run_id })),
+        )
+        .await
     }
 
     pub async fn list_global_attention(&self) -> Result<Value, ClientError> {
@@ -750,8 +816,7 @@ impl RedcodeClient {
     ) -> Result<Vec<PermissionRequest>, ClientError> {
         let body: Value = self
             .send_json(
-                self.request(Method::GET, "/api/permission/request")
-                    .query(&[("directory", directory)]),
+                self.with_location(self.request(Method::GET, "/api/permission/request"), directory),
             )
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
@@ -780,15 +845,72 @@ impl RedcodeClient {
     }
 
     pub async fn session_stats(&self) -> Result<Value, ClientError> {
-        self.send_json(self.request(Method::GET, "/api/experimental/session/stats"))
-            .await
+        self.session_stats_filtered(None, None, None, None).await
     }
 
-    pub async fn list_worktrees(&self, directory: &str) -> Result<Vec<WorktreeInfo>, ClientError> {
+    pub async fn session_stats_filtered(
+        &self,
+        from: Option<i64>,
+        to: Option<i64>,
+        project: Option<&str>,
+        worktree: Option<&str>,
+    ) -> Result<Value, ClientError> {
+        let mut req = self.request(Method::GET, "/api/experimental/session/stats");
+        if let Some(f) = from {
+            req = req.query(&[("from", f.to_string())]);
+        }
+        if let Some(t) = to {
+            req = req.query(&[("to", t.to_string())]);
+        }
+        if let Some(p) = project.filter(|s| !s.trim().is_empty()) {
+            req = req.query(&[("project", p)]);
+        }
+        if let Some(w) = worktree.filter(|s| !s.trim().is_empty()) {
+            req = req.query(&[("worktree", w)]);
+        }
+        self.send_json(req).await
+    }
+
+    async fn resolve_project_id(&self, project_id_or_dir: &str) -> Option<String> {
+        let trimmed = project_id_or_dir.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let is_path = trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains(':');
+        if !is_path {
+            return Some(trimmed.to_owned());
+        }
+        let norm = trimmed.replace('\\', "/").trim_end_matches('/').to_lowercase();
+        let projects = self.list_projects().await.ok()?;
+        for proj in projects {
+            for candidate in [proj.directory.as_deref(), proj.worktree.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                let c = candidate.replace('\\', "/").trim_end_matches('/').to_lowercase();
+                if c == norm || norm.starts_with(&format!("{c}/")) {
+                    return Some(proj.id);
+                }
+            }
+        }
+        None
+    }
+
+    pub async fn list_worktrees(&self, directory_or_project_id: &str) -> Result<Vec<WorktreeInfo>, ClientError> {
+        let Some(project_id) = self.resolve_project_id(directory_or_project_id).await else {
+            return Ok(Vec::new());
+        };
+        self.list_worktrees_by_project(&project_id).await
+    }
+
+    pub async fn list_worktrees_by_project(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<WorktreeInfo>, ClientError> {
         let body: Value = self
             .send_json(
                 self.request(Method::GET, "/api/worktree")
-                    .query(&[("directory", directory)]),
+                    .query(&[("projectID", project_id)]),
             )
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
@@ -797,17 +919,37 @@ impl RedcodeClient {
 
     pub async fn create_worktree(
         &self,
-        directory: &str,
+        directory_or_project_id: &str,
         name: Option<&str>,
     ) -> Result<Value, ClientError> {
-        let payload = match name.filter(|s| !s.trim().is_empty()) {
-            Some(n) => json!({ "name": n }),
-            None => json!({}),
-        };
+        let project_id = self
+            .resolve_project_id(directory_or_project_id)
+            .await
+            .ok_or_else(|| ClientError::Status {
+                status: 400,
+                body: format!("Could not resolve projectID for '{directory_or_project_id}'"),
+            })?;
+        self.create_worktree_for_project(&project_id, name, None)
+            .await
+    }
+
+    pub async fn create_worktree_for_project(
+        &self,
+        project_id: &str,
+        name: Option<&str>,
+        branch: Option<&str>,
+    ) -> Result<Value, ClientError> {
+        let mut payload = serde_json::Map::new();
+        payload.insert("projectID".to_owned(), json!(project_id));
+        if let Some(n) = name.map(str::trim).filter(|s| !s.is_empty()) {
+            payload.insert("name".to_owned(), json!(n));
+        }
+        if let Some(b) = branch.map(str::trim).filter(|s| !s.is_empty()) {
+            payload.insert("branch".to_owned(), json!(b));
+        }
         self.send_json(
             self.request(Method::POST, "/api/worktree")
-                .query(&[("directory", directory)])
-                .json(&payload),
+                .json(&Value::Object(payload)),
         )
         .await
     }
@@ -815,6 +957,14 @@ impl RedcodeClient {
     pub async fn list_project_environments(&self) -> Result<Value, ClientError> {
         self.send_json(self.request(Method::GET, "/api/project-environments"))
             .await
+    }
+
+    pub async fn list_project_environments_for(&self, directory: &str) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::GET, "/api/project-environments")
+                .query(&[("directory", directory)]),
+        )
+        .await
     }
 
     pub async fn list_worker_environments(&self) -> Result<Value, ClientError> {
@@ -867,10 +1017,7 @@ impl RedcodeClient {
 
     pub async fn list_providers(&self, directory: &str) -> Result<Vec<ProviderInfo>, ClientError> {
         let body: Value = self
-            .send_json(
-                self.request(Method::GET, "/api/provider")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/provider"), directory))
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
         Ok(serde_json::from_value(arr).unwrap_or_default())
@@ -899,10 +1046,7 @@ impl RedcodeClient {
         directory: &str,
     ) -> Result<Vec<McpServerInfo>, ClientError> {
         let body: Value = self
-            .send_json(
-                self.request(Method::GET, "/api/mcp")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/mcp"), directory))
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
         Ok(serde_json::from_value(arr).unwrap_or_default())
@@ -910,46 +1054,57 @@ impl RedcodeClient {
 
     pub async fn list_mcp_tools(&self, directory: &str) -> Result<Vec<McpToolInfo>, ClientError> {
         let body: Value = self
-            .send_json(
-                self.request(Method::GET, "/api/mcp/tool")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/mcp/tool"), directory))
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
         Ok(serde_json::from_value(arr).unwrap_or_default())
     }
 
-    pub async fn mcp_connect(&self, directory: &str, server: &str) -> Result<(), ClientError> {
-        let path = format!("/api/experimental/mcp/{server}/connect");
+    pub async fn mcp_add(
+        &self,
+        directory: &str,
+        server: &str,
+        config: Value,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/experimental/mcp/{server}");
         self.send_empty(
-            self.request(Method::POST, &path)
-                .query(&[("directory", directory)]),
+            self.with_location(self.request(Method::PUT, &path), directory)
+                .json(&json!({ "config": config })),
         )
         .await
+    }
+
+    pub async fn mcp_reload(&self, directory: &str) -> Result<(), ClientError> {
+        self.send_empty(
+            self.with_location(self.request(Method::POST, "/api/experimental/mcp/reload"), directory),
+        )
+        .await
+    }
+
+    pub async fn mcp_connect(&self, directory: &str, server: &str) -> Result<(), ClientError> {
+        let path = format!("/api/experimental/mcp/{server}/connect");
+        self.send_empty(self.with_location(self.request(Method::POST, &path), directory))
+            .await
     }
 
     pub async fn mcp_disconnect(&self, directory: &str, server: &str) -> Result<(), ClientError> {
         let path = format!("/api/experimental/mcp/{server}/disconnect");
-        self.send_empty(
-            self.request(Method::POST, &path)
-                .query(&[("directory", directory)]),
-        )
-        .await
+        self.send_empty(self.with_location(self.request(Method::POST, &path), directory))
+            .await
     }
 
     pub async fn mcp_remove(&self, directory: &str, server: &str) -> Result<(), ClientError> {
         let path = format!("/api/experimental/mcp/{server}");
-        self.send_empty(
-            self.request(Method::DELETE, &path)
-                .query(&[("directory", directory)]),
-        )
-        .await
+        self.send_empty(self.with_location(self.request(Method::DELETE, &path), directory))
+            .await
     }
 
     pub async fn mcp_restart_all(&self, directory: &str) -> Result<(), ClientError> {
         self.send_empty(
-            self.request(Method::POST, "/api/experimental/mcp/restart")
-                .query(&[("directory", directory)]),
+            self.with_location(
+                self.request(Method::POST, "/api/experimental/mcp/restart"),
+                directory,
+            ),
         )
         .await
     }
@@ -963,11 +1118,8 @@ impl RedcodeClient {
     }
 
     pub async fn list_lsp_status(&self, directory: &str) -> Result<Value, ClientError> {
-        self.send_json(
-            self.request(Method::GET, "/api/lsp")
-                .query(&[("directory", directory)]),
-        )
-        .await
+        self.send_json(self.with_location(self.request(Method::GET, "/api/lsp"), directory))
+            .await
     }
 
     pub async fn list_saved_permissions(&self) -> Result<Vec<SavedPermissionInfo>, ClientError> {
@@ -1007,11 +1159,8 @@ impl RedcodeClient {
     }
 
     pub async fn get_config(&self, directory: &str) -> Result<Value, ClientError> {
-        self.send_json(
-            self.request(Method::GET, "/api/config")
-                .query(&[("directory", directory)]),
-        )
-        .await
+        self.send_json(self.with_location(self.request(Method::GET, "/api/config"), directory))
+            .await
     }
 
     pub async fn system_info(&self) -> Result<Value, ClientError> {
@@ -1117,10 +1266,7 @@ impl RedcodeClient {
 
     pub async fn list_shells(&self, directory: &str) -> Result<Vec<ShellInfo>, ClientError> {
         let envelope: DataEnvelope<Vec<ShellInfo>> = self
-            .send_json(
-                self.request(Method::GET, "/api/shell")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/shell"), directory))
             .await?;
         Ok(envelope.data)
     }
@@ -1132,8 +1278,7 @@ impl RedcodeClient {
     ) -> Result<ShellInfo, ClientError> {
         let envelope: DataEnvelope<ShellInfo> = self
             .send_json(
-                self.request(Method::POST, "/api/shell")
-                    .query(&[("directory", directory)])
+                self.with_location(self.request(Method::POST, "/api/shell"), directory)
                     .json(&json!({ "command": command })),
             )
             .await?;
@@ -1147,10 +1292,7 @@ impl RedcodeClient {
     ) -> Result<ShellInfo, ClientError> {
         let path = format!("/api/shell/{shell_id}");
         let envelope: DataEnvelope<ShellInfo> = self
-            .send_json(
-                self.request(Method::GET, &path)
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, &path), directory))
             .await?;
         Ok(envelope.data)
     }
@@ -1164,22 +1306,21 @@ impl RedcodeClient {
     ) -> Result<ShellOutput, ClientError> {
         let path = format!("/api/shell/{shell_id}/output");
         let envelope: DataEnvelope<ShellOutput> = self
-            .send_json(self.request(Method::GET, &path).query(&[
-                ("directory", directory),
-                ("cursor", &cursor.to_string()),
-                ("limit", &limit.to_string()),
-            ]))
+            .send_json(
+                self.with_location(self.request(Method::GET, &path), directory)
+                    .query(&[
+                        ("cursor", &cursor.to_string()),
+                        ("limit", &limit.to_string()),
+                    ]),
+            )
             .await?;
         Ok(envelope.data)
     }
 
     pub async fn kill_shell(&self, directory: &str, shell_id: &str) -> Result<(), ClientError> {
         let path = format!("/api/shell/{shell_id}");
-        self.send_empty(
-            self.request(Method::DELETE, &path)
-                .query(&[("directory", directory)]),
-        )
-        .await
+        self.send_empty(self.with_location(self.request(Method::DELETE, &path), directory))
+            .await
     }
 
     // ---------- Waves 1–5 Deep Parity Endpoints ----------
@@ -1267,9 +1408,7 @@ impl RedcodeClient {
         directory: &str,
         query: Option<&str>,
     ) -> Result<Vec<BranchInfo>, ClientError> {
-        let mut req = self
-            .request(Method::GET, "/api/vcs/branch")
-            .query(&[("directory", directory)]);
+        let mut req = self.with_location(self.request(Method::GET, "/api/vcs/branch"), directory);
         if let Some(q) = query.filter(|s| !s.trim().is_empty()) {
             req = req.query(&[("query", q)]);
         }
@@ -1295,24 +1434,24 @@ impl RedcodeClient {
 
     /// Initialize Git in a project directory (`POST /api/vcs/init`).
     pub async fn vcs_init(&self, directory: &str) -> Result<Value, ClientError> {
-        self.send_json(
-            self.request(Method::POST, "/api/vcs/init")
-                .query(&[("directory", directory)])
+        self.send_json_or_empty(
+            self.with_location(self.request(Method::POST, "/api/vcs/init"), directory)
                 .json(&json!({})),
         )
         .await
     }
 
-    /// Get VCS diff (`git` or `branch` mode, `GET /api/vcs/diff`).
+    /// Get VCS diff (`working` or `branch` mode, `GET /api/vcs/diff`).
     pub async fn vcs_diff(
         &self,
         directory: &str,
         mode: &str,
     ) -> Result<Vec<FileDiffInfo>, ClientError> {
+        let api_mode = if mode == "git" { "working" } else { mode };
         let body: Value = self
             .send_json(
-                self.request(Method::GET, "/api/vcs/diff")
-                    .query(&[("directory", directory), ("mode", mode)]),
+                self.with_location(self.request(Method::GET, "/api/vcs/diff"), directory)
+                    .query(&[("mode", api_mode)]),
             )
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
@@ -1325,10 +1464,7 @@ impl RedcodeClient {
         directory: &str,
     ) -> Result<Vec<ReferenceInfo>, ClientError> {
         let body: Value = self
-            .send_json(
-                self.request(Method::GET, "/api/reference")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/reference"), directory))
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
         Ok(serde_json::from_value(arr).unwrap_or_default())
@@ -1425,26 +1561,27 @@ impl RedcodeClient {
 
     /// Hooks status, trust, revoke & import (`GET/POST/DELETE /api/hook`).
     pub async fn list_hooks(&self, directory: &str) -> Result<Value, ClientError> {
-        self.send_json(
-            self.request(Method::GET, "/api/hook")
-                .query(&[("directory", directory)]),
-        )
-        .await
+        self.send_json(self.with_location(self.request(Method::GET, "/api/hook"), directory))
+            .await
     }
 
     pub async fn trust_hook(&self, directory: &str) -> Result<Value, ClientError> {
-        self.send_json(
-            self.request(Method::POST, "/api/hook/trust")
-                .query(&[("directory", directory)])
+        self.send_json_or_empty(
+            self.with_location(self.request(Method::POST, "/api/hook/trust"), directory)
                 .json(&json!({})),
         )
         .await
     }
 
     pub async fn revoke_hook(&self, directory: &str) -> Result<(), ClientError> {
-        self.send_empty(
-            self.request(Method::DELETE, "/api/hook/trust")
-                .query(&[("directory", directory)]),
+        self.send_empty(self.with_location(self.request(Method::DELETE, "/api/hook/trust"), directory))
+            .await
+    }
+
+    pub async fn import_claude_hooks(&self, directory: &str) -> Result<Value, ClientError> {
+        self.send_json_or_empty(
+            self.with_location(self.request(Method::POST, "/api/hook/import/claude"), directory)
+                .json(&json!({})),
         )
         .await
     }
@@ -1486,8 +1623,10 @@ impl RedcodeClient {
     /// Creator plugin candidates & control (`GET/POST /api/creator/...`).
     pub async fn creator_plugin_candidates(&self, directory: &str) -> Result<Value, ClientError> {
         self.send_json(
-            self.request(Method::GET, "/api/creator/plugin/candidates")
-                .query(&[("directory", directory)]),
+            self.with_location(
+                self.request(Method::GET, "/api/creator/plugin/candidates"),
+                directory,
+            ),
         )
         .await
     }
@@ -1499,9 +1638,8 @@ impl RedcodeClient {
         enabled: bool,
     ) -> Result<Value, ClientError> {
         let path = format!("/api/creator/component/{component_id}/control");
-        self.send_json(
-            self.request(Method::POST, &path)
-                .query(&[("directory", directory)])
+        self.send_json_or_empty(
+            self.with_location(self.request(Method::POST, &path), directory)
                 .json(&json!({ "enabled": enabled })),
         )
         .await
@@ -1514,9 +1652,8 @@ impl RedcodeClient {
         enabled: bool,
     ) -> Result<Value, ClientError> {
         let path = format!("/api/creator/plugin/{plugin_id}/control");
-        self.send_json(
-            self.request(Method::POST, &path)
-                .query(&[("directory", directory)])
+        self.send_json_or_empty(
+            self.with_location(self.request(Method::POST, &path), directory)
                 .json(&json!({ "enabled": enabled })),
         )
         .await
@@ -1546,10 +1683,7 @@ impl RedcodeClient {
     /// Plugins & Model Catalog refresh.
     pub async fn list_plugins(&self, directory: &str) -> Result<Vec<PluginInfo>, ClientError> {
         let body: Value = self
-            .send_json(
-                self.request(Method::GET, "/api/plugin")
-                    .query(&[("directory", directory)]),
-            )
+            .send_json(self.with_location(self.request(Method::GET, "/api/plugin"), directory))
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
         Ok(serde_json::from_value(arr).unwrap_or_default())
@@ -1558,6 +1692,14 @@ impl RedcodeClient {
     pub async fn check_plugins(&self) -> Result<Value, ClientError> {
         self.send_json(self.request(Method::POST, "/api/plugin/check").json(&json!({})))
             .await
+    }
+
+    pub async fn update_plugin(&self, payload: Value) -> Result<Value, ClientError> {
+        self.send_json_or_empty(
+            self.request(Method::POST, "/api/plugin/update")
+                .json(&payload),
+        )
+        .await
     }
 
     pub async fn refresh_model_catalog(&self) -> Result<Value, ClientError> {
@@ -1643,7 +1785,7 @@ impl RedcodeClient {
 
     pub async fn activate_credential(&self, credential_id: &str) -> Result<Value, ClientError> {
         let path = format!("/api/credential/{credential_id}/activate");
-        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+        self.send_json_or_empty(self.request(Method::POST, &path).json(&json!({})))
             .await
     }
 
@@ -1722,13 +1864,16 @@ impl RedcodeClient {
         current_destination: bool,
     ) -> Result<Value, ClientError> {
         let path = format!("/api/usage-reporter/deliveries/{delivery_id}/retry");
-        let body = if current_destination {
-            json!({ "destination": "current" })
+        let dest = if current_destination {
+            "current"
         } else {
-            json!({})
+            "original"
         };
-        self.send_json(self.request(Method::POST, &path).json(&body))
-            .await
+        self.send_json(
+            self.request(Method::POST, &path)
+                .query(&[("destination", dest)]),
+        )
+        .await
     }
 
     pub async fn configure_agent_tool(&self, payload: Value) -> Result<Value, ClientError> {
@@ -1756,9 +1901,8 @@ impl RedcodeClient {
         directory: &str,
         patch: Value,
     ) -> Result<Value, ClientError> {
-        self.send_json(
-            self.request(Method::PATCH, "/api/experimental/config")
-                .query(&[("directory", directory)])
+        self.send_json_or_empty(
+            self.with_location(self.request(Method::PATCH, "/api/experimental/config"), directory)
                 .json(&patch),
         )
         .await
@@ -1779,10 +1923,99 @@ impl RedcodeClient {
             .await
     }
 
+    pub async fn delete_project(&self, project_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/project/{project_id}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
     pub async fn remove_worktree(&self, directory: &str) -> Result<(), ClientError> {
+        let project_id = self
+            .resolve_project_id(directory)
+            .await
+            .ok_or_else(|| ClientError::Status {
+                status: 400,
+                body: format!("Could not resolve projectID for worktree '{directory}'"),
+            })?;
+        self.remove_worktree_for_project(&project_id, directory, false)
+            .await
+    }
+
+    pub async fn remove_worktree_for_project(
+        &self,
+        project_id: &str,
+        directory: &str,
+        force: bool,
+    ) -> Result<(), ClientError> {
         self.send_empty(
             self.request(Method::DELETE, "/api/worktree")
-                .query(&[("directory", directory)]),
+                .json(&json!({ "projectID": project_id, "directory": directory, "force": force })),
+        )
+        .await
+    }
+
+    pub async fn refresh_worktrees(&self, project_id: &str) -> Result<(), ClientError> {
+        self.send_empty(
+            self.request(Method::POST, "/api/worktree/refresh")
+                .json(&json!({ "projectID": project_id })),
+        )
+        .await
+    }
+
+    pub async fn inspect_worktree(
+        &self,
+        project_id: &str,
+        directory: &str,
+        target: &str,
+    ) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/worktree/inspect")
+                .json(&json!({ "projectID": project_id, "directory": directory, "target": target })),
+        )
+        .await
+    }
+
+    pub async fn checkpoint_worktree(
+        &self,
+        project_id: &str,
+        directory: &str,
+        message: &str,
+    ) -> Result<Value, ClientError> {
+        self.send_json_or_empty(
+            self.request(Method::POST, "/api/worktree/checkpoint")
+                .json(&json!({ "projectID": project_id, "directory": directory, "message": message })),
+        )
+        .await
+    }
+
+    pub async fn integrate_worktree(
+        &self,
+        project_id: &str,
+        directory: &str,
+        target: &str,
+        head: &str,
+        target_head: &str,
+    ) -> Result<Value, ClientError> {
+        self.send_json_or_empty(
+            self.request(Method::POST, "/api/worktree/integrate")
+                .json(&json!({
+                    "projectID": project_id,
+                    "directory": directory,
+                    "target": target,
+                    "head": head,
+                    "targetHead": target_head,
+                })),
+        )
+        .await
+    }
+
+    pub async fn archive_worktree(
+        &self,
+        project_id: &str,
+        directory: &str,
+    ) -> Result<Value, ClientError> {
+        self.send_json_or_empty(
+            self.request(Method::POST, "/api/worktree/archive")
+                .json(&json!({ "projectID": project_id, "directory": directory })),
         )
         .await
     }
@@ -1851,21 +2084,202 @@ impl RedcodeClient {
             .await
     }
 
-    /// Resolves the server temporary directory path via `GET /api/path` (falling back to
-    /// `GET /api/system/info` and finally the local OS temporary directory).
-    pub async fn server_tmp_path(&self, directory: &str) -> Result<String, ClientError> {
+    pub async fn list_voice_connections_for(&self, directory: &str) -> Result<Value, ClientError> {
+        self.send_json(
+            self.with_location(self.request(Method::GET, "/api/voice/connections"), directory),
+        )
+        .await
+    }
+
+    pub async fn create_voice_connection(
+        &self,
+        directory: &str,
+        payload: Value,
+    ) -> Result<Value, ClientError> {
+        self.send_json(
+            self.with_location(self.request(Method::POST, "/api/voice/connections"), directory)
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn discover_voice_models(
+        &self,
+        directory: &str,
+        payload: Value,
+    ) -> Result<Value, ClientError> {
+        self.send_json(
+            self.with_location(self.request(Method::POST, "/api/voice/models"), directory)
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn unshare_session(&self, session_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/share");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn update_session_budget(
+        &self,
+        session_id: &str,
+        payload: Value,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/session/{session_id}/budget");
+        self.send_json_or_empty(self.request(Method::PATCH, &path).json(&payload))
+            .await
+    }
+
+    pub async fn start_memory_capture_with(&self, payload: Value) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/memory/captures")
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn cancel_memory_capture(&self, id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/memory/captures/{id}/run");
+        self.send_json_or_empty(self.request(Method::DELETE, &path))
+            .await
+    }
+
+    pub async fn delete_memory_capture(&self, id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/memory/captures/{id}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn download_memory_capture(&self, id: &str) -> Result<Vec<u8>, ClientError> {
+        let path = format!("/api/memory/captures/{id}/download");
+        let resp = self.request(Method::GET, &path).send().await?;
+        let status = resp.status();
+        let bytes = resp.bytes().await?;
+        if !status.is_success() {
+            return Err(ClientError::Status {
+                status: status.as_u16(),
+                body: String::from_utf8_lossy(&bytes).into_owned(),
+            });
+        }
+        Ok(bytes.to_vec())
+    }
+
+    pub async fn workers_attention(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/workers/attention"))
+            .await
+    }
+
+    pub async fn workers_answer(&self, payload: Value) -> Result<Value, ClientError> {
+        self.send_json_or_empty(
+            self.request(Method::POST, "/api/workers/answer")
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn add_worker(&self, payload: Value) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::POST, "/api/workers").json(&payload))
+            .await
+    }
+
+    pub async fn submit_worker_batch(&self, payload: Value) -> Result<Value, ClientError> {
+        self.send_json(
+            self.request(Method::POST, "/api/workers/batches")
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn install_harness(&self, provider_instance_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/harness/{provider_instance_id}/install");
+        self.send_json_or_empty(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    pub async fn cancel_harness_login(
+        &self,
+        provider_instance_id: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/harness/{provider_instance_id}/login");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn reconcile_harness_run(&self, run_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/harness/runs/{run_id}/reconcile");
+        self.send_json_or_empty(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    pub async fn cancel_command_auth(
+        &self,
+        integration_id: &str,
+        attempt_id: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!("/api/integration/{integration_id}/connect/command/{attempt_id}");
+        self.send_empty(self.request(Method::DELETE, &path)).await
+    }
+
+    pub async fn connect_integration_external(
+        &self,
+        integration_id: &str,
+        payload: Value,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/integration/{integration_id}/connect/external");
+        self.send_json_or_empty(self.request(Method::POST, &path).json(&payload))
+            .await
+    }
+
+    pub async fn save_project_environments_recipes(
+        &self,
+        directory: &str,
+        payload: Value,
+    ) -> Result<Value, ClientError> {
+        self.send_json_or_empty(
+            self.request(Method::PUT, "/api/project-environments/recipes")
+                .query(&[("directory", directory)])
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn run_project_environment(
+        &self,
+        directory: &str,
+        payload: Value,
+    ) -> Result<Value, ClientError> {
+        self.send_json_or_empty(
+            self.request(Method::POST, "/api/project-environments/run")
+                .query(&[("directory", directory)])
+                .json(&payload),
+        )
+        .await
+    }
+
+    pub async fn ack_event(&self, client_id: &str, cursor: u64) -> Result<(), ClientError> {
+        self.send_empty(
+            self.request(Method::POST, "/api/event/ack")
+                .json(&json!({ "clientID": client_id, "cursor": cursor })),
+        )
+        .await
+    }
+
+    pub async fn mark_session_viewed(&self, session_id: &str) -> Result<(), ClientError> {
+        let path = format!("/api/session/{session_id}/view");
+        self.send_empty(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
+    /// Resolves the server temporary directory path via `GET /api/info` (`paths.tmp`),
+    /// falling back to `GET /api/system` (`paths.tmp`) and finally the local OS temporary directory.
+    pub async fn server_tmp_path(&self, _directory: &str) -> Result<String, ClientError> {
         fn extract_tmp(body: &Value) -> Option<String> {
+            let paths = body
+                .get("paths")
+                .or_else(|| body.get("data").and_then(|d| d.get("paths")));
             let data = body.get("data");
             let candidates = [
+                paths.and_then(|p| p.get("tmp")),
                 data.and_then(|d| d.get("tmp")),
-                data.and_then(|d| d.get("temp")),
-                data.and_then(|d| d.get("tmpdir")),
-                data.and_then(|d| d.get("tempDir")),
-                data,
                 body.get("tmp"),
-                body.get("temp"),
-                body.get("tmpdir"),
-                body.get("tempDir"),
             ];
             for candidate in candidates.into_iter().flatten() {
                 if let Some(s) = candidate.as_str().map(str::trim).filter(|s| !s.is_empty()) {
@@ -1875,25 +2289,13 @@ impl RedcodeClient {
             None
         }
 
-        match self
-            .send_json::<Value>(
-                self.request(Method::GET, "/api/path")
-                    .query(&[("directory", directory)]),
-            )
-            .await
+        if let Ok(body) = self.send_json::<Value>(self.request(Method::GET, "/api/info")).await
+            && let Some(path) = extract_tmp(&body)
         {
-            Ok(body) => {
-                if let Some(path) = extract_tmp(&body) {
-                    return Ok(path);
-                }
-            }
-            Err(ClientError::Http(err)) => return Err(ClientError::Http(err)),
-            Err(_) => {}
+            return Ok(path);
         }
 
-        if let Ok(body) = self
-            .send_json::<Value>(self.request(Method::GET, "/api/system/info"))
-            .await
+        if let Ok(body) = self.send_json::<Value>(self.request(Method::GET, "/api/system")).await
             && let Some(path) = extract_tmp(&body)
         {
             return Ok(path);

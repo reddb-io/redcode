@@ -773,8 +773,9 @@ impl RedcodeDesktop {
                             .px(px(6.))
                             .rounded(a.radius())
                             .when(active, |btn| btn.bg(p.selected.gpui()))
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                            .on_click(cx.listener(move |app, _, window, cx| {
                                 app.active_session.active_pty_id = Some(id.clone());
+                                app.attach_existing_pty(id.clone(), window, cx);
                                 cx.notify();
                             }))
                             .child(
@@ -1065,15 +1066,54 @@ impl RedcodeDesktop {
                     ),
             );
 
-        if self.active_session.fs_entries.is_empty() {
+        let changed_files: std::collections::BTreeSet<String> = self
+            .active_session
+            .diffs
+            .iter()
+            .map(|d| d.file.replace('\\', "/"))
+            .collect();
+        let filtered_entries: Vec<&redcode_client::FsEntry> = if self.file_tree_changes_only {
+            self.active_session
+                .fs_entries
+                .iter()
+                .filter(|entry| {
+                    let norm = entry.path.replace('\\', "/");
+                    if entry.is_dir() {
+                        changed_files
+                            .iter()
+                            .any(|cf| cf.starts_with(&format!("{norm}/")) || cf == &norm)
+                    } else {
+                        changed_files
+                            .iter()
+                            .any(|cf| cf == &norm || cf.ends_with(&format!("/{norm}")))
+                    }
+                })
+                .collect()
+        } else {
+            self.active_session.fs_entries.iter().collect()
+        };
+
+        if filtered_entries.is_empty() {
             root = root.child(
-                EmptyState::new(a, "fs-empty", "No files loaded")
-                    .description("Click Refresh to list project files via /api/fs/list."),
+                EmptyState::new(
+                    a,
+                    "fs-empty",
+                    if self.file_tree_changes_only {
+                        "No changed files in this folder"
+                    } else {
+                        "No files loaded"
+                    },
+                )
+                .description(if self.file_tree_changes_only {
+                    "Toggle Changes Only off to browse all project files, or check Review for full diffs."
+                } else {
+                    "Click Refresh to list project files via /api/fs/list."
+                }),
             );
         } else {
             let mut list = div().flex().flex_col().gap(px(2.));
 
-            for (idx, entry) in self.active_session.fs_entries.iter().take(120).enumerate() {
+            for (idx, entry) in filtered_entries.into_iter().take(120).enumerate() {
                 let is_dir = entry.is_dir();
                 let target = entry.path.clone();
                 let selected = self.active_session.fs_selected_file.as_deref()
@@ -1163,6 +1203,28 @@ impl RedcodeDesktop {
             .and_then(|ses| ses.tokens.as_ref())
             .map(|t| t.total())
             .unwrap_or(0.0);
+        let model_context_limit = current
+            .and_then(|ses| ses.model.as_ref())
+            .and_then(|mref| {
+                self.models.iter().find(|m| {
+                    mref.model_id
+                        .as_deref()
+                        .is_some_and(|mid| m.id == mid || m.model_id.as_deref() == Some(mid))
+                })
+            })
+            .map(|m| m.limit.context as f64)
+            .filter(|&c| c > 0.0)
+            .unwrap_or(200_000.0);
+        let family_cost: f64 = current
+            .map(|ses| {
+                let ids = crate::state::session_tree_ids(&self.sessions, &ses.id);
+                self.sessions
+                    .iter()
+                    .filter(|s| ids.iter().any(|id| id == &s.id))
+                    .filter_map(|s| s.cost)
+                    .sum()
+            })
+            .unwrap_or(0.0);
         let source_msgs = if self.active_session.context_messages.is_empty() {
             &self.active_session.messages
         } else {
@@ -1172,6 +1234,8 @@ impl RedcodeDesktop {
 
         let mut props = PropertyPanel::new(a)
             .title("Context Breakdown")
+            .property("Model context limit", format!("{:.0} tok", model_context_limit))
+            .property("Family spend (incl. subagents)", format!("${family_cost:.4}"))
             .property("Active messages", bd.total_messages.to_string())
             .property("User text (chars)", bd.user_chars.to_string())
             .property("Assistant text (chars)", bd.assistant_chars.to_string())
@@ -1202,11 +1266,12 @@ impl RedcodeDesktop {
                         .unwrap_or_else(|| "—".into())
                 ),
                 used_tokens.max(0.0),
-                200_000.0,
+                model_context_limit,
             ))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(s.gap_sm())
                     .child(
@@ -1218,8 +1283,16 @@ impl RedcodeDesktop {
                             })),
                     )
                     .child(
-                        Button::new(a, "btn-refresh-context", "Refresh")
+                        Button::new(a, "btn-export-context", "Export JSON…")
                             .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.export_active_session(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(a, "btn-refresh-context", "Refresh")
+                            .variant(ButtonVariant::Ghost)
                             .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.load_inspector_tab_data(InspectorTab::Context, window, cx);
@@ -1240,6 +1313,17 @@ impl RedcodeDesktop {
             .filter(|ses| ses.parent_id.is_some() && ses.parent_id.as_deref() == active_sid)
             .collect();
 
+        let active_children = child_sessions
+            .iter()
+            .filter(|c| self.active_sessions.contains(&c.id))
+            .count();
+        let exec_stats = PropertyPanel::new(a)
+            .title("Execution Summary")
+            .property("Subagent sessions", child_sessions.len().to_string())
+            .property("Active now", active_children.to_string())
+            .property("Background monitors", self.active_session.monitors.len().to_string())
+            .property("PTY terminals", self.active_session.ptys.len().to_string());
+
         let mut root = div()
             .id("ext-exec-scroll")
             .size_full()
@@ -1248,6 +1332,7 @@ impl RedcodeDesktop {
             .flex()
             .flex_col()
             .gap(s.gap_md())
+            .child(exec_stats)
             .child(
                 div()
                     .flex()
@@ -1436,15 +1521,41 @@ impl RedcodeDesktop {
                     ),
             );
 
-        for item in self.active_session.btw_history.iter().rev() {
+        for (idx, item) in self.active_session.btw_history.iter().rev().enumerate() {
+            let reply_copy = item.reply.clone();
             root = root.child(
                 Card::new(a)
                     .child(
-                        Text::new(a, format!("> {}", item.prompt))
-                            .role(TextRole::Caption)
-                            .medium(true),
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(
+                                Text::new(a, format!("> {}", item.prompt))
+                                    .role(TextRole::Caption)
+                                    .medium(true),
+                            )
+                            .child(icon_button(
+                                a,
+                                SharedString::from(format!("btw-copy-{idx}")),
+                                RcIcon::Copy,
+                                "Copy answer",
+                                false,
+                                false,
+                                move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        reply_copy.clone(),
+                                    ));
+                                },
+                            )),
                     )
-                    .child(Text::new(a, item.reply.clone()).role(TextRole::Body)),
+                    .child(crate::markdown::render_markdown_body_streaming(
+                        a,
+                        &format!("btw-reply-{idx}"),
+                        &item.reply,
+                        false,
+                    )),
             );
         }
 
@@ -1732,13 +1843,65 @@ impl RedcodeDesktop {
                         ),
                 );
             } else {
-                for comp in &self.active_session.creator_components {
+                for (idx, comp) in self.active_session.creator_components.iter().enumerate() {
+                    let cid_en = comp.id.clone();
+                    let cid_dis = comp.id.clone();
                     content = content.child(
                         Card::new(a)
                             .child(
-                                Text::new(a, comp.name.clone().unwrap_or_else(|| comp.id.clone()))
-                                    .role(TextRole::Body)
-                                    .medium(true),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(s.gap_sm())
+                                    .child(
+                                        Text::new(
+                                            a,
+                                            comp.name.clone().unwrap_or_else(|| comp.id.clone()),
+                                        )
+                                        .role(TextRole::Body)
+                                        .medium(true),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .child(
+                                                Button::new(
+                                                    a,
+                                                    SharedString::from(format!("ccomp-en-{idx}")),
+                                                    "Enable",
+                                                )
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ControlSize::Sm)
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.toggle_creator_component(
+                                                        cid_en.clone(),
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })),
+                                            )
+                                            .child(
+                                                Button::new(
+                                                    a,
+                                                    SharedString::from(format!("ccomp-dis-{idx}")),
+                                                    "Disable",
+                                                )
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ControlSize::Sm)
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.toggle_creator_component(
+                                                        cid_dis.clone(),
+                                                        false,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })),
+                                            ),
+                                    ),
                             )
                             .when_some(comp.description.clone(), |c, d| {
                                 c.child(Text::new(a, d).role(TextRole::Caption).muted(true))
@@ -1768,23 +1931,66 @@ impl RedcodeDesktop {
             );
         } else {
             for (idx, plug) in self.active_session.creator_plugins.iter().enumerate() {
+                let pid_en = plug.id.clone();
+                let pid_dis = plug.id.clone();
                 content = content.child(
                     Card::new(a).child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap(s.gap_sm())
                             .child(
                                 Text::new(a, plug.name.clone().unwrap_or_else(|| plug.id.clone()))
                                     .role(TextRole::Body),
                             )
                             .child(
-                                Badge::new(
-                                    a,
-                                    SharedString::from(format!("cplug-{idx}")),
-                                    plug.version.clone().unwrap_or_else(|| "installed".into()),
-                                )
-                                .tone(Tone::Success),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        Badge::new(
+                                            a,
+                                            SharedString::from(format!("cplug-{idx}")),
+                                            plug.version.clone().unwrap_or_else(|| "installed".into()),
+                                        )
+                                        .tone(Tone::Success),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("cplug-en-{idx}")),
+                                            "Enable",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.toggle_creator_plugin(
+                                                pid_en.clone(),
+                                                true,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("cplug-dis-{idx}")),
+                                            "Disable",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.toggle_creator_plugin(
+                                                pid_dis.clone(),
+                                                false,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    ),
                             ),
                     ),
                 );

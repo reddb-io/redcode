@@ -56,6 +56,21 @@ actions!(
         RefreshAll,
         InterruptSession,
         ReopenClosedTab,
+        CloseActiveTab,
+        NextTab,
+        PrevTab,
+        NavigateBack,
+        NavigateForward,
+        OpenProjectFolder,
+        JumpTab1,
+        JumpTab2,
+        JumpTab3,
+        JumpTab4,
+        JumpTab5,
+        JumpTab6,
+        JumpTab7,
+        JumpTab8,
+        JumpTab9,
         PromptHistoryPrev,
         PromptHistoryNext,
         ToggleThreadSearch,
@@ -78,6 +93,22 @@ impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SessionComposerDraft {
+    pub text: String,
+    pub attachments: Vec<PromptAttachment>,
+    pub comments: Vec<ComposerCommentChip>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ResourceSample {
+    pub ts_ms: i64,
+    pub host_mem_gib: Option<f64>,
+    pub server_mem_gib: Option<f64>,
+    pub cpu_pct: Option<f64>,
+    pub desktop_mem_mib: f64,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -374,6 +405,11 @@ pub struct RedcodeDesktop {
     pub starting_daemon: bool,
     pub auto_spawn_attempted: bool,
     pub auto_spawn_daemon: bool,
+    pub quit_daemon_on_exit: bool,
+    pub pinned_sessions: BTreeSet<String>,
+    pub pending_delete_session_id: Option<String>,
+    pub window_width: Option<f32>,
+    pub window_height: Option<f32>,
     pub connection: ConnectionState,
     pub sse_connected: bool,
     pub sse_seq: u64,
@@ -447,6 +483,21 @@ pub struct RedcodeDesktop {
     // Wave 3 Home & Deep Workbench state
     pub home_project_scope: Option<String>,
     pub home_drilldown: Option<String>,
+    pub home_period: &'static str,
+    pub home_activity_expanded: bool,
+    pub home_show_archived: bool,
+    pub archived_sessions: Vec<SessionInfo>,
+    pub home_visible_per_bucket: usize,
+    pub home_worktree_filter: Option<String>,
+    pub server_performance: Option<Value>,
+    pub resource_history: VecDeque<ResourceSample>,
+    pub desktop_rss_bytes: u64,
+    pub home_telemetry_task: Option<Task<()>>,
+    pub session_drafts: BTreeMap<String, SessionComposerDraft>,
+    pub selectable_message_id: Option<String>,
+    pub selectable_message_input: Entity<TextareaState>,
+    pub mention_search_task: Option<Task<()>>,
+    pub last_mention_query: String,
     pub delivery_subtab: DeliverySubtab,
     pub review_diff_mode: ReviewDiffMode,
     pub review_split_mode: bool,
@@ -583,6 +634,11 @@ impl RedcodeDesktop {
             InputState::new(window, cx)
                 .placeholder("Paste authorization code or callback token…")
         });
+        let selectable_message_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, 18)
+                .placeholder("Select text to copy…")
+        });
 
         let _input_subs = vec![
             cx.subscribe_in(&composer_input, window, |app, _, event: &InputEvent, window, cx| {
@@ -599,6 +655,17 @@ impl RedcodeDesktop {
                             app.popup_selected_index = 0;
                             if app.popup_dismissed_text.as_deref() != Some(val.as_str()) {
                                 app.popup_dismissed_text = None;
+                            }
+                            if let Some(crate::composer::ComposerPopup::Mentions { query, .. }) =
+                                crate::composer::detect_composer_popup_at_cursor(
+                                    &val,
+                                    val.len(),
+                                    app.composer_mode,
+                                )
+                                && !query.is_empty()
+                                && app.last_mention_query != query
+                            {
+                                app.query_mentions_from_server(query, window, cx);
                             }
                         }
                         if app.page == Page::NewSession {
@@ -637,6 +704,9 @@ impl RedcodeDesktop {
             cx.subscribe_in(&session_filter_input, window, |app, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     app.notify_sidebar(cx);
+                    if app.page == Page::Home {
+                        cx.notify();
+                    }
                 }
             }),
             cx.subscribe_in(&thread_search_input, window, |app, _, event: &InputEvent, _, cx| {
@@ -867,6 +937,11 @@ impl RedcodeDesktop {
             starting_daemon: false,
             auto_spawn_attempted: false,
             auto_spawn_daemon: prefs.auto_spawn_daemon,
+            quit_daemon_on_exit: prefs.quit_daemon_on_exit,
+            pinned_sessions: prefs.pinned_sessions.into_iter().collect(),
+            pending_delete_session_id: None,
+            window_width: prefs.window_width,
+            window_height: prefs.window_height,
             connection: ConnectionState::Connecting,
             sse_connected: false,
             sse_seq: 0,
@@ -937,6 +1012,21 @@ impl RedcodeDesktop {
             websearch_providers: Vec::new(),
             home_project_scope: None,
             home_drilldown: None,
+            home_period: "last_7d",
+            home_activity_expanded: true,
+            home_show_archived: false,
+            archived_sessions: Vec::new(),
+            home_visible_per_bucket: 15,
+            home_worktree_filter: None,
+            server_performance: None,
+            resource_history: VecDeque::with_capacity(48),
+            desktop_rss_bytes: crate::app_actions::sample_desktop_rss_bytes(),
+            home_telemetry_task: None,
+            session_drafts: BTreeMap::new(),
+            selectable_message_id: None,
+            selectable_message_input,
+            mention_search_task: None,
+            last_mention_query: String::new(),
             delivery_subtab: DeliverySubtab::Overview,
             review_diff_mode: ReviewDiffMode::LastTurn,
             review_split_mode: false,
@@ -1033,6 +1123,10 @@ impl RedcodeDesktop {
             recent_models: self.recent_models.clone(),
             agent_models: self.agent_models.clone(),
             auto_spawn_daemon: self.auto_spawn_daemon,
+            quit_daemon_on_exit: self.quit_daemon_on_exit,
+            pinned_sessions: self.pinned_sessions.iter().cloned().collect(),
+            window_width: self.window_width,
+            window_height: self.window_height,
             ..Default::default()
         };
         prefs.set_scheme(self.skin.scheme());
@@ -1148,11 +1242,81 @@ impl RedcodeDesktop {
             .active_session
             .permissions
             .iter()
+            .filter(|p| !crate::state::is_protected_permission(p))
             .map(|p| (p.session_id.clone(), p.id.clone()))
             .collect();
         for (sid, rid) in pending {
             self.auto_approve_permission(sid, rid, window, cx);
         }
+    }
+
+    pub fn toggle_selectable_message(
+        &mut self,
+        id: String,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selectable_message_id.as_deref() == Some(id.as_str()) {
+            self.selectable_message_id = None;
+        } else {
+            self.selectable_message_id = Some(id);
+            self.selectable_message_input.update(cx, |ta, cx| {
+                ta.set_value(text, window, cx);
+                ta.focus(window, cx);
+            });
+        }
+        self.notify_thread(cx);
+    }
+
+    pub fn query_mentions_from_server(
+        &mut self,
+        query: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.active_directory(cx);
+        if dir.is_empty() {
+            return;
+        }
+        self.last_mention_query = query.clone();
+        let client = self.client.clone();
+        let generation = self.generation;
+        self.mention_search_task = Some(cx.spawn_in(window, async move |owner, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            let q = query.clone();
+            let d = dir.clone();
+            let res = owner.update_in(cx, |app, _, _| {
+                if app.generation != generation {
+                    return None;
+                }
+                Some(app.runtime.spawn(async move { client.fs_find(&d, &q, 60).await }))
+            });
+            let Ok(Some(handle)) = res else {
+                return;
+            };
+            if let Ok(Ok(found)) = handle.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation != generation {
+                        return;
+                    }
+                    let mut existing: BTreeSet<String> =
+                        app.project_files.iter().map(|f| f.path.clone()).collect();
+                    let mut added = false;
+                    for entry in found {
+                        if existing.insert(entry.path.clone()) {
+                            app.project_files.push(entry);
+                            added = true;
+                        }
+                    }
+                    if added {
+                        app.notify_composer(cx);
+                    }
+                });
+            }
+        }));
     }
 
     fn auto_approve_permission(
@@ -1344,6 +1508,48 @@ impl RedcodeDesktop {
         }
     }
 
+    pub fn toggle_pin_session(&mut self, session_id: String, cx: &mut Context<Self>) {
+        if !self.pinned_sessions.remove(&session_id) {
+            self.pinned_sessions.insert(session_id);
+        }
+        self.persist_prefs();
+        self.notify_sidebar(cx);
+        self.notify_titlebar(cx);
+        cx.notify();
+    }
+
+    pub fn is_session_pinned(&self, session_id: &str) -> bool {
+        self.pinned_sessions.contains(session_id)
+    }
+
+    pub fn request_delete_session(&mut self, session_id: String, cx: &mut Context<Self>) {
+        self.pending_delete_session_id = Some(session_id);
+        cx.notify();
+    }
+
+    pub fn cycle_tab(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_tabs.is_empty() {
+            return;
+        }
+        let len = self.open_tabs.len() as isize;
+        let cur = self
+            .selected_session_id
+            .as_deref()
+            .and_then(|sid| self.open_tabs.iter().position(|id| id == sid))
+            .unwrap_or(0) as isize;
+        let next = ((cur + delta).rem_euclid(len)) as usize;
+        if let Some(id) = self.open_tabs.get(next).cloned() {
+            self.select_session(id, window, cx);
+        }
+    }
+
+    pub fn jump_to_tab(&mut self, one_based_index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let idx = one_based_index.saturating_sub(1);
+        if let Some(id) = self.open_tabs.get(idx).cloned() {
+            self.select_session(id, window, cx);
+        }
+    }
+
     pub fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(sid) = self.closed_tabs.pop() {
             self.select_session(sid, window, cx);
@@ -1503,6 +1709,7 @@ impl RedcodeDesktop {
                 match result {
                     Ok(Ok((info, sessions, active, workers, harnesses))) => {
                         app.connection = ConnectionState::Connected(info);
+                        app.auto_spawn_attempted = false;
                         app.sessions = sessions;
                         app.active_sessions = active.into_keys().collect();
                         app.workers = workers;
@@ -1530,6 +1737,9 @@ impl RedcodeDesktop {
                             if !dir.is_empty() {
                                 app.load_catalog_for_directory(dir, window, cx);
                             }
+                        }
+                        if app.page == Page::Home {
+                            app.load_home_data(window, cx);
                         }
                     }
                     Ok(Err(err)) => {
@@ -1594,7 +1804,38 @@ impl RedcodeDesktop {
         cx: &mut Context<Self>,
     ) {
         if self.selected_session_id.as_deref() != Some(session_id.as_str()) {
-            self.form_drafts.clear();
+            // Save outgoing session's unsent composer draft before switching
+            if let Some(prev_sid) = self.selected_session_id.clone() {
+                let prev_text = self.composer_input.read(cx).value().to_string();
+                if !prev_text.is_empty()
+                    || !self.composer_attachments.is_empty()
+                    || !self.composer_comments.is_empty()
+                {
+                    self.session_drafts.insert(
+                        prev_sid,
+                        SessionComposerDraft {
+                            text: prev_text,
+                            attachments: std::mem::take(&mut self.composer_attachments),
+                            comments: std::mem::take(&mut self.composer_comments),
+                        },
+                    );
+                } else {
+                    self.session_drafts.remove(&prev_sid);
+                }
+            }
+            // Restore incoming session's draft (or clear cleanly)
+            if let Some(draft) = self.session_drafts.remove(&session_id) {
+                self.composer_attachments = draft.attachments;
+                self.composer_comments = draft.comments;
+                self.composer_input
+                    .update(cx, |f, cx| f.set_value(draft.text, window, cx));
+            } else {
+                self.composer_attachments.clear();
+                self.composer_comments.clear();
+                self.composer_input
+                    .update(cx, |f, cx| f.set_value("", window, cx));
+            }
+            self.selectable_message_id = None;
             self.expanded_work.clear();
             self.active_session.terminals.clear();
             self.active_session.context_messages.clear();
@@ -1616,7 +1857,7 @@ impl RedcodeDesktop {
         }
         if !self.open_tabs.iter().any(|id| id == &session_id) {
             self.open_tabs.push(session_id.clone());
-            if self.open_tabs.len() > 8 {
+            if self.open_tabs.len() > 24 {
                 self.open_tabs.remove(0);
             }
         }
@@ -2103,6 +2344,15 @@ impl RedcodeDesktop {
     }
 
     pub fn fork_active_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.fork_active_session_before(None, window, cx);
+    }
+
+    pub fn fork_active_session_before(
+        &mut self,
+        before: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session_id) = self.selected_session_id.clone() else {
             return;
         };
@@ -2110,7 +2360,7 @@ impl RedcodeDesktop {
         let generation = self.generation;
         let task = self
             .runtime
-            .spawn(async move { client.fork_session(&session_id, None).await });
+            .spawn(async move { client.fork_session(&session_id, before.as_deref()).await });
         cx.spawn_in(window, async move |owner, cx| {
             let res = task.await;
             let _ = owner.update_in(cx, |app, window, cx| {
@@ -2151,9 +2401,14 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let active_ids: BTreeSet<&str> = forms.iter().map(|f| f.id.as_str()).collect();
-        self.form_drafts
-            .retain(|id, _| active_ids.contains(id.as_str()));
+        let mut active_ids: BTreeSet<String> = forms.iter().map(|f| f.id.clone()).collect();
+        for f in &self.active_session.forms {
+            active_ids.insert(f.id.clone());
+        }
+        for f in &self.global_forms {
+            active_ids.insert(f.id.clone());
+        }
+        self.form_drafts.retain(|id, _| active_ids.contains(id));
         for form in forms {
             if !self.form_drafts.contains_key(&form.id) {
                 let draft = FormDraft::new(form, window, cx);
@@ -2269,10 +2524,14 @@ impl RedcodeDesktop {
             return;
         };
         let raw_text = self.composer_input.read(cx).value().trim().to_owned();
-        if (raw_text.is_empty() && self.composer_comments.is_empty()) || self.active_session.sending
+        if (raw_text.is_empty()
+            && self.composer_comments.is_empty()
+            && self.composer_attachments.is_empty())
+            || self.active_session.sending
         {
             return;
         }
+        self.session_drafts.remove(&session_id);
 
         // Shell mode (`!`): execute directly via POST /api/session/:id/shell (cannot be queued).
         if self.composer_mode == ComposerMode::Shell {
@@ -2623,16 +2882,21 @@ impl RedcodeDesktop {
     }
 
     pub fn submit_form(&mut self, form_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session_id) = self.selected_session_id.clone() else {
-            return;
-        };
         let Some(form) = self
             .active_session
             .forms
             .iter()
+            .chain(self.global_forms.iter())
             .find(|f| f.id == form_id)
             .cloned()
         else {
+            return;
+        };
+        let target_session_id = if !form.session_id.trim().is_empty() {
+            form.session_id.clone()
+        } else if let Some(sid) = self.selected_session_id.clone() {
+            sid
+        } else {
             return;
         };
         let Some(draft) = self.form_drafts.get(&form_id) else {
@@ -2649,7 +2913,7 @@ impl RedcodeDesktop {
 
         let client = self.client.clone();
         let generation = self.generation;
-        let sid = session_id.clone();
+        let sid = target_session_id.clone();
         let fid = form_id.clone();
         let task = self
             .runtime
@@ -2665,7 +2929,12 @@ impl RedcodeDesktop {
                     Ok(Ok(())) => {
                         app.status_banner = None;
                         app.form_drafts.remove(&form_id);
-                        app.reload_active_session(session_id, window, cx);
+                        app.global_forms.retain(|f| f.id != form_id);
+                        if app.selected_session_id.as_deref() == Some(target_session_id.as_str()) {
+                            app.reload_active_session(target_session_id, window, cx);
+                        } else {
+                            app.reload_global_attention(window, cx);
+                        }
                     }
                     Ok(Err(err)) => {
                         app.status_banner = Some(format!("Form submission failed: {err}"));
@@ -2679,7 +2948,16 @@ impl RedcodeDesktop {
     }
 
     pub fn cancel_form(&mut self, form_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session_id) = self.selected_session_id.clone() else {
+        let target_session_id = self
+            .active_session
+            .forms
+            .iter()
+            .chain(self.global_forms.iter())
+            .find(|f| f.id == form_id)
+            .map(|f| f.session_id.clone())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| self.selected_session_id.clone());
+        let Some(session_id) = target_session_id else {
             return;
         };
         let client = self.client.clone();
@@ -2701,7 +2979,12 @@ impl RedcodeDesktop {
                 match result {
                     Ok(Ok(())) => {
                         app.form_drafts.remove(&form_id);
-                        app.reload_active_session(session_id, window, cx);
+                        app.global_forms.retain(|f| f.id != form_id);
+                        if app.selected_session_id.as_deref() == Some(session_id.as_str()) {
+                            app.reload_active_session(session_id, window, cx);
+                        } else {
+                            app.reload_global_attention(window, cx);
+                        }
                     }
                     Ok(Err(err)) => {
                         app.status_banner = Some(format!("Could not cancel form: {err}"));
@@ -2721,7 +3004,16 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(session_id) = self.selected_session_id.clone() else {
+        let target_session_id = self
+            .active_session
+            .forms
+            .iter()
+            .chain(self.global_forms.iter())
+            .find(|f| f.id == form_id)
+            .map(|f| f.session_id.clone())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| self.selected_session_id.clone());
+        let Some(session_id) = target_session_id else {
             return;
         };
         let mut answer = BTreeMap::new();
@@ -2752,7 +3044,12 @@ impl RedcodeDesktop {
                     Ok(Ok(())) => {
                         app.status_banner = None;
                         app.form_drafts.remove(&form_id);
-                        app.reload_active_session(session_id, window, cx);
+                        app.global_forms.retain(|f| f.id != form_id);
+                        if app.selected_session_id.as_deref() == Some(session_id.as_str()) {
+                            app.reload_active_session(session_id, window, cx);
+                        } else {
+                            app.reload_global_attention(window, cx);
+                        }
                     }
                     Ok(Err(err)) => {
                         app.status_banner = Some(format!("Checkpoint reply failed: {err}"));
@@ -2761,6 +3058,31 @@ impl RedcodeDesktop {
                 }
                 cx.notify();
             });
+        })
+        .detach();
+    }
+
+    pub fn reload_global_attention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let dir = self.active_directory(cx);
+        let generation = self.generation;
+        let task = self.runtime.spawn(async move {
+            let forms = client.list_all_forms().await.unwrap_or_default();
+            let perms = client.list_all_permissions(&dir).await.unwrap_or_default();
+            (forms, perms)
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok((forms, perms)) = task.await {
+                let _ = owner.update_in(cx, |app, window, cx| {
+                    if app.generation != generation {
+                        return;
+                    }
+                    app.sync_form_drafts(&forms, window, cx);
+                    app.global_forms = forms;
+                    app.global_permissions = perms;
+                    cx.notify();
+                });
+            }
         })
         .detach();
     }
@@ -3240,6 +3562,24 @@ impl RedcodeDesktop {
                     app.interrupt_active_session(w, cx);
                 },
             ),
+            make(
+                &entity,
+                "daemon.stop",
+                "Stop Local Daemon",
+                &["server", "daemon", "stop", "service"],
+                |app, w, cx| {
+                    app.stop_local_daemon_action(w, cx);
+                },
+            ),
+            make(
+                &entity,
+                "daemon.restart",
+                "Restart Local Daemon",
+                &["server", "daemon", "restart", "service"],
+                |app, w, cx| {
+                    app.restart_local_daemon_action(w, cx);
+                },
+            ),
         ];
 
         // Order host commands according to `redcode_app::shell::commands::palette`:
@@ -3265,7 +3605,7 @@ impl RedcodeDesktop {
 
         let mut actions: Vec<MenuAction> = tagged.into_iter().map(|(_, action)| action).collect();
 
-        for session in self.sessions.iter().take(12) {
+        for session in self.sessions.iter().take(100) {
             let sid = session.id.clone();
             let title = session_display_title(session);
             let weak = entity.clone();
@@ -3276,6 +3616,20 @@ impl RedcodeDesktop {
                     });
                 })
                 .keywords([session.location.directory.as_str(), session.id.as_str()]),
+            );
+        }
+
+        for file in self.project_files.iter().filter(|f| !f.is_dir()).take(120) {
+            let path = file.path.clone();
+            let weak = entity.clone();
+            actions.push(
+                MenuAction::new(format!("File: {path}"), move |window, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.open_inspector_ext(InspectorTab::File, window, cx);
+                        app.open_fs_file(path.clone(), window, cx);
+                    });
+                })
+                .keywords([file.name.as_str(), file.path.as_str()]),
             );
         }
 
@@ -3429,8 +3783,14 @@ impl RedcodeDesktop {
                                     app.reload_session_forms(sid.clone(), window, cx);
                                 }
                                 if fx.reload_permissions {
-                                    app.reload_session_permissions(sid, window, cx);
+                                    app.reload_session_permissions(sid.clone(), window, cx);
                                 }
+                                if fx.reload_inbox {
+                                    app.reload_session_inbox(sid, window, cx);
+                                }
+                            }
+                            if fx.reload_global_attention {
+                                app.reload_global_attention(window, cx);
                             }
                             if fx.reload_workers || fx.reload_harnesses {
                                 app.refresh_fleet(window, cx);

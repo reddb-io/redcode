@@ -35,9 +35,11 @@ mod workbench_deep;
 
 use anyhow::Result;
 use app::{
-    AttachFiles, CycleAgent, CycleAgentReverse, EnterShellMode, ExitShellMode, InterruptSession,
-    NewDraftSession, OpenSettings, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop,
-    RefreshAll, ReopenClosedTab, SendPrompt, SendPromptAlternate, ToggleAutoApprove, ToggleSidebar,
+    AttachFiles, CloseActiveTab, CycleAgent, CycleAgentReverse, EnterShellMode, ExitShellMode,
+    InterruptSession, JumpTab1, JumpTab2, JumpTab3, JumpTab4, JumpTab5, JumpTab6, JumpTab7,
+    JumpTab8, JumpTab9, NavigateBack, NavigateForward, NewDraftSession, NextTab, OpenProjectFolder,
+    OpenSettings, PrevTab, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop, RefreshAll,
+    ReopenClosedTab, SendPrompt, SendPromptAlternate, ToggleAutoApprove, ToggleSidebar,
     ToggleThreadSearch, ToggleWorkbench,
 };
 use persistence::load_prefs_async;
@@ -264,6 +266,21 @@ pub fn apply_keybindings(custom: &BTreeMap<String, String>, cx: &mut App) {
             &["ctrl-shift-t", "cmd-shift-t"],
             || Box::new(ReopenClosedTab),
         ),
+        ("close_tab", &["ctrl-w", "cmd-w"], || Box::new(CloseActiveTab)),
+        ("next_tab", &["ctrl-tab"], || Box::new(NextTab)),
+        ("prev_tab", &["ctrl-shift-tab"], || Box::new(PrevTab)),
+        ("nav_back", &["alt-left", "cmd-["], || Box::new(NavigateBack)),
+        ("nav_forward", &["alt-right", "cmd-]"], || Box::new(NavigateForward)),
+        ("open_project", &["ctrl-o", "cmd-o"], || Box::new(OpenProjectFolder)),
+        ("jump_tab_1", &["ctrl-1", "cmd-1"], || Box::new(JumpTab1)),
+        ("jump_tab_2", &["ctrl-2", "cmd-2"], || Box::new(JumpTab2)),
+        ("jump_tab_3", &["ctrl-3", "cmd-3"], || Box::new(JumpTab3)),
+        ("jump_tab_4", &["ctrl-4", "cmd-4"], || Box::new(JumpTab4)),
+        ("jump_tab_5", &["ctrl-5", "cmd-5"], || Box::new(JumpTab5)),
+        ("jump_tab_6", &["ctrl-6", "cmd-6"], || Box::new(JumpTab6)),
+        ("jump_tab_7", &["ctrl-7", "cmd-7"], || Box::new(JumpTab7)),
+        ("jump_tab_8", &["ctrl-8", "cmd-8"], || Box::new(JumpTab8)),
+        ("jump_tab_9", &["ctrl-9", "cmd-9"], || Box::new(JumpTab9)),
         (
             "prompt_history_prev",
             &["alt-up"],
@@ -451,7 +468,15 @@ fn main() -> Result<()> {
             syntax::install_markdown_highlighter(&skin, cx);
             apply_keybindings(&prefs.custom_shortcuts, cx);
 
-            let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
+            let win_w = prefs
+                .window_width
+                .unwrap_or(1320.)
+                .clamp(920., 3840.);
+            let win_h = prefs
+                .window_height
+                .unwrap_or(860.)
+                .clamp(640., 2160.);
+            let bounds = Bounds::centered(None, size(px(win_w), px(win_h)), cx);
             if let Err(error) = reddb_design_system_gpui::gpui::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),

@@ -491,6 +491,8 @@ pub struct SseEffects {
     pub reload_todos: bool,
     pub reload_forms: bool,
     pub reload_permissions: bool,
+    pub reload_inbox: bool,
+    pub reload_global_attention: bool,
     pub reload_workers: bool,
     pub reload_harnesses: bool,
     pub auto_approve_permission: Option<(String, String)>,
@@ -509,9 +511,26 @@ pub struct ProjectGroup {
 /// Condensed tool call record grouped inside a turn work-summary row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolStep {
+    pub id: String,
     pub name: String,
     pub status: String,
     pub detail: Option<String>,
+    pub full_input: Option<String>,
+    pub full_output: Option<String>,
+}
+
+/// Returns true when a permission payload carries `metadata.protected`, meaning it MUST NEVER
+/// be auto-approved (1:1 with `packages/app/src/session/requests/auto-approve.ts`).
+pub fn is_protected_permission_json(data: &Value) -> bool {
+    data.get("metadata")
+        .and_then(|m| m.get("protected"))
+        .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
+}
+
+pub fn is_protected_permission(req: &PermissionRequest) -> bool {
+    req.metadata
+        .get("protected")
+        .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
 }
 
 /// Resolves the initial Redcode daemon endpoint from CLI `--url`, env vars, local `service.json`,
@@ -1087,16 +1106,37 @@ pub fn apply_sse_event(
         "session.created" | "session.forked" => {
             fx.reload_sessions = true;
         }
-        "session.inbox.delivered" | "session.message.content.updated" => {
+        "session.inbox.delivered" => {
             if is_selected {
                 fx.reload_messages = true;
+                fx.reload_inbox = true;
+            }
+        }
+        "session.inbox.enqueued" | "session.inbox.removed" | "session.inbox.updated" => {
+            if is_selected {
+                fx.reload_inbox = true;
+                fx.changed = true;
+            }
+        }
+        "session.message.content.updated"
+        | "session.retry"
+        | "session.error"
+        | "session.compaction.started"
+        | "session.compaction.completed"
+        | "session.shell.started"
+        | "session.shell.completed"
+        | "session.shell.exited" => {
+            if is_selected {
+                fx.reload_messages = true;
+                fx.changed = true;
             }
         }
         "permission.asked" => {
             let sid = event_sid.map(str::to_owned);
             let req_id = data.get("id").and_then(Value::as_str).map(str::to_owned);
+            let protected = is_protected_permission_json(data);
             if let Some(ref s) = sid {
-                if auto_approve {
+                if auto_approve && !protected {
                     if let Some(rid) = req_id {
                         fx.auto_approve_permission = Some((s.clone(), rid));
                     }
@@ -1108,11 +1148,13 @@ pub fn apply_sse_event(
             if is_selected {
                 fx.reload_permissions = true;
             }
+            fx.reload_global_attention = true;
         }
         "permission.replied" | "permission.cleared" => {
             if is_selected {
                 fx.reload_permissions = true;
             }
+            fx.reload_global_attention = true;
         }
         t if t.starts_with("form.") => {
             if let Some(sid) = event_sid {
@@ -1124,6 +1166,7 @@ pub fn apply_sse_event(
             if is_selected {
                 fx.reload_forms = true;
             }
+            fx.reload_global_attention = true;
         }
         t if t.contains("todo") => {
             if is_selected {

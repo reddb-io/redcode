@@ -1,6 +1,6 @@
 //! M2–M7 interactive actions & daemon async loaders on `RedcodeDesktop`.
 
-use crate::app::{AbortOnDrop, RedcodeDesktop};
+use crate::app::{AbortOnDrop, RedcodeDesktop, ResourceSample};
 use crate::composer::{
     ComposerCommentChip, ComposerMode, ComposerPopup, ReasoningMode,
     apply_mention_completion_at_cursor, attachment_from_path, detect_composer_popup_at_cursor,
@@ -17,6 +17,113 @@ use redcode_client::{
 };
 use reddb_design_system_gpui::gpui::{component::input::Position, *};
 use tokio::sync::mpsc;
+
+/// Samples this desktop process's live Working Set (resident RAM) in bytes.
+pub fn sample_desktop_rss_bytes() -> u64 {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        #[allow(non_snake_case)]
+        struct ProcessMemoryCountersEx {
+            cb: u32,
+            PageFaultCount: u32,
+            PeakWorkingSetSize: usize,
+            WorkingSetSize: usize,
+            QuotaPeakPagedPoolUsage: usize,
+            QuotaPagedPoolUsage: usize,
+            QuotaPeakNonPagedPoolUsage: usize,
+            QuotaNonPagedPoolUsage: usize,
+            PagefileUsage: usize,
+            PeakPagefileUsage: usize,
+            PrivateUsage: usize,
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn K32GetProcessMemoryInfo(
+                process: isize,
+                counters: *mut ProcessMemoryCountersEx,
+                cb: u32,
+            ) -> i32;
+        }
+        let mut counters = ProcessMemoryCountersEx {
+            cb: core::mem::size_of::<ProcessMemoryCountersEx>() as u32,
+            PageFaultCount: 0,
+            PeakWorkingSetSize: 0,
+            WorkingSetSize: 0,
+            QuotaPeakPagedPoolUsage: 0,
+            QuotaPagedPoolUsage: 0,
+            QuotaPeakNonPagedPoolUsage: 0,
+            QuotaNonPagedPoolUsage: 0,
+            PagefileUsage: 0,
+            PeakPagefileUsage: 0,
+            PrivateUsage: 0,
+        };
+        let ok = unsafe {
+            K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb)
+        };
+        if ok != 0 {
+            return counters.WorkingSetSize as u64;
+        }
+        0
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+pub fn home_period_bounds_ms(period: &str) -> (Option<i64>, Option<i64>) {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    const DAY_MS: i64 = 86_400_000;
+    let start_of_today = now_ms - (now_ms % DAY_MS);
+    match period {
+        "today" => (Some(start_of_today), Some(now_ms)),
+        "yesterday" => (Some(start_of_today - DAY_MS), Some(start_of_today)),
+        "this_week" => (Some(now_ms - 7 * DAY_MS), Some(now_ms)),
+        "last_7d" => (Some(now_ms - 7 * DAY_MS), Some(now_ms)),
+        "last_30d" => (Some(now_ms - 30 * DAY_MS), Some(now_ms)),
+        "this_month" => (Some(now_ms - 30 * DAY_MS), Some(now_ms)),
+        _ => (None, None),
+    }
+}
+
+/// Extracts `(cpu_pct, host_used_bytes, host_total_bytes)` from the server's `HostResourcesSnapshot`
+/// schema (`cpu.utilization` in `0..1`, `memory.{freeBytes,totalBytes}`), with legacy fallbacks.
+pub fn parse_host_resources(val: &serde_json::Value) -> (Option<f64>, Option<f64>, Option<f64>) {
+    let root = val.get("data").unwrap_or(val);
+    let cpu_pct = root
+        .get("cpu")
+        .and_then(|c| {
+            c.get("utilization")
+                .and_then(serde_json::Value::as_f64)
+                .map(|u| if u <= 1.0 { u * 100.0 } else { u })
+                .or_else(|| c.get("percent").and_then(serde_json::Value::as_f64))
+        })
+        .or_else(|| root.get("cpuPercent").and_then(serde_json::Value::as_f64))
+        .map(|v| v.clamp(0.0, 100.0));
+
+    let mem = root.get("memory");
+    let total_bytes = mem
+        .and_then(|m| m.get("totalBytes").or_else(|| m.get("total")))
+        .and_then(serde_json::Value::as_f64)
+        .filter(|v| *v > 0.0);
+    let used_bytes = mem
+        .and_then(|m| {
+            m.get("usedBytes")
+                .or_else(|| m.get("used"))
+                .and_then(serde_json::Value::as_f64)
+                .or_else(|| {
+                    let total = m.get("totalBytes").and_then(serde_json::Value::as_f64)?;
+                    let free = m.get("freeBytes").and_then(serde_json::Value::as_f64)?;
+                    Some((total - free).max(0.0))
+                })
+        });
+    (cpu_pct, used_bytes, total_bytes)
+}
 
 impl RedcodeDesktop {
     pub fn reply_permission_for_session(
@@ -320,10 +427,237 @@ impl RedcodeDesktop {
 
     pub fn open_home_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Home;
-        self.load_agents_view_data(AgentsView::Usage, window, cx);
-        self.load_agents_view_data(AgentsView::Hosts, window, cx);
-        self.load_agents_view_data(AgentsView::Memory, window, cx);
+        self.load_home_data(window, cx);
+        self.ensure_home_telemetry_poll(window, cx);
         cx.notify();
+    }
+
+    pub fn record_resource_sample(&mut self) {
+        self.desktop_rss_bytes = sample_desktop_rss_bytes();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let (cpu_pct, host_used, _) = self
+            .host_resources
+            .as_ref()
+            .map(parse_host_resources)
+            .unwrap_or((None, None, None));
+        let server_bytes = self
+            .system_info
+            .as_ref()
+            .and_then(|v| v.get("memory").or_else(|| v.get("data").and_then(|d| d.get("memory"))))
+            .and_then(serde_json::Value::as_f64);
+        const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+        const MIB: f64 = 1024.0 * 1024.0;
+        self.resource_history.push_back(ResourceSample {
+            ts_ms: now_ms,
+            host_mem_gib: host_used.map(|b| b / GIB),
+            server_mem_gib: server_bytes.map(|b| b / GIB),
+            cpu_pct,
+            desktop_mem_mib: (self.desktop_rss_bytes as f64) / MIB,
+        });
+        while self.resource_history.len() > 48 {
+            self.resource_history.pop_front();
+        }
+    }
+
+    pub fn load_home_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let (from_ms, to_ms) = home_period_bounds_ms(self.home_period);
+        let scope_dir = self.home_project_scope.clone();
+        let worktree = self.home_worktree_filter.clone();
+        let project_id = scope_dir.as_deref().and_then(|dir| {
+            let key = crate::engine::normalize_workspace_key(dir);
+            self.projects.iter().find_map(|p| {
+                let pdir = p.directory.as_deref().or(p.worktree.as_deref())?;
+                (crate::engine::normalize_workspace_key(pdir) == key).then(|| p.id.clone())
+            })
+        });
+        let fetch_archived = self.home_show_archived;
+        let dir = self.active_directory(cx);
+
+        let task = self.runtime.spawn(async move {
+            let stats = client
+                .session_stats_filtered(
+                    from_ms,
+                    to_ms,
+                    project_id.as_deref(),
+                    worktree.as_deref(),
+                )
+                .await
+                .ok();
+            let resources = client.host_resources().await.ok();
+            let sys = client.system_info().await.ok();
+            let perf = client.server_performance().await.ok();
+            let projects = client.list_projects().await.ok();
+            let wts = if !dir.is_empty() {
+                client.list_worktrees(&dir).await.ok()
+            } else {
+                None
+            };
+            let archived = if fetch_archived {
+                client.list_sessions_filtered(Some(true), 100).await.ok()
+            } else {
+                None
+            };
+            (stats, resources, sys, perf, projects, wts, archived)
+        });
+
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok((stats, resources, sys, perf, projects, wts, archived)) = task.await {
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation != generation {
+                        return;
+                    }
+                    if let Some(v) = stats {
+                        app.session_stats = Some(v);
+                    }
+                    if let Some(v) = resources {
+                        app.host_resources = Some(v);
+                    }
+                    if let Some(v) = sys {
+                        app.system_info = Some(v);
+                    }
+                    if let Some(v) = perf {
+                        app.server_performance = Some(v);
+                    }
+                    if let Some(list) = projects {
+                        app.projects = list;
+                    }
+                    if let Some(list) = wts {
+                        app.worktrees = list;
+                    }
+                    if let Some(list) = archived {
+                        app.archived_sessions = list;
+                    }
+                    app.record_resource_sample();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn ensure_home_telemetry_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.home_telemetry_task.is_some() || cfg!(test) {
+            return;
+        }
+        let generation = self.generation;
+        self.home_telemetry_task = Some(cx.spawn_in(window, async move |owner, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(5))
+                    .await;
+                let keep = owner.update_in(cx, |app, window, cx| {
+                    if app.generation != generation {
+                        return false;
+                    }
+                    let should_poll = app.page == Page::Home
+                        || (app.page == Page::Harnesses
+                            && matches!(app.agents_view, AgentsView::Hosts | AgentsView::Memory));
+                    if !should_poll {
+                        app.home_telemetry_task = None;
+                        return false;
+                    }
+                    let client = app.client.clone();
+                    let t = app.runtime.spawn(async move {
+                        let res = client.host_resources().await.ok();
+                        let sys = client.system_info().await.ok();
+                        let perf = client.server_performance().await.ok();
+                        (res, sys, perf)
+                    });
+                    cx.spawn_in(window, async move |owner2, cx| {
+                        if let Ok((res, sys, perf)) = t.await {
+                            let _ = owner2.update_in(cx, |app, _, cx| {
+                                if app.generation != generation {
+                                    return;
+                                }
+                                if let Some(v) = res {
+                                    app.host_resources = Some(v);
+                                }
+                                if let Some(v) = sys {
+                                    app.system_info = Some(v);
+                                }
+                                if let Some(v) = perf {
+                                    app.server_performance = Some(v);
+                                }
+                                app.record_resource_sample();
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
+                    true
+                });
+                if !matches!(keep, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    pub fn set_home_period(
+        &mut self,
+        period: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.home_period = period;
+        self.load_home_data(window, cx);
+        cx.notify();
+    }
+
+    pub fn toggle_home_archived(
+        &mut self,
+        archived: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.home_show_archived = archived;
+        self.home_visible_per_bucket = 15;
+        self.load_home_data(window, cx);
+        cx.notify();
+    }
+
+    pub fn restore_session(
+        &mut self,
+        session_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let sid = session_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.archive_session(&sid, false).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(())) => {
+                        app.archived_sessions.retain(|s| s.id != session_id);
+                        app.status_banner = Some("Session restored from archive.".into());
+                        app.refresh_all(window, cx);
+                        app.load_home_data(window, cx);
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("Restore failed: {err}"));
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        app.status_banner = Some(format!("Restore task failed: {err}"));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn open_new_session_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -996,18 +1330,137 @@ impl RedcodeDesktop {
             return;
         };
         let client = self.client.clone();
+        let generation = self.generation;
+        let sid_fetch = sid.clone();
         let task = self
             .runtime
-            .spawn(async move { client.export_session(&sid).await });
+            .spawn(async move { client.export_session(&sid_fetch).await });
         cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(val)) = task.await {
-                let _ = owner.update_in(cx, |app, _, cx| {
-                    let pretty = serde_json::to_string_pretty(&val).unwrap_or_default();
-                    cx.write_to_clipboard(ClipboardItem::new_string(pretty));
-                    app.status_banner = Some("Session JSON exported to clipboard.".into());
-                    cx.notify();
-                });
-            }
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(val)) => {
+                        let pretty = serde_json::to_string_pretty(&val).unwrap_or_default();
+                        cx.write_to_clipboard(ClipboardItem::new_string(pretty.clone()));
+                        let default_dir = std::path::PathBuf::from(app.active_directory(cx));
+                        let suggested = format!("redcode-session-{sid}.json");
+                        let prompt = cx.prompt_for_new_path(&default_dir, Some(&suggested));
+                        let rt = app.runtime.clone();
+                        app.status_banner = Some(
+                            "Session JSON copied to clipboard — choose destination to save file…"
+                                .into(),
+                        );
+                        cx.notify();
+                        cx.spawn_in(window, async move |owner2, cx| {
+                            if let Ok(Ok(Some(dest))) = prompt.await {
+                                let dest_display = dest.display().to_string();
+                                let write_res = rt
+                                    .spawn(async move { tokio::fs::write(&dest, pretty).await })
+                                    .await;
+                                let _ = owner2.update_in(cx, |app, _, cx| {
+                                    match write_res {
+                                        Ok(Ok(())) => {
+                                            app.status_banner = Some(format!(
+                                                "Session exported to {dest_display} (and clipboard)."
+                                            ));
+                                        }
+                                        Ok(Err(err)) => {
+                                            app.status_banner = Some(format!(
+                                                "Clipboard copied, but file save failed: {err}"
+                                            ));
+                                        }
+                                        Err(err) => {
+                                            app.status_banner = Some(format!(
+                                                "Clipboard copied, but save task failed: {err}"
+                                            ));
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            }
+                        })
+                        .detach();
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("Session export failed: {err}"));
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        app.status_banner = Some(format!("Session export interrupted: {err}"));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn stop_local_daemon_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.status_banner = Some("Stopping local Redcode daemon…".into());
+        cx.notify();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { crate::daemon::stop_local_daemon().await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, _, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(())) => {
+                        app.status_banner = Some("Local Redcode daemon stopped.".into());
+                        app.connection = crate::state::ConnectionState::Disconnected(
+                            "Daemon stopped by user.".into(),
+                        );
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("Stop daemon failed: {err}"));
+                    }
+                    Err(err) => {
+                        app.status_banner = Some(format!("Stop daemon interrupted: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn restart_local_daemon_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.status_banner = Some("Restarting local Redcode daemon…".into());
+        cx.notify();
+        let generation = self.generation;
+        let task = self.runtime.spawn(async move {
+            let _ = crate::daemon::stop_local_daemon().await;
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            crate::daemon::start_and_wait_local_daemon(std::time::Duration::from_secs(30)).await
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(ep)) => {
+                        app.status_banner = Some("Local Redcode daemon restarted.".into());
+                        app.switch_endpoint(ep, window, cx);
+                    }
+                    Ok(Err(err)) => {
+                        app.status_banner = Some(format!("Restart daemon failed: {err}"));
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        app.status_banner = Some(format!("Restart daemon interrupted: {err}"));
+                        cx.notify();
+                    }
+                }
+            });
         })
         .detach();
     }
@@ -1444,8 +1897,8 @@ impl RedcodeDesktop {
                                         .find(|p| p.info.id == pty_id)
                                     {
                                         tab.output.push_str(&chunk);
-                                        if tab.output.len() > 24_000 {
-                                            let drain = tab.output.len() - 18_000;
+                                        if tab.output.len() > 131_072 {
+                                            let drain = tab.output.len() - 98_304;
                                             let boundary = tab
                                                 .output
                                                 .char_indices()
@@ -1477,6 +1930,178 @@ impl RedcodeDesktop {
                         cx.notify();
                     }
                 }
+            });
+        })
+        .detach();
+    }
+
+    /// Attaches a live WebSocket stream to a pre-existing daemon PTY tab that wasn't connected yet.
+    pub fn attach_existing_pty(
+        &mut self,
+        pty_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let already_connected = self
+            .active_session
+            .ptys
+            .iter()
+            .any(|p| p.info.id == pty_id && p.connected && p.stdin_tx.is_some());
+        if already_connected {
+            return;
+        }
+        let dir = self.active_directory(cx);
+        if dir.is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        let generation = self.generation;
+        let pid_req = pty_id.clone();
+        let task = self.runtime.spawn(async move {
+            let token = client.create_pty_connect_token(&dir, &pid_req).await?;
+            Ok::<_, redcode_client::ClientError>((token, dir))
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                if let Ok(Ok((token, dir))) = res {
+                    let ws_url =
+                        build_pty_ws_url(app.client.endpoint(), &pty_id, &token.ticket, &dir);
+                    let (stdin_tx, stdin_rx) = mpsc::unbounded_channel();
+                    let (stdout_tx, mut stdout_rx) = mpsc::unbounded_channel();
+                    if let Some(tab) = app
+                        .active_session
+                        .ptys
+                        .iter_mut()
+                        .find(|p| p.info.id == pty_id)
+                    {
+                        tab.connected = true;
+                        tab.stdin_tx = Some(stdin_tx);
+                    }
+                    let handle = app.runtime.spawn(async move {
+                        let _ = run_pty_websocket(ws_url, stdin_rx, stdout_tx).await;
+                    });
+                    let abort = AbortOnDrop(handle.abort_handle());
+                    let pid_loop = pty_id.clone();
+                    cx.spawn_in(window, async move |owner2, cx| {
+                        let _keep = abort;
+                        while let Some(chunk) = stdout_rx.recv().await {
+                            let alive = owner2.update_in(cx, |app, _, cx| {
+                                if app.generation != generation {
+                                    return false;
+                                }
+                                if let Some(tab) = app
+                                    .active_session
+                                    .ptys
+                                    .iter_mut()
+                                    .find(|p| p.info.id == pid_loop)
+                                {
+                                    tab.output.push_str(&chunk);
+                                    if tab.output.len() > 131_072 {
+                                        let drain = tab.output.len() - 98_304;
+                                        let boundary = tab
+                                            .output
+                                            .char_indices()
+                                            .find(|(i, _)| *i >= drain)
+                                            .map(|(i, _)| i)
+                                            .unwrap_or(0);
+                                        tab.output.drain(..boundary);
+                                    }
+                                    cx.notify();
+                                    true
+                                } else {
+                                    false
+                                }
+                            });
+                            if !matches!(alive, Ok(true)) {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn toggle_creator_component(
+        &mut self,
+        component_id: String,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self.runtime.spawn(async move {
+            client
+                .creator_component_control(&dir, &component_id, enabled)
+                .await
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some(if enabled {
+                            "Creator component enabled.".into()
+                        } else {
+                            "Creator component disabled.".into()
+                        });
+                        app.load_inspector_tab_data(InspectorTab::Creator, window, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Component toggle failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Component task failed: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn toggle_creator_plugin(
+        &mut self,
+        plugin_id: String,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self.runtime.spawn(async move {
+            client
+                .creator_plugin_control(&dir, &plugin_id, enabled)
+                .await
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some(if enabled {
+                            "Creator plugin enabled.".into()
+                        } else {
+                            "Creator plugin disabled.".into()
+                        });
+                        app.load_inspector_tab_data(InspectorTab::Creator, window, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Plugin toggle failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Plugin task failed: {e}")),
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -1775,10 +2400,65 @@ impl RedcodeDesktop {
                 })
                 .detach();
             }
+            AgentsView::Sessions => {
+                let task = self.runtime.spawn(async move {
+                    let sessions = client.list_sessions().await.ok();
+                    let active = client.list_active_sessions().await.ok();
+                    (sessions, active)
+                });
+                cx.spawn_in(window, async move |owner, cx| {
+                    if let Ok((sessions, active)) = task.await {
+                        let _ = owner.update_in(cx, |app, _, cx| {
+                            if app.generation == generation {
+                                if let Some(list) = sessions {
+                                    app.sessions = list;
+                                }
+                                if let Some(act) = active {
+                                    app.active_sessions = act.into_keys().collect();
+                                }
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
+            AgentsView::Harness => {
+                let task = self.runtime.spawn(async move { client.list_harnesses().await });
+                cx.spawn_in(window, async move |owner, cx| {
+                    if let Ok(Ok(snap)) = task.await {
+                        let _ = owner.update_in(cx, |app, _, cx| {
+                            if app.generation == generation {
+                                app.harnesses = Some(snap);
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
+            AgentsView::Servers => {
+                let task = self.runtime.spawn(async move { client.list_workers().await });
+                cx.spawn_in(window, async move |owner, cx| {
+                    if let Ok(Ok(snap)) = task.await {
+                        let _ = owner.update_in(cx, |app, _, cx| {
+                            if app.generation == generation {
+                                app.workers = Some(snap);
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
             AgentsView::ProjectEnvironments => {
-                let task = self
-                    .runtime
-                    .spawn(async move { client.list_project_environments().await });
+                let task = self.runtime.spawn(async move {
+                    if dir.is_empty() {
+                        client.list_project_environments().await
+                    } else {
+                        client.list_project_environments_for(&dir).await
+                    }
+                });
                 cx.spawn_in(window, async move |owner, cx| {
                     if let Ok(Ok(val)) = task.await {
                         let _ = owner.update_in(cx, |app, _, cx| {
@@ -1824,14 +2504,23 @@ impl RedcodeDesktop {
                 .detach();
             }
             AgentsView::Hosts => {
-                let task = self
-                    .runtime
-                    .spawn(async move { client.host_resources().await });
+                self.ensure_home_telemetry_poll(window, cx);
+                let task = self.runtime.spawn(async move {
+                    let res = client.host_resources().await.ok();
+                    let sys = client.system_info().await.ok();
+                    (res, sys)
+                });
                 cx.spawn_in(window, async move |owner, cx| {
-                    if let Ok(Ok(val)) = task.await {
+                    if let Ok((res, sys)) = task.await {
                         let _ = owner.update_in(cx, |app, _, cx| {
                             if app.generation == generation {
-                                app.host_resources = Some(val);
+                                if let Some(val) = res {
+                                    app.host_resources = Some(val);
+                                }
+                                if let Some(val) = sys {
+                                    app.system_info = Some(val);
+                                }
+                                app.record_resource_sample();
                                 cx.notify();
                             }
                         });
@@ -1858,7 +2547,6 @@ impl RedcodeDesktop {
                 })
                 .detach();
             }
-            _ => {}
         }
     }
 
@@ -1985,21 +2673,407 @@ impl RedcodeDesktop {
         .detach();
     }
 
-    pub fn start_memory_capture_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start_memory_capture_kind(
+        &mut self,
+        kind: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.start_memory_capture().await });
+        let task = self.runtime.spawn(async move {
+            client
+                .start_memory_capture_with(serde_json::json!({ "kind": kind }))
+                .await
+        });
         cx.spawn_in(window, async move |owner, cx| {
             let res = task.await;
             let _ = owner.update_in(cx, |app, w, cx| {
                 match res {
                     Ok(Ok(_)) => {
-                        app.status_banner = Some("Memory capture started.".into());
+                        app.status_banner = Some(format!("Memory capture ({kind}) started."));
                         app.load_agents_view_data(AgentsView::Memory, w, cx);
                     }
                     Ok(Err(e)) => app.status_banner = Some(format!("Capture failed: {e}")),
                     Err(e) => app.status_banner = Some(format!("Capture interrupted: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn cancel_memory_capture_action(
+        &mut self,
+        capture_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.cancel_memory_capture(&capture_id).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(_)) = task.await {
+                let _ = owner.update_in(cx, |app, w, cx| {
+                    app.status_banner = Some("Memory capture cancelled.".into());
+                    app.load_agents_view_data(AgentsView::Memory, w, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn delete_memory_capture_action(
+        &mut self,
+        capture_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.delete_memory_capture(&capture_id).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(())) = task.await {
+                let _ = owner.update_in(cx, |app, w, cx| {
+                    app.status_banner = Some("Memory capture deleted.".into());
+                    app.load_agents_view_data(AgentsView::Memory, w, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn probe_worker_action(
+        &mut self,
+        worker_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let wid = worker_id.clone();
+        let task = self.runtime.spawn(async move { client.probe_worker(&wid).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some(format!("Probed worker {worker_id}."));
+                        app.load_agents_view_data(AgentsView::Servers, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Probe failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Probe interrupted: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn remove_worker_action(
+        &mut self,
+        worker_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let wid = worker_id.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.remove_worker(&wid).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(())) => {
+                        app.status_banner = Some(format!("Removed worker {worker_id}."));
+                        app.load_agents_view_data(AgentsView::Servers, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Remove worker failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Remove worker interrupted: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn toggle_hub_automation(
+        &mut self,
+        session_id: String,
+        automation_id: String,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let task = self.runtime.spawn(async move {
+            client
+                .control_session_automation(&session_id, &automation_id, enabled)
+                .await
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(_)) = task.await {
+                let _ = owner.update_in(cx, |app, w, cx| {
+                    app.status_banner = Some(if enabled {
+                        "Automation resumed.".into()
+                    } else {
+                        "Automation paused.".into()
+                    });
+                    app.load_agents_view_data(AgentsView::Automations, w, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn delete_hub_automation(
+        &mut self,
+        session_id: String,
+        automation_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let task = self.runtime.spawn(async move {
+            client
+                .remove_session_automation(&session_id, &automation_id)
+                .await
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            if let Ok(Ok(())) = task.await {
+                let _ = owner.update_in(cx, |app, w, cx| {
+                    app.status_banner = Some("Automation deleted.".into());
+                    app.load_agents_view_data(AgentsView::Automations, w, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn remove_worktree_action(
+        &mut self,
+        worktree_path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let task = self
+            .runtime
+            .spawn(async move { client.remove_worktree(&worktree_path).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                match res {
+                    Ok(Ok(())) => {
+                        app.status_banner = Some("Worktree removed.".into());
+                        app.load_agents_view_data(AgentsView::Worktrees, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Remove worktree failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Remove worktree interrupted: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Persists a partial configuration patch to `PATCH /api/experimental/config`.
+    pub fn patch_server_config(
+        &mut self,
+        patch: serde_json::Value,
+        ok_message: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.update_config(&dir, patch).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, _, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(_)) => app.status_banner = Some(ok_message),
+                    Ok(Err(e)) => app.status_banner = Some(format!("Config save failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Config save interrupted: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn flush_usage_reporter_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.flush_usage_reporter().await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(())) => {
+                        app.status_banner = Some("Usage reporter flushed.".into());
+                        app.load_settings_section_data(SettingsSection::Reporting, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Flush failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Flush interrupted: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn retry_usage_delivery_action(
+        &mut self,
+        delivery_id: String,
+        current_dest: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.retry_usage_delivery(&delivery_id, current_dest).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some("Usage delivery retry queued.".into());
+                        app.load_settings_section_data(SettingsSection::Reporting, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Retry delivery failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Retry delivery interrupted: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn mcp_remove_action(
+        &mut self,
+        server_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.mcp_remove(&dir, &server_name).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(())) => {
+                        app.status_banner = Some("MCP server removed.".into());
+                        app.load_settings_section_data(SettingsSection::Extensions, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("MCP remove failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("MCP remove interrupted: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn mcp_reload_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = self.active_directory(cx);
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.mcp_reload(&dir).await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(())) => {
+                        app.status_banner = Some("MCP configuration reloaded.".into());
+                        app.load_settings_section_data(SettingsSection::Extensions, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("MCP reload failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("MCP reload interrupted: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn check_plugins_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.check_plugins().await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some("Plugin update check complete.".into());
+                        app.load_settings_section_data(SettingsSection::Extensions, w, cx);
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Plugin check failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Plugin check interrupted: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn refresh_model_catalog_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let dir = self.active_directory(cx);
+        let generation = self.generation;
+        let task = self
+            .runtime
+            .spawn(async move { client.refresh_model_catalog().await });
+        cx.spawn_in(window, async move |owner, cx| {
+            let res = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                match res {
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some("Model catalog refreshed from server.".into());
+                        if !dir.is_empty() {
+                            app.load_catalog_for_directory(dir, w, cx);
+                        }
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Catalog refresh failed: {e}")),
+                    Err(e) => app.status_banner = Some(format!("Catalog refresh interrupted: {e}")),
                 }
                 cx.notify();
             });

@@ -11,8 +11,10 @@ use reddb_design_system_gpui::{
     app::Pill,
     base::{Badge, Card, MathExpression, Text, Tone},
     gpui::{
-        AnyElement, ClipboardItem, FontStyle, FontWeight, HighlightStyle, IntoElement as _,
-        ParentElement as _, SharedString, Styled as _, StyledText, UnderlineStyle, div, px,
+        AnyElement, ClipboardItem, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _,
+        IntoElement as _, MouseButton, ParentElement as _, SharedString,
+        StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText,
+        UnderlineStyle, div, px,
     },
 };
 use std::collections::HashMap;
@@ -129,6 +131,11 @@ pub fn prewarm_markdown_cache(text: &str) {
             MarkdownBlock::Paragraph(p) | MarkdownBlock::Quote(p) => {
                 let _ = parse_inline_runs_cached(p);
             }
+            MarkdownBlock::OrderedList(items) => {
+                for (_, item) in items {
+                    let _ = parse_inline_runs_cached(item);
+                }
+            }
             MarkdownBlock::BulletList(items) => {
                 for item in items {
                     let _ = parse_inline_runs_cached(item);
@@ -176,6 +183,7 @@ pub enum MarkdownBlock {
     Table { headers: Vec<String>, rows: Vec<Vec<String>> },
     Rule,
     BulletList(Vec<String>),
+    OrderedList(Vec<(usize, String)>),
     Quote(String),
     Paragraph(String),
 }
@@ -185,8 +193,9 @@ pub enum InlineRun {
     Text(String),
     Bold(String),
     Italic(String),
+    Strikethrough(String),
     Code(String),
-    Link { label: String },
+    Link { label: String, url: String },
     Math { expression: String, display: bool },
 }
 
@@ -431,7 +440,11 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
             continue;
         }
 
-        if let Some(text) = trimmed.strip_prefix("#### ") {
+        if let Some(text) = trimmed
+            .strip_prefix("###### ")
+            .or_else(|| trimmed.strip_prefix("##### "))
+            .or_else(|| trimmed.strip_prefix("#### "))
+        {
             blocks.push(MarkdownBlock::Heading {
                 level: 4,
                 text: text.trim().to_owned(),
@@ -482,10 +495,27 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
             continue;
         }
 
-        if is_list_item(trimmed).is_some() {
+        if let Some((num, _)) = parse_ordered_list_item(trimmed) {
+            let mut items = Vec::new();
+            let mut next_num = num;
+            while i < lines.len() {
+                if let Some((n, item)) = parse_ordered_list_item(lines[i].trim()) {
+                    items.push((n, item.to_owned()));
+                    next_num = n + 1;
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            let _ = next_num;
+            blocks.push(MarkdownBlock::OrderedList(items));
+            continue;
+        }
+
+        if parse_bullet_list_item(trimmed).is_some() {
             let mut items = Vec::new();
             while i < lines.len() {
-                if let Some(item) = is_list_item(lines[i].trim()) {
+                if let Some(item) = parse_bullet_list_item(lines[i].trim()) {
                     items.push(item.to_owned());
                     i += 1;
                 } else {
@@ -525,19 +555,27 @@ pub fn parse_markdown_blocks(input: &str) -> Vec<MarkdownBlock> {
     blocks
 }
 
-fn is_list_item(line: &str) -> Option<&str> {
-    if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
-        return Some(rest.trim());
-    }
+fn parse_bullet_list_item(line: &str) -> Option<&str> {
+    line.strip_prefix("- ")
+        .or_else(|| line.strip_prefix("* "))
+        .map(str::trim)
+}
+
+fn parse_ordered_list_item(line: &str) -> Option<(usize, &str)> {
     let bytes = line.as_bytes();
     let mut digits = 0;
     while digits < bytes.len() && bytes[digits].is_ascii_digit() {
         digits += 1;
     }
     if digits > 0 && bytes.get(digits) == Some(&b'.') && bytes.get(digits + 1) == Some(&b' ') {
-        return Some(line[digits + 2..].trim());
+        let num = line[..digits].parse::<usize>().unwrap_or(1);
+        return Some((num, line[digits + 2..].trim()));
     }
     None
+}
+
+fn is_list_item(line: &str) -> Option<&str> {
+    parse_bullet_list_item(line).or_else(|| parse_ordered_list_item(line).map(|(_, s)| s))
 }
 
 fn match_inline_bracket_math(src: &str) -> Option<(usize, &str)> {
@@ -619,16 +657,29 @@ pub fn parse_inline_runs(input: &str) -> Vec<InlineRun> {
             i += 1 + end_rel + 1;
             continue;
         }
+        if input[i..].starts_with("~~")
+            && let Some(end_rel) = input[i + 2..].find("~~")
+            && end_rel > 0
+        {
+            flush_text(&mut runs, &mut text_buf);
+            runs.push(InlineRun::Strikethrough(
+                input[i + 2..i + 2 + end_rel].to_owned(),
+            ));
+            i += 2 + end_rel + 2;
+            continue;
+        }
         if bytes[i] == b'['
             && let Some(close_bracket) = input[i + 1..].find("](")
             && close_bracket > 0
             && let Some(close_paren) = input[i + 1 + close_bracket + 2..].find(')')
         {
             let label = &input[i + 1..i + 1 + close_bracket];
-            if !label.contains('\n') {
+            let url = &input[i + 1 + close_bracket + 2..i + 1 + close_bracket + 2 + close_paren];
+            if !label.contains('\n') && !url.contains('\n') {
                 flush_text(&mut runs, &mut text_buf);
                 runs.push(InlineRun::Link {
                     label: label.to_owned(),
+                    url: url.trim().to_owned(),
                 });
                 i += 1 + close_bracket + 2 + close_paren + 1;
                 continue;
@@ -696,6 +747,84 @@ fn render_math_block(a: &Appearance, expression: String, display: bool) -> AnyEl
 
 fn render_inline_slice(a: &Appearance, runs: &[InlineRun], muted: bool) -> AnyElement {
     let p = a.palette();
+    let base_color = if muted {
+        p.muted.gpui()
+    } else {
+        p.ink.gpui()
+    };
+
+    // Fast path: when there are no clickable links or inline math expressions, render a single
+    // zero-entity `StyledText` run (preserves 2.2ms scroll performance).
+    let has_interactive_or_math = runs
+        .iter()
+        .any(|r| matches!(r, InlineRun::Link { .. } | InlineRun::Math { .. }));
+
+    if has_interactive_or_math {
+        let mut row = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_baseline()
+            .gap_x(px(2.))
+            .text_size(px(13.5))
+            .line_height(px(22.))
+            .text_color(base_color);
+        for (idx, run) in runs.iter().enumerate() {
+            match run {
+                InlineRun::Link { label, url } => {
+                    let href = url.clone();
+                    row = row.child(
+                        div()
+                            .id(SharedString::from(format!("md-lnk-{idx}-{href}")))
+                            .text_color(p.primary.gpui())
+                            .underline()
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                if !href.is_empty() {
+                                    cx.open_url(&href);
+                                }
+                            })
+                            .child(label.clone()),
+                    );
+                }
+                InlineRun::Math { expression, .. } => {
+                    row = row.child(MathExpression::new(a, expression.clone()).display(false));
+                }
+                InlineRun::Code(content) => {
+                    row = row.child(
+                        div()
+                            .px(px(4.))
+                            .rounded(px(4.))
+                            .bg(p.raised.gpui())
+                            .font_family(a.mono_family())
+                            .text_size(px(12.5))
+                            .text_color(p.ink.gpui())
+                            .child(content.clone()),
+                    );
+                }
+                InlineRun::Bold(content) => {
+                    row = row.child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink.gpui())
+                            .child(content.clone()),
+                    );
+                }
+                InlineRun::Italic(content) => {
+                    row = row.child(div().italic().child(content.clone()));
+                }
+                InlineRun::Strikethrough(content) => {
+                    row = row.child(div().line_through().text_color(p.muted.gpui()).child(content.clone()));
+                }
+                InlineRun::Text(text) => {
+                    if !text.is_empty() {
+                        row = row.child(text.clone());
+                    }
+                }
+            }
+        }
+        return row.into_any_element();
+    }
+
     let mut plain = String::new();
     let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
 
@@ -729,7 +858,23 @@ fn render_inline_slice(a: &Appearance, runs: &[InlineRun], muted: bool) -> AnyEl
                     },
                 ));
             }
-            InlineRun::Link { label } => {
+            InlineRun::Strikethrough(content) => {
+                let start = plain.len();
+                plain.push_str(content);
+                let end = plain.len();
+                highlights.push((
+                    start..end,
+                    HighlightStyle {
+                        color: Some(p.muted.gpui()),
+                        strikethrough: Some(StrikethroughStyle {
+                            thickness: px(1.),
+                            color: Some(p.muted.gpui()),
+                        }),
+                        ..Default::default()
+                    },
+                ));
+            }
+            InlineRun::Link { label, .. } => {
                 let start = plain.len();
                 plain.push_str(label);
                 let end = plain.len();
@@ -774,12 +919,6 @@ fn render_inline_slice(a: &Appearance, runs: &[InlineRun], muted: bool) -> AnyEl
             }
         }
     }
-
-    let base_color = if muted {
-        p.muted.gpui()
-    } else {
-        p.ink.gpui()
-    };
 
     div()
         .w_full()
@@ -936,9 +1075,12 @@ pub fn render_markdown_body_streaming(
                         },
                     ));
                 let body = div()
+                    .id(SharedString::from(format!("{id_prefix}-cb-scroll-{idx}")))
                     .w_full()
+                    .overflow_x_scroll()
                     .px(s.inset_sm())
                     .py(px(8.))
+                    .font_family(a.mono_family())
                     .text_size(px(12.5))
                     .line_height(px(19.))
                     .text_color(p.ink.gpui())
@@ -1005,6 +1147,31 @@ pub fn render_markdown_body_streaming(
             }
             MarkdownBlock::Rule => {
                 col = col.child(div().w_full().my(px(4.)).h(px(1.)).bg(p.border.gpui()));
+            }
+            MarkdownBlock::OrderedList(items) => {
+                let mut list_col = div().w_full().flex().flex_col().gap(px(4.));
+                for (num, item) in items {
+                    list_col = list_col.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_start()
+                            .gap(px(8.))
+                            .pl(px(4.))
+                            .child(
+                                Text::new(a, format!("{num}."))
+                                    .role(TextRole::Body)
+                                    .muted(true),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(render_inline_text(a, item, false)),
+                            ),
+                    );
+                }
+                col = col.child(list_col);
             }
             MarkdownBlock::BulletList(items) => {
                 let mut list_col = div().w_full().flex().flex_col().gap(px(4.));

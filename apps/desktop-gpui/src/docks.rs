@@ -645,6 +645,35 @@ impl RedcodeDesktop {
             return card.into_any_element();
         }
 
+        if is_plan
+            && let Some(plan_md) = form
+                .metadata
+                .get("plan")
+                .or_else(|| form.metadata.get("markdown"))
+                .or_else(|| form.metadata.get("body"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+        {
+            card = card.child(
+                div()
+                    .id(SharedString::from(format!("plan-md-preview-{}", form.id)))
+                    .w_full()
+                    .max_h(px(260.))
+                    .overflow_y_scroll()
+                    .rounded(a.panel_radius())
+                    .border_1()
+                    .border_color(p.border.gpui())
+                    .bg(p.sunken.gpui())
+                    .p(s.inset_sm())
+                    .child(crate::markdown::render_markdown_body_streaming(
+                        a,
+                        &format!("plan-{}", form.id),
+                        plan_md,
+                        false,
+                    )),
+            );
+        }
+
         if is_checkpoint {
             let cp = extract_checkpoint_details(form);
             if !cp.summary.trim().is_empty() {

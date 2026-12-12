@@ -2,9 +2,11 @@
 //! and icon parity with `packages/app/src/` using zero hardcoded colors.
 
 use crate::app::{
-    AttachFiles, CycleAgent, CycleAgentReverse, EnterShellMode, ExitShellMode, InterruptSession,
-    NewDraftSession, OpenSettings, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop,
-    RefreshAll, ReopenClosedTab, SendPrompt, SendPromptAlternate, ToggleAutoApprove, ToggleSidebar,
+    AttachFiles, CloseActiveTab, CycleAgent, CycleAgentReverse, EnterShellMode, ExitShellMode,
+    InterruptSession, JumpTab1, JumpTab2, JumpTab3, JumpTab4, JumpTab5, JumpTab6, JumpTab7,
+    JumpTab8, JumpTab9, NavigateBack, NavigateForward, NewDraftSession, NextTab, OpenProjectFolder,
+    OpenSettings, PrevTab, PromptHistoryNext, PromptHistoryPrev, RedcodeDesktop, RefreshAll,
+    ReopenClosedTab, SendPrompt, SendPromptAlternate, ToggleAutoApprove, ToggleSidebar,
     ToggleThreadSearch, ToggleWorkbench,
 };
 use crate::composer::{
@@ -104,6 +106,35 @@ impl Render for RedcodeDesktop {
             .on_action(cx.listener(|app, _: &ReopenClosedTab, window, cx| {
                 app.reopen_closed_tab(window, cx);
             }))
+            .on_action(cx.listener(|app, _: &CloseActiveTab, window, cx| {
+                if let Some(sid) = app.selected_session_id.clone() {
+                    app.close_tab(&sid, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &NextTab, window, cx| {
+                app.cycle_tab(1, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &PrevTab, window, cx| {
+                app.cycle_tab(-1, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &NavigateBack, window, cx| {
+                app.navigate_back(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &NavigateForward, window, cx| {
+                app.navigate_forward(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &OpenProjectFolder, window, cx| {
+                app.choose_project_folder(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &JumpTab1, window, cx| app.jump_to_tab(1, window, cx)))
+            .on_action(cx.listener(|app, _: &JumpTab2, window, cx| app.jump_to_tab(2, window, cx)))
+            .on_action(cx.listener(|app, _: &JumpTab3, window, cx| app.jump_to_tab(3, window, cx)))
+            .on_action(cx.listener(|app, _: &JumpTab4, window, cx| app.jump_to_tab(4, window, cx)))
+            .on_action(cx.listener(|app, _: &JumpTab5, window, cx| app.jump_to_tab(5, window, cx)))
+            .on_action(cx.listener(|app, _: &JumpTab6, window, cx| app.jump_to_tab(6, window, cx)))
+            .on_action(cx.listener(|app, _: &JumpTab7, window, cx| app.jump_to_tab(7, window, cx)))
+            .on_action(cx.listener(|app, _: &JumpTab8, window, cx| app.jump_to_tab(8, window, cx)))
+            .on_action(cx.listener(|app, _: &JumpTab9, window, cx| app.jump_to_tab(9, window, cx)))
             .on_action(cx.listener(|app, _: &OpenSettings, _, cx| {
                 app.toggle_settings_modal(cx);
             }))
@@ -131,7 +162,10 @@ impl Render for RedcodeDesktop {
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &InterruptSession, window, cx| {
-                if app.settings_modal_open {
+                if app.pending_delete_session_id.is_some() {
+                    app.pending_delete_session_id = None;
+                    cx.notify();
+                } else if app.settings_modal_open {
                     app.settings_modal_open = false;
                     cx.notify();
                 } else if app.recording_shortcut_id.is_some() {
@@ -209,6 +243,71 @@ impl Render for RedcodeDesktop {
                                 .child(self.render_full_settings_page(&a, cx)),
                         ),
                 )
+            })
+            .when_some(self.pending_delete_session_id.clone(), |root, del_sid| {
+                let del_entity = cx.entity().downgrade();
+                let del_title = self
+                    .sessions
+                    .iter()
+                    .find(|s| s.id == del_sid)
+                    .map(session_display_title)
+                    .unwrap_or_else(|| del_sid.clone());
+                let sid_confirm = del_sid.clone();
+                root.child(
+                    Dialog::new(&a, "redcode-delete-session-dialog", "Delete Session?")
+                        .size(DialogSize::Small)
+                        .open(true)
+                        .on_open_change(move |open, _, cx| {
+                            if !*open {
+                                let _ = del_entity.update(cx, |app, cx| {
+                                    app.pending_delete_session_id = None;
+                                    cx.notify();
+                                });
+                            }
+                        })
+                        .content(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap(a.spatial().gap_md())
+                                .child(Text::new(
+                                    &a,
+                                    format!(
+                                        "Permanently delete \"{del_title}\"? This removes the conversation history and cannot be undone."
+                                    ),
+                                ))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .justify_end()
+                                        .gap(a.spatial().gap_sm())
+                                        .child(
+                                            Button::new(&a, "del-ses-cancel", "Cancel")
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ControlSize::Sm)
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.pending_delete_session_id = None;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new(&a, "del-ses-confirm", "Delete Permanently")
+                                                .variant(ButtonVariant::Primary)
+                                                .size(ControlSize::Sm)
+                                                .on_click(cx.listener(move |app, _, window, cx| {
+                                                    app.pending_delete_session_id = None;
+                                                    app.delete_session(
+                                                        sid_confirm.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })),
+                                        ),
+                                ),
+                        ),
+                )
             });
         if let Some(t0) = perf_t0 {
             live_perf::emit(format!(
@@ -273,6 +372,9 @@ impl RedcodeDesktop {
             let sid_select = id.clone();
             let sid_close = id.clone();
 
+            let sid_mid_close = id.clone();
+            let pinned = self.is_session_pinned(id);
+
             tab_strip = tab_strip.child(
                 div()
                     .h(px(28.))
@@ -294,6 +396,12 @@ impl RedcodeDesktop {
                     .flex()
                     .items_center()
                     .gap(px(2.))
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |app, _, window, cx| {
+                            app.close_tab(&sid_mid_close, window, cx);
+                        }),
+                    )
                     .child(
                         KitButton::new(SharedString::from(format!("tb-tab-{idx}")))
                             .ghost()
@@ -337,7 +445,11 @@ impl RedcodeDesktop {
                                                     } else {
                                                         p.muted.gpui()
                                                     })
-                                                    .child(proj_mono),
+                                                    .child(if pinned {
+                                                        "★".to_owned()
+                                                    } else {
+                                                        proj_mono
+                                                    }),
                                             ),
                                     )
                                     .when(busy, |row| {
@@ -370,27 +482,42 @@ impl RedcodeDesktop {
                                     ),
                             ),
                     )
-                    .when(active, |row| {
-                        row.child(
-                            KitButton::new(SharedString::from(format!("tb-tab-close-{idx}")))
-                                .ghost()
-                                .compact()
-                                .with_size(Size::XSmall)
-                                .size(px(18.))
-                                .p_0()
-                                .rounded(a.radius())
-                                .text_color(p.muted.gpui())
-                                .accessibility_label("Close tab")
-                                .tooltip("Close tab")
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    cx.stop_propagation();
-                                    app.close_tab(&sid_close, window, cx);
-                                }))
-                                .child(RcIcon::Close.render(px(11.))),
-                        )
-                    }),
+                    .child(
+                        KitButton::new(SharedString::from(format!("tb-tab-close-{idx}")))
+                            .ghost()
+                            .compact()
+                            .with_size(Size::XSmall)
+                            .size(px(18.))
+                            .p_0()
+                            .rounded(a.radius())
+                            .text_color(p.muted.gpui())
+                            .accessibility_label("Close tab")
+                            .tooltip("Close tab (Ctrl+W)")
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                cx.stop_propagation();
+                                app.close_tab(&sid_close, window, cx);
+                            }))
+                            .child(RcIcon::Close.render(px(11.))),
+                    ),
             );
         }
+
+        let closed_for_menu = self.closed_tabs.clone();
+        let sessions_for_closed: Vec<(String, String)> = closed_for_menu
+            .iter()
+            .rev()
+            .take(10)
+            .map(|cid| {
+                let lbl = self
+                    .sessions
+                    .iter()
+                    .find(|s| &s.id == cid)
+                    .map(|s| truncate_chars(&session_display_title(s), 30))
+                    .unwrap_or_else(|| cid.clone());
+                (cid.clone(), lbl)
+            })
+            .collect();
+        let weak_closed = cx.entity().downgrade();
 
         tab_strip = tab_strip
             .child(icon_button(
@@ -404,17 +531,36 @@ impl RedcodeDesktop {
                     app.open_new_session_draft(window, cx);
                 }),
             ))
-            .when(!self.closed_tabs.is_empty(), |row| {
-                row.child(icon_button(
+            .when(!sessions_for_closed.is_empty(), |row| {
+                let items_src = sessions_for_closed.clone();
+                let w = weak_closed.clone();
+                row.child(ghost_icon_dropdown_lazy(
                     a,
                     "tb-reopen-tab",
                     RcIcon::ChevronDown,
-                    "Reopen recently closed tab (Ctrl+Shift+T)",
-                    false,
-                    false,
-                    cx.listener(|app, _, window, cx| {
-                        app.reopen_closed_tab(window, cx);
-                    }),
+                    "Recently closed tabs (Ctrl+Shift+T)",
+                    Anchor::TopRight,
+                    move |_, _| {
+                        let mut menu = vec![GhostMenuItem::new("Reopen Latest (Ctrl+Shift+T)", {
+                            let w_ref = w.clone();
+                            move |window, cx| {
+                                let _ = w_ref.update(cx, |app, cx| {
+                                    app.reopen_closed_tab(window, cx);
+                                });
+                            }
+                        })];
+                        for (cid, lbl) in &items_src {
+                            let id_open = cid.clone();
+                            let w_ref = w.clone();
+                            menu.push(GhostMenuItem::new(lbl.clone(), move |window, cx| {
+                                let _ = w_ref.update(cx, |app, cx| {
+                                    app.closed_tabs.retain(|x| x != &id_open);
+                                    app.select_session(id_open.clone(), window, cx);
+                                });
+                            }));
+                        }
+                        menu
+                    },
                 ))
             });
 
@@ -2379,6 +2525,21 @@ impl RedcodeDesktop {
                                                 });
                                             }
                                         }),
+                                        GhostMenuItem::new(
+                                            "Pin / Unpin Session",
+                                            {
+                                                let w_ref = weak.clone();
+                                                let sid_pin = sid_for_menu.clone();
+                                                move |_, cx| {
+                                                    let _ = w_ref.update(cx, |app, cx| {
+                                                        app.toggle_pin_session(
+                                                            sid_pin.clone(),
+                                                            cx,
+                                                        );
+                                                    });
+                                                }
+                                            },
+                                        ),
                                         GhostMenuItem::new("Archive Session", {
                                             let w_ref = weak.clone();
                                             move |w, cx| {
@@ -2387,11 +2548,14 @@ impl RedcodeDesktop {
                                                 });
                                             }
                                         }),
-                                        GhostMenuItem::new("Delete Session", {
+                                        GhostMenuItem::new("Delete Session…", {
                                             let w_ref = weak.clone();
-                                            move |w, cx| {
+                                            move |_, cx| {
                                                 let _ = w_ref.update(cx, |app, cx| {
-                                                    app.delete_session(sid_delete.clone(), w, cx);
+                                                    app.request_delete_session(
+                                                        sid_delete.clone(),
+                                                        cx,
+                                                    );
                                                 });
                                             }
                                         }),

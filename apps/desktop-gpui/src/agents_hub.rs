@@ -16,16 +16,19 @@ use redcode_app::util::monitor_label::{MonitorDescriptor, monitor_label};
 use redcode_app::util::redact::{redact, redact_deep, redact_urls};
 use redcode_client::PermissionReply;
 use reddb_design_system_gpui::{
-    Appearance, ControlSize, TextRole,
+    Appearance, ControlSize, SeriesRole, TextRole,
     app::{
         ActivityFeed, ActivityItem, EntityJourney, PageHeading, Pill, PropertyPanel,
         SidebarNavigation, TaskCard, TaskList, UsageMeter,
     },
     base::{
         Badge, Button, ButtonVariant, Card, CardPadding, CodeBlock, EmptyState, Eyebrow, Heading,
-        Progress, StatusIndicator, Switch, Text, Tone,
+        Progress, RadialProgress, StatusIndicator, Switch, Text, ToggleGroup, ToggleOption, Tone,
     },
-    data::{BarCategory, BarChart, KpiCard, MetricStrip},
+    data::{
+        BarCategory, BarChart, BreakdownBar, BreakdownItem, ChartSize, CompositeChart, KpiCard,
+        MetricStrip, Sparkline, SparklineVariant, TimeSeries, TimeSeriesDataset, TimeSeriesPoint,
+    },
     gpui::{
         component::{
             Selectable as _, Sizable as _, Size,
@@ -858,6 +861,13 @@ impl RedcodeDesktop {
                     "error" | "failed" => Tone::Danger,
                     _ => Tone::Info,
                 };
+                let is_enabled = auto.enabled != Some(false) && status_text != "paused";
+                let aid_toggle = auto.id.clone();
+                let aid_del = auto.id.clone();
+                let auto_sid = auto
+                    .session_id
+                    .clone()
+                    .or_else(|| self.selected_session_id.clone());
                 root = root.child(
                     Card::new(a).padding(CardPadding::Sm).child(
                         div()
@@ -895,7 +905,58 @@ impl RedcodeDesktop {
                                             status_text.to_owned(),
                                         )
                                         .tone(tone),
-                                    ),
+                                    )
+                                    .when_some(auto_sid.clone(), |row, sid_tog| {
+                                        row.child(
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("auto-tog-{idx}")),
+                                                if is_enabled { "Pause" } else { "Resume" },
+                                            )
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.toggle_hub_automation(
+                                                    sid_tog.clone(),
+                                                    aid_toggle.clone(),
+                                                    !is_enabled,
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                        )
+                                    })
+                                    .when_some(auto_sid.clone(), |row, sid_del| {
+                                        row.child(icon_button(
+                                            a,
+                                            SharedString::from(format!("auto-del-{idx}")),
+                                            RcIcon::Trash,
+                                            "Delete automation",
+                                            false,
+                                            false,
+                                            cx.listener(move |app, _, window, cx| {
+                                                app.delete_hub_automation(
+                                                    sid_del.clone(),
+                                                    aid_del.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }),
+                                        ))
+                                    })
+                                    .when_some(auto_sid, |row, sid_go| {
+                                        row.child(icon_button(
+                                            a,
+                                            SharedString::from(format!("auto-go-{idx}")),
+                                            RcIcon::ArrowRight,
+                                            "Open session",
+                                            false,
+                                            false,
+                                            cx.listener(move |app, _, window, cx| {
+                                                app.select_session(sid_go.clone(), window, cx);
+                                            }),
+                                        ))
+                                    }),
                             ),
                     ),
                 );
@@ -1002,6 +1063,9 @@ impl RedcodeDesktop {
                 let rid = perm.id.clone();
                 let rid_deny = rid.clone();
                 let sid_deny = sid.clone();
+                let rid_always = rid.clone();
+                let sid_always = sid.clone();
+                let is_protected = crate::state::is_protected_permission(perm);
                 let detail = match perm.message.as_deref() {
                     Some(msg) => sanitize_text(msg),
                     None => sanitize_text(&perm.resources.join(", ")),
@@ -1020,12 +1084,28 @@ impl RedcodeDesktop {
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        Text::new(
-                                            a,
-                                            format!("Permission · {}", sanitize_text(&perm.action)),
-                                        )
-                                        .role(TextRole::Body)
-                                        .medium(true),
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                Text::new(
+                                                    a,
+                                                    format!("Permission · {}", sanitize_text(&perm.action)),
+                                                )
+                                                .role(TextRole::Body)
+                                                .medium(true),
+                                            )
+                                            .when(is_protected, |r| {
+                                                r.child(
+                                                    Badge::new(
+                                                        a,
+                                                        SharedString::from(format!("ibx-prot-{}", perm.id)),
+                                                        "Protected",
+                                                    )
+                                                    .tone(Tone::Warning),
+                                                )
+                                            }),
                                     )
                                     .child(Text::new(a, detail).role(TextRole::Caption).muted(true)),
                             )
@@ -1038,7 +1118,7 @@ impl RedcodeDesktop {
                                         Button::new(
                                             a,
                                             SharedString::from(format!("ibx-ok-{}", perm.id)),
-                                            "Approve",
+                                            "Once",
                                         )
                                         .variant(ButtonVariant::Primary)
                                         .size(ControlSize::Sm)
@@ -1052,6 +1132,26 @@ impl RedcodeDesktop {
                                             );
                                         })),
                                     )
+                                    .when(!is_protected, |row| {
+                                        row.child(
+                                            Button::new(
+                                                a,
+                                                SharedString::from(format!("ibx-alw-{}", perm.id)),
+                                                "Always",
+                                            )
+                                            .variant(ButtonVariant::Secondary)
+                                            .size(ControlSize::Sm)
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                app.reply_permission_for_session(
+                                                    sid_always.clone(),
+                                                    rid_always.clone(),
+                                                    PermissionReply::Always,
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                        )
+                                    })
                                     .child(
                                         Button::new(
                                             a,
@@ -1355,25 +1455,72 @@ impl RedcodeDesktop {
         root.into_any_element()
     }
 
-    // ---------- 6. usage (BarChart + KpiCard + MetricStrip + UsageMeter) ----------
+    // ---------- 6. usage (Period Filter + BreakdownBar + Activity & Cost BarCharts + Sparklines) ----------
     fn render_agents_usage(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
         let total_cost: f64 = self.sessions.iter().filter_map(|ses| ses.cost).sum();
-        let total_tokens: f64 = self
+        let input_tokens: f64 = self
             .sessions
             .iter()
-            .filter_map(|ses| ses.tokens.as_ref().map(|t| t.total()))
+            .filter_map(|ses| ses.tokens.as_ref().map(|t| t.input))
+            .sum();
+        let output_only_tokens: f64 = self
+            .sessions
+            .iter()
+            .filter_map(|ses| ses.tokens.as_ref().map(|t| t.output))
+            .sum();
+        let reasoning_tokens: f64 = self
+            .sessions
+            .iter()
+            .filter_map(|ses| ses.tokens.as_ref().map(|t| t.reasoning))
             .sum();
         let cache_read_tokens: f64 = self
             .sessions
             .iter()
             .filter_map(|ses| ses.tokens.as_ref().map(|t| t.cache.read))
             .sum();
-        let output_tokens: f64 = self
+        let cache_write_tokens: f64 = self
             .sessions
             .iter()
-            .filter_map(|ses| ses.tokens.as_ref().map(|t| t.output + t.reasoning))
+            .filter_map(|ses| ses.tokens.as_ref().map(|t| t.cache.write))
             .sum();
+        let total_tokens = input_tokens
+            + output_only_tokens
+            + reasoning_tokens
+            + cache_read_tokens
+            + cache_write_tokens;
+        let output_tokens = output_only_tokens + reasoning_tokens;
+
+        let stats_root = self
+            .session_stats
+            .as_ref()
+            .map(|v| v.get("data").unwrap_or(v));
+        let daily_steps_bars: Vec<BarCategory> = stats_root
+            .and_then(|v| v.get("activity").and_then(Value::as_array))
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|pt| {
+                        let date = pt.get("date").and_then(Value::as_str)?;
+                        let lbl = if date.len() >= 10 { &date[5..10] } else { date };
+                        let steps = pt.get("steps").and_then(Value::as_f64).unwrap_or(0.0);
+                        Some(BarCategory::new(lbl.to_owned(), steps))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let daily_cost_spark: Vec<f64> = stats_root
+            .and_then(|v| v.get("activity").and_then(Value::as_array))
+            .map(|arr| {
+                arr.iter()
+                    .map(|pt| {
+                        pt.get("cost")
+                            .or_else(|| pt.get("steps"))
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let categories: Vec<BarCategory> = self
             .sessions
@@ -1388,6 +1535,28 @@ impl RedcodeDesktop {
             })
             .collect();
 
+        let token_mix_items = vec![
+            BreakdownItem::new("tok-in", "Input", input_tokens).series(SeriesRole::One),
+            BreakdownItem::new("tok-out", "Output", output_only_tokens).series(SeriesRole::Two),
+            BreakdownItem::new("tok-reas", "Reasoning", reasoning_tokens).series(SeriesRole::Three),
+            BreakdownItem::new("tok-cr", "Cache Read", cache_read_tokens).series(SeriesRole::Four),
+            BreakdownItem::new("tok-cw", "Cache Write", cache_write_tokens).series(SeriesRole::Five),
+        ];
+
+        let mut cost_kpi = KpiCard::new(a, "kpi-cost", "Session Spend", format!("${total_cost:.2}"));
+        if daily_cost_spark.len() > 1 {
+            cost_kpi = cost_kpi.sparkline(
+                Sparkline::new(
+                    a,
+                    "usage-cost-spark",
+                    "Daily activity trend",
+                    daily_cost_spark.iter().copied(),
+                )
+                .variant(SparklineVariant::Area)
+                .series(SeriesRole::One),
+            );
+        }
+
         let mut root = div()
             .max_w(px(960.))
             .flex()
@@ -1396,7 +1565,28 @@ impl RedcodeDesktop {
             .child(
                 PageHeading::new(a, "Usage & Cost Analytics")
                     .eyebrow("EXECUTION")
-                    .description("Real-time session spend, token volume, and daemon statistics.")
+                    .description("Real-time session spend, token mix, daily steps, and daemon statistics.")
+                    .action(
+                        ToggleGroup::new(
+                            a,
+                            "usage-period-toggle",
+                            "Usage period",
+                            [
+                                ToggleOption::new("last_7d", "7d"),
+                                ToggleOption::new("last_30d", "30d"),
+                                ToggleOption::new("all", "All"),
+                            ],
+                        )
+                        .value(self.home_period)
+                        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
+                            let next: &'static str = match val.as_ref() {
+                                "last_7d" => "last_7d",
+                                "last_30d" => "last_30d",
+                                _ => "all",
+                            };
+                            app.set_home_period(next, window, cx);
+                        })),
+                    )
                     .action(icon_button(
                         a,
                         "btn-refresh-usage",
@@ -1405,18 +1595,13 @@ impl RedcodeDesktop {
                         false,
                         false,
                         cx.listener(|app, _, window, cx| {
-                            app.load_agents_view_data(AgentsView::Usage, window, cx);
+                            app.load_home_data(window, cx);
                         }),
                     )),
             )
             .child(
                 MetricStrip::new(a, "usage-metrics", "Usage summary")
-                    .child(KpiCard::new(
-                        a,
-                        "kpi-cost",
-                        "Session Spend",
-                        format!("${total_cost:.2}"),
-                    ))
+                    .child(cost_kpi)
                     .child(KpiCard::new(
                         a,
                         "kpi-toks",
@@ -1432,7 +1617,19 @@ impl RedcodeDesktop {
             )
             .child(
                 Card::new(a)
-                    .child(Eyebrow::new(a, "Token Efficiency"))
+                    .child(Eyebrow::new(a, "Token Mix & Efficiency"))
+                    .when(total_tokens > 0.0, |card| {
+                        if let Ok(bar) = BreakdownBar::new(
+                            a,
+                            "usage-token-mix-bar",
+                            "Token mix breakdown",
+                            token_mix_items,
+                        ) {
+                            card.child(bar)
+                        } else {
+                            card
+                        }
+                    })
                     .child(
                         UsageMeter::new(
                             a,
@@ -1462,6 +1659,21 @@ impl RedcodeDesktop {
                         )),
                     ),
             );
+
+        if !daily_steps_bars.is_empty() {
+            root = root.child(
+                Card::new(a).child(
+                    BarChart::new(
+                        a,
+                        "usage-daily-steps-chart",
+                        "Daily Activity (Steps)",
+                        daily_steps_bars,
+                    )
+                    .size(ChartSize::Small)
+                    .series(SeriesRole::Two),
+                ),
+            );
+        }
 
         if !categories.is_empty() {
             root = root.child(Card::new(a).child(BarChart::new(
@@ -1824,8 +2036,11 @@ impl RedcodeDesktop {
                         .description("Generate a tunnel invite above to attach a remote worker."),
                 );
             }
-            for w in &snap.workers {
-                let wid = sanitize_text(w.worker.id());
+            for (w_idx, w) in snap.workers.iter().enumerate() {
+                let raw_wid = w.worker.id().to_owned();
+                let wid_probe = raw_wid.clone();
+                let wid_rm = raw_wid.clone();
+                let wid = sanitize_text(&raw_wid);
                 let address = sanitize_text(&w.worker.display_address());
                 root = root.child(
                     Card::new(a).padding(CardPadding::Sm).child(
@@ -1864,7 +2079,34 @@ impl RedcodeDesktop {
                                                 Tone::Warning
                                             },
                                         ),
-                                    ),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("wrk-probe-{w_idx}")),
+                                            "Probe",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.probe_worker_action(
+                                                wid_probe.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    )
+                                    .child(icon_button(
+                                        a,
+                                        SharedString::from(format!("wrk-rm-{w_idx}")),
+                                        RcIcon::Trash,
+                                        "Remove worker",
+                                        false,
+                                        false,
+                                        cx.listener(move |app, _, window, cx| {
+                                            app.remove_worker_action(wid_rm.clone(), window, cx);
+                                        }),
+                                    )),
                             ),
                     ),
                 );
@@ -1921,43 +2163,138 @@ impl RedcodeDesktop {
             );
 
         if let Some(ref res) = self.host_resources {
-            let cpu_pct = extract_percent_metric(
-                res,
-                &[
-                    &["cpuPercent"],
-                    &["cpu_percent"],
-                    &["cpu", "percent"],
-                    &["cpu", "usage"],
-                ],
-            );
-            let mem_pct = extract_percent_metric(
-                res,
-                &[
-                    &["memoryPercent"],
-                    &["memory_percent"],
-                    &["memory", "percent"],
-                    &["ram", "percent"],
-                ],
-            );
-            if cpu_pct.is_some() || mem_pct.is_some() {
-                let mut meter_card =
-                    Card::new(a).child(Eyebrow::new(a, "Live Resource Utilization"));
-                if let Some(cpu) = cpu_pct {
-                    meter_card = meter_card.child(
-                        UsageMeter::new(a, "host-cpu-meter", "CPU Utilization", cpu, 100.0)
-                            .summary(format!("{cpu:.1}%")),
-                    );
-                }
-                if let Some(mem) = mem_pct {
-                    meter_card = meter_card.child(
-                        UsageMeter::new(a, "host-mem-meter", "Memory Utilization", mem, 100.0)
-                            .summary(format!("{mem:.1}%")),
-                    );
-                }
-                root = root.child(meter_card);
+            let (cpu_pct, host_used, host_total) = crate::app_actions::parse_host_resources(res);
+            let mem_pct = match (host_used, host_total) {
+                (Some(u), Some(t)) if t > 0.0 => Some((u / t) * 100.0),
+                _ => extract_percent_metric(
+                    res,
+                    &[&["memoryPercent"], &["memory", "percent"]],
+                ),
+            };
+            let mut gauges = div().flex().flex_wrap().items_center().gap(s.gap_lg());
+            if let Some(cpu) = cpu_pct {
+                gauges = gauges.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(s.gap_sm())
+                        .child(
+                            RadialProgress::new(a, "hosts-cpu-ring", "Host CPU", Some(cpu as f32))
+                                .tone(if cpu > 80.0 {
+                                    Tone::Warning
+                                } else {
+                                    Tone::Success
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(Text::new(a, "Host CPU").role(TextRole::Body).medium(true))
+                                .child(
+                                    Text::new(a, format!("{cpu:.1}% utilization"))
+                                        .role(TextRole::Caption)
+                                        .muted(true),
+                                ),
+                        ),
+                );
             }
-            root = root.child(
-                CodeBlock::new(a, "host-res-json", sanitize_json_pretty(res, 5000))
+            if let Some(mem) = mem_pct {
+                gauges = gauges.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(s.gap_sm())
+                        .child(
+                            RadialProgress::new(a, "hosts-ram-ring", "Host RAM", Some(mem as f32))
+                                .tone(if mem > 85.0 { Tone::Warning } else { Tone::Info }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(Text::new(a, "Host RAM").role(TextRole::Body).medium(true))
+                                .child(
+                                    Text::new(
+                                        a,
+                                        match (host_used, host_total) {
+                                            (Some(u), Some(t)) => format!(
+                                                "{} / {}",
+                                                format_bytes(u as u64),
+                                                format_bytes(t as u64)
+                                            ),
+                                            _ => format!("{mem:.1}%"),
+                                        },
+                                    )
+                                    .role(TextRole::Caption)
+                                    .muted(true),
+                                ),
+                        ),
+                );
+            }
+
+            let mut hist_chart = CompositeChart::new(a)
+                .title("Live Host & Server Resources (5s stream)")
+                .series("Host RAM (GiB)", Tone::Info)
+                .series("Server RSS (GiB)", Tone::Success)
+                .series("CPU (%)", Tone::Warning)
+                .child(gauges);
+            if self.resource_history.len() > 1 {
+                let host_pts: Vec<TimeSeriesPoint> = self
+                    .resource_history
+                    .iter()
+                    .map(|pt| TimeSeriesPoint::new(pt.ts_ms, pt.host_mem_gib))
+                    .collect();
+                let srv_pts: Vec<TimeSeriesPoint> = self
+                    .resource_history
+                    .iter()
+                    .map(|pt| TimeSeriesPoint::new(pt.ts_ms, pt.server_mem_gib))
+                    .collect();
+                let cpu_pts: Vec<TimeSeriesPoint> = self
+                    .resource_history
+                    .iter()
+                    .map(|pt| TimeSeriesPoint::new(pt.ts_ms, pt.cpu_pct))
+                    .collect();
+                hist_chart = hist_chart.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .gap(s.gap_md())
+                        .child(
+                            div().flex_1().min_w(px(260.)).child(
+                                TimeSeries::new(
+                                    a,
+                                    "hosts-mem-ts",
+                                    "Memory (GiB)",
+                                    [
+                                        TimeSeriesDataset::new("Host RAM", host_pts)
+                                            .series(SeriesRole::One),
+                                        TimeSeriesDataset::new("Server RSS", srv_pts)
+                                            .series(SeriesRole::Two),
+                                    ],
+                                )
+                                .size(ChartSize::Small)
+                                .area(true),
+                            ),
+                        )
+                        .child(
+                            div().flex_1().min_w(px(260.)).child(
+                                TimeSeries::new(
+                                    a,
+                                    "hosts-cpu-ts",
+                                    "CPU (%)",
+                                    [TimeSeriesDataset::new("CPU %", cpu_pts)
+                                        .series(SeriesRole::Three)],
+                                )
+                                .size(ChartSize::Small)
+                                .area(true),
+                            ),
+                        ),
+                );
+            }
+            root = root.child(hist_chart).child(
+                CodeBlock::new(a, "host-res-json", sanitize_json_pretty(res, 4000))
                     .language("json"),
             );
         } else {
@@ -1992,11 +2329,27 @@ impl RedcodeDesktop {
                         "Inspect server heap telemetry and trigger redacted diagnostic captures.",
                     )
                     .action(
-                        Button::new(a, "btn-start-memcap", "Start Memory Capture")
+                        Button::new(a, "btn-start-memcap-samples", "Samples")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.start_memory_capture_kind("samples", window, cx);
+                            })),
+                    )
+                    .action(
+                        Button::new(a, "btn-start-memcap-cpu", "CPU Profile")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.start_memory_capture_kind("cpu", window, cx);
+                            })),
+                    )
+                    .action(
+                        Button::new(a, "btn-start-memcap", "Heap Snapshot")
                             .variant(ButtonVariant::Primary)
                             .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, window, cx| {
-                                app.start_memory_capture_action(window, cx);
+                                app.start_memory_capture_kind("heap", window, cx);
                             })),
                     )
                     .action(icon_button(
@@ -2044,6 +2397,10 @@ impl RedcodeDesktop {
                 _ => Tone::Neutral,
             };
 
+            let cap_id_cancel = cap.id.clone();
+            let cap_id_del = cap.id.clone();
+            let is_running_cap = matches!(status_str.as_str(), "running" | "capturing");
+
             root = root.child(
                 Card::new(a).padding(CardPadding::Sm).child(
                     div()
@@ -2085,7 +2442,40 @@ impl RedcodeDesktop {
                                         status_str,
                                     )
                                     .tone(tone),
-                                ),
+                                )
+                                .when(is_running_cap, |row| {
+                                    row.child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("mcap-stop-{idx}")),
+                                            "Cancel",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.cancel_memory_capture_action(
+                                                cap_id_cancel.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    )
+                                })
+                                .child(icon_button(
+                                    a,
+                                    SharedString::from(format!("mcap-del-{idx}")),
+                                    RcIcon::Trash,
+                                    "Delete capture",
+                                    false,
+                                    false,
+                                    cx.listener(move |app, _, window, cx| {
+                                        app.delete_memory_capture_action(
+                                            cap_id_del.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                                )),
                         ),
                 ),
             );

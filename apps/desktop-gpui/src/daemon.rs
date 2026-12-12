@@ -14,14 +14,16 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 
 /// Resolves the `redcode` CLI executable in priority order:
-/// 1. `REDCODE_BIN` environment variable
-/// 2. Sibling `redcode.exe` / `redcode` next to the current desktop executable
+/// 1. `REDCODE_DESKTOP_CLI` or `REDCODE_BIN` environment variable
+/// 2. Sibling `redcode.exe` / `redcode` next to or one folder above the current desktop executable
 /// 3. First matching executable on `PATH`
 fn resolve_daemon_binary() -> Result<PathBuf, String> {
-    if let Ok(bin) = std::env::var("REDCODE_BIN") {
-        let trimmed = bin.trim();
-        if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed));
+    for var in ["REDCODE_DESKTOP_CLI", "REDCODE_BIN"] {
+        if let Ok(bin) = std::env::var(var) {
+            let trimmed = bin.trim();
+            if !trimmed.is_empty() {
+                return Ok(PathBuf::from(trimmed));
+            }
         }
     }
 
@@ -34,10 +36,12 @@ fn resolve_daemon_binary() -> Result<PathBuf, String> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        for name in names {
-            let sibling = dir.join(name);
-            if sibling.is_file() {
-                return Ok(sibling);
+        for d in [Some(dir), dir.parent()].into_iter().flatten() {
+            for name in names {
+                let sibling = d.join(name);
+                if sibling.is_file() {
+                    return Ok(sibling);
+                }
             }
         }
     }
@@ -62,7 +66,7 @@ fn resolve_daemon_binary() -> Result<PathBuf, String> {
 fn spawn_local_daemon_child() -> Result<Child, String> {
     let binary = resolve_daemon_binary()?;
     let mut cmd = Command::new(&binary);
-    cmd.args(["serve", "--service"])
+    cmd.args(["service", "start"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -70,12 +74,51 @@ fn spawn_local_daemon_child() -> Result<Child, String> {
     {
         cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
     }
-    cmd.spawn().map_err(|err| {
+    if let Ok(child) = cmd.spawn() {
+        return Ok(child);
+    }
+    let mut fallback = Command::new(&binary);
+    fallback
+        .args(["serve", "--service"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        fallback.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+    }
+    fallback.spawn().map_err(|err| {
         format!(
-            "Could not launch `{}` (`serve --service`): {err}",
+            "Could not launch `{}` (`service start` / `serve --service`): {err}",
             binary.display()
         )
     })
+}
+
+/// Stops the local Redcode background service via `redcode service stop`.
+pub async fn stop_local_daemon() -> Result<(), String> {
+    let binary = resolve_daemon_binary()?;
+    tokio::task::spawn_blocking(move || {
+        let mut cmd = Command::new(&binary);
+        cmd.args(["service", "stop"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let status = cmd
+            .status()
+            .map_err(|err| format!("Failed to invoke `redcode service stop`: {err}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("`redcode service stop` exited with {status}"))
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Spawns `redcode serve --service` in the background (detached from the GPUI desktop process).

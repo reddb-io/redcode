@@ -296,6 +296,7 @@ mod tests {
         let ep = Endpoint::new("http://127.0.0.1:35555", None);
         let ws = build_pty_ws_url(&ep, "pty_1", "tok_abc", r"C:\Users\filip\repo");
         assert!(ws.starts_with("ws://127.0.0.1:35555/api/pty/pty_1/connect?"));
+        assert!(ws.contains("location%5Bdirectory%5D="));
         assert!(ws.contains("ticket=tok_abc"));
         assert_eq!(strip_ansi_escapes("\x1b[32mOK\x1b[0m\r\nDone"), "OK\nDone");
     }

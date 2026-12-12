@@ -845,23 +845,28 @@ impl RedcodeDesktop {
             }),
         )
         .value(shell_selected)
-        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
             let root = app.server_config.get_or_insert_with(|| json!({}));
             if !root.is_object() {
                 *root = json!({});
             }
-            if let Some(obj) = root.as_object_mut() {
-                if val.as_ref() == "auto" || val.is_empty() {
+            let patch = if val.as_ref() == "auto" || val.is_empty() {
+                if let Some(obj) = root.as_object_mut() {
                     obj.remove("shell");
-                } else {
+                }
+                json!({ "shell": Value::Null })
+            } else {
+                if let Some(obj) = root.as_object_mut() {
                     obj.insert("shell".to_owned(), Value::String(val.to_string()));
                 }
-            }
-            app.status_banner = Some(if val.as_ref() == "auto" || val.is_empty() {
-                "Default shell set to Auto (system default).".into()
+                json!({ "shell": val.as_ref() })
+            };
+            let ok_msg = if val.as_ref() == "auto" || val.is_empty() {
+                "Default shell saved to Auto (system default).".to_owned()
             } else {
-                format!("Default shell preference set to `{val}`.")
-            });
+                format!("Default shell saved as `{val}`.")
+            };
+            app.patch_server_config(patch, ok_msg, window, cx);
             cx.notify();
         }));
 
@@ -1118,14 +1123,25 @@ impl RedcodeDesktop {
                 .map(|p| ToggleOption::new(voice_provider_id(p), voice_provider_label(p))),
         )
         .value(voice_provider_id(provider))
-        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
             let next_provider = voice_provider_from_id(val.as_ref());
             update_voice_config(&mut app.server_config, next_provider, VoiceMode::Batch);
-            app.status_banner = Some(format!(
-                "Voice provider set to {} (default model: {}).",
-                voice_provider_label(next_provider),
-                default_model_for_provider(next_provider)
-            ));
+            let voice_patch = app
+                .server_config
+                .as_ref()
+                .and_then(|c| c.get("voice"))
+                .cloned()
+                .unwrap_or_else(|| json!({ "provider": voice_provider_id(next_provider), "mode": "batch" }));
+            app.patch_server_config(
+                json!({ "voice": voice_patch }),
+                format!(
+                    "Voice provider saved as {} (default model: {}).",
+                    voice_provider_label(next_provider),
+                    default_model_for_provider(next_provider)
+                ),
+                window,
+                cx,
+            );
             cx.notify();
         }));
 
@@ -1143,13 +1159,25 @@ impl RedcodeDesktop {
             ],
         )
         .value(mode_val)
-        .on_change(cx.listener(|app, val: &SharedString, _, cx| {
+        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
             let current_provider = active_voice_provider(app.server_config.as_ref());
             let next_mode = match val.as_ref() {
                 "realtime" => VoiceMode::Realtime,
                 _ => VoiceMode::Batch,
             };
             update_voice_config(&mut app.server_config, current_provider, next_mode);
+            let voice_patch = app
+                .server_config
+                .as_ref()
+                .and_then(|c| c.get("voice"))
+                .cloned()
+                .unwrap_or_else(|| json!({ "mode": val.as_ref() }));
+            app.patch_server_config(
+                json!({ "voice": voice_patch }),
+                format!("Voice transcription mode saved ({val})."),
+                window,
+                cx,
+            );
             cx.notify();
         }));
 
@@ -1777,16 +1805,45 @@ impl RedcodeDesktop {
                                     ),
                             )
                             .child(
-                                Button::new(
-                                    a,
-                                    SharedString::from(format!("ws-new-ses-{idx}")),
-                                    "New Session",
-                                )
-                                .variant(ButtonVariant::Secondary)
-                                .size(ControlSize::Sm)
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    app.create_session_in(Some(wt_path.clone()), None, window, cx);
-                                })),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("ws-new-ses-{idx}")),
+                                            "New Session",
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.create_session_in(
+                                                Some(wt_path.clone()),
+                                                None,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    )
+                                    .when(wt.primary != Some(true), |row| {
+                                        let rm_path = wt.path.clone();
+                                        row.child(icon_button(
+                                            a,
+                                            SharedString::from(format!("ws-rm-wt-{idx}")),
+                                            RcIcon::Trash,
+                                            "Remove worktree",
+                                            false,
+                                            false,
+                                            cx.listener(move |app, _, window, cx| {
+                                                app.remove_worktree_action(
+                                                    rm_path.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }),
+                                        ))
+                                    }),
                             ),
                     ),
                 );
@@ -1920,14 +1977,37 @@ impl RedcodeDesktop {
                         "{} models loaded from daemon (/api/model) · {} favorite(s).",
                         self.models.len(),
                         self.favorite_models.len()
-                    )),
+                    ))
+                    .action(
+                        Button::new(a, "set-mod-refresh-cat", "Refresh Catalog")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.refresh_model_catalog_action(window, cx);
+                            })),
+                    ),
             )
             .child(self.render_s1s2_models_config(a, cx));
 
-        let mut ordered_models: Vec<&redcode_client::ModelInfo> = self.models.iter().collect();
+        let model_filter = self
+            .settings_search_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let mut ordered_models: Vec<&redcode_client::ModelInfo> = self
+            .models
+            .iter()
+            .filter(|m| {
+                model_filter.is_empty()
+                    || m.name.to_lowercase().contains(&model_filter)
+                    || m.id.to_lowercase().contains(&model_filter)
+                    || m.provider_id.to_lowercase().contains(&model_filter)
+            })
+            .collect();
         ordered_models.sort_by_key(|m| u8::from(!self.favorite_models.contains(&m.id)));
 
-        for (idx, m) in ordered_models.into_iter().take(40).enumerate() {
+        for (idx, m) in ordered_models.into_iter().take(200).enumerate() {
             let pid = m.provider_id.clone();
             let mid = m.id.clone();
             let fav_mid = m.id.clone();
@@ -2031,30 +2111,157 @@ impl RedcodeDesktop {
     // ---------- 10. reporting ----------
     fn render_set_reporting(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
+        let rep_root = self
+            .usage_reporter
+            .as_ref()
+            .map(|v| v.get("data").unwrap_or(v));
+        let enabled = rep_root
+            .and_then(|v| v.get("enabled").and_then(Value::as_bool))
+            .unwrap_or(false);
+        let transport = rep_root
+            .and_then(|v| v.get("transport").and_then(Value::as_str))
+            .unwrap_or("unconfigured")
+            .to_owned();
+        let endpoint = rep_root
+            .and_then(|v| v.get("url").and_then(Value::as_str))
+            .unwrap_or("—")
+            .to_owned();
+        let failed_deliveries: Vec<(String, String)> = rep_root
+            .and_then(|v| {
+                v.get("failedDeliveries")
+                    .or_else(|| v.get("deliveries"))
+                    .and_then(Value::as_array)
+            })
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        let id = item.get("id").and_then(Value::as_str)?.to_owned();
+                        let err = item
+                            .get("error")
+                            .or_else(|| item.get("status"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("failed")
+                            .to_owned();
+                        Some((id, err))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let pretty = self
             .usage_reporter
             .as_ref()
             .and_then(|v| serde_json::to_string_pretty(v).ok())
             .unwrap_or_else(|| "Click Refresh to inspect /api/usage-reporter.".into());
-        div()
+        let mut root = div()
             .flex()
             .flex_col()
             .gap(s.gap_md())
-            .child(PageHeading::new(a, "Usage Reporting").eyebrow("SETTINGS"))
             .child(
-                Button::new(a, "set-rep-ref", "Refresh Reporter")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.load_settings_section_data(SettingsSection::Reporting, window, cx);
-                    })),
+                PageHeading::new(a, "Usage Reporting & Webhooks")
+                    .eyebrow("SETTINGS")
+                    .action(
+                        Button::new(a, "set-rep-flush", "Flush Now")
+                            .variant(ButtonVariant::Primary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.flush_usage_reporter_action(window, cx);
+                            })),
+                    )
+                    .action(
+                        Button::new(a, "set-rep-ref", "Refresh")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.load_settings_section_data(
+                                    SettingsSection::Reporting,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
             )
-            .child(CodeBlock::new(
-                a,
-                "set-rep-json",
-                pretty.chars().take(4000).collect::<String>(),
-            ))
-            .into_any_element()
+            .child(
+                PropertyPanel::new(a)
+                    .title("Reporter Configuration")
+                    .property("Enabled", if enabled { "Yes" } else { "No" })
+                    .property("Transport", transport)
+                    .property("Destination URL", endpoint)
+                    .property("Failed Deliveries", failed_deliveries.len().to_string()),
+            );
+
+        if !failed_deliveries.is_empty() {
+            root = root.child(Eyebrow::new(a, "Failed Deliveries"));
+            for (idx, (did, err)) in failed_deliveries.into_iter().take(12).enumerate() {
+                let id_orig = did.clone();
+                let id_cur = did.clone();
+                root = root.child(
+                    Card::new(a).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(Text::new(a, did).role(TextRole::Code).medium(true))
+                                    .child(Text::new(a, err).role(TextRole::Caption).muted(true)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("rep-retry-orig-{idx}")),
+                                            "Retry",
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.retry_usage_delivery_action(
+                                                id_orig.clone(),
+                                                false,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("rep-retry-cur-{idx}")),
+                                            "Retry Current",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ControlSize::Sm)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.retry_usage_delivery_action(
+                                                id_cur.clone(),
+                                                true,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    ),
+                            ),
+                    ),
+                );
+            }
+        }
+
+        root.child(CodeBlock::new(
+            a,
+            "set-rep-json",
+            pretty.chars().take(4000).collect::<String>(),
+        ))
+        .into_any_element()
     }
 
     // ---------- 11. agent-tools & saved permissions & vault credentials ----------
@@ -2195,11 +2402,27 @@ impl RedcodeDesktop {
                             })),
                     )
                     .child(
+                        Button::new(a, "mcp-reload", "Reload Config")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.mcp_reload_action(window, cx);
+                            })),
+                    )
+                    .child(
                         Button::new(a, "mcp-restart", "Restart All MCP")
                             .variant(ButtonVariant::Primary)
                             .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.mcp_restart_all_action(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(a, "plug-check-upd", "Check Plugin Updates")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                app.check_plugins_action(window, cx);
                             })),
                     ),
             );
@@ -2265,7 +2488,25 @@ impl RedcodeDesktop {
                                                 cx,
                                             );
                                         })),
-                                    ),
+                                    )
+                                    .child({
+                                        let rm_name = srv.name.clone();
+                                        icon_button(
+                                            a,
+                                            SharedString::from(format!("mcp-rm-{idx}")),
+                                            RcIcon::Trash,
+                                            "Remove MCP server",
+                                            false,
+                                            false,
+                                            cx.listener(move |app, _, window, cx| {
+                                                app.mcp_remove_action(
+                                                    rm_name.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }),
+                                        )
+                                    }),
                             ),
                     ),
                 );
@@ -2285,6 +2526,25 @@ impl RedcodeDesktop {
                             "• {} ({})",
                             tool.name,
                             tool.server.as_deref().unwrap_or("mcp")
+                        ),
+                    )
+                    .role(TextRole::Caption),
+                );
+            }
+        }
+        if !self.skills.is_empty() {
+            root = root.child(Eyebrow::new(
+                a,
+                format!("Workspace Skills ({})", self.skills.len()),
+            ));
+            for skill in self.skills.iter().take(30) {
+                root = root.child(
+                    Text::new(
+                        a,
+                        format!(
+                            "• {} — {}",
+                            skill.name,
+                            skill.description.as_deref().unwrap_or("Skill")
                         ),
                     )
                     .role(TextRole::Caption),
@@ -2346,13 +2606,75 @@ impl RedcodeDesktop {
                                     })),
                             )
                             .child(
-                                Button::new(a, "srv-start-local", "Start Local Daemon")
+                                Button::new(a, "srv-start-local", "Start Daemon")
                                     .variant(ButtonVariant::Ghost)
                                     .size(ControlSize::Sm)
                                     .disabled(self.starting_daemon)
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.start_local_daemon(window, cx);
                                     })),
+                            )
+                            .child(
+                                Button::new(a, "srv-restart-local", "Restart Daemon")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.restart_local_daemon_action(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(a, "srv-stop-local", "Stop Daemon")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.stop_local_daemon_action(window, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Auto-Start Local Daemon")
+                            .description(
+                                "Automatically launch the local Redcode service if not running.",
+                            )
+                            .control(
+                                Switch::new(
+                                    a,
+                                    "set-auto-spawn-daemon",
+                                    if self.auto_spawn_daemon {
+                                        "Enabled"
+                                    } else {
+                                        "Disabled"
+                                    },
+                                    self.auto_spawn_daemon,
+                                )
+                                .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                    app.auto_spawn_daemon = *checked;
+                                    app.persist_prefs();
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .child(
+                        SettingsRow::new(a, "Stop Daemon on Exit")
+                            .description(
+                                "Stop the desktop-managed local service when quitting Redcode.",
+                            )
+                            .control(
+                                Switch::new(
+                                    a,
+                                    "set-quit-daemon-exit",
+                                    if self.quit_daemon_on_exit {
+                                        "Stop on quit"
+                                    } else {
+                                        "Keep running"
+                                    },
+                                    self.quit_daemon_on_exit,
+                                )
+                                .on_change(cx.listener(|app, checked: &bool, _, cx| {
+                                    app.quit_daemon_on_exit = *checked;
+                                    app.persist_prefs();
+                                    cx.notify();
+                                })),
                             ),
                     ),
             );

@@ -8,7 +8,7 @@
 //! - Live bottom turn status with `Ctrl+B` move-to-background action.
 
 use crate::app::RedcodeDesktop;
-use crate::icons::{GhostMenuItem, RcIcon, ghost_chip_dropdown};
+use crate::icons::{GhostMenuItem, RcIcon, ghost_chip_dropdown, icon_button};
 use crate::state::{
     InspectorTab, ToolStep, session_ancestors, session_display_title, truncate_chars,
 };
@@ -331,46 +331,168 @@ pub fn render_specialized_tool_step(
             .into_any_element();
     }
 
-    // Grouped / Compact mode: dense inline row.
-    div()
+    // Grouped / Compact mode: dense inline row with click-to-expand full input/output/diff.
+    let step_expand_key = format!("tool-step:{}:{}", step.id, idx);
+    let has_expandable_body = step.full_input.is_some() || step.full_output.is_some();
+    let step_expanded = has_expandable_body && app.expanded_work.contains(&step_expand_key);
+    let toggle_key = step_expand_key.clone();
+
+    let mut row_container = div()
         .id(SharedString::from(format!("tool-step-{idx}-{}", step.name)))
-        .px(px(6.))
-        .py(px(3.))
-        .rounded(a.radius())
-        .hover(|st| st.bg(p.hover.gpui()))
+        .w_full()
         .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.))
+        .flex_col()
+        .gap(px(4.))
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .w_full()
+                .px(px(6.))
+                .py(px(3.))
+                .rounded(a.radius())
+                .hover(|st| st.bg(p.hover.gpui()))
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .child(div().size(px(5.)).flex_none().rounded_full().bg(dot_color))
-                .child(div().text_color(p.muted.gpui()).child(icon.render(px(12.))))
-                .child(Text::new(a, verb).role(TextRole::Caption).medium(true))
-                .when(verb == "Tool", |r| {
-                    r.child(Text::new(a, step.name.clone()).role(TextRole::Code))
+                .justify_between()
+                .gap(px(8.))
+                .when(has_expandable_body, |el| {
+                    let w = desktop.clone();
+                    el.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        let _ = w.update(cx, |app, cx| {
+                            app.toggle_work_expanded(toggle_key.clone(), cx);
+                        });
+                    })
                 })
-                .when(!detail.is_empty(), |r| {
-                    r.child(
-                        div().flex_1().min_w_0().overflow_hidden().child(
-                            Text::new(a, truncate_chars(&detail, 64))
-                                .role(if is_code_tool {
-                                    TextRole::Code
-                                } else {
-                                    TextRole::Caption
-                                })
-                                .muted(true),
-                        ),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().size(px(5.)).flex_none().rounded_full().bg(dot_color))
+                        .child(div().text_color(p.muted.gpui()).child(icon.render(px(12.))))
+                        .child(Text::new(a, verb).role(TextRole::Caption).medium(true))
+                        .when(verb == "Tool", |r| {
+                            r.child(Text::new(a, step.name.clone()).role(TextRole::Code))
+                        })
+                        .when(!detail.is_empty(), |r| {
+                            r.child(
+                                div().flex_1().min_w_0().overflow_hidden().child(
+                                    Text::new(a, truncate_chars(&detail, 64))
+                                        .role(if is_code_tool {
+                                            TextRole::Code
+                                        } else {
+                                            TextRole::Caption
+                                        })
+                                        .muted(true),
+                                ),
+                            )
+                        })
+                        .when(has_expandable_body, |r| {
+                            r.child(
+                                Text::new(a, if step_expanded { "⌃" } else { "⌄" })
+                                    .role(TextRole::Caption)
+                                    .muted(true),
+                            )
+                        }),
+                )
+                .child(right),
+        );
+
+    if step_expanded {
+        let mut details_col = div()
+            .w_full()
+            .ml(px(14.))
+            .pl(s.inset_sm())
+            .py(px(4.))
+            .border_l_2()
+            .border_color(p.border.gpui())
+            .flex()
+            .flex_col()
+            .gap(px(6.));
+        if let Some(ref input_txt) = step.full_input {
+            let copy_in = input_txt.clone();
+            details_col = details_col.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(Text::new(a, "Input").role(TextRole::Caption).muted(true))
+                            .child(icon_button(
+                                a,
+                                SharedString::from(format!("tool-in-cp-{idx}")),
+                                RcIcon::Copy,
+                                "Copy tool input",
+                                false,
+                                false,
+                                move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(copy_in.clone()));
+                                },
+                            )),
                     )
-                }),
-        )
-        .child(right)
-        .into_any_element()
+                    .child(
+                        CodeBlock::new(
+                            a,
+                            SharedString::from(format!("tool-in-code-{idx}")),
+                            input_txt.clone(),
+                        )
+                        .language("json"),
+                    ),
+            );
+        }
+        if let Some(ref out_txt) = step.full_output {
+            let copy_out = out_txt.clone();
+            let lang = match name_lower.as_str() {
+                "edit" | "write" | "patch" | "apply_patch" => "diff",
+                "shell" | "bash" => "shell",
+                _ => "text",
+            };
+            details_col = details_col.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(Text::new(a, "Output").role(TextRole::Caption).muted(true))
+                            .child(icon_button(
+                                a,
+                                SharedString::from(format!("tool-out-cp-{idx}")),
+                                RcIcon::Copy,
+                                "Copy tool output",
+                                false,
+                                false,
+                                move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        copy_out.clone(),
+                                    ));
+                                },
+                            )),
+                    )
+                    .child(
+                        CodeBlock::new(
+                            a,
+                            SharedString::from(format!("tool-out-code-{idx}")),
+                            out_txt.clone(),
+                        )
+                        .language(lang),
+                    ),
+            );
+        }
+        row_container = row_container.child(details_col);
+    }
+
+    row_container.into_any_element()
 }
 
 impl RedcodeDesktop {

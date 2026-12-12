@@ -132,7 +132,7 @@ impl ReviewDiffMode {
     pub fn api_mode(self) -> &'static str {
         match self {
             Self::LastTurn => "turn",
-            Self::Git => "git",
+            Self::Git => "working",
             Self::Branch => "branch",
         }
     }
@@ -2071,6 +2071,26 @@ impl RedcodeDesktop {
             )
         });
 
+        let perf_summary = self
+            .server_performance
+            .as_ref()
+            .map(|v| v.get("data").unwrap_or(v))
+            .and_then(|perf| {
+                let p50 = perf.get("latencyP50").and_then(Value::as_f64);
+                let tps = perf.get("throughputP50").and_then(Value::as_f64);
+                if p50.is_none() && tps.is_none() {
+                    return None;
+                }
+                let lat = p50
+                    .map(|v| format!("P50 {}ms", v.round() as i64))
+                    .unwrap_or_default();
+                let rate = tps
+                    .map(|v| format!("{:.0} tok/s", v))
+                    .unwrap_or_default();
+                Some(format!("{lat} {rate}").trim().to_owned())
+            });
+        let rss_mib = (self.desktop_rss_bytes as f64) / (1024.0 * 1024.0);
+
         div()
             .id("window-bottom-debug-bar")
             .flex_none()
@@ -2112,6 +2132,16 @@ impl RedcodeDesktop {
                             .role(TextRole::Code)
                             .muted(true),
                     )
+                    .when(rss_mib > 0.1, |row| {
+                        row.child(
+                            Text::new(a, format!("RAM: {rss_mib:.1} MiB"))
+                                .role(TextRole::Code)
+                                .muted(true),
+                        )
+                    })
+                    .when_some(perf_summary, |row, perf_txt| {
+                        row.child(Text::new(a, perf_txt).role(TextRole::Code).muted(true))
+                    })
                     .child(
                         Text::new(
                             a,

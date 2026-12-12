@@ -14,13 +14,16 @@ use crate::state::{
 use redcode_app::session::search::looks_like_session_id;
 use redcode_client::SessionInfo;
 use reddb_design_system_gpui::{
-    Appearance, ControlSize, TextRole,
+    Appearance, ControlSize, SeriesRole, TextRole,
     app::PageHeading,
     base::{
         Badge, Button, ButtonVariant, Card, CardPadding, EmptyState, EmptyStateSize, Eyebrow,
-        StatusIndicator, Text, ToggleGroup, ToggleOption, Tone,
+        RadialProgress, StatusIndicator, Text, ToggleGroup, ToggleOption, Tone,
     },
-    data::{KpiCard, MetricStrip},
+    data::{
+        BarCategory, BarChart, BreakdownBar, BreakdownItem, ChartSize, CompositeChart, KpiCard,
+        MetricStrip, Sparkline, SparklineVariant, TimeSeries, TimeSeriesDataset, TimeSeriesPoint,
+    },
     gpui::{
         component::{
             Sizable as _, Size,
@@ -31,6 +34,7 @@ use reddb_design_system_gpui::{
         *,
     },
 };
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -135,6 +139,41 @@ fn session_day_bucket(epoch_ms: Option<u64>, now_ms: u64) -> &'static str {
     }
 }
 
+fn format_bytes_human(bytes: f64) -> String {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    if bytes >= GIB {
+        format!("{:.2} GiB", bytes / GIB)
+    } else {
+        format!("{:.1} MiB", bytes / MIB)
+    }
+}
+
+fn format_latency_ms(ms: Option<f64>) -> String {
+    match ms {
+        None => "—".into(),
+        Some(v) if v < 1000.0 => format!("{} ms", v.round() as i64),
+        Some(v) => format!("{:.1} s", v / 1000.0),
+    }
+}
+
+fn format_tps(tps: Option<f64>) -> String {
+    match tps {
+        None => "—".into(),
+        Some(v) if v < 10.0 => format!("{v:.1} tok/s"),
+        Some(v) => format!("{} tok/s", v.round() as i64),
+    }
+}
+
+fn short_day_label(iso_date: &str) -> String {
+    // Expects YYYY-MM-DD -> MM-DD
+    if iso_date.len() >= 10 {
+        iso_date[5..10].to_owned()
+    } else {
+        iso_date.to_owned()
+    }
+}
+
 impl RedcodeDesktop {
     pub fn render_home_dashboard(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let p = a.palette();
@@ -144,18 +183,20 @@ impl RedcodeDesktop {
 
         // Map normalized workspace keys -> explicit project names from `self.projects`
         let mut project_names: BTreeMap<String, String> = BTreeMap::new();
-        for pr in &self.projects {
-            if let Some(dir) = pr.directory.as_deref().or(pr.worktree.as_deref())
-                && let Some(name) = pr.name.as_deref()
-                && !name.is_empty()
-            {
-                project_names.insert(normalize_workspace_key(dir), name.to_owned());
-            }
-        }
-
-        // 1. Project Scope Filter Menu (deduplicated via canonical workspace keys)
         let mut seen_scope_keys: BTreeSet<String> = BTreeSet::new();
         let mut scope_dirs: Vec<(String, String)> = Vec::new();
+        for pr in &self.projects {
+            if let Some(dir) = pr.directory.as_deref().or(pr.worktree.as_deref()) {
+                let key = normalize_workspace_key(dir);
+                if let Some(name) = pr.name.as_deref().filter(|n| !n.is_empty()) {
+                    project_names.insert(key.clone(), name.to_owned());
+                }
+                if seen_scope_keys.insert(key.clone()) {
+                    scope_dirs.push((key, dir.to_owned()));
+                }
+            }
+        }
+        // Also merge directories from sessions so ad-hoc sessions still appear in scope filter
         for ses in &self.sessions {
             let key = normalize_workspace_key(&ses.location.directory);
             if seen_scope_keys.insert(key.clone()) {
@@ -175,9 +216,11 @@ impl RedcodeDesktop {
             },
             {
                 let w = weak.clone();
-                move |_, cx| {
+                move |window, cx| {
                     let _ = w.update(cx, |app, cx| {
                         app.home_project_scope = None;
+                        app.home_worktree_filter = None;
+                        app.load_home_data(window, cx);
                         cx.notify();
                     });
                 }
@@ -192,9 +235,11 @@ impl RedcodeDesktop {
             } else {
                 ""
             };
-            scope_actions.push(GhostMenuItem::new(format!("{mark}{label}"), move |_, cx| {
+            scope_actions.push(GhostMenuItem::new(format!("{mark}{label}"), move |window, cx| {
                 let _ = w.update(cx, |app, cx| {
                     app.home_project_scope = Some(d.clone());
+                    app.home_worktree_filter = None;
+                    app.load_home_data(window, cx);
                     cx.notify();
                 });
             }));
@@ -209,6 +254,50 @@ impl RedcodeDesktop {
             })
             .unwrap_or_else(|| "All projects".into());
 
+        // Worktree filter dropdown when multiple worktrees are known
+        let wt_actions = if self.worktrees.len() > 1 {
+            let mut items = vec![GhostMenuItem::new(
+                if self.home_worktree_filter.is_none() {
+                    "✓ All worktrees"
+                } else {
+                    "All worktrees"
+                },
+                {
+                    let w = weak.clone();
+                    move |window, cx| {
+                        let _ = w.update(cx, |app, cx| {
+                            app.home_worktree_filter = None;
+                            app.load_home_data(window, cx);
+                            cx.notify();
+                        });
+                    }
+                },
+            )];
+            for wt in &self.worktrees {
+                let w = weak.clone();
+                let wt_dir = wt.path.clone();
+                let label = wt
+                    .branch
+                    .clone()
+                    .unwrap_or_else(|| project_display_name(&wt.path, None));
+                let mark = if self.home_worktree_filter.as_deref() == Some(wt.path.as_str()) {
+                    "✓ "
+                } else {
+                    ""
+                };
+                items.push(GhostMenuItem::new(format!("{mark}{label}"), move |window, cx| {
+                    let _ = w.update(cx, |app, cx| {
+                        app.home_worktree_filter = Some(wt_dir.clone());
+                        app.load_home_data(window, cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            Some(items)
+        } else {
+            None
+        };
+
         let search_query = self
             .session_filter_input
             .read(cx)
@@ -218,10 +307,15 @@ impl RedcodeDesktop {
         let is_session_id_query = looks_like_session_id(&search_query);
         let search_lc = search_query.to_lowercase();
 
+        let source_sessions: &[SessionInfo] = if self.home_show_archived {
+            &self.archived_sessions
+        } else {
+            &self.sessions
+        };
+
         // Filter sessions by search query (title, directory, project, or exact ses_... ID),
-        // project scope, and drilldown.
-        let filtered_sessions: Vec<&SessionInfo> = self
-            .sessions
+        // project scope, worktree filter, and drilldown.
+        let filtered_sessions: Vec<&SessionInfo> = source_sessions
             .iter()
             .filter(|ses| {
                 if !search_query.is_empty() {
@@ -254,6 +348,12 @@ impl RedcodeDesktop {
                 {
                     return false;
                 }
+                if let Some(wt_dir) = self.home_worktree_filter.as_deref()
+                    && normalize_workspace_key(&ses.location.directory)
+                        != normalize_workspace_key(wt_dir)
+                {
+                    return false;
+                }
                 match self.home_drilldown.as_deref() {
                     Some("running") => self.active_sessions.contains(&ses.id),
                     Some("attention") => self.attention_sessions.contains(&ses.id),
@@ -281,49 +381,204 @@ impl RedcodeDesktop {
         let workers_online = self.workers.as_ref().map_or(0, online_worker_count);
         let workers_total = self.workers.as_ref().map_or(0, |w| w.workers.len());
         let harness_runs = self.harnesses.as_ref().map_or(0, |h| h.runs.len());
+        let harness_providers = self.harnesses.as_ref().map_or(0, |h| h.providers.len());
         let mcp_connected = self
             .mcp_servers
             .iter()
             .filter(|m| m.status_label() == "connected")
             .count();
 
-        // Top 3 models by session count
-        let mut model_counts: BTreeMap<String, usize> = BTreeMap::new();
-        for ses in &self.sessions {
-            if let Some(mid) = ses.model.as_ref().and_then(|m| m.model_id.as_ref()) {
-                *model_counts.entry(mid.clone()).or_insert(0) += 1;
+        // Parse server `SessionStatsInfo` (from `GET /api/experimental/session/stats`)
+        let stats_root = self
+            .session_stats
+            .as_ref()
+            .map(|v| v.get("data").unwrap_or(v));
+        let stats_sessions = stats_root
+            .and_then(|v| v.get("sessions").and_then(Value::as_u64))
+            .unwrap_or(self.sessions.len() as u64);
+        let stats_prompts = stats_root.and_then(|v| v.get("prompts").and_then(Value::as_u64));
+        let stats_steps = stats_root.and_then(|v| v.get("steps").and_then(Value::as_u64));
+        let stats_cost = stats_root
+            .and_then(|v| v.get("cost").and_then(Value::as_f64))
+            .unwrap_or(total_cost);
+
+        // Daily activity categories (prefer server `stats.activity`, fallback to local session timestamps)
+        let mut daily_bars: Vec<BarCategory> = stats_root
+            .and_then(|v| v.get("activity").and_then(Value::as_array))
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|pt| {
+                        let date = pt.get("date").and_then(Value::as_str)?;
+                        let steps = pt
+                            .get("steps")
+                            .or_else(|| pt.get("sessions"))
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0);
+                        Some(BarCategory::new(short_day_label(date), steps))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if daily_bars.is_empty() && !self.sessions.is_empty() {
+            // Local 7-day fallback histogram so the Daily Activity chart is always informative
+            const DAY_MS: u64 = 86_400_000;
+            let mut counts = [0u64; 7];
+            for ses in &self.sessions {
+                if let Some(ts) = ses.time.as_ref().and_then(|t| t.updated.or(t.created)) {
+                    let age_days = now_ms.saturating_sub(ts) / DAY_MS;
+                    if age_days < 7 {
+                        counts[(6 - age_days) as usize] += 1;
+                    }
+                }
+            }
+            let labels = ["-6d", "-5d", "-4d", "-3d", "-2d", "Yest", "Today"];
+            for (lbl, cnt) in labels.iter().zip(counts.iter()) {
+                daily_bars.push(BarCategory::new(*lbl, *cnt as f64));
             }
         }
-        let mut top_models: Vec<(String, usize)> = model_counts.into_iter().collect();
-        top_models.sort_by_key(|a| std::cmp::Reverse(a.1));
-        top_models.truncate(3);
+        let daily_spark_values: Vec<f64> = stats_root
+            .and_then(|v| v.get("activity").and_then(Value::as_array))
+            .map(|arr| {
+                arr.iter()
+                    .map(|pt| pt.get("steps").and_then(Value::as_f64).unwrap_or(0.0))
+                    .collect()
+            })
+            .unwrap_or_default();
 
-        // Section 2: Activity KPI strip + drilldowns
-        let activity_metrics = MetricStrip::new(a, "home-activity-strip", "Activity summary")
+        // Top models (prefer server `stats.models` by steps, fallback to local session counts)
+        let mut top_models: Vec<(String, String, u64)> = stats_root
+            .and_then(|v| v.get("models").and_then(Value::as_array))
+            .map(|arr| {
+                let mut rows: Vec<(String, String, u64)> = arr
+                    .iter()
+                    .filter_map(|item| {
+                        let model = item.get("model")?;
+                        let id = model.get("id").and_then(Value::as_str)?;
+                        let provider = model
+                            .get("providerID")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let steps = item.get("steps").and_then(Value::as_u64).unwrap_or(0);
+                        let label = if provider.is_empty() {
+                            id.to_owned()
+                        } else {
+                            format!("{provider}/{id}")
+                        };
+                        Some((id.to_owned(), label, steps))
+                    })
+                    .collect();
+                rows.sort_by_key(|r| std::cmp::Reverse(r.2));
+                rows.truncate(5);
+                rows
+            })
+            .unwrap_or_default();
+        if top_models.is_empty() {
+            let mut model_counts: BTreeMap<String, u64> = BTreeMap::new();
+            for ses in &self.sessions {
+                if let Some(mid) = ses.model.as_ref().and_then(|m| m.model_id.as_ref()) {
+                    *model_counts.entry(mid.clone()).or_insert(0) += 1;
+                }
+            }
+            let mut rows: Vec<(String, String, u64)> = model_counts
+                .into_iter()
+                .map(|(id, cnt)| (id.clone(), id, cnt))
+                .collect();
+            rows.sort_by_key(|r| std::cmp::Reverse(r.2));
+            rows.truncate(5);
+            top_models = rows;
+        }
+
+        // Section 2: Period Filter + Activity KPI strip + Daily Activity Chart + Top Models
+        let period_toggle = ToggleGroup::new(
+            a,
+            "home-period-toggle",
+            "Activity period",
+            [
+                ToggleOption::new("all", "All"),
+                ToggleOption::new("today", "Today"),
+                ToggleOption::new("yesterday", "Yesterday"),
+                ToggleOption::new("last_7d", "7d"),
+                ToggleOption::new("last_30d", "30d"),
+            ],
+        )
+        .value(self.home_period)
+        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
+            let next: &'static str = match val.as_ref() {
+                "today" => "today",
+                "yesterday" => "yesterday",
+                "last_7d" => "last_7d",
+                "last_30d" => "last_30d",
+                _ => "all",
+            };
+            app.set_home_period(next, window, cx);
+        }));
+
+        let mut steps_kpi = KpiCard::new(
+            a,
+            "home-kpi-steps",
+            if stats_steps.is_some() {
+                "Steps"
+            } else {
+                "Needs me"
+            },
+            stats_steps
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| attention_count.to_string()),
+        );
+        if daily_spark_values.len() > 1 {
+            steps_kpi = steps_kpi.sparkline(
+                Sparkline::new(
+                    a,
+                    "home-kpi-steps-spark",
+                    "Daily steps trend",
+                    daily_spark_values.iter().copied(),
+                )
+                .variant(SparklineVariant::Area)
+                .series(SeriesRole::One),
+            );
+        }
+
+        let mut activity_metrics = MetricStrip::new(a, "home-activity-strip", "Activity summary")
             .child(KpiCard::new(
                 a,
                 "home-kpi-ses",
                 "Sessions",
-                self.sessions.len().to_string(),
+                stats_sessions.to_string(),
             ))
             .child(KpiCard::new(
                 a,
-                "home-kpi-run",
-                "Running",
-                running_count.to_string(),
+                "home-kpi-prompts",
+                if stats_prompts.is_some() {
+                    "Prompts"
+                } else {
+                    "Running"
+                },
+                stats_prompts
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| running_count.to_string()),
             ))
-            .child(KpiCard::new(
-                a,
-                "home-kpi-att",
-                "Needs me",
-                attention_count.to_string(),
-            ))
+            .child(steps_kpi)
             .child(KpiCard::new(
                 a,
                 "home-kpi-cost",
                 "Total Spend",
-                format!("${total_cost:.2}"),
+                format!("${stats_cost:.2}"),
             ));
+        if stats_prompts.is_some() {
+            activity_metrics = activity_metrics
+                .child(KpiCard::new(
+                    a,
+                    "home-kpi-run",
+                    "Running",
+                    running_count.to_string(),
+                ))
+                .child(KpiCard::new(
+                    a,
+                    "home-kpi-att",
+                    "Needs me",
+                    attention_count.to_string(),
+                ));
+        }
 
         let status_drilldown = ToggleGroup::new(
             a,
@@ -352,110 +607,681 @@ impl RedcodeDesktop {
         let mut drill_row = div()
             .flex()
             .flex_wrap()
-            .items_end()
+            .items_center()
+            .justify_between()
             .gap(s.gap_sm())
-            .child(status_drilldown);
-        for (idx, (mid, cnt)) in top_models.iter().enumerate() {
-            let m_click = mid.clone();
-            let active = self.home_drilldown.as_deref() == Some(mid.as_str());
-            drill_row = drill_row.child(
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(s.gap_sm())
+                    .child(status_drilldown)
+                    .when(self.home_drilldown.is_some(), |row| {
+                        row.child(
+                            Button::new(a, "home-drill-clear", "Clear filter")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.home_drilldown = None;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .child(
                 Button::new(
                     a,
-                    SharedString::from(format!("home-drill-model-{idx}")),
-                    format!("{} ({cnt})", truncate_chars(mid, 20)),
-                )
-                .variant(if active {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .size(ControlSize::Sm)
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    if app.home_drilldown.as_deref() == Some(m_click.as_str()) {
-                        app.home_drilldown = None;
+                    "home-toggle-charts",
+                    if self.home_activity_expanded {
+                        "Hide charts"
                     } else {
-                        app.home_drilldown = Some(m_click.clone());
-                    }
+                        "Show charts"
+                    },
+                )
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Sm)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.home_activity_expanded = !app.home_activity_expanded;
                     cx.notify();
                 })),
             );
-        }
-        if self.home_drilldown.is_some() {
+        if self.home_worktree_filter.is_some() {
             drill_row = drill_row.child(
-                Button::new(a, "home-drill-clear", "Clear filter")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.home_drilldown = None;
-                        cx.notify();
-                    })),
+                Badge::new(a, "home-wt-active", "Worktree filtered").tone(Tone::Info),
             );
         }
 
-        // Section 3: Runtime & Performance Telemetry KPI grid
+        // Expandable Activity Charts: Daily Activity BarChart + Top Models BreakdownBar & drilldown list
+        let activity_charts_panel = if self.home_activity_expanded {
+            let chart_title = if stats_steps.is_some() {
+                "Daily Activity (Steps)"
+            } else {
+                "Daily Activity (Sessions)"
+            };
+            let daily_chart_card = Card::new(a)
+                .id("home-daily-activity-card")
+                .padding(CardPadding::Sm)
+                .child(
+                    BarChart::new(a, "home-daily-activity-chart", chart_title, daily_bars)
+                        .size(ChartSize::Small)
+                        .series(SeriesRole::One),
+                );
+
+            let breakdown_items: Vec<BreakdownItem> = top_models
+                .iter()
+                .enumerate()
+                .map(|(i, (id, label, cnt))| {
+                    BreakdownItem::new(
+                        SharedString::from(format!("hm-{i}-{id}")),
+                        truncate_chars(label, 24),
+                        *cnt as f64,
+                    )
+                })
+                .collect();
+            let mut models_card_body = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(s.gap_sm())
+                .child(Eyebrow::new(a, "Top Models (click to filter)"));
+            if !breakdown_items.is_empty()
+                && let Ok(bar) =
+                    BreakdownBar::new(a, "home-models-breakdown", "Top models", breakdown_items)
+            {
+                models_card_body = models_card_body.child(bar);
+            }
+            if top_models.is_empty() {
+                models_card_body = models_card_body.child(
+                    Text::new(a, "No model activity recorded for this period.")
+                        .role(TextRole::Caption)
+                        .muted(true),
+                );
+            } else {
+                for (idx, (mid, label, cnt)) in top_models.iter().enumerate() {
+                    let m_click = mid.clone();
+                    let active = self.home_drilldown.as_deref() == Some(mid.as_str());
+                    models_card_body = models_card_body.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(
+                                Button::new(
+                                    a,
+                                    SharedString::from(format!("home-drill-model-{idx}")),
+                                    truncate_chars(label, 34),
+                                )
+                                .variant(if active {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Ghost
+                                })
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    if app.home_drilldown.as_deref() == Some(m_click.as_str()) {
+                                        app.home_drilldown = None;
+                                    } else {
+                                        app.home_drilldown = Some(m_click.clone());
+                                    }
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                Text::new(
+                                    a,
+                                    format!(
+                                        "{cnt} {}",
+                                        if stats_steps.is_some() {
+                                            "steps"
+                                        } else {
+                                            "sessions"
+                                        }
+                                    ),
+                                )
+                                .role(TextRole::Caption)
+                                .muted(true),
+                            ),
+                    );
+                }
+            }
+            let models_card = Card::new(a)
+                .id("home-top-models-card")
+                .padding(CardPadding::Sm)
+                .child(models_card_body);
+
+            Some(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .gap(s.gap_md())
+                    .child(div().flex_1().min_w(px(280.)).child(daily_chart_card))
+                    .child(div().flex_1().min_w(px(280.)).child(models_card)),
+            )
+        } else {
+            None
+        };
+
+        // Section 3: Runtime & Performance Telemetry (matching `runtime.react.tsx`)
         let daemon_status = match &self.connection {
             ConnectionState::Connected(_) => "Connected",
             ConnectionState::Connecting => "Connecting",
             ConnectionState::Disconnected(_) => "Offline",
         };
-        let runtime_grid = MetricStrip::new(a, "home-runtime-strip", "Runtime telemetry")
-            .child(KpiCard::new(
-                a,
-                "home-rt-srv",
-                if self.sse_connected {
-                    "Server (SSE Live)"
-                } else {
-                    "Server"
-                },
-                daemon_status,
-            ))
-            .child(KpiCard::new(
-                a,
-                "home-rt-wrk",
-                "Workers (Local + K8s)",
-                format!("{workers_online}/{workers_total}"),
-            ))
-            .child(KpiCard::new(
-                a,
-                "home-rt-hrn",
-                "ACP Harnesses",
-                harness_runs.to_string(),
-            ))
-            .child(KpiCard::new(
-                a,
-                "home-rt-mcp",
-                "MCP Connected",
-                format!("{mcp_connected}/{}", self.mcp_servers.len()),
-            ))
-            .child(KpiCard::new(
-                a,
-                "home-rt-wt",
-                "Worktrees",
-                self.worktrees.len().to_string(),
-            ))
-            .child(KpiCard::new(
-                a,
-                "home-rt-proj",
-                "Projects",
-                scope_dirs.len().to_string(),
-            ));
+        let (host_cpu_pct, host_used_bytes, host_total_bytes) = self
+            .host_resources
+            .as_ref()
+            .map(crate::app_actions::parse_host_resources)
+            .unwrap_or((None, None, None));
+        let sys_root = self
+            .system_info
+            .as_ref()
+            .map(|v| v.get("data").unwrap_or(v));
+        let server_mem_bytes = sys_root
+            .and_then(|v| v.get("memory"))
+            .and_then(Value::as_f64);
+        let active_executions = sys_root
+            .and_then(|v| v.get("activity"))
+            .and_then(|act| act.get("activeExecutions"))
+            .and_then(Value::as_u64);
+        let clients_obj = sys_root.and_then(|v| v.get("clients"));
+        let clients_total = clients_obj
+            .and_then(|c| c.get("total"))
+            .and_then(Value::as_u64);
+        let clients_desc = clients_obj.map(|c| {
+            format!(
+                "{} desktop · {} web · {} tui",
+                c.get("desktop").and_then(Value::as_u64).unwrap_or(0),
+                c.get("web").and_then(Value::as_u64).unwrap_or(0),
+                c.get("tui").and_then(Value::as_u64).unwrap_or(0),
+            )
+        });
+        let total_db_sessions = sys_root
+            .and_then(|v| v.get("counts"))
+            .and_then(|c| c.get("sessions"))
+            .and_then(Value::as_u64);
 
-        // Section 4: Day-grouped Sessions List (canonical DS Card + KitButton rows)
+        let server_mem_trend: Vec<f64> = self
+            .resource_history
+            .iter()
+            .filter_map(|sample| sample.server_mem_gib)
+            .collect();
+        let cpu_trend: Vec<f64> = self
+            .resource_history
+            .iter()
+            .filter_map(|sample| sample.cpu_pct)
+            .collect();
+
+        let mut server_mem_kpi = KpiCard::new(
+            a,
+            "home-rt-srv-mem",
+            "Server Memory",
+            server_mem_bytes
+                .map(format_bytes_human)
+                .unwrap_or_else(|| daemon_status.to_owned()),
+        );
+        if let (Some(srv), Some(tot)) = (server_mem_bytes, host_total_bytes)
+            && tot > 0.0
+        {
+            server_mem_kpi = server_mem_kpi.progress(((srv / tot) * 100.0) as f32);
+        }
+        if server_mem_trend.len() > 1 {
+            server_mem_kpi = server_mem_kpi.sparkline(
+                Sparkline::new(
+                    a,
+                    "home-rt-srv-mem-spark",
+                    "Server memory trend",
+                    server_mem_trend.iter().copied(),
+                )
+                .variant(SparklineVariant::Area)
+                .series(SeriesRole::Two),
+            );
+        }
+
+        let desktop_mem_trend: Vec<f64> = self
+            .resource_history
+            .iter()
+            .map(|sample| sample.desktop_mem_mib)
+            .collect();
+        let desktop_mem_str = if self.desktop_rss_bytes > 0 {
+            format_bytes_human(self.desktop_rss_bytes as f64)
+        } else {
+            "—".into()
+        };
+        let mut desktop_mem_kpi =
+            KpiCard::new(a, "home-rt-desktop-mem", "Desktop Memory", desktop_mem_str)
+                .description("Native Rust GPUI");
+        if desktop_mem_trend.len() > 1 {
+            desktop_mem_kpi = desktop_mem_kpi.sparkline(
+                Sparkline::new(
+                    a,
+                    "home-rt-desktop-mem-spark",
+                    "Desktop memory trend",
+                    desktop_mem_trend.iter().copied(),
+                )
+                .variant(SparklineVariant::Line)
+                .series(SeriesRole::One),
+            );
+        }
+        let mut cpu_kpi = KpiCard::new(
+            a,
+            "home-rt-cpu",
+            "Host CPU & Execs",
+            host_cpu_pct
+                .map(|c| format!("{c:.1}%"))
+                .unwrap_or_else(|| "—".into()),
+        )
+        .description(format!(
+            "{} active execs · {}",
+            active_executions.unwrap_or(0),
+            if self.sse_connected {
+                "SSE live"
+            } else {
+                daemon_status
+            }
+        ));
+        if let Some(c) = host_cpu_pct {
+            cpu_kpi = cpu_kpi.progress(c as f32);
+        }
+        if cpu_trend.len() > 1 {
+            cpu_kpi = cpu_kpi.sparkline(
+                Sparkline::new(
+                    a,
+                    "home-rt-cpu-spark",
+                    "Host CPU trend",
+                    cpu_trend.iter().copied(),
+                )
+                .variant(SparklineVariant::Line)
+                .series(SeriesRole::Three),
+            );
+        }
+
+        let mut clients_kpi = KpiCard::new(
+            a,
+            "home-rt-clients",
+            "Connected Clients",
+            clients_total
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "1".into()),
+        );
+        if let Some(desc) = clients_desc {
+            clients_kpi = clients_kpi.description(desc);
+        }
+
+        let mut sessions_rt_kpi = KpiCard::new(
+            a,
+            "home-rt-sessions",
+            "Active / Total Sessions",
+            format!("{running_count}/{}", total_db_sessions.unwrap_or(self.sessions.len() as u64)),
+        );
+        if let Some(used) = host_used_bytes
+            && let Some(tot) = host_total_bytes
+        {
+            sessions_rt_kpi = sessions_rt_kpi.description(format!(
+                "Host RAM {}/{}",
+                format_bytes_human(used),
+                format_bytes_human(tot)
+            ));
+        }
+
+        let runtime_grid = MetricStrip::new(a, "home-runtime-strip", "Runtime telemetry")
+            .child(server_mem_kpi)
+            .child(desktop_mem_kpi)
+            .child(cpu_kpi)
+            .child(sessions_rt_kpi)
+            .child(
+                KpiCard::new(
+                    a,
+                    "home-rt-wrk",
+                    "Workers",
+                    format!("{workers_online}/{workers_total}"),
+                )
+                .description(format!("{} worktrees", self.worktrees.len())),
+            )
+            .child(
+                KpiCard::new(
+                    a,
+                    "home-rt-hrn",
+                    "ACP Harnesses",
+                    format!("{harness_runs} runs"),
+                )
+                .description(format!("{harness_providers} providers")),
+            )
+            .child(
+                KpiCard::new(
+                    a,
+                    "home-rt-mcp",
+                    "MCP Connected",
+                    format!("{mcp_connected}/{}", self.mcp_servers.len()),
+                )
+                .description(format!("{} projects", scope_dirs.len())),
+            )
+            .child(clients_kpi);
+
+        // Model Performance card (`GET /api/performance`: Latency P50/P95, Throughput P50, Providers & Models)
+        let perf_root = self
+            .server_performance
+            .as_ref()
+            .map(|v| v.get("data").unwrap_or(v));
+        let perf_requests = perf_root
+            .and_then(|v| v.get("requests"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let perf_card = if let Some(perf) = perf_root.filter(|_| perf_requests > 0) {
+            let errors = perf.get("errors").and_then(Value::as_u64).unwrap_or(0);
+            let p50 = perf.get("latencyP50").and_then(Value::as_f64);
+            let p95 = perf.get("latencyP95").and_then(Value::as_f64);
+            let tps = perf.get("throughputP50").and_then(Value::as_f64);
+
+            let perf_kpis = MetricStrip::new(a, "home-perf-strip", "Model performance")
+                .child(KpiCard::new(
+                    a,
+                    "home-perf-p50",
+                    "Latency P50",
+                    format_latency_ms(p50),
+                ))
+                .child(KpiCard::new(
+                    a,
+                    "home-perf-p95",
+                    "Latency P95",
+                    format_latency_ms(p95),
+                ))
+                .child(KpiCard::new(
+                    a,
+                    "home-perf-tps",
+                    "Throughput P50",
+                    format_tps(tps),
+                ));
+
+            let mut providers_col = div()
+                .flex_1()
+                .min_w(px(220.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(Eyebrow::new(a, "Providers (24h)"));
+            if let Some(arr) = perf.get("providers").and_then(Value::as_array) {
+                for item in arr.iter().take(3) {
+                    let pid = item
+                        .get("providerID")
+                        .and_then(Value::as_str)
+                        .unwrap_or("provider");
+                    let lat = format_latency_ms(item.get("latencyP50").and_then(Value::as_f64));
+                    let rate = format_tps(item.get("throughputP50").and_then(Value::as_f64));
+                    let reqs = item.get("requests").and_then(Value::as_u64).unwrap_or(0);
+                    providers_col = providers_col.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(Text::new(a, pid.to_owned()).role(TextRole::Caption).medium(true))
+                            .child(
+                                Text::new(a, format!("{lat} · {rate} · {reqs} req"))
+                                    .role(TextRole::Caption)
+                                    .muted(true),
+                            ),
+                    );
+                }
+            }
+
+            let mut models_col = div()
+                .flex_1()
+                .min_w(px(220.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(Eyebrow::new(a, "Models (24h)"));
+            if let Some(arr) = perf.get("models").and_then(Value::as_array) {
+                for item in arr.iter().take(3) {
+                    let mid = item
+                        .get("model")
+                        .and_then(|m| m.get("id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("model");
+                    let lat = format_latency_ms(item.get("latencyP50").and_then(Value::as_f64));
+                    let rate = format_tps(item.get("throughputP50").and_then(Value::as_f64));
+                    models_col = models_col.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(s.gap_sm())
+                            .child(
+                                Text::new(a, truncate_chars(mid, 28))
+                                    .role(TextRole::Caption)
+                                    .medium(true),
+                            )
+                            .child(
+                                Text::new(a, format!("{lat} · {rate}"))
+                                    .role(TextRole::Caption)
+                                    .muted(true),
+                            ),
+                    );
+                }
+            }
+
+            Some(
+                Card::new(a)
+                    .id("home-model-performance-card")
+                    .padding(CardPadding::Sm)
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap(s.gap_sm())
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(Eyebrow::new(a, "Model Performance (Last 24h)"))
+                                    .child(
+                                        Text::new(
+                                            a,
+                                            format!("{perf_requests} responses · {errors} errors"),
+                                        )
+                                        .role(TextRole::Caption)
+                                        .muted(true),
+                                    ),
+                            )
+                            .child(perf_kpis)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(s.gap_md())
+                                    .child(providers_col)
+                                    .child(models_col),
+                            ),
+                    ),
+            )
+        } else {
+            None
+        };
+
+        // Live Host & Server Resource History CompositeChart (`TimeSeries` + `RadialProgress` gauges)
+        let resource_history_chart = {
+            let host_mem_pct = match (host_used_bytes, host_total_bytes) {
+                (Some(u), Some(t)) if t > 0.0 => Some(((u / t) * 100.0) as f32),
+                _ => None,
+            };
+            let gauges_row = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(s.gap_lg())
+                .when_some(host_mem_pct, |row, pct| {
+                    row.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(
+                                RadialProgress::new(
+                                    a,
+                                    "home-host-ram-ring",
+                                    "Host RAM usage",
+                                    Some(pct),
+                                )
+                                .tone(if pct > 85.0 { Tone::Warning } else { Tone::Info }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        Text::new(a, "Host RAM")
+                                            .role(TextRole::Caption)
+                                            .medium(true),
+                                    )
+                                    .child(
+                                        Text::new(
+                                            a,
+                                            format!(
+                                                "{} / {}",
+                                                format_bytes_human(host_used_bytes.unwrap_or(0.0)),
+                                                format_bytes_human(host_total_bytes.unwrap_or(0.0)),
+                                            ),
+                                        )
+                                        .role(TextRole::Caption)
+                                        .muted(true),
+                                    ),
+                            ),
+                    )
+                })
+                .when_some(host_cpu_pct, |row, pct| {
+                    row.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(
+                                RadialProgress::new(
+                                    a,
+                                    "home-host-cpu-ring",
+                                    "Host CPU usage",
+                                    Some(pct as f32),
+                                )
+                                .tone(if pct > 80.0 {
+                                    Tone::Warning
+                                } else {
+                                    Tone::Success
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        Text::new(a, "Host CPU")
+                                            .role(TextRole::Caption)
+                                            .medium(true),
+                                    )
+                                    .child(
+                                        Text::new(a, format!("{pct:.1}% utilization"))
+                                            .role(TextRole::Caption)
+                                            .muted(true),
+                                    ),
+                            ),
+                    )
+                });
+
+            let mut composite = CompositeChart::new(a)
+                .title("Runtime Resource History (Live 5s)")
+                .series("Host Memory (GiB)", Tone::Info)
+                .series("Server Memory (GiB)", Tone::Success)
+                .series("Host CPU (%)", Tone::Warning)
+                .child(gauges_row);
+
+            if self.resource_history.len() > 1 {
+                let host_pts: Vec<TimeSeriesPoint> = self
+                    .resource_history
+                    .iter()
+                    .map(|pt| TimeSeriesPoint::new(pt.ts_ms, pt.host_mem_gib))
+                    .collect();
+                let srv_pts: Vec<TimeSeriesPoint> = self
+                    .resource_history
+                    .iter()
+                    .map(|pt| TimeSeriesPoint::new(pt.ts_ms, pt.server_mem_gib))
+                    .collect();
+                let cpu_pts: Vec<TimeSeriesPoint> = self
+                    .resource_history
+                    .iter()
+                    .map(|pt| TimeSeriesPoint::new(pt.ts_ms, pt.cpu_pct))
+                    .collect();
+
+                let mem_chart = TimeSeries::new(
+                    a,
+                    "home-runtime-mem-ts",
+                    "Memory (GiB)",
+                    [
+                        TimeSeriesDataset::new("Host RAM", host_pts).series(SeriesRole::One),
+                        TimeSeriesDataset::new("Server RSS", srv_pts).series(SeriesRole::Two),
+                    ],
+                )
+                .size(ChartSize::Small)
+                .area(true);
+
+                let cpu_chart = TimeSeries::new(
+                    a,
+                    "home-runtime-cpu-ts",
+                    "CPU (%)",
+                    [TimeSeriesDataset::new("CPU %", cpu_pts).series(SeriesRole::Three)],
+                )
+                .size(ChartSize::Small)
+                .area(true);
+
+                composite = composite.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .gap(s.gap_md())
+                        .child(div().flex_1().min_w(px(260.)).child(mem_chart))
+                        .child(div().flex_1().min_w(px(260.)).child(cpu_chart)),
+                );
+            } else {
+                composite = composite.child(
+                    Text::new(
+                        a,
+                        "Sampling host & server resources every 5s — live time-series chart appears after 2 samples.",
+                    )
+                    .role(TextRole::Caption)
+                    .muted(true),
+                );
+            }
+            composite
+        };
+
+        // Section 4: Day-grouped Sessions List (canonical DS Card + KitButton rows + pagination & restore)
         let mut sessions_col = div().flex().flex_col().gap(s.gap_md());
+        let mut has_more_in_any_bucket = false;
         let buckets = ["Today", "Yesterday", "This week", "Older"];
         for bucket in buckets {
-            let matching: Vec<&&SessionInfo> = filtered_sessions
+            let all_matching: Vec<&&SessionInfo> = filtered_sessions
                 .iter()
                 .filter(|s| {
                     session_day_bucket(s.time.as_ref().and_then(|t| t.updated.or(t.created)), now_ms)
                         == bucket
                 })
-                .take(15)
                 .collect();
-            if matching.is_empty() {
+            if all_matching.is_empty() {
                 continue;
             }
-            sessions_col = sessions_col.child(Eyebrow::new(a, bucket));
+            if all_matching.len() > self.home_visible_per_bucket {
+                has_more_in_any_bucket = true;
+            }
+            let matching = &all_matching[..all_matching.len().min(self.home_visible_per_bucket)];
+            sessions_col = sessions_col.child(Eyebrow::new(
+                a,
+                format!("{bucket} ({})", all_matching.len()),
+            ));
             let mut bucket_card = Card::new(a)
                 .id(SharedString::from(format!("home-bucket-{bucket}")))
                 .padding(CardPadding::Sm);
@@ -463,6 +1289,8 @@ impl RedcodeDesktop {
                 let sid = ses.id.clone();
                 let sid_open = sid.clone();
                 let sid_arch = sid.clone();
+                let is_archived = self.home_show_archived
+                    || ses.time.as_ref().and_then(|t| t.archived).is_some();
                 let running = self.active_sessions.contains(&sid);
                 let attention = self.attention_sessions.contains(&sid);
                 let title = truncate_chars(&session_display_title(ses), 46);
@@ -608,20 +1436,46 @@ impl RedcodeDesktop {
                                         }),
                                 ),
                         )
-                        .child(icon_button(
-                            a,
-                            SharedString::from(format!("home-arch-{sid}")),
-                            RcIcon::Trash,
-                            "Archive session",
-                            false,
-                            false,
-                            cx.listener(move |app, _, window, cx| {
-                                app.archive_session(sid_arch.clone(), window, cx);
-                            }),
-                        )),
+                        .child(if is_archived {
+                            Button::new(
+                                a,
+                                SharedString::from(format!("home-restore-{sid}")),
+                                "Restore",
+                            )
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.restore_session(sid_arch.clone(), window, cx);
+                            }))
+                            .into_any_element()
+                        } else {
+                            icon_button(
+                                a,
+                                SharedString::from(format!("home-arch-{sid}")),
+                                RcIcon::Trash,
+                                "Archive session",
+                                false,
+                                false,
+                                cx.listener(move |app, _, window, cx| {
+                                    app.archive_session(sid_arch.clone(), window, cx);
+                                }),
+                            )
+                            .into_any_element()
+                        }),
                 );
             }
             sessions_col = sessions_col.child(bucket_card);
+        }
+        if has_more_in_any_bucket {
+            sessions_col = sessions_col.child(
+                Button::new(a, "home-load-more-sessions", "Load more sessions")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Sm)
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.home_visible_per_bucket += 25;
+                        cx.notify();
+                    })),
+            );
         }
 
         let has_filters = self.home_drilldown.is_some()
@@ -766,17 +1620,64 @@ impl RedcodeDesktop {
                                 }),
                             )),
                     )
-                    // Activity section
+                    // Activity section (Period filter + KPIs + Daily Activity BarChart + Top Models BreakdownBar)
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(s.gap_sm())
-                            .child(Eyebrow::new(a, "Activity & Drilldowns"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(s.gap_sm())
+                                    .child(Eyebrow::new(a, "Activity & Analytics"))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(s.gap_sm())
+                                            .when_some(wt_actions, |row, items| {
+                                                let wt_lbl = self
+                                                    .home_worktree_filter
+                                                    .as_deref()
+                                                    .map(|d| project_display_name(d, None))
+                                                    .unwrap_or_else(|| "All worktrees".into());
+                                                row.child(ghost_chip_dropdown(
+                                                    a,
+                                                    "home-wt-dd",
+                                                    None,
+                                                    Some(RcIcon::BranchOut),
+                                                    wt_lbl,
+                                                    true,
+                                                    false,
+                                                    "Filter activity by worktree",
+                                                    Anchor::TopRight,
+                                                    items,
+                                                ))
+                                            })
+                                            .child(period_toggle)
+                                            .child(icon_button(
+                                                a,
+                                                "home-refresh-telemetry",
+                                                RcIcon::Refresh,
+                                                "Refresh Home analytics & telemetry",
+                                                false,
+                                                false,
+                                                cx.listener(|app, _, window, cx| {
+                                                    app.load_home_data(window, cx);
+                                                }),
+                                            )),
+                                    ),
+                            )
                             .child(activity_metrics)
-                            .child(drill_row),
+                            .child(drill_row)
+                            .when_some(activity_charts_panel, |col, panel| col.child(panel)),
                     )
-                    // Runtime section
+                    // Runtime & Model Performance section (8 KPIs + Model Perf + Live CompositeChart)
                     .child(
                         div()
                             .flex()
@@ -802,18 +1703,50 @@ impl RedcodeDesktop {
                                             })),
                                     ),
                             )
-                            .child(runtime_grid),
+                            .child(runtime_grid)
+                            .when_some(perf_card, |col, card| col.child(card))
+                            .child(resource_history_chart),
                     )
-                    // Sessions section
+                    // Sessions section (Active / Archived toggle + Search + Paginated Day Buckets)
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(s.gap_sm())
-                            .child(Eyebrow::new(
-                                a,
-                                format!("Sessions ({})", filtered_sessions.len()),
-                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(s.gap_sm())
+                                    .child(Eyebrow::new(
+                                        a,
+                                        format!("Sessions ({})", filtered_sessions.len()),
+                                    ))
+                                    .child(
+                                        ToggleGroup::new(
+                                            a,
+                                            "home-archived-toggle",
+                                            "Session archive filter",
+                                            [
+                                                ToggleOption::new("active", "Active"),
+                                                ToggleOption::new("archived", "Archived"),
+                                            ],
+                                        )
+                                        .value(if self.home_show_archived {
+                                            "archived"
+                                        } else {
+                                            "active"
+                                        })
+                                        .on_change(cx.listener(|app, val: &SharedString, window, cx| {
+                                            app.toggle_home_archived(
+                                                val.as_ref() == "archived",
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                    ),
+                            )
                             .child(search_row)
                             .child(sessions_body),
                     ),
