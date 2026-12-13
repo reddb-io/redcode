@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { symlink } from "node:fs/promises"
+import { stat, symlink } from "node:fs/promises"
 import path from "node:path"
 import { DesktopApp } from "../src/services/desktop-app"
 // The app reads the pointer this command writes; both sides of that file are checked together.
@@ -126,12 +126,19 @@ describe("redcode desktop", () => {
     expect(await run(["--electron", "--path"])).toBe(app)
     expect(await run(["--path"])).toBe(native)
     expect(await Bun.file(state).exists()).toBeFalse()
+    // On Windows process.execPath can expand an 8.3 temporary path. Check the executable itself.
+    const identity = async (file: string) => {
+      const { dev, ino } = await stat(file, { bigint: true })
+      expect(ino).not.toBe(0n)
+      return { dev, ino }
+    }
+    const expected = await identity(app)
     await run([])
-    expect(await Bun.file(state).text()).toBe(app)
+    expect(await identity(await Bun.file(state).text())).toEqual(expected)
     await run(["--default", "electron"])
     await Bun.write(state, "")
     await run(["--native"], { native: app, electron: native })
-    expect(await Bun.file(state).text()).toBe(app)
+    expect(await identity(await Bun.file(state).text())).toEqual(expected)
     expect(await run(["--path"])).toBe(app)
   }, 240_000)
 
