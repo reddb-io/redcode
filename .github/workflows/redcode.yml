@@ -554,7 +554,7 @@ jobs:
       # Each app is built on its own OS and architecture, so node-pty and Electron match without cross-compiling.
       matrix: ${{ fromJSON(needs.platforms.outputs.matrix_desktop) }}
     runs-on: ${{ matrix.host }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -637,6 +637,18 @@ jobs:
       - name: Test Desktop CLI startup diagnostics on the native OS
         working-directory: packages/cli
         run: bun test test/desktop.test.ts
+      - name: Build the native Rust desktop beta
+        if: matrix.name == 'windows-x64'
+        shell: pwsh
+        working-directory: .
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/redcode-gpui-target
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.100.1 build --locked --release --package redcode-desktop-gpui --bin redcode-desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/redcode-desktop.exe') -Destination packages/desktop/redcode-desktop.exe
       # Releases are not signed yet; electron-builder must not look for certificates or try to publish.
       - name: Build the unpacked app
         env:
@@ -678,7 +690,13 @@ jobs:
             tar -cf - -C "$1" . | tar -xf - -C "normalized/$NAME"
             if [ "$OS" = win ]; then test -f "normalized/$NAME/Redcode.exe"; else test -x "normalized/$NAME/io.reddb.redcode"; fi
           fi
-          tar -cf "desktop-$NAME.tar" -C normalized "$NAME"
+          if [ "$NAME" = windows-x64 ]; then
+            mkdir -p "normalized/native/$NAME"
+            cp ../redcode-desktop.exe "normalized/native/$NAME/redcode-desktop.exe"
+            tar -cf "desktop-$NAME.tar" -C normalized "$NAME" "native/$NAME"
+          else
+            tar -cf "desktop-$NAME.tar" -C normalized "$NAME"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-${{ matrix.name }}
@@ -814,11 +832,14 @@ jobs:
             esac
             case "$archive" in
               *server-*|*musl*)
-                if grep '^desktop/' <<< "$listing"; then
+                if grep -E '^desktop(-native)?/' <<< "$listing"; then
                   echo "Unexpected desktop app in $archive" >&2
                   exit 1
                 fi ;;
               *darwin*) grep -Fx 'desktop/Redcode.app/Contents/MacOS/Redcode' <<< "$listing" ;;
+              *windows-x64*)
+                grep -Fx 'desktop/Redcode.exe' <<< "$listing"
+                grep -Fx 'desktop-native/redcode-desktop.exe' <<< "$listing" ;;
               *windows*) grep -Fx 'desktop/Redcode.exe' <<< "$listing" ;;
               *)
                 grep -Fx 'desktop/io.reddb.redcode' <<< "$listing"

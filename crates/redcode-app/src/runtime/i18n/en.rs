@@ -4024,7 +4024,9 @@ mod tests {
 
     #[test]
     fn dictionary_has_expected_count_unique_non_empty_keys_and_values() {
-        assert_eq!(DICT.len(), 2786);
+        assert_eq!(DICT.len(), 2788);
+        assert_eq!(lookup("harness.driver.antigravity"), Some("Antigravity"));
+        assert_eq!(lookup("harness.executor.antigravity"), Some("Google Antigravity CLI"));
 
         let mut seen = HashSet::with_capacity(DICT.len());
         let map = dict();

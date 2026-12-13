@@ -2,9 +2,27 @@ import { describe, expect, test } from "bun:test"
 import type { McpServer } from "@agentclientprotocol/sdk/unstable"
 import { Schema } from "effect"
 import { currentValue } from "./select-options"
-import { makeSession, rpcError, secondModel, startWire, type Wire } from "./wire-fixture"
+import { ephemeralEvent, makeSession, rpcError, secondModel, startWire, type Wire } from "./wire-fixture"
 
 describe("acp session lifecycle over the wire", () => {
+  test("sends goal changes only to the attached session and clears the goal explicitly", async () => {
+    await using acp = await startWire()
+    await acp.initialize()
+    const { sessionId } = await acp.newSession()
+    const goal = { id: "goal_test", revision: 1, status: "active" as const, objective: "Run tests", turns: { used: 0, max: 5 } }
+    acp.server.send(
+      ephemeralEvent("session.goal.updated", { sessionID: "ses_other", goal }),
+      ephemeralEvent("session.goal.updated", { sessionID: sessionId, goal }),
+      ephemeralEvent("session.goal.updated", { sessionID: sessionId, goal: null }),
+    )
+    await acp.waitForUpdate((item) => item.update.sessionUpdate === "session_info_update" && item.update._meta?.["opencode/goal"] === null)
+    const updates = acp.updates.filter((item) =>
+      item.update.sessionUpdate === "session_info_update" && Object.hasOwn(item.update._meta ?? {}, "opencode/goal"))
+    expect(updates.map((item) => [item.sessionId, item.update._meta?.["opencode/goal"]])).toEqual([
+      [sessionId, goal], [sessionId, null],
+    ])
+  }, 60_000)
+
   test("a native client reconnects through the parent of a stored child", async () => {
     await using acp = await startWire()
     const child = "ses_stored_child"

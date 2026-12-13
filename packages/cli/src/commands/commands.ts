@@ -1168,6 +1168,14 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
           description: "List top-level sessions in the current project, newest first",
           params: {
             ...ServerParams,
+            search: Flag.string("search").pipe(
+              Flag.withDescription("Match session words in any order, or an exact session ID"),
+              Flag.optional,
+            ),
+            allProjects: Flag.boolean("all-projects").pipe(
+              Flag.withDescription("Search every project on the selected server"),
+              Flag.withDefault(false),
+            ),
             archived: Flag.choice("archived", ["exclude", "include", "only"]).pipe(Flag.withDefault("exclude")),
             maxCount: Flag.integer("max-count").pipe(
               Flag.withAlias("n"),
@@ -1359,6 +1367,18 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
     Spec.make("desktop", {
       description: "Open Redcode Desktop, the desktop app of this installation",
       params: {
+        native: Flag.boolean("native").pipe(
+          Flag.withDescription("Try the native Rust desktop (Beta) for this launch"),
+          Flag.withDefault(false),
+        ),
+        electron: Flag.boolean("electron").pipe(
+          Flag.withDescription("Use Electron for this launch"),
+          Flag.withDefault(false),
+        ),
+        defaultEngine: Flag.choice("default", ["electron", "native"]).pipe(
+          Flag.withDescription("Save the default desktop and exit without launching it"),
+          Flag.optional,
+        ),
         path: Flag.boolean("path").pipe(
           Flag.withDescription("Print the app's path (the .app bundle on macOS) and exit"),
           Flag.withDefault(false),

@@ -162,6 +162,8 @@ const cloneConfig = (config: Mcp.ServerConfig) => structuredClone(config) as Typ
 
 export interface Interface extends State.Transformable<Editor> {
   readonly servers: () => Effect.Effect<ServerInfo[]>
+  /** Resolve only selected live servers for a host-side agent. Never expose these configs in the catalog. */
+  readonly selectedServers: (names: readonly string[]) => Effect.Effect<{ name: string; config: Mcp.ServerConfig }[], Error>
   readonly add: (server: ServerName | string, config: Mcp.ServerConfig) => Effect.Effect<void>
   readonly connect: (server: ServerName | string) => Effect.Effect<void, NotFoundError>
   readonly disconnect: (server: ServerName | string) => Effect.Effect<void, NotFoundError>
@@ -773,6 +775,20 @@ export const layer = (options?: Options) =>
           return Array.from(entries)
             .toSorted(([a], [b]) => a.localeCompare(b))
             .map(([name, entry]): ServerInfo => ({ name, status: entry.status, integrationID: entry.integrationID }))
+        }),
+        selectedServers: Effect.fn("MCP.selectedServers")(function* (names) {
+          return yield* Effect.forEach([...new Set(names)], (name) => Effect.gen(function* () {
+            const key = ServerName.make(name)
+            const entry = entries.get(key)
+            if (!entry || entry.config.disabled) return yield* Effect.fail(new Error(`MCP server "${name}" is unavailable`))
+            if (entry.status.status === "pending") {
+              const remaining = entry.startedAt + (entry.config.timeout?.startup ?? STARTUP_GRACE_MS) - Date.now()
+              if (remaining > 0) yield* entry.startup.await.pipe(Effect.timeoutOption(Math.min(remaining, 15_000)))
+            }
+            if (entries.get(key) !== entry || entry.status.status !== "connected")
+              return yield* Effect.fail(new Error(`Connect MCP server "${name}" before starting this agent`))
+            return { name, config: entry.config }
+          }), { concurrency: 8 })
         }),
         eventServer: Effect.fn("MCP.eventServer")(function* (name) {
           const target = yield* requireServer(name)

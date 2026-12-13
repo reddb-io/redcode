@@ -53,6 +53,8 @@ export type AgentRuntimeEvent =
 export type AgentRuntimeEventInput = {
   frame: Frame
   inputID?: string
+  /** Per-turn streamed prefixes. A null value marks a fully delivered item. */
+  replies?: Map<string, string | null>
   run: Harness.Run
   turn: string
 }

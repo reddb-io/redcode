@@ -33,6 +33,108 @@ async function files(root: string, ...names: string[]) {
 }
 
 describe("redcode desktop", () => {
+  test("uses Electron by default and honors one-time choices before environment and saved settings", () => {
+    const none = { native: false, electron: false }
+    const env = { REDCODE_DESKTOP_ENGINE: "native" }
+    expect(DesktopApp.engine(none, {})).toBe("electron")
+    expect(DesktopApp.engine(none, {}, "native")).toBe("native")
+    expect(DesktopApp.engine(none, env, "electron")).toBe("native")
+    expect(DesktopApp.engine({ ...none, electron: true }, env, "native")).toBe("electron")
+    expect(DesktopApp.engine({ ...none, native: true }, { REDCODE_DESKTOP_ENGINE: "electron" })).toBe("native")
+    expect(() => DesktopApp.engine({ native: true, electron: true }, {})).toThrow("--electron")
+    expect(() => DesktopApp.engine(none, { REDCODE_DESKTOP_ENGINE: "unknown" })).toThrow("REDCODE_DESKTOP_ENGINE")
+  })
+
+  test("preserves a native preference when the Electron installation pointer is refreshed", () => {
+    const previous = DesktopApp.record({ version: "1", app: "/app", cli: "/cli" })
+    expect(DesktopApp.readPointer(previous).engine).toBeUndefined()
+    expect(DesktopApp.readPointer("not json").engine).toBeUndefined()
+    expect(DesktopApp.readPointer('{"engine":"unexpected"}').engine).toBeUndefined()
+    const record = DesktopApp.record({ version: "2", app: "/app", cli: "/cli", engine: "native" })
+    expect(DesktopApp.readPointer(record).engine).toBe("native")
+    expect(DesktopApp.readPointer(record).fields).toMatchObject({ app: "/app", cli: "/cli", version: "2" })
+  })
+
+  test.each([
+    { target: "windows-x64", name: "redcode-desktop.exe" },
+    { target: "windows-x64-baseline", name: "redcode-desktop.exe" },
+    { target: "linux-x64", name: "redcode-desktop" },
+  ])("locates the optional $target native client independently of Electron", async (input) => {
+    await using root = await tmpdir()
+    const config = options(root.path, { target: input.target, env: { REDCODE_DESKTOP_APP: "/electron" } })
+    expect(DesktopApp.native(config)).toBeUndefined()
+    const binary = path.join(root.path, "desktop-native", input.name)
+    await files(root.path, path.join("desktop-native", input.name))
+    const native = DesktopApp.native(config)!
+    expect(native).toEqual({ source: "archive", app: binary, executable: binary })
+    expect(DesktopApp.preparation(native, input.target, {})).toEqual([])
+    expect(DesktopApp.sandbox(native, input.target)).toBeUndefined()
+    expect(DesktopApp.locate(config).app).toBe("/electron")
+  })
+
+  test("resolves a checkout release or an explicit native executable, without guessing a different build", async () => {
+    await using root = await tmpdir()
+    const source = path.join(root.path, "packages", "desktop")
+    const config = options(root.path, { source })
+    await files(root.path, "target/release/redcode-desktop", "My Beta/redcode-desktop")
+    expect(DesktopApp.native(config)?.app).toBe(path.join(root.path, "target", "release", "redcode-desktop"))
+    const override = path.join(root.path, "My Beta", "redcode-desktop")
+    expect(DesktopApp.native({ ...config, env: { REDCODE_DESKTOP_NATIVE_APP: override } })?.app).toBe(override)
+    expect(DesktopApp.native({ ...config, env: { REDCODE_DESKTOP_NATIVE_APP: root.path } })).toBeUndefined()
+    expect(DesktopApp.native({ ...config, env: { REDCODE_DESKTOP_NATIVE_APP: override + ".missing" } })).toBeUndefined()
+  })
+
+  test("the CLI persists the beta, keeps one-time overrides local and falls back on startup failure", async () => {
+    await using root = await tmpdir()
+    const native = path.join(root.path, "broken-beta.exe")
+    const state = path.join(root.path, "opened")
+    // A regular file is discoverable but cannot be launched as an application.
+    await Bun.write(native, "not an executable")
+    const run = async (args: string[], apps = { native, electron: app }) => {
+      const child = Bun.spawn(
+        [process.execPath, path.resolve(import.meta.dir, "../src/index.ts"), "desktop", ...args],
+        {
+          env: {
+            ...process.env,
+            REDCODE_TEST_HOME: root.path,
+            OPENCODE_TEST_HOME: root.path,
+            XDG_CONFIG_HOME: path.join(root.path, "config"),
+            XDG_STATE_HOME: path.join(root.path, "state"),
+            XDG_CACHE_HOME: path.join(root.path, "cache"),
+            XDG_DATA_HOME: path.join(root.path, "data"),
+            DISPLAY: ":7",
+            REDCODE_DESKTOP_ENGINE: "",
+            REDCODE_DESKTOP_NATIVE_APP: apps.native,
+            REDCODE_DESKTOP_APP: apps.electron,
+            REDCODE_DESKTOP_FIXTURE_MODE: "handoff",
+            REDCODE_DESKTOP_FIXTURE_STATE: state,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      )
+      const [code, out, err] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ])
+      expect(code, out + err).toBe(0)
+      return out.trim()
+    }
+    expect(await run(["--path"])).toBe(app)
+    await run(["--default", "native"])
+    expect(await run(["--electron", "--path"])).toBe(app)
+    expect(await run(["--path"])).toBe(native)
+    expect(await Bun.file(state).exists()).toBeFalse()
+    await run([])
+    expect(await Bun.file(state).text()).toBe(app)
+    await run(["--default", "electron"])
+    await Bun.write(state, "")
+    await run(["--native"], { native: app, electron: native })
+    expect(await Bun.file(state).text()).toBe(app)
+    expect(await run(["--path"])).toBe(app)
+  }, 240_000)
+
   test.each([
     { target: "linux-x64", env: { DISPLAY: ":7", XAUTHORITY: "/forwarded/auth" } },
     { target: "linux-arm64", env: { WAYLAND_DISPLAY: "wayland-3" } },

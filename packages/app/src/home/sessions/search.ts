@@ -3,9 +3,10 @@ import { useLayout } from "@/shell/state/layout"
 import { useLanguage } from "@/runtime/i18n/language"
 import { serverName } from "@/runtime/server/registry"
 import { displayName } from "@opencode/ui/project-avatar"
-import { sessionLabel } from "@/session/title"
+import type { SessionInfo } from "@opencode/client/promise"
+import { homeSearchIndex, scheduleHistorySearch } from "./history-search"
 import { makeEventListener } from "@solid-primitives/event-listener"
-import { createMemo, onCleanup, onMount } from "solid-js"
+import { createEffect, createMemo, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { HomeController } from "../model"
 import { homeSessionSearchKey, type HomeSessionRecord, type HomeSessionsController } from "./controller"
@@ -22,35 +23,27 @@ export function createHomeSessionSearchController(home: HomeController, sessions
     value: string
     focused: boolean
     highlighted: string
-    exact: HomeSessionRecord | undefined
+    history: SessionInfo[]
+    failed: boolean
     lookingUp: boolean
   }>({
     value: "",
     focused: false,
     highlighted: "",
-    exact: undefined,
+    history: [],
+    failed: false,
     lookingUp: false,
   })
 
-  let lookup = 0
   let root: HTMLDivElement | undefined
   let input: HTMLInputElement | undefined
   let list: HTMLDivElement | undefined
   const query = createMemo(() => state.value.trim())
 
-  const results = createMemo(() => {
-    const value = query().toLowerCase()
-
-    if (!value) return []
-
-    const records = sessions.data
-      .searchRecords()
-      .filter((record) => `${sessionLabel(record.session)} ${record.projectName}`.toLowerCase().includes(value))
-
-    if (!state.exact || records.some((record) => record.session.id === state.exact?.session.id)) return records
-
-    return [state.exact, ...records]
-  })
+  const open = createMemo(() => state.focused && query().length > 0)
+  const index = createMemo(() => (open() ? homeSearchIndex(sessions.data.searchRecords()) : undefined))
+  const history = createMemo(() => sessions.session.historyRows(state.history))
+  const results = createMemo(() => index()?.(query(), history()) ?? [])
 
   const active = createMemo(() => {
     const records = results()
@@ -60,7 +53,22 @@ export function createHomeSessionSearchController(home: HomeController, sessions
     return records[0] ? homeSessionSearchKey(records[0]) : ""
   })
 
-  const open = createMemo(() => state.focused && query().length > 0)
+  createEffect(() => {
+    const value = query()
+    const exact = !/\s/.test(value) && looksLikeSessionID(value)
+    const read = open() ? sessions.session.history(value, exact) : undefined
+    setState({ history: [], failed: false, lookingUp: !!read })
+    if (!read) return
+    onCleanup(
+      scheduleHistorySearch(
+        read,
+        (items, failed) => {
+          setState({ history: items, failed, lookingUp: false })
+        },
+        exact,
+      ),
+    )
+  })
 
   const placeholder = createMemo(() => {
     const project = home.project.selected()
@@ -85,7 +93,6 @@ export function createHomeSessionSearchController(home: HomeController, sessions
       close()
     }),
   )
-  onCleanup(() => lookup++)
   onMount(() => {
     if (layout.home.searchFocus.take()) focus()
   })
@@ -106,27 +113,11 @@ export function createHomeSessionSearchController(home: HomeController, sessions
   }
 
   function close() {
-    lookup++
-    setState({ value: "", focused: false, exact: undefined, lookingUp: false })
+    setState({ value: "", focused: false, highlighted: "", history: [], failed: false, lookingUp: false })
   }
 
   function update(value: string) {
-    const current = ++lookup
-    const sessionID = value.trim()
-    setState({ value, highlighted: "", exact: undefined, lookingUp: false })
-
-    if (!looksLikeSessionID(sessionID)) return
-    setState("lookingUp", true)
-    void sessions.session.lookup(sessionID).then(
-      (record) => {
-        if (current !== lookup) return
-        setState({ exact: record, lookingUp: false })
-      },
-      () => {
-        if (current !== lookup) return
-        setState("lookingUp", false)
-      },
-    )
+    setState({ value, highlighted: "" })
   }
 
   function select(record: HomeSessionRecord, options?: { background?: boolean }) {
@@ -146,9 +137,13 @@ export function createHomeSessionSearchController(home: HomeController, sessions
     },
     result: {
       loading: () => sessions.data.loading() || state.lookingUp,
+      failed: () => state.failed,
       list: results,
       active,
-      noResultsLabel: () => language.t("home.sessions.search.noResults", { query: query() }),
+      noResultsLabel: () =>
+        state.failed
+          ? "Could not search session history. Try again."
+          : language.t("home.sessions.search.noResults", { query: query() }),
       highlight: (record: HomeSessionRecord) => setState("highlighted", homeSessionSearchKey(record)),
       move: (delta: number) => {
         const records = results()
@@ -157,7 +152,9 @@ export function createHomeSessionSearchController(home: HomeController, sessions
         const index = records.findIndex((record) => homeSessionSearchKey(record) === active())
         const next = ((index === -1 ? 0 : index) + delta + records.length) % records.length
         setState("highlighted", homeSessionSearchKey(records[next]))
-        list?.querySelector<HTMLElement>(`[data-key="${state.highlighted}"]`)?.scrollIntoView({ block: "nearest" })
+        list
+          ?.querySelector<HTMLElement>(`[data-key="${CSS.escape(state.highlighted)}"]`)
+          ?.scrollIntoView({ block: "nearest" })
       },
       select,
       selectActive: () => {

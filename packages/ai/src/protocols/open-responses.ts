@@ -1211,9 +1211,11 @@ const onOutputItemDone = Effect.fn("OpenResponses.onOutputItemDone")(function* (
     const phase = itemPhase === undefined && active ? state.message?.phase : itemPhase
     const parts: ReadonlyArray<unknown> = Array.isArray(item.content) ? item.content : []
     const content: string[] = []
+    let sawRefusal = state.sawRefusal
     for (const part of parts) {
       const decoded = Option.getOrUndefined(decodeMessagePart(part))
       if (!decoded) continue
+      if (decoded.type === "refusal") sawRefusal = true
       content.push(decoded.type === "output_text" ? decoded.text : decoded.refusal)
     }
     const text = content.length > 0 ? content.join("") : undefined
@@ -1223,6 +1225,7 @@ const onOutputItemDone = Effect.fn("OpenResponses.onOutputItemDone")(function* (
     return [
       {
         ...state,
+        sawRefusal,
         lifecycle: Lifecycle.textEnd(lifecycle, events, item.id, metadata, text),
         message: active ? undefined : state.message,
       },
@@ -1328,7 +1331,15 @@ const onResponseFinish = Effect.fn("OpenResponses.onResponseFinish")(function* (
           state.id,
           "Cannot recover a compaction checkpoint after output has been emitted",
         )
-      const recoverable =
+      // Some providers emit a refusal only in the terminal response. Never open a second text
+      // block when an earlier output item already supplied the displayed message.
+      const refusal = item.type === "message" && !current.sawRefusal && Array.isArray(item.content) &&
+        item.content.some((part) => Option.getOrUndefined(decodeMessagePart(part))?.type === "refusal")
+      if (refusal && current.lifecycle.stepStarted && !current.lifecycle.text.has(item.id)) {
+        current = { ...current, sawRefusal: true }
+        continue
+      }
+      const recoverable = refusal ||
         item.type === "compaction" || (item.type === "function_call" && current.tools[item.id] !== undefined)
       if (!recoverable) continue
       const [next, emitted] = yield* onOutputItemDone(current, item)

@@ -10,6 +10,7 @@ export const emptyMcp = Mcp.Service.of({
   transform: () => Effect.succeed({ dispose: Effect.void }),
   reload: () => Effect.void,
   servers: () => Effect.succeed([]),
+  selectedServers: () => Effect.succeed([]),
   skillServer: () => Effect.die("unused mcp.skillServer"),
   eventServer: () => Effect.die("unused mcp.eventServer"),
   add: () => Effect.die("unused mcp.add"),

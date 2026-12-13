@@ -192,7 +192,11 @@ for (const driver of Harness.Driver.literals) {
       },
     })
     try {
-      await service.configure({ driver, executable: await executable(tmp.path, driver) })
+      await service.configure({
+        driver,
+        executable: await executable(tmp.path, driver),
+        ...(driver === "antigravity" ? { environment: { GEMINI_HOME: tmp.path } } : {}),
+      })
       const run = await service.open({
         driver,
         directory: AbsolutePath.make(tmp.path),
@@ -245,9 +249,29 @@ for (const driver of Harness.Driver.literals) {
       const capture = await Bun.file(path.join(tmp.path, "wire.jsonl")).text()
       expect(capture).toContain(driver === "codex" ? "redcode_computer_use__" : "redcode_computer_use")
 
+      // Antigravity also probes a disposable session before opening the run.
+      const sessions = capture.trim().split("\n").map((line) => JSON.parse(line))
+        .filter((frame) => frame.method === "session/new")
+      const desktop = sessions.at(-1)?.params.mcpServers[0]
+      const list = (authorization: string) =>
+        fetch(desktop.url, {
+          method: "POST",
+          headers: { authorization, "Content-Type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 12, method: "tools/list" }),
+        })
+      if (driver === "acp" || driver === "antigravity") {
+        for (const probe of sessions.slice(0, -1)) expect(probe.params.mcpServers).toEqual([])
+        expect(desktop).toMatchObject({ type: "http", name: "redcode_computer_use" })
+        expect(new URL(desktop.url).hostname).toBe("127.0.0.1")
+        expect((await list("Bearer invalid")).status).toBe(403)
+        expect(await (await list(desktop.headers[0].value)).json()).toMatchObject({
+          result: { tools: [{ name: "observe_desktop" }] },
+        })
+      }
       const revoked = await service.revokeComputerUse(run.id)
       expect(revoked.computerUse).toBeUndefined()
       expect(closes).toBe(1)
+      if (desktop) await expect(list(desktop.headers[0].value)).rejects.toThrow()
       await expect(
         service.computerUseMessage(run.id, {
           ticket: callClaim.ticket,
@@ -282,6 +306,82 @@ test("Computer Use binding is refused when the server has no Computer Use provid
   }
 }, 15_000)
 
+test("Antigravity negotiates capabilities and keeps the original turn open through a steer and a question", async () => {
+  await using tmp = await tmpdir("redcode-harness-agy-")
+  const service = await createHarnesses(path.join(tmp.path, "state"))
+  try {
+    const driver = "antigravity"
+    const source = path.resolve(import.meta.dir, "fixture/antigravity-process.ts")
+    const provider = await service.configure({ driver, executable: await executable(tmp.path, driver, false, source) })
+    expect(provider).toMatchObject({ installed: true, authenticated: true })
+    const run = await service.open({ driver, directory: AbsolutePath.make(tmp.path) })
+    expect(run.capabilities).toMatchObject({ steer: true, resume: false })
+    expect(Harness.supports(run.capabilities, Harness.Feature.resumeAfterRestart)).toBeFalse()
+    await service.prompt(run.id, { id: "initial", text: "Pick a color", delivery: "queue" })
+    await service.prompt(run.id, { id: "extra", text: "Ask me first", delivery: "steer" })
+    await until(() => service.read(run.id).requests.length === 1)
+    const answer = (color: string) =>
+      service.answer(run.id, { request: "pick", allow: true, answers: { interaction_color: color } })
+    expect(() => answer("Bl")).toThrow("Choose one")
+    expect(service.read(run.id).run.state).toBe("waiting")
+    await answer("Blue")
+    await until(() => service.read(run.id).run.state === "ready")
+    expect(service.read(run.id).requests).toHaveLength(0)
+  } finally {
+    await service.dispose()
+  }
+}, 60_000)
+
+test("Antigravity resumes a confirmed exit with selected MCP servers and only the unsent queue", async () => {
+  await using tmp = await tmpdir("redcode-harness-agy-restart-")
+  const file = path.join(tmp.path, "wire.jsonl")
+  await writeFile(file + ".resume", "")
+  const state = path.join(tmp.path, "state")
+  const start = () => createHarnesses(state, undefined, {
+    deliver: async () => {},
+    selectedServers: async (_, names) => names.map((name) => ({
+      name, config: { type: "local" as const, command: ["test-server", "--stdio"] },
+    })),
+  })
+  let service = await start()
+  try {
+    const driver = "antigravity"
+    const source = path.resolve(import.meta.dir, "fixture/antigravity-process.ts")
+    await service.configure({ driver, executable: await executable(tmp.path, driver, false, source),
+      environment: { GEMINI_HOME: tmp.path } })
+    const directory = AbsolutePath.make(tmp.path)
+    const run = await service.open({ driver, directory, mcpServers: ["docs", "docs"] })
+    const other = await service.open({ driver, directory })
+    expect(run.capabilities.resume).toBeTrue()
+    await service.prompt(run.id, { id: "first", text: "hold", delivery: "queue" })
+    await service.prompt(run.id, { id: "second", text: "next", delivery: "queue" })
+    await service.prompt(other.id, { id: "third", text: "independent", delivery: "queue" })
+    await until(() => service.read(other.id).run.state === "ready")
+    expect(service.read(run.id).run.queued).toBe(1)
+    const observer = await start()
+    try {
+      expect(observer.read(run.id).run.state).toBe("running")
+      await expect(observer.resume(run.id)).rejects.toThrow("owned by another server")
+    } finally {
+      await observer.dispose()
+    }
+    await service.dispose()
+    service = await start()
+    expect(service.read(run.id).run.state).toBe("interrupted")
+    await service.resume(run.id)
+    await until(() => service.read(run.id).run.state === "ready" && !service.read(run.id).run.queued)
+    const messages = (await Bun.file(file).text()).trim().split("\n").map((s) => JSON.parse(s))
+    const servers = [{ name: "docs", command: "test-server", args: ["--stdio"], env: [] }]
+    expect(messages.filter((m) => m.method === "session/new" && m.params.mcpServers.length)
+      .map((m) => m.params.mcpServers)).toEqual([servers])
+    expect(messages.find((m) => m.method === "session/resume")?.params).toMatchObject({ sessionId: run.nativeID, mcpServers: servers })
+    expect(messages.filter((m) => m.method === "session/prompt" && m.params.sessionId === run.nativeID)
+      .map((m) => m.params.prompt[0].text)).toEqual(["hold", "next"])
+  } finally {
+    await service.dispose()
+  }
+}, 60_000)
+
 test("Codex shares one initialized app-server while isolating native threads", async () => {
   await using tmp = await tmpdir("redcode-harness-codex-pool-")
   const service = await createHarnesses(path.join(tmp.path, "state"))
@@ -306,8 +406,10 @@ test("Codex shares one initialized app-server while isolating native threads", a
     expect(processes).toHaveLength(2)
     expect(new Set(processes.map((item) => item.child_pid)).size).toBe(1)
 
-    expect(service.activityCounts()).toEqual({ connected: 2, running: 0 })
     const memory = service.memoryOwners()
+    // Assert the live owners and their individual states, including which thread stayed busy.
+    const states = () => Object.fromEntries(service.memoryOwners().map(({ id }) => [id, service.read(id).run.state]))
+    expect(states()).toEqual({ [first.id]: "ready", [second.id]: "ready" })
     expect(memory.filter((item) => item.shared)).toHaveLength(1)
     expect(new Set(memory.map((item) => item.rootPID)).size).toBe(1)
 
@@ -320,8 +422,13 @@ test("Codex shares one initialized app-server while isolating native threads", a
     await service.answer(second.id, { request: request.id, allow: true, answers: {} })
     await until(() => service.read(second.id).run.state === "ready")
     expect(service.read(first.id).run.state).toBe("running")
-    expect(service.activityCounts()).toEqual({ connected: 2, running: 1 })
+    expect(states()).toEqual({ [first.id]: "running", [second.id]: "ready" })
 
+    await service.prompt(second.id, { id: "snapshot", text: "snapshot", delivery: "queue" })
+    const recovered = `${second.nativeID}:recovered`
+    await until(() => service.read(second.id).events.some((event) => event.text === recovered))
+    expect(service.read(second.id).events.filter((event) => event.text === recovered)).toHaveLength(1)
+    expect(service.read(first.id).events.some((event) => event.text === recovered)).toBeFalse()
     await service.interrupt(first.id)
     await until(() => service.read(first.id).run.state === "interrupted")
     await service.close(first.id)

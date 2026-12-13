@@ -8,14 +8,14 @@ export const ignoredDirectories = ["node_modules", ".git", ".venv", "venv", "__p
 export const ignore = [...ignoredDirectories, `**/{${ignoredDirectories.join(",")}}/**`, "**/.*", "**/.*/**"]
 
 /** Skills are leaves; never walk their dependencies or follow cycles through symlinks. */
-export const scan = Effect.fn("SkillScan.scan")(function* (root: string) {
+export const scan = Effect.fn("SkillScan.scan")(function* (root: string, restrictToRoot = false) {
   const fs = yield* FSUtil.Service
   const files: string[] = []
   const visited = new Set<string>()
   const queue = [{ directory: root, depth: 0 }]
   for (const item of queue) {
     const canonical = yield* fs.realPath(item.directory).pipe(Effect.orElseSucceed(() => undefined))
-    if (!canonical || visited.has(canonical)) continue
+    if (!canonical || visited.has(canonical) || (restrictToRoot && !FSUtil.contains(root, canonical))) continue
     visited.add(canonical)
     const entries = yield* fs.readDirectoryEntries(item.directory).pipe(Effect.orElseSucceed(() => []))
     const children = yield* Effect.forEach(

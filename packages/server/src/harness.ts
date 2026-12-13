@@ -14,6 +14,7 @@ import { Context, Effect, Exit, Layer, Option, Schema, Scope, Stream } from "eff
 import { HttpClient } from "effect/unstable/http"
 import { HOST_SESSION_VARIABLES, harnessEnvironment, object, string, wire, type Frame, type Wire } from "./harness-wire"
 import { createHarnessTasks } from "./harness-tasks"
+import { bindComputerUse } from "./agent-runtime/acp-computer-use"
 import { createHarnessDelegation } from "./harness-delegation"
 import {
   computerUseMcpMessage,
@@ -50,6 +51,9 @@ import { createAgentRuntimeSupervisor } from "./agent-runtime/supervisor"
 import { codexChatGPT, codexChatGPTMethod, isManagedCodex, type CodexChatGPT, type CodexChatGPTAccount } from "./agent-runtime/codex-chatgpt"
 import { AgentTools } from "@opencode/core/agent-tools"
 import { McpClient } from "@opencode/core/mcp/client"
+import { Mcp } from "@opencode/core/mcp/index"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { acpServers, withoutProfileServers, type SelectedServer } from "./agent-runtime/acp-servers"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Environment } from "@opencode/core/environment/index"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
@@ -122,6 +126,7 @@ type Live = {
   wait?: Harness.Run["wait"]
   mcpStarting?: Map<string, number>
   compactions?: Set<string>
+  replies?: Map<string, string | null>
   openingMcp?: Frame[]
   input?: string
   started?: number
@@ -162,6 +167,7 @@ export async function createHarnesses(
   directory: string,
   app = App.make({ name: "redcode" }),
   native?: {
+    selectedServers?: (directory: string, names: readonly string[]) => Promise<SelectedServer[]>
     deliver: (sessionID: string, requestID: string, result: string) => Promise<void>
     start?: (parent: string, child: string, directory: string, task: string) => Promise<void>
     run?: (
@@ -245,7 +251,10 @@ export async function createHarnesses(
   let recoveryTimer: ReturnType<typeof setInterval> | undefined
   const providers = new Map<string, Harness.Provider>()
   const logins = new Map<string, Harness.Login>()
-  const computerUseTickets = new Map<string, { runID: string; hostID: string; expiresAt: number }>()
+  const computerUseTickets = new Map<
+    string,
+    { runID: string; hostID: string; expiresAt: number; binding: WeakRef<ComputerUseBridge> }
+  >()
   const loginWires = new Map<string, { id: string; close: () => Promise<void> }>()
   // Only notify a host client watching this particular parent. Coalesce synchronous adapter changes.
   const watchers = new Map<string, Set<() => void>>()
@@ -427,7 +436,7 @@ export async function createHarnesses(
     arguments: null,
   })
   // Redcode's defaults yield to the host's environment, and the instance's own variables win over both.
-  const runtimeEnvironment = (instance: ProviderInstance) => ({
+  const runtimeEnvironment = (instance: ProviderInstance): Record<string, string> => ({
     ...Object.fromEntries(
       Object.entries(agentRuntime(instance.driver).environment).filter(([name]) => process.env[name] === undefined),
     ),
@@ -749,7 +758,7 @@ export async function createHarnesses(
     // Closing may still flush native frames; they cannot reopen an execution already closed by the operator.
     if (run.state === "closed") return
     const adapter = agentRuntime(run.driver)
-    const input = { frame: value, inputID: connection.input, run, turn: connection.turn }
+    const input = { frame: value, inputID: connection.input, run, turn: connection.turn, replies: connection.replies }
     if (connection.openingMcp && value.method === "mcpServer/startupStatus/updated" && !run.nativeID) {
       if (connection.openingMcp.length < 64) connection.openingMcp.push(value)
       return
@@ -910,6 +919,7 @@ export async function createHarnesses(
         )
         connection.turn = ""
         connection.input = undefined
+        connection.replies = undefined
         clearWait(connection)
         connection.pending.clear()
         update(id, {
@@ -927,6 +937,12 @@ export async function createHarnesses(
         }).catch(() => {})
         if (runtimeEvent.outcome === "completed") void delegation.flush(id).catch(() => {})
       })
+  }
+  const disconnected = (run: Harness.Run, child: number | null | undefined, detail: string) => {
+    if ((run.driver === "acp" || run.driver === "antigravity") && !run.delegation &&
+        run.nativeID && run.capabilities.resume && child && !processAlive(child))
+      return { state: "interrupted" as const, detail: "Agent exited. Resume explicitly. Unfinished input will not be replayed." }
+    return { state: "unknown" as const, detail }
   }
   const launch = async (run: Harness.Run, fromParked = false) => {
     if (live.has(run.id)) throw new Error("Harness is already attached")
@@ -948,8 +964,9 @@ export async function createHarnesses(
       const owner = processOwner(run.id)
       if (fromParked && (owner || !parked(run.id) || read(run.id).state !== "ready"))
         throw new Error("Another server already claimed the parked harness")
-      if (managed && owner && owner.owner_token !== ownerToken && ownerAlive(owner, localHost))
-        throw new Error("This Codex thread is still owned by another server")
+      if (live.has(run.id) || (owner?.owner_token === ownerToken && read(run.id).state === "starting")) throw new Error("Harness is already attached")
+      if (owner && owner.owner_token !== ownerToken && ownerAlive(owner, localHost))
+        throw new Error(managed ? "This Codex thread is still owned by another server" : "This harness is still owned by another server")
       db.query("DELETE FROM harness_parked WHERE run=?").run(run.id)
       // The NULL child PID is a write-ahead marker: a crash during spawn is ambiguous.
       db.query(
@@ -958,12 +975,13 @@ export async function createHarnesses(
       update(run.id, { state: "starting", detail: undefined })
     }).immediate()
     const adapter = agentRuntime(run.driver)
-    const computerUse = run.computerUse
+    const binding = run.computerUse
       ? await native?.computerUse?.open(run.computerUse, canonical).catch((error) => {
           throw new Error(`Computer Use binding failed: ${error instanceof Error ? error.message : String(error)}`)
         })
       : undefined
-    if (run.computerUse && !computerUse) throw new Error("Computer Use is unavailable on this server")
+    if (run.computerUse && !binding) throw new Error("Computer Use is unavailable on this server")
+    const computerUse = binding && bindComputerUse(binding)
     const instance = account ? managedInstance(account) : providerInstance(run.driver, run.providerInstanceID)
     const launchExecutable =
       run.driver === "antigravity"
@@ -978,7 +996,7 @@ export async function createHarnesses(
       db.query("UPDATE harness_process SET child_pid=? WHERE run=? AND owner_token=?").run(pid, run.id, ownerToken)
     const launchAccount = account ? { method: codexChatGPTMethod } : provider(instance).account
     update(run.id, { host: localHost, account: { ...run.account, label: instance.label, ...launchAccount } })
-    const environment = runtime?.environment ?? runtimeEnvironment(instance)
+    const environment: Record<string, string> = runtime?.environment ?? runtimeEnvironment(instance)
     const reusable = adapter.capabilities.multipleThreadsPerRuntime
     const handle = supervisor.acquire({
       key: reusable ? JSON.stringify([instance.id, instance.credential_revision]) : `run:${run.id}`,
@@ -1001,11 +1019,13 @@ export async function createHarnesses(
         exit: (detail) => {
           if (live.get(run.id)?.wire !== handle.wire) return
           live.delete(run.id)
+          void computerUse?.close().catch(() => {})
           adapter.cleanup?.(run.id)
           if (lifetime.closed) return
           tasks.unavailable(run.id)
           abandonTools(run.id)
-          if (read(run.id).state !== "closed") update(run.id, { state: "unknown", detail })
+          const current = read(run.id)
+          if (current.state !== "closed") update(run.id, disconnected(current, handle.wire.pid, detail))
         },
       },
     })
@@ -1013,7 +1033,13 @@ export async function createHarnesses(
     if (connection.pid) recordPID(connection.pid)
     live.set(run.id, {
       id: run.id,
-      release: handle.release,
+      release: async () => {
+        try {
+          await computerUse?.close()
+        } finally {
+          await handle.release()
+        }
+      },
       wire: connection,
       turn: "",
       pending: new Map(),
@@ -1055,10 +1081,36 @@ export async function createHarnesses(
       await handle.initialize(() =>
         adapter.initialize({ appVersion: app.version, directory: canonical, run, wire: connection, computerUse }),
       )
+      const names = run.mcpServers ?? []
+      const starting = live.get(run.id)
+      if (!starting || starting.wire !== connection || lifetime.closed) throw new Error("Agent disconnected during startup")
+      let selected: SelectedServer[] = []
+      if (names.length) {
+        if (!native?.selectedServers) throw new Error("Workspace MCP servers are unavailable on this host")
+        wait(starting, "mcp", names.join(", "))
+        selected = await native.selectedServers(canonical, names)
+      }
+      const servers = acpServers(canonical, selected)
+      const desktop = computerUse && (run.driver === "acp" || run.driver === "antigravity")
+        ? computerUse.expose()
+        : undefined
+      if (desktop) {
+        if (servers.some((server) => server.name === desktop.name))
+          throw new Error("The selected workspace MCP server conflicts with Computer Use")
+        servers.push(desktop)
+      }
+      const mcpServers = run.driver === "antigravity"
+        ? await withoutProfileServers(servers, environment.GEMINI_HOME || process.env.GEMINI_HOME)
+        : servers
+      if (desktop && !mcpServers.includes(desktop))
+        throw new Error("The Antigravity profile already defines the Computer Use server name")
+      if (live.get(run.id)?.wire !== connection || lifetime.closed) throw new Error("Agent disconnected during startup")
       const { threadEffort, ...opened } = await adapter.open({
-        appVersion: app.version, directory: canonical, run, wire: connection, computerUse,
+        appVersion: app.version, directory: canonical, run, wire: connection, computerUse, mcpServers,
       })
-      if (opened.nativeID || opened.effectiveModel) update(run.id, opened)
+      if (adapter.sessionCapabilities) {
+        update(run.id, { ...opened, capabilities: harnessCapabilities(adapter, run.id) })
+      } else if (opened.nativeID || opened.effectiveModel) update(run.id, opened)
       const attached = live.get(run.id)
       if (attached) attached.threadEffort = threadEffort
       if (attached?.openingMcp) {
@@ -1066,7 +1118,7 @@ export async function createHarnesses(
         attached.openingMcp = undefined
         for (const value of frames) frame(run.id, value)
       }
-      if (attached?.wait?.kind === "startup" || attached?.wait?.kind === "resume") clearWait(attached)
+      if (attached?.wait?.kind === "startup" || attached?.wait?.kind === "resume" || (names.length && attached?.wait?.kind === "mcp")) clearWait(attached)
       return update(run.id, { state: "ready" })
     } catch (error) {
       update(run.id, { state: "failed", detail: error instanceof Error ? error.message : String(error) })
@@ -1089,6 +1141,7 @@ export async function createHarnesses(
     if (!steer) {
       update(id, { state: "running", modelReroute: undefined })
       connection.input = prompt.id
+      if (run.driver === "codex") connection.replies = new Map()
       connection.started = Date.now()
       const mcp = connection.mcpStarting?.entries().next().value
       if (mcp) wait(connection, "mcp", mcp[0], mcp[1])
@@ -1105,7 +1158,7 @@ export async function createHarnesses(
       turn: connection.turn,
       wire: connection.wire,
     })
-    if (result.turn) connection.turn = result.turn
+    if (result.turn && connection.input === prompt.id) connection.turn = result.turn
     db.query("UPDATE prompt SET status='sent', images=NULL WHERE id=?").run(prompt.id)
   }
   const drain = async (id: string) => {
@@ -1138,7 +1191,7 @@ export async function createHarnesses(
       update(id, { state: "unknown", detail: String(error) })
     } finally {
       connection.sending = false
-      if (connection.authorize && live.get(id) === connection && read(id).state === "ready") void drain(id)
+      if (live.get(id) === connection && read(id).state === "ready") void drain(id)
       void delegation.flush(id).catch(() => {})
     }
   }
@@ -1589,6 +1642,8 @@ export async function createHarnesses(
       await connection?.close()
     },
     async open(input: Harness.Open) {
+      if (input.mcpServers?.length && input.driver !== "acp" && input.driver !== "antigravity")
+        throw new Error("Workspace MCP selection requires an ACP agent.")
       if (input.permissionMode && !agentRuntime(input.driver).permissionModes.includes(input.permissionMode))
         throw new Error(`${input.driver} has no ${input.permissionMode} permission mode`)
       const account = input.driver === "codex" && isManagedCodex(input.providerInstanceID)
@@ -1599,6 +1654,7 @@ export async function createHarnesses(
       if (account && !model) throw new Error("This ChatGPT account has no available Codex models. Select a model explicitly.")
       const run: Harness.Run = {
         ...input,
+        ...(input.mcpServers?.length ? { mcpServers: [...new Set(input.mcpServers)] } : {}),
         model,
         providerInstanceID: instance.id,
         account: { label: instance.label, ...(account ? managedProvider(account) : provider(instance)).account },
@@ -1663,7 +1719,8 @@ export async function createHarnesses(
         return
       }
       if (!busy && connection.authorize) await drain(id)
-      else if (!busy || input.delivery === "steer") await deliver(id, input, busy)
+      else if (!busy || (input.delivery === "steer" && !requests(id).some((item) => item.kind === "question")))
+        await deliver(id, input, busy)
     },
     async interrupt(id: string) {
       const run = read(id)
@@ -1790,24 +1847,27 @@ export async function createHarnesses(
       const run = read(id)
       if (!run.computerUse || run.computerUse.hostID !== hostID)
         throw new Error("This harness is not bound to the requested Computer Use host")
-      if (!live.get(id)?.computerUse) throw new Error("Computer Use is not active; resume the harness first")
+      const binding = live.get(id)?.computerUse
+      if (!binding) throw new Error("Computer Use is not active; resume the harness first")
       const now = Date.now()
       for (const [key, value] of computerUseTickets)
         if (value.expiresAt < now || value.runID === id) computerUseTickets.delete(key)
       const ticket = crypto.randomUUID()
       const expiresAt = now + 60_000
-      computerUseTickets.set(ticket, { runID: id, hostID, expiresAt })
+      computerUseTickets.set(ticket, { runID: id, hostID, expiresAt, binding: new WeakRef(binding) })
       return { ticket, hostID, expiresAt }
     },
     async computerUseMessage(id: string, input: Harness.ComputerUseMessage) {
       const ticket = computerUseTickets.get(input.ticket)
-      if (!ticket || ticket.runID !== id || ticket.hostID !== input.hostID || ticket.expiresAt < Date.now()) {
+      const connection = live.get(id)?.computerUse
+      if (
+        !ticket || ticket.runID !== id || ticket.hostID !== input.hostID || ticket.expiresAt < Date.now() ||
+        !connection || ticket.binding.deref() !== connection
+      ) {
         computerUseTickets.delete(input.ticket)
         throw new Error("Computer Use ticket is invalid or expired")
       }
       computerUseTickets.delete(input.ticket)
-      const connection = live.get(id)?.computerUse
-      if (!connection) throw new Error("Computer Use is no longer active for this harness")
       return Schema.decodeUnknownSync(Schema.Json)(await computerUseMcpMessage(connection, input.message))
     },
     async revokeComputerUse(id: string) {
@@ -1933,7 +1993,8 @@ export async function createHarnesses(
     tasks.unavailable(id)
     abandonTools(id)
     if (!parked(id) && !["closed", "failed", "interrupted"].includes(read(id).state))
-      update(id, { state: "unknown", detail: "Host restarted. Resume explicitly; unfinished input is not replayed." })
+      update(id, disconnected(read(id), owner?.host === localHost ? owner.child_pid : undefined,
+        "Host restarted. Resume explicitly. Unfinished input is not replayed."))
   })
   for (const run of runs()) recoverAtStartup.immediate(run.id)
   // Preserve startup roots before a durable outbox can be acknowledged by flushNative.
@@ -2020,6 +2081,7 @@ const layer = (options: { sessionDelegation: boolean }) =>
     Service,
     Effect.gen(function* () {
       const global = yield* Global.Service
+      const locations = yield* LocationServiceMap.Service
       const app = yield* App.Metadata
       const sessions = yield* Session.Service
       const store = yield* SessionStore.Service
@@ -2050,6 +2112,10 @@ const layer = (options: { sessionDelegation: boolean }) =>
       const service = yield* Effect.acquireRelease(
         Effect.promise(() =>
           createHarnesses(path.join(global.state, "harnesses"), app, {
+            selectedServers: (directory, names) =>
+              runEffect(Mcp.Service.use((mcp) => mcp.selectedServers(names)).pipe(
+                Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory) }))),
+              )),
             codexChatGPT: codexChatGPT(credentials, app, http, runEffect),
             deliver: async (sessionID, requestID, result) => {
               if (!options.sessionDelegation) throw new Error("Native harness delegation is unavailable on this server")
@@ -2265,6 +2331,7 @@ export const configured = (options: { sessionDelegation: boolean }) =>
     layer: layer(options),
     deps: [
       Global.node,
+      LocationServiceMap.node,
       App.node,
       Credential.node,
       LayerNodePlatform.httpClient,

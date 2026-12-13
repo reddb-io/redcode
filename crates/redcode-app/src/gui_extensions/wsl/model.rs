@@ -189,7 +189,7 @@ pub struct AddServerProbePlanInput<'a> {
     pub addable_installed_distros: &'a [WslInstalledDistro],
 }
 
-fn is_hidden_distro(name: &str) -> bool {
+pub(super) fn is_hidden_distro(name: &str) -> bool {
     name.eq_ignore_ascii_case("docker-desktop") || name.eq_ignore_ascii_case("docker-desktop-data")
 }
 

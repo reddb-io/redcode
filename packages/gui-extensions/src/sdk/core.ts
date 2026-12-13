@@ -23,12 +23,11 @@ export type Params = Record<string, string | number | boolean>
 export type Messages = Readonly<Record<string, string>>
 
 /**
- * An extension's copy by locale. English ships inline and fills every key a locale lacks; another locale is inline
- * messages or a loader the host calls when the user picks that locale. A loader that fails leaves English.
+ * Redcode displays the inline English copy. Older extensions can still supply extra catalog entries.
  *
  * @example
  * ```ts
- * i18n: { en, de: () => import("./i18n/de") }
+ * i18n: { en }
  * ```
  */
 export type Catalog = {

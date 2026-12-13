@@ -43,6 +43,12 @@ it.live("updates session metadata through PATCH", () =>
     const updated = Schema.decodeUnknownSync(SessionResponse)(yield* request(`/api/session/${created.data.id}`, "GET"))
 
     expect(updated.data.metadata?.source).toBe("patch")
+    yield* request(`/api/session/${created.data.id}`, "PATCH", { threadGroup: "  Project launch  " })
+    const grouped = Schema.decodeUnknownSync(SessionResponse)(yield* request(`/api/session/${created.data.id}`, "GET"))
+    expect(grouped.data.metadata).toEqual({ ...updated.data.metadata, "redcode.threadGroup": "Project launch" })
+    yield* request(`/api/session/${created.data.id}`, "PATCH", { threadGroup: "" })
+    const ungrouped = Schema.decodeUnknownSync(SessionResponse)(yield* request(`/api/session/${created.data.id}`, "GET"))
+    expect(ungrouped.data.metadata).toEqual(updated.data.metadata)
     expect(Schema.decodeUnknownSync(SessionOrigin.Info)(updated.data.metadata?.[SessionOrigin.MetadataKey])).toEqual({
       surface: "desktop",
       clientID: "window-one",

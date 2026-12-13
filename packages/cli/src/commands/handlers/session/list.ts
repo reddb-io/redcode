@@ -15,15 +15,18 @@ const handler = Effect.fn("cli.session.list")(function* (
     standalone: input.standalone,
   })
   const client = OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) })
-  const location = yield* Effect.tryPromise({
-    try: (signal) => client.location.get({ location: { directory: process.cwd() } }, { signal }),
-    catch: (cause) => cause,
-  })
+  const location = input.allProjects
+    ? undefined
+    : yield* Effect.tryPromise({
+        try: (signal) => client.location.get({ location: { directory: process.cwd() } }, { signal }),
+        catch: (cause) => cause,
+      })
   const page = yield* Effect.tryPromise({
     try: (signal) =>
       client.session.list(
         {
-          project: location.project.id,
+          ...(location ? { project: location.project.id } : {}),
+          search: Option.getOrUndefined(input.search)?.trim() || undefined,
           parentID: null,
           archived: input.archived,
           order: "desc",
@@ -45,12 +48,13 @@ const handler = Effect.fn("cli.session.list")(function* (
             archived: session.time.archived,
             projectId: session.projectID,
             directory: session.location.directory,
+            group: session.metadata?.["redcode.threadGroup"],
             shareUrl: session.share?.url,
           })),
           null,
           2,
         )
-      : formatList(page.data)) + EOL
+      : formatList(page.data, input.allProjects)) + EOL
   const write = Effect.tryPromise(
     () =>
       new Promise<void>((resolve, reject) => {
@@ -99,12 +103,13 @@ export default Runtime.handler(Commands.commands.session.commands.list, (input) 
   ),
 )
 
-function formatList(sessions: ReadonlyArray<SessionInfo>) {
+function formatList(sessions: ReadonlyArray<SessionInfo>, showDirectory: boolean) {
   return sessions
     .map((session) =>
       [
         session.id,
         (session.title ?? "Untitled session").replace(/[\r\n\t]/g, " "),
+        ...(showDirectory ? [session.location.directory.replace(/[\r\n\t]/g, " ")] : []),
         new Date(session.time.updated).toLocaleString(),
       ].join("\t"),
     )

@@ -1,7 +1,7 @@
 import type { SessionInfo } from "@opencode/client/promise"
 import { SessionOrigin } from "@opencode/schema/session-origin"
 import { Option, Schema } from "effect"
-import { createEffect, getOwner, on, runWithOwner, untrack } from "solid-js"
+import { createEffect, createMemo, getOwner, mapArray, on, runWithOwner, untrack } from "solid-js"
 import type { useLanguage } from "@/runtime/i18n/language"
 import type { ServerConnection } from "@/runtime/server/registry"
 import { sharedLanguage } from "@/runtime/react/language"
@@ -40,6 +40,7 @@ export type HomeSessionsViewProps = {
   searchPlaceholder: string
   searchOpen: boolean
   searchLoading: boolean
+  searchFailed?: boolean
   searchResults: HomeSessionRecord[]
   searchActive: string
   searchNoResultsLabel: string
@@ -48,6 +49,8 @@ export type HomeSessionsViewProps = {
   onCreateSession: () => void
   onOpenSession: (session: SessionInfo, options?: OpenSessionOptions) => void
   onRenameSession: (server: ServerConnection.Key, session: SessionInfo, title: string) => Promise<boolean>
+  onGroupSession: (session: SessionInfo, name: string) => Promise<boolean>
+  onOpenWindow: (session: SessionInfo) => void
   onExportSession: (server: ServerConnection.Key, session: SessionInfo) => Promise<void>
   onDeleteSession: (server: ServerConnection.Key, session: SessionInfo) => void
   isPinned: (session: SessionInfo) => boolean
@@ -70,22 +73,20 @@ export function createHomeSessionsViewServices(props: HomeSessionsViewProps) {
   const owner = getOwner()
   const statuses = new Map<string, SharedMount>()
   const headers = new Map<HomeSessionGroup["id"], SharedSource<number>>()
+  const mountStatus = (record: HomeSessionRecord) =>
+    sharedMount(() => (
+      <HomeSessionStatus
+        server={props.server}
+        isOpenTab={props.isOpenTab}
+        record={record}
+        workingLabel={props.language.t("session.timeline.working")}
+      />
+    ))
   const status = (record: HomeSessionRecord) => {
     const key = `${props.server}:${record.session.id}`
     const cached = statuses.get(key)
     if (cached) return cached
-    const mount = untrack(() =>
-      runWithOwner(owner, () =>
-        sharedMount(() => (
-          <HomeSessionStatus
-            server={props.server}
-            isOpenTab={props.isOpenTab}
-            record={record}
-            workingLabel={props.language.t("session.timeline.working")}
-          />
-        )),
-      ),
-    )!
+    const mount = untrack(() => runWithOwner(owner, () => mountStatus(record)))!
     statuses.set(key, mount)
     return mount
   }
@@ -96,7 +97,7 @@ export function createHomeSessionsViewServices(props: HomeSessionsViewProps) {
     headers.set(id, source)
     return source
   }
-  const read = (record: HomeSessionRecord) => ({
+  const read = (record: HomeSessionRecord, mount: SharedMount) => ({
     ...record,
     session: { ...record.session, time: { ...record.session.time }, location: { ...record.session.location } },
     project: { ...record.project, icon: record.project.icon ? { ...record.project.icon } : undefined },
@@ -106,8 +107,18 @@ export function createHomeSessionsViewServices(props: HomeSessionsViewProps) {
       Option.getOrUndefined(decodeOrigin(record.session.metadata?.[SessionOrigin.MetadataKey]))?.surface ?? "unknown",
     location: { ...props.location(record) },
     pinned: props.isPinned(record.session),
-    status: status(record),
+    status: mount,
   })
+  // Search can touch thousands of historical sessions. Own each status only while its row is present.
+  const matches = mapArray(() => props.searchResults, (record) => [record, mountStatus(record)] as const)
+  const searchResults = createMemo(() => matches().map(([record, mount]) => read(record, mount)))
+  const groups = createMemo(() =>
+    props.groups.map((group) => ({
+      ...group,
+      sessions: group.sessions.map((record) => read(record, status(record))),
+      opacity: header(group.id),
+    })),
+  )
   createEffect(
     on(
       () => props.loading,
@@ -119,11 +130,7 @@ export function createHomeSessionsViewServices(props: HomeSessionsViewProps) {
   return {
     snapshot: sharedSource(() => ({
       language: sharedLanguage(props.language),
-      groups: props.groups.map((group) => ({
-        ...group,
-        sessions: group.sessions.map(read),
-        opacity: header(group.id),
-      })),
+      groups: groups(),
       loading: props.loading,
       filter: props.dashboard.filter(),
       worktree: props.dashboard.worktree(),
@@ -140,7 +147,8 @@ export function createHomeSessionsViewServices(props: HomeSessionsViewProps) {
       searchPlaceholder: props.searchPlaceholder,
       searchOpen: props.searchOpen,
       searchLoading: props.searchLoading,
-      searchResults: props.searchResults.map(read),
+      searchFailed: props.searchFailed,
+      searchResults: searchResults(),
       searchActive: props.searchActive,
       searchNoResultsLabel: props.searchNoResultsLabel,
     })),
@@ -152,6 +160,8 @@ export function createHomeSessionsViewServices(props: HomeSessionsViewProps) {
     archive: props.onArchiveSession,
     open: (session: SessionInfo, options?: OpenSessionOptions) => props.onOpenSession(session, options),
     rename: (session: SessionInfo, title: string) => props.onRenameSession(props.server, session, title),
+    group: props.onGroupSession,
+    openWindow: props.onOpenWindow,
     export: (session: SessionInfo) => props.onExportSession(props.server, session),
     remove: (session: SessionInfo) => props.onDeleteSession(props.server, session),
     pin: (session: SessionInfo) => props.onTogglePin(session),

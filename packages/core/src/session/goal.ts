@@ -7,6 +7,8 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { and, eq, notExists, sql } from "drizzle-orm"
 import { Context, Effect, Layer } from "effect"
 import { Database } from "../database/database.js"
+import { Bus } from "../bus.js"
+import { SessionEvent } from "./event.js"
 import type { EvaluationInput } from "../intelligence.js"
 import { IntelligenceEvaluation } from "../intelligence/evaluation.js"
 import { SessionSchema } from "./schema.js"
@@ -33,6 +35,14 @@ const make = Effect.gen(function* () {
   const processOwner = (owner.id ||= crypto.randomUUID())
   const database = yield* Database.Service
   const guards = yield* SessionGuardLog.Service
+  const bus = yield* Bus.Service
+  const changed = (sessionID: SessionSchema.ID, goal: SessionGoal.Info | null) =>
+    bus.publish(SessionEvent.GoalUpdated, {
+      sessionID,
+      goal: goal && {
+        id: goal.id, revision: goal.revision, status: goal.status, objective: goal.objective, turns: goal.turns,
+      },
+    })
   const budgets = yield* SessionBudget.Service
   const db = database.db
 
@@ -70,6 +80,7 @@ const make = Effect.gen(function* () {
       return yield* new SessionGoal.Error({
         message: "Goal changed or new steering was admitted while work was running; inspect it again",
       })
+    yield* changed(previous.sessionID, rows[0].data)
     return rows[0].data
   })
 
@@ -206,6 +217,7 @@ const make = Effect.gen(function* () {
       )
     if (!rows.length)
       return yield* new SessionGoal.Error({ message: "Another goal was created concurrently; inspect it again" })
+    yield* changed(sessionID, data)
     return data
   })
 
@@ -213,7 +225,7 @@ const make = Effect.gen(function* () {
     const goal = yield* get(sessionID)
     if (!goal) return null
     if (input.action === "drop") {
-      yield* db
+      const deleted = yield* db
         .delete(SessionGoalTable)
         .where(
           and(
@@ -222,8 +234,11 @@ const make = Effect.gen(function* () {
             eq(SessionGoalTable.revision, goal.revision),
           ),
         )
-        .run()
+        .returning({ id: SessionGoalTable.goal_id })
+        .all()
         .pipe(Effect.orDie)
+      if (!deleted.length) return yield* new SessionGoal.Error({ message: "The goal changed before it could be removed" })
+      yield* changed(sessionID, null)
       return null
     }
     if (input.action === "budget") {
@@ -337,7 +352,7 @@ export class Service extends Context.Service<Service, Effect.Success<typeof make
 export const node = makeGlobalNode({
   service: Service,
   layer: Layer.effect(Service, make),
-  deps: [Database.node, SessionGuardLog.node, SessionBudget.node],
+  deps: [Database.node, SessionGuardLog.node, SessionBudget.node, Bus.node],
 })
 
 export function guidance(goal: SessionGoal.Info | null) {

@@ -4999,6 +4999,7 @@ export type SessionSwitchModelOperation<E = never> = (
 export type SessionUpdateInput = {
   readonly sessionID: Session.ID
   readonly title?: string | undefined
+  readonly threadGroup?: string | undefined
   readonly metadata?: Session.Metadata | undefined
   readonly permissions?: Permission.Ruleset | undefined
 }
@@ -8445,6 +8446,7 @@ export type HarnessLoginStatusOperation<E = never> = (
 
 export type HarnessOpenInput = {
   readonly driver: Harness.Driver
+  readonly mcpServers?: ReadonlyArray<string> | undefined
   readonly providerInstanceID?: string | undefined
   readonly directory: AbsolutePath
   readonly model?: string | undefined

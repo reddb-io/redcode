@@ -99,6 +99,8 @@ pub struct MessageTime {
 pub struct SessionInfo {
     pub id: String,
     #[serde(default)]
+    pub metadata: Option<SessionMetadata>,
+    #[serde(default)]
     pub title: Option<String>,
     pub location: SessionLocation,
     #[serde(default)]
@@ -117,6 +119,18 @@ pub struct SessionInfo {
     pub share: Option<SessionShareInfo>,
     #[serde(default, rename = "parentID")]
     pub parent_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SessionMetadata {
+    #[serde(default, rename = "redcode.threadGroup")]
+    pub group: Option<Value>,
+}
+
+impl SessionInfo {
+    pub fn thread_group(&self) -> Option<&str> {
+        self.metadata.as_ref()?.group.as_ref()?.as_str().map(str::trim).filter(|s| !s.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -875,7 +889,7 @@ impl InboxItem {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalState {
     #[serde(default)]
@@ -890,6 +904,32 @@ pub struct GoalState {
     pub iteration: Option<u32>,
     #[serde(default)]
     pub max_iterations: Option<u32>,
+}
+
+impl GoalState {
+    /// The initial response and live updates share the same goal payload.
+    pub fn decode(mut value: Value) -> Result<Option<Self>, serde_json::Error> {
+        if value.is_null() {
+            return Ok(None);
+        }
+        if let Some(fields) = value.as_object_mut() {
+            if let Some(objective) = fields.remove("objective") {
+                fields.insert("goal".into(), objective);
+            }
+            if let Some(reason) = fields.remove("reason") {
+                fields.insert("summary".into(), reason);
+            }
+            if let Some(turns) = fields.remove("turns") {
+                fields.insert("iteration".into(), turns["used"].clone());
+                fields.insert("maxIterations".into(), turns["max"].clone());
+            }
+        }
+        let mut goal: Self = serde_json::from_value(value)?;
+        if let Some(status) = goal.status.as_deref() {
+            goal.active = matches!(status, "active" | "waiting");
+        }
+        Ok(Some(goal))
+    }
 }
 
 // ---------- M3: Right Workbench Core (PTY, FS Explorer, Artifacts) ----------

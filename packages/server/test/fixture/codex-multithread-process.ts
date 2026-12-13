@@ -73,6 +73,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue
     }
     if (text === "hold") continue
+    if (text === "snapshot") {
+      const item = { type: "agentMessage", id: "answer", text: `${thread}:recovered` }
+      const items = [item, { ...item, id: "cancelled", text: "", status: "interrupted" }]
+      send({ method: "turn/completed", params: { threadId: thread, turn: { id: turn, status: "completed", items } } })
+      continue
+    }
     if (text === "permission") {
       const request = `permission-${thread}`
       approvals.set(request, { thread, turn })

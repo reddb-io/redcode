@@ -69,8 +69,8 @@ export function useSessionTabAvatarState(
     const busy = (id: string) =>
       data.session.status(id) === "running" || data.session.pending.list(id).some((item) => item.type !== "synthetic")
 
-    if (root?.())
-      return data.session.list().some((session) => data.session.root(session.id) === sessionId() && busy(session.id))
+    if (root?.() && !data.session.get(sessionId())?.parentID)
+      return sessions().some((session) => busy(session.id))
 
     return busy(sessionId())
   })

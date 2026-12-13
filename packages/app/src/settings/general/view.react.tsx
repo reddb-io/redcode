@@ -12,7 +12,6 @@ import { TimelineDetailControl } from "../timeline-detail.react"
 import type { SharedSource } from "@/runtime/react/source"
 import type { useSettings } from "../model"
 import type { usePlatform } from "@/runtime/platform/platform"
-import type { useLanguage } from "@/runtime/i18n/language"
 import type { SettingsLanguage } from "../shared.react"
 import type { SharedMount } from "@/runtime/react/mount"
 
@@ -29,7 +28,6 @@ export function General(props: {
   services: {
     snapshot: SharedSource<{
       language: SettingsLanguage
-      locales: { value: ReturnType<typeof useLanguage>["locales"][number]; label: string }[]
       values: {
         showNavigation: boolean
         navigationGap: number
@@ -46,7 +44,6 @@ export function General(props: {
     }>
     settings: Settings
     platform: Platform
-    setLocale: ReturnType<typeof useLanguage>["setLocale"]
     https: () => void
     generalSections: SharedMount
     sections: SharedMount
@@ -88,24 +85,6 @@ export function General(props: {
         <div className="settings-section">
           <h3 className="settings-section-title">{language.t("settings.general.section.general")}</h3>
           <SettingsList>
-            <SettingsRow
-              title={language.t("settings.general.row.language.title")}
-              description={language.t("settings.general.row.language.description")}
-            >
-              {(association) => (
-                <Select
-                  {...association}
-                  data-action="settings-language"
-                  size="sm"
-                  options={state.locales}
-                  value={language.locale}
-                  onValueChange={(value) => {
-                    const option = state.locales.find((item) => item.value === value)
-                    if (option) services.setLocale(option.value)
-                  }}
-                />
-              )}
-            </SettingsRow>
             {services.platform.quitOptions && (
               <SettingsRow
                 title={language.t("settings.general.row.quitOptions.title")}

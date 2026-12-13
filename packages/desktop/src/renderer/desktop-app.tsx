@@ -24,7 +24,6 @@ import { DesktopFirstLaunchOnboarding } from "./onboarding"
 import { createDesktopPlatform } from "./platform"
 import { bindDesktopMenu } from "./platform/menu"
 import { createSidecarResolver, initializationData, sidecarHttp } from "./startup/initialization"
-import { preloadStoredLocale } from "./startup/locale"
 import { LoadingSplash } from "./startup/splash"
 import { getLastActiveUrl } from "./window/route-storage"
 import { DesktopMemoryRouter } from "./window/router"
@@ -61,8 +60,6 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
   const platform = createDesktopPlatform(props.api, windowState)
   const [sidecar, { mutate: setSidecar }] = createResource(() => props.api.awaitInitialization())
 
-  const [locale] = createResource(() => preloadStoredLocale(platform))
-
   const [initialRoute] = createResource(
     () => !firstLaunch.loading && (firstLaunch() && initialUrl === "/" ? "/new-session" : initialUrl),
     preloadRoute,
@@ -84,7 +81,7 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
     const extensions = useExtensionServers()
     const language = useLanguage()
 
-    const ready = createMemo(() => !firstLaunch.loading && !sidecar.loading && !locale.loading && extensions.ready())
+    const ready = createMemo(() => !firstLaunch.loading && !sidecar.loading && extensions.ready())
 
     const servers = createMemo(() => {
       const data = initializationData(sidecar)
@@ -128,7 +125,6 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
   return (
     <PlatformProvider value={platform}>
       <AppBaseProviders
-        locale={locale.latest}
         onNativeTranslations={(bundle) => void props.api.setNativeTranslations(bundle).catch(() => undefined)}
         onThemeApplied={(mode, scheme) => {
           void props.api.setTitlebar({ mode, scheme })

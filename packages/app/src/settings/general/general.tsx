@@ -18,7 +18,6 @@ export function SettingsGeneral() {
   const services = {
     snapshot: sharedSource(() => ({
       language: settingsLanguage(language),
-      locales: language.locales.map((value) => ({ value, label: language.label(value) })),
       values: {
         showNavigation: settings.general.showNavigation(),
         navigationGap: settings.general.navigationGap(),
@@ -43,7 +42,6 @@ export function SettingsGeneral() {
     })),
     settings,
     platform,
-    setLocale: language.setLocale,
     https: () => void dialog.push(() => <DialogHttpsAccess />),
     generalSections: sharedMount(() => <ExtensionSettingsSections page="general" section="general" />),
     sections: sharedMount(() => <ExtensionSettingsSections page="general" />),

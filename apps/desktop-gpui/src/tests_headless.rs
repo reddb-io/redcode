@@ -68,6 +68,7 @@ fn open_headless_desktop() -> (
     let _ = app.update_window(handle, |_, window, cx| {
         entity.update(cx, |desktop, cx| {
             let parent = SessionInfo {
+                metadata: None,
                 id: "ses_root".into(),
                 title: Some("RedCode GPUI Parity Verification".into()),
                 location: SessionLocation {
@@ -92,6 +93,7 @@ fn open_headless_desktop() -> (
                 parent_id: None,
             };
             let child = SessionInfo {
+                metadata: None,
                 id: "ses_child".into(),
                 title: Some("Subagent: Audit Routes".into()),
                 location: parent.location.clone(),
@@ -330,6 +332,7 @@ fn bench_render_and_resize_frame_times() {
             let mut sessions = Vec::new();
             for i in 0..60 {
                 sessions.push(SessionInfo {
+                    metadata: None,
                     id: format!("ses_{i:04}"),
                     title: Some(format!("Session #{i} — Rust GPUI Migration & Architecture")),
                     location: SessionLocation {
@@ -691,6 +694,7 @@ fn profile_memory_checkpoints() {
     app.update_window(handle, |_, window, cx| {
         entity.update(cx, |desktop, cx| {
             desktop.sessions = vec![SessionInfo {
+                metadata: None,
                 id: "s1".into(),
                 title: Some("Mem test".into()),
                 location: SessionLocation {

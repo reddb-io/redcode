@@ -21,6 +21,12 @@ opt-level = 3
 [profile.test]
 debug = 0
 
+# Keep the Windows desktop distribution compact, including its linked dependencies.
+[profile.release]
+opt-level = "s"
+strip = "symbols"
+debug = 0
+
 [patch.crates-io]
 # Blink-style retained containment on resize (preserve unchanged `.cached()` sub-views when DPI is constant).
 gpui-fast = { path = "vendor/gpui-fast" }

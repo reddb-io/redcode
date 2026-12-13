@@ -7,6 +7,37 @@
 //! 5. `suggestions`: `@` 6-group context (`reference`, `skill`, `agent`, `resource`, `recent`, `file`),
 //!    `/` 16 client-side builtins + custom server commands + `/queue` prefix, `!` shell trigger.
 
+pub fn quote_lines(path: &str, content: &str, range: &str) -> Result<String, &'static str> {
+    let (first, last) = range.split_once('-').unwrap_or((range, range));
+    let parse = |s: &str| s.trim().parse::<usize>().ok().filter(|n| *n > 0);
+    let (Some(start), Some(end)) = (parse(first), parse(last)) else {
+        return Err("Enter a line number or range such as 4-12.");
+    };
+    if start > end || content.contains('\0') {
+        return Err("Select a valid range in a text file.");
+    }
+    let mut quote = format!("{}:{range}\n", crate::engine::redact_sensitive_text(path));
+    let mut count = 0;
+    for line in content.lines().skip(start - 1).take(end - start + 1) {
+        quote.push_str("> ");
+        quote.push_str(line);
+        quote.push('\n');
+        count += 1;
+    }
+    if count != end - start + 1 {
+        return Err("The range exceeds the loaded preview.");
+    }
+    Ok(crate::engine::redact_sensitive_text(&quote))
+}
+
+#[test]
+fn quotes_exact_inclusive_lines_without_clipping_or_sending() {
+    assert_eq!(quote_lines("src/main.rs", "a\r\nb\r\nc", "2-3").unwrap(), "src/main.rs:2-3\n> b\n> c\n");
+    for invalid in ["0", "3-1", "1-4", ""] {
+        assert!(quote_lines("a", "a\nb\nc", invalid).is_err());
+    }
+}
+
 use redcode_app::composer::client_slash_command::{
     ClientSlashCommand, ClientSlashCommandType, parse_client_slash_command, parse_slash_command,
 };

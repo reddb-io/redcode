@@ -78,6 +78,7 @@ async function fixture() {
     JSON.stringify({ name: "@reddb-io/redcode", version }),
   )
   await Bun.write(path.join(design, `redcode-whiteboard-${version}.tar.gz`), "whiteboard")
+  await Bun.write(path.join(desktop, "native", "windows-x64", "redcode-desktop.exe"), "native beta")
   return {
     root,
     dist,
@@ -261,6 +262,7 @@ test("full archives include Desktop while server archives keep only Redcode and 
         ...(windows ? ["redcode-rpc-sidecar.exe", "redcode.exe"] : ["redcode", "redcode-rpc-sidecar"]),
         ...RedcodePackages.nativeSearchFiles({ kind: "cli", target: item.target }),
         ...(item.desktop ? desktopEntries(item.desktop, "desktop/") : []),
+        ...(item.desktop === "windows-x64" ? ["desktop-native/redcode-desktop.exe"] : []),
       ].toSorted(),
     )
     const server = `redcode-server-${item.target}.${windows ? "zip" : "tar.gz"}`
@@ -273,6 +275,8 @@ test("full archives include Desktop while server archives keep only Redcode and 
         const files = await reader.getEntries()
         const binary = files.find((entry) => !entry.directory && entry.filename === "redcode.exe")
         expect(await binary?.getData?.(new TextWriter())).toBe(`redcode ${item.target}`)
+        const native = files.find((entry) => entry.filename === "desktop-native/redcode-desktop.exe")
+        expect(await native?.getData?.(new TextWriter())).toBe("native beta")
         expect(files.every((entry) => entry.lastModDate.getFullYear() === 1980)).toBe(true)
       } finally {
         await reader.close()

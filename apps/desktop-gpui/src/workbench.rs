@@ -1392,6 +1392,26 @@ impl RedcodeDesktop {
                             })),
                         ),
                 )
+                .child(div().flex().items_center().gap(s.gap_sm())
+                    .child(div().flex_1().min_w_0().child(a.field("file-quote-range", &self.file_quote_range, "Lines to quote")))
+                    .child(Button::new(a, "file-quote", "Quote in chat")
+                        .variant(ButtonVariant::Secondary).size(ControlSize::Sm)
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            let Some(path) = app.active_session.fs_selected_file.as_deref() else { return; };
+                            let Some(body) = app.active_session.fs_file_content.as_deref() else { return; };
+                            let range = app.file_quote_range.read(cx).value();
+                            match crate::composer::quote_lines(path, body, range.trim()) {
+                                Ok(quote) => {
+                                    let draft = app.composer_input.read(cx).value();
+                                    let text = if draft.is_empty() { quote } else { format!("{draft}\n\n{quote}") };
+                                    app.composer_mode = crate::composer::ComposerMode::Normal;
+                                    app.set_composer_text_and_focus(text, window, cx);
+                                    app.status_banner = None;
+                                }
+                                Err(error) => app.status_banner = Some(error.into()),
+                            }
+                            cx.notify();
+                        }))))
                 .child(self.render_rich_file_preview(a, path, content, &ws_dir));
         }
 

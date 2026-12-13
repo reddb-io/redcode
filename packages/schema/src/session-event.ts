@@ -1,4 +1,5 @@
 export * as SessionEvent from "./session-event.js"
+import { SessionGoal } from "./session-goal.js"
 
 import { CostAssessment } from "./cost-assessment.js"
 import { Schema } from "effect"
@@ -686,6 +687,20 @@ export namespace RevertEvent {
   })
 }
 
+export const GoalUpdated = Event.ephemeral({
+  type: "session.goal.updated",
+  schema: {
+    ...Base,
+    goal: Schema.NullOr(Schema.Struct({
+      id: Schema.String,
+      revision: SessionGoal.Info.fields.revision,
+      status: SessionGoal.Status,
+      objective: Schema.String,
+      turns: SessionGoal.Info.fields.turns,
+    })),
+  },
+})
+
 export namespace Guard {
   export const Tripped = Event.ephemeral({
     type: "session.guard.tripped",
@@ -708,6 +723,7 @@ export const Definitions = Event.inventory(
   Renamed,
   Archived,
   MetadataUpdated,
+  GoalUpdated,
   Permissions,
   Viewed,
   UsageUpdated,

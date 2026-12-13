@@ -1,4 +1,11 @@
-# Upstream adoption: October 2026
+# Upstream adoption
+
+## December 12, 2026
+
+The [OpenCode and T3 Code review](evaluations/upstream-review-2026-12-12.md)
+distinguishes published releases from merged changes. It covers ACP session
+capabilities, Antigravity interactions, Codex and Claude process tests, and
+follow-up work on MCP readiness and interrupted sessions.
 
 ## October 23 native implementation
 

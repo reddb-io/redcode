@@ -1,6 +1,8 @@
+import { sessionServers } from "../acp-servers"
 import { type Harness } from "@opencode/schema/harness"
 import { object, string, type Frame, type Wire } from "../../harness-wire"
 import { type AgentRuntimeAdapter } from "../adapter"
+import { resumeSession } from "../acp-resume"
 import {
   ANTIGRAVITY_OPEN_MODEL_ACCESS_VERSION,
   ANTIGRAVITY_PROMPT_STEERING_VERSION,
@@ -15,6 +17,7 @@ import { AcpAgentRuntime, AcpRuntimeProtocol } from "./acp"
 export const ANTIGRAVITY_AUTH_STDOUT_PREFIX = "Open the following link to authenticate the ACP server: "
 
 type AntigravityRunCapabilities = {
+  httpMcp: boolean
   loadSession: boolean
   resumeSession: boolean
   supportsSystemPromptAppend: boolean
@@ -25,6 +28,8 @@ type AntigravityRunCapabilities = {
 const capabilitiesByRun = new Map<string, AntigravityRunCapabilities>()
 const loadingRuns = new Set<string>()
 const knownTools = new Map<string, Set<string>>()
+// Each steer is a separate ACP prompt, but all outstanding prompts belong to one Redcode turn.
+const promptIDs = new Map<string, Set<string>>()
 
 export function extractAntigravityAuthorizationUrl(line: string): string | undefined {
   const trimmed = line.trim()
@@ -80,31 +85,23 @@ function parseInteractionQuestions(params: Frame): Harness.Question[] {
   const toolCall = object(params.toolCall)
   const rawInput = object(toolCall.rawInput)
   const options = Array.isArray(params.options) ? params.options.map(object) : []
-  const optionLabels = options
-    .map((opt) => string(opt.name) || string(opt.label) || string(opt.optionId))
-    .filter(Boolean)
-
-  if (Array.isArray(rawInput.questions) && rawInput.questions.length > 0) {
-    const out: Harness.Question[] = []
-    for (let index = 0; index < rawInput.questions.length; index++) {
-      const item = object(rawInput.questions[index])
-      const text = string(item.question) || string(item.text) || string(item.prompt)
-      if (!text) continue
-      const opts = Array.isArray(item.options)
-        ? item.options
-            .map((opt) => (typeof opt === "string" ? opt : string(object(opt).label) || string(object(opt).name)))
-            .filter(Boolean)
-        : optionLabels
-      out.push({
-        id: string(item.id) || `q${index + 1}`,
-        text,
-        options: opts,
-      })
-    }
-    return out
-  }
-
+  const ids = options.map((option) => string(option.optionId))
+  if (!ids.length || ids.some((id) => !id.trim()) || new Set(ids).size !== ids.length) return []
+  const labels = options.map(
+    (option) => string(option.name).trim() || string(option.label).trim() || string(option.optionId),
+  )
+  // The client posts the displayed string. Use IDs if two choices would be indistinguishable.
+  const ambiguous =
+    new Set(labels).size !== labels.length || labels.some((label, index) => ids.includes(label) && ids[index] !== label)
+  const optionLabels = ambiguous ? ids : labels
+  const questions = Array.isArray(rawInput.questions) ? rawInput.questions : []
+  // An ACP permission response carries exactly one optionId.
+  if (questions.length > 1) return []
+  const question = object(questions[0])
   const promptText =
+    string(question.question) ||
+    string(question.text) ||
+    string(question.prompt) ||
     string(rawInput.question) ||
     string(rawInput.prompt) ||
     string(toolCall.title) ||
@@ -120,24 +117,14 @@ function parseInteractionQuestions(params: Frame): Harness.Question[] {
   ]
 }
 
-function selectInteractionOption(options: unknown, answerText: string): string | undefined {
-  if (!Array.isArray(options)) return undefined
-  const parsed = options.map(object).filter((opt) => string(opt.optionId))
-  const normalized = answerText.trim().toLowerCase()
-  if (!normalized) return undefined
-  const exact = parsed.find(
-    (opt) =>
-      string(opt.optionId).toLowerCase() === normalized ||
-      string(opt.name).toLowerCase() === normalized ||
-      string(opt.label).toLowerCase() === normalized,
-  )
-  if (exact) return string(exact.optionId)
-  const partial = parsed.find(
-    (opt) =>
-      string(opt.name).toLowerCase().includes(normalized) ||
-      string(opt.label).toLowerCase().includes(normalized),
-  )
-  return string((partial ?? parsed[0])?.optionId) || undefined
+function selectInteractionOption(params: Frame, answers: Harness.Answer["answers"]): string | undefined {
+  const [question] = parseInteractionQuestions(params)
+  if (!question || !Array.isArray(params.options)) return
+  const answer = answers[question.id]?.trim()
+  if (!answer) return
+  const ids = params.options.map((option) => string(object(option).optionId))
+  if (ids.includes(answer)) return answer
+  return ids[question.options.indexOf(answer)]
 }
 
 function selectModeId(availableModes: unknown, permissionMode: Harness.PermissionMode | undefined): string | undefined {
@@ -179,7 +166,7 @@ function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
           title: string(toolCall.title) || "Antigravity Question",
           detail: AcpRuntimeProtocol.permissionDetail(params),
           questions,
-          supported: true,
+          supported: questions.length === 1,
         },
       ]
     }
@@ -219,8 +206,21 @@ function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
     }
   }
 
-  if (input.turn && String(frame.id ?? "") === input.turn && ("result" in frame || "error" in frame)) {
+  if (input.turn && ("result" in frame || "error" in frame)) {
+    const id = String(frame.id ?? "")
+    const pending = promptIDs.get(input.run.id)
+    if (pending && !pending.delete(id)) return []
+    if (!pending && id !== input.turn) return []
+    const events = AcpAgentRuntime.events({ ...input, turn: id })
+    const end = events.find((event) => event.type === "completed")
+    if (end && pending?.size && (end.outcome === "completed" || id !== input.turn)) {
+      const updates: AgentRuntimeEvent[] = end.metrics.map((metric) => ({ type: "usage", metric }))
+      if (end.detail) updates.push({ type: "error", text: end.detail })
+      return updates
+    }
+    promptIDs.delete(input.run.id)
     knownTools.delete(input.run.id)
+    return events
   }
 
   return AcpAgentRuntime.events(input)
@@ -244,7 +244,12 @@ export const AntigravityAgentRuntime: AgentRuntimeAdapter = {
     multipleThreadsPerRuntime: false,
     resume: true,
     resumeAfterRestart: true,
-    steer: true,
+    steer: false,
+  },
+  sessionCapabilities(runID) {
+    const caps = capabilitiesByRun.get(runID)
+    const resume = !!(caps?.resumeSession || caps?.loadSession)
+    return { resume, resumeAfterRestart: resume, steer: caps?.supportsPromptSteering ?? false }
   },
   accepts(input) {
     if (loadingRuns.has(input.run.id)) return false
@@ -259,6 +264,7 @@ export const AntigravityAgentRuntime: AgentRuntimeAdapter = {
   async initialize(input) {
     const info = await initialize(input.wire, input.appVersion)
     capabilitiesByRun.set(input.run.id, {
+      httpMcp: info.httpMcp,
       loadSession: info.loadSession,
       resumeSession: info.resumeSession,
       supportsSystemPromptAppend: info.antigravitySystemPromptAppend,
@@ -268,38 +274,19 @@ export const AntigravityAgentRuntime: AgentRuntimeAdapter = {
   },
   async open(input) {
     const caps = capabilitiesByRun.get(input.run.id)
+    const mcpServers = sessionServers(input.mcpServers, caps?.httpMcp)
     if (input.run.nativeID) {
-      if (caps?.resumeSession) {
-        const result = await input.wire.request(
-          "session/resume",
-          { sessionId: input.run.nativeID, cwd: input.directory, mcpServers: [] },
-          "antigravity",
-        )
-        const effectiveModel = string(object(result.models).currentModelId) || undefined
-        return { nativeID: input.run.nativeID, effectiveModel }
-      }
-      if (caps?.loadSession) {
-        loadingRuns.add(input.run.id)
-        try {
-          const result = await input.wire.request(
-            "session/load",
-            { sessionId: input.run.nativeID, cwd: input.directory, mcpServers: [] },
-            "antigravity",
-          )
-          const effectiveModel = string(object(result.models).currentModelId) || undefined
-          return { nativeID: input.run.nativeID, effectiveModel }
-        } finally {
-          loadingRuns.delete(input.run.id)
-        }
-      }
-      throw new Error("This Antigravity CLI version does not support resuming or loading existing sessions")
+      return resumeSession({
+        wire: input.wire, driver: "antigravity", runID: input.run.id, sessionId: input.run.nativeID,
+        cwd: input.directory, mcpServers, capabilities: caps, loading: loadingRuns,
+      })
     }
 
     const result = await input.wire.request(
       "session/new",
       {
         cwd: input.directory,
-        mcpServers: [],
+        mcpServers,
         ...(caps?.supportsSystemPromptAppend
           ? {
               _meta: {
@@ -336,6 +323,10 @@ export const AntigravityAgentRuntime: AgentRuntimeAdapter = {
     return { nativeID, effectiveModel }
   },
   async prompt(input) {
+    if (input.steer && !capabilitiesByRun.get(input.run.id)?.supportsPromptSteering)
+      throw new Error("This Antigravity CLI cannot steer an active turn. Queue the instruction instead.")
+    const pending = promptIDs.get(input.run.id)
+    if (input.steer && (!input.turn || !pending?.size)) throw new Error("The Antigravity turn has already finished.")
     const turn = crypto.randomUUID()
     const blocks = [
       ...(input.prompt.images ?? []).map((image) => ({
@@ -354,9 +345,16 @@ export const AntigravityAgentRuntime: AgentRuntimeAdapter = {
         prompt: blocks,
       },
     })
+    if (input.steer && pending) {
+      pending.add(turn)
+      return {}
+    }
+    promptIDs.set(input.run.id, new Set([turn]))
     return { turn }
   },
   async interrupt(input) {
+    promptIDs.delete(input.run.id)
+    knownTools.delete(input.run.id)
     input.wire.send({
       jsonrpc: "2.0",
       method: "session/cancel",
@@ -375,15 +373,9 @@ export const AntigravityAgentRuntime: AgentRuntimeAdapter = {
         input.wire.send({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } })
         return
       }
-      const firstAnswer = Object.values(input.answer.answers).find((value) => value.trim().length > 0) ?? ""
-      const optionId = selectInteractionOption(params.options, firstAnswer)
-      input.wire.send({
-        jsonrpc: "2.0",
-        id,
-        result: {
-          outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" },
-        },
-      })
+      const optionId = selectInteractionOption(params, input.answer.answers)
+      if (!optionId) throw new Error("Choose one of the options offered by Antigravity.")
+      input.wire.send({ jsonrpc: "2.0", id, result: { outcome: { outcome: "selected", optionId } } })
       return
     }
     const optionId = AcpRuntimeProtocol.selectPermissionOption(
@@ -404,6 +396,7 @@ export const AntigravityAgentRuntime: AgentRuntimeAdapter = {
     capabilitiesByRun.delete(runID)
     loadingRuns.delete(runID)
     knownTools.delete(runID)
+    promptIDs.delete(runID)
   },
 }
 

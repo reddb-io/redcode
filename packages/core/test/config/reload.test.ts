@@ -400,6 +400,7 @@ describe("config plugin reloads", () => {
             (yield* integrations.get(Integration.ID.make("first"))) === undefined &&
             (yield* integrations.get(Integration.ID.make("second"))) !== undefined &&
             (yield* references.list()).some((reference) => reference.name === "second") &&
+            (yield* skills.list()).some((skill) => skill.id === "second") &&
             (yield* providers.get(Provider.ID.make("first"))) === undefined &&
             (yield* providers.get(Provider.ID.make("second"))) !== undefined
           )

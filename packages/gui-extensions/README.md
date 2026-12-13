@@ -33,7 +33,7 @@ src/pairing/
 ├── renderer.tsx      window entry, default export Setup<typeof definition>
 ├── main.ts           main entry, default export MainSetup<typeof definition> (desktop only)
 ├── page.tsx          heavy UI, loaded with lazy()
-└── i18n/en.ts        English copy; other locales load when picked
+└── i18n/en.ts        English copy
 ```
 
 Unit tests of logic that carries a contract sit beside the code as `*.test.ts`, as in `src/ssh/` and `src/updater/`.

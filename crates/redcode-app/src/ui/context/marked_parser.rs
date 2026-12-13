@@ -240,7 +240,9 @@ pub fn markdown_math() -> MarkedExtension {
             MarkedExtensionItem {
                 name: "inlineParenKatex".to_owned(),
                 level: ExtensionLevel::Inline,
-                start: Some(Arc::new(|src: &str| src.find("\\("))),
+                // The inline lexer already stops at every backslash. Searching the
+                // remaining paragraph for each dollar or code span is quadratic.
+                start: None,
                 tokenizer: Arc::new(|src: &str| {
                     let (raw_len, inner) = match_inline_paren_math(src)?;
                     Some(GenericToken {
@@ -299,6 +301,9 @@ mod tests {
     fn renders_inline_and_block_math() {
         let parser = test_parser();
         assert!(parser.parse("\\(x^2\\)").contains("<span class=\"katex\">"));
+        let mixed = parser.parse("€5, $5 and `code` before \\(x^2\\) and $y$.");
+        assert_eq!(mixed.matches("<span class=\"katex\">").count(), 2);
+        assert!(mixed.contains("€5, $5 and <code>code</code> before "));
         assert!(
             parser
                 .parse("$$\nx^2\n$$\n")

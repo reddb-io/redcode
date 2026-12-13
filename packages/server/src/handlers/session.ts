@@ -910,10 +910,16 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               yield* title.generate(ctx.params.sessionID)
             }
           }
-          if (ctx.payload.metadata !== undefined)
+          if (ctx.payload.threadGroup !== undefined || ctx.payload.metadata !== undefined) {
+            const current = yield* session.get(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+            const metadata = { ...(ctx.payload.metadata ?? current.metadata) }
+            const name = ctx.payload.threadGroup?.trim()
+            if (name) metadata["redcode.threadGroup"] = name
+            if (name === "") delete metadata["redcode.threadGroup"]
             yield* session
-              .setMetadata({ sessionID: ctx.params.sessionID, metadata: ctx.payload.metadata })
+              .setMetadata({ sessionID: ctx.params.sessionID, metadata })
               .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+          }
           if (ctx.payload.permissions !== undefined)
             yield* session
               .setPermissions({ sessionID: ctx.params.sessionID, permissions: ctx.payload.permissions })

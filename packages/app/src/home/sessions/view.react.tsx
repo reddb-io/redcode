@@ -20,12 +20,13 @@ import { Icon } from "@/runtime/react/icon.react"
 import { SharedSlot } from "@/runtime/react/slot.react"
 import { ProjectTile } from "@/shell/layout/project-tile.react"
 import { shouldOpenSessionInBackground } from "./open"
+import { threadGroup } from "./thread-groups"
 import type { createHomeSessionsViewServices } from "./view"
 
 type Services = ReturnType<typeof createHomeSessionsViewServices>
 type View = ReturnType<Services["snapshot"]["getSnapshot"]>
 type SessionRowData = View["groups"][number]["sessions"][number]
-type Editor = { id: string; draft: string; busy: boolean }
+type Editor = { id: string; draft: string; busy: boolean; group?: boolean }
 
 export function HomeSessionsNativeView(props: { services: Services }) {
   const services = props.services
@@ -262,13 +263,16 @@ function HomeSearch(props: { view: View; services: Services }) {
           data-component="home-session-search-panel"
           className="absolute inset-x-0 top-full mt-1 flex flex-col overflow-hidden rounded-lg border border-elevation-overlay-border bg-elevation-overlay-surface p-1 shadow-elevation-overlay"
         >
-          <div id="home-session-search-results" role="listbox" className="flex flex-col">
-            {view.searchLoading ? (
+          <div id="home-session-search-results" role="listbox" aria-busy={view.searchLoading} className="flex flex-col">
+            {view.searchLoading && !view.searchResults.length ? (
               <LoadingIndicator className="justify-center px-3 py-3" label={view.language.t("common.loading")} />
             ) : view.searchResults.length ? (
               <>
-                <p className="px-2 pb-1 pt-1.5 text-eyebrow uppercase text-ink-muted">
+                <p className="flex items-center justify-between gap-2 px-2 pb-1 pt-1.5 text-eyebrow uppercase text-ink-muted">
                   {view.language.t("home.sessions.search.sessions")}
+                  <span role="status" className="truncate text-caption normal-case">
+                    {view.searchLoading ? "Searching history…" : view.searchFailed ? "Local results only" : ""}
+                  </span>
                 </p>
                 <ScrollArea
                   ref={services.bindSearchList}
@@ -287,7 +291,7 @@ function HomeSearch(props: { view: View; services: Services }) {
                         data-project-name={view.showProjectName}
                         role="option"
                         aria-selected={view.searchActive === record.key}
-                        className={`flex h-[var(--reddb-spatial-control-height-md)] w-full shrink-0 cursor-default items-center gap-2 rounded-md px-2 text-start text-body text-foreground hover:bg-foreground/8 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${view.searchActive === record.key ? "bg-foreground/10 hover:bg-foreground/10" : ""}`}
+                        className={`flex h-14 w-full min-w-0 shrink-0 cursor-default items-center gap-2 rounded-md px-2 text-start text-body text-foreground hover:bg-foreground/8 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${view.searchActive === record.key ? "bg-foreground/10 hover:bg-foreground/10" : ""}`}
                         onMouseEnter={() => {
                           services.searchHighlight(record)
                           services.reveal(record)
@@ -303,20 +307,24 @@ function HomeSearch(props: { view: View; services: Services }) {
                         }}
                       >
                         <SharedSlot mount={record.status} />
-                        <span
-                          dir="auto"
-                          className={`min-w-0 flex-1 truncate ${view.searchActive === record.key ? "font-medium" : ""}`}
-                        >
-                          {record.title}
-                        </span>
-                        {view.showProjectName && (
-                          <span className="flex min-w-0 max-w-[40%] shrink items-center gap-1.5 text-caption text-ink-muted">
-                            <ProjectTile project={record.project} />
-                            <span dir="auto" className="truncate">
-                              {record.projectName}
-                            </span>
+                        <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 overflow-hidden">
+                          <span dir="auto" title={record.title} className={`block w-full truncate ${view.searchActive === record.key ? "font-medium" : ""}`}>
+                            {record.title}
                           </span>
-                        )}
+                          <span className="flex w-full min-w-0 items-center gap-2 text-caption text-ink-muted">
+                            {view.showProjectName && <ProjectTile project={record.project} />}
+                            {Array.from(new Set([
+                              view.showProjectName ? record.projectName : record.location.worktree,
+                              threadGroup(record.session),
+                              record.location.branch,
+                              record.session.agent,
+                            ])).filter(Boolean).map((detail) => (
+                              <span key={detail} dir="auto" title={detail} className="min-w-0 max-w-max flex-1 truncate">
+                                {detail}
+                              </span>
+                            ))}
+                          </span>
+                        </span>
                       </button>
                     ))}
                   </div>
@@ -374,7 +382,7 @@ function SessionRow(props: {
     const current = props.editor
     if (!current || current.busy) return
     props.setEditor({ ...current, busy: true })
-    const saved = await props.services.rename(props.record.session, current.draft)
+    const saved = await (current.group ? props.services.group : props.services.rename)(props.record.session, current.draft)
     const restore = document.activeElement === document.body || document.activeElement === input.current
     if (restore) focus.current = saved ? "row" : "input"
     props.setEditor((value) => (value?.id !== current.id ? value : saved ? undefined : { ...value, busy: false }))
@@ -444,7 +452,9 @@ function SessionRow(props: {
             ref={bindEditor}
             type="text"
             data-component="home-session-rename"
-            aria-label={props.view.language.t("common.rename")}
+            aria-label={props.editor.group ? "Thread group" : props.view.language.t("common.rename")}
+            placeholder={props.editor.group ? "Group name · clear to ungroup" : undefined}
+            maxLength={props.editor.group ? 80 : undefined}
             dir="auto"
             value={props.editor.draft}
             disabled={props.editor.busy}
@@ -492,6 +502,18 @@ function SessionRow(props: {
                     props.record.pinned ? "navigation.session.unpin" : "navigation.session.pin",
                   ),
                   onselect: () => props.services.pin(props.record.session),
+                },
+                {
+                  id: "window",
+                  label: "Open in new window",
+                  onselect: () => props.services.openWindow(props.record.session),
+                },
+                {
+                  id: "group",
+                  label: "Set thread group…",
+                  onselect: () => props.setEditor({
+                    id: props.record.session.id, draft: threadGroup(props.record.session), busy: false, group: true,
+                  }),
                 },
                 {
                   id: "rename",

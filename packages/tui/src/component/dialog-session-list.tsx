@@ -1,6 +1,7 @@
 import { createMemo, createResource, createSignal, onMount, Show, type JSX } from "solid-js"
 import path from "path"
 import type { SessionInfo } from "@opencode/client"
+import { sessionMatches, sessionWords } from "@opencode/util/session-search"
 import { Project } from "@opencode/schema/project"
 import { TextAttributes, type RGBA } from "@opentui/core"
 import { useDialog } from "../ui/dialog"
@@ -113,19 +114,29 @@ export function DialogSessionList() {
               session.location.directory === current?.directory)),
       )
     if (!query) return sessions
+    const words = sessionWords(query)
     return sessions.filter(
-      (session) => !session.parentID && withTimestampedFallback(session).toLowerCase().includes(query),
+      (session) =>
+        !session.parentID &&
+        sessionMatches(
+          words,
+          session,
+          withTimestampedFallback(session),
+          projectName(data.project.get(session.projectID)),
+        ),
     )
   })
   const sessions = createMemo(() => {
     const query = filter().trim()
     const local = localSessions()
     if (searchResults.latest?.archived !== archived()) return local
-    if (query !== search().trim()) return searchResults.latest?.sessions ?? local
-    if (searchResults.loading) return searchResults.latest?.sessions ?? []
+    if (query !== search().trim() || searchResults.loading) return local
     const result = searchResults()
     if (result?.query !== query || result.scope !== scope() || result.error) return local
-    return result.sessions
+    if (!query) return result.sessions
+    // A remote title can predate a live rename or a newly opened session.
+    const known = new Set(data.session.list().map((item) => item.id))
+    return [...local, ...result.sessions.filter((item) => !known.has(item.id))]
   })
   const searchState = createMemo(() => {
     const query = filter().trim()

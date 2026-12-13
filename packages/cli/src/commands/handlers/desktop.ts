@@ -1,6 +1,6 @@
 import { confirm, log } from "@clack/prompts"
 import { Global } from "@opencode/util/global"
-import { Effect, FileSystem } from "effect"
+import { Effect, FileSystem, Option } from "effect"
 import { stat } from "node:fs/promises"
 import { EOL } from "node:os"
 import path from "node:path"
@@ -17,14 +17,60 @@ export default Runtime.handler(
     const global = yield* Global.Service
     const target = DesktopApp.target()
     const originalCli = DesktopApp.cli()
+    const options: DesktopApp.Options = {
+      env: process.env,
+      target,
+      executable: originalCli ?? process.execPath,
+      source: DesktopApp.checkout(),
+    }
+    const file = DesktopApp.pointer(global.state)
+    const current = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""))
+    const saved = DesktopApp.readPointer(current)
+    const preference = Option.getOrUndefined(input.defaultEngine)
+    if (preference && (input.native || input.electron || input.path || input.refresh))
+      return yield* Effect.fail(new Error("Use --default native or --default electron on its own."))
+    const engine =
+      preference ??
+      (yield* Effect.try({
+        try: () => DesktopApp.engine(input, process.env, saved.engine),
+        catch: (cause) => cause,
+      }))
+    const native =
+      engine === "native"
+        ? yield* Effect.try({ try: () => DesktopApp.native(options), catch: (cause) => cause })
+        : undefined
+    const missing =
+      "Native Rust Desktop (Beta) is missing. Install a full Windows x64 archive or set REDCODE_DESKTOP_NATIVE_APP."
+    if (preference) {
+      if (preference === "native" && !native) return yield* Effect.fail(new Error(missing))
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true })
+      yield* fs.writeFileString(file, JSON.stringify({ ...saved.fields, engine: preference }, null, 2))
+      process.stdout.write(`Default desktop: ${preference}` + EOL)
+      return
+    }
+    // A beta launch must not run Electron's installer or change its CLI pointer.
+    if (native) {
+      if (input.path || input.refresh) {
+        process.stdout.write((input.path ? native.app : `Redcode Desktop is ready: ${native.app}`) + EOL)
+        return
+      }
+      const failure = yield* Effect.tryPromise({
+        try: async () =>
+          DesktopApp.launch(native, {
+            cli: originalCli,
+            env: await DesktopApp.environment(process.env, target),
+            log: path.join(global.log, "desktop-native-launch.log"),
+          }),
+        catch: (cause) => cause,
+      }).pipe(Effect.match({ onSuccess: () => undefined, onFailure: (cause) => String(cause) }))
+      if (failure === undefined) return
+      log.warn(`Native Rust Desktop (Beta) failed to start. Falling back to Electron. ${failure}`)
+    } else if (engine === "native") {
+      if (input.native && (input.path || input.refresh)) return yield* Effect.fail(new Error(missing))
+      process.stderr.write(`${missing} Falling back to Electron.` + EOL)
+    }
     const original = yield* Effect.try({
-      try: () =>
-        DesktopApp.locate({
-          env: process.env,
-          target,
-          executable: originalCli ?? process.execPath,
-          source: DesktopApp.checkout(),
-        }),
+      try: () => DesktopApp.locate(options),
       catch: (cause) => cause,
     })
     if (input.path) {
@@ -52,9 +98,9 @@ export default Runtime.handler(
         })
 
     // The pointer records the installation the app was last prepared for; a new version or path prepares it again.
-    const file = DesktopApp.pointer(global.state)
-    const record = cli ? DesktopApp.record({ version: OPENCODE_VERSION, cli, app: located.app }) : undefined
-    const current = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""))
+    const record = cli
+      ? DesktopApp.record({ version: OPENCODE_VERSION, cli, app: located.app, engine: saved.engine })
+      : undefined
     if (input.refresh || current !== record)
       yield* Effect.forEach(DesktopApp.preparation(located, target, process.env), (command) =>
         Effect.tryPromise(() => DesktopApp.run(command)).pipe(

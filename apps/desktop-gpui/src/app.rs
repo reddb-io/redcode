@@ -320,6 +320,7 @@ fn fingerprint_sessions(sessions: &[SessionInfo]) -> u64 {
     for s in sessions {
         s.id.hash(&mut h);
         s.title.hash(&mut h);
+        s.thread_group().hash(&mut h);
         s.location.directory.hash(&mut h);
         s.time.as_ref().and_then(|t| t.updated).hash(&mut h);
         s.time.as_ref().and_then(|t| t.archived).hash(&mut h);
@@ -456,6 +457,10 @@ pub struct RedcodeDesktop {
     pub catalog_directory: Option<String>,
     pub selected_session_id: Option<String>,
     pub renaming_session_id: Option<String>,
+    pub editing_group: bool,
+    pub goal_epoch: u64,
+    title_refresh_pending: bool,
+    pub detached: bool,
     pub active_session: ActiveSessionData,
     pub form_drafts: BTreeMap<String, FormDraft>,
     pub workers: Option<WorkerSnapshot>,
@@ -518,6 +523,10 @@ pub struct RedcodeDesktop {
     pub home_period: &'static str,
     pub home_activity_expanded: bool,
     pub home_show_archived: bool,
+    pub home_search_results: Vec<SessionInfo>,
+    pub home_search_failed: bool,
+    pub home_search_request: Option<AbortOnDrop>,
+    home_search_epoch: u64,
     pub archived_sessions: Vec<SessionInfo>,
     pub home_visible_per_bucket: usize,
     pub home_worktree_filter: Option<String>,
@@ -575,6 +584,10 @@ pub struct RedcodeDesktop {
     pub fleet_steer_input: Entity<InputState>,
     pub fleet_steer_session_id: Option<String>,
     pub harness_inspected_run: Option<(String, Value)>,
+    pub harness_control: crate::harness_control::Control,
+    pub harness_server_search: Entity<InputState>,
+    pub terminal_search_input: Entity<InputState>,
+    pub file_quote_range: Entity<InputState>,
     pub harness_followup_input: Entity<InputState>,
     pub harness_model_input: Entity<InputState>,
     pub harness_perm_mode: &'static str,
@@ -666,6 +679,9 @@ impl RedcodeDesktop {
         });
         let websearch_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search the web via daemon…"));
+        let harness_server_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search connected MCP servers"));
+        let terminal_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in terminal output"));
+        let file_quote_range = cx.new(|cx| InputState::new(window, cx).placeholder("Line or range, e.g. 4-12"));
         let terminal_cmd_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Run shell command (e.g. git status, cargo test)")
@@ -885,9 +901,10 @@ impl RedcodeDesktop {
                     _ => {}
                 }
             }),
-            cx.subscribe_in(&session_filter_input, window, |app, _, event: &InputEvent, _, cx| {
+            cx.subscribe_in(&session_filter_input, window, |app, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     app.notify_sidebar(cx);
+                    app.search_home_history(window, cx);
                     if app.page == Page::Home {
                         cx.notify();
                     }
@@ -945,6 +962,12 @@ impl RedcodeDesktop {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     app.send_active_pty_line(window, cx);
                 }
+            }),
+            cx.subscribe_in(&terminal_search_input, window, |_, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) { cx.notify(); }
+            }),
+            cx.subscribe_in(&harness_server_search, window, |_, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) { cx.notify(); }
             }),
             cx.subscribe_in(&terminal_cmd_input, window, |app, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
@@ -1177,6 +1200,10 @@ impl RedcodeDesktop {
             catalog_directory: None,
             selected_session_id: prefs.selected_session_id,
             renaming_session_id: None,
+            editing_group: false,
+            goal_epoch: 0,
+            title_refresh_pending: false,
+            detached: false,
             active_session: ActiveSessionData::default(),
             form_drafts: BTreeMap::new(),
             workers: None,
@@ -1236,6 +1263,10 @@ impl RedcodeDesktop {
             home_period: "last_7d",
             home_activity_expanded: true,
             home_show_archived: false,
+            home_search_results: Vec::new(),
+            home_search_failed: false,
+            home_search_request: None,
+            home_search_epoch: 0,
             archived_sessions: Vec::new(),
             home_visible_per_bucket: 15,
             home_worktree_filter: None,
@@ -1307,6 +1338,10 @@ impl RedcodeDesktop {
             fleet_steer_input,
             fleet_steer_session_id: None,
             harness_inspected_run: None,
+            harness_control: Default::default(),
+            harness_server_search,
+            terminal_search_input,
+            file_quote_range,
             harness_followup_input,
             harness_model_input,
             harness_perm_mode: "default",
@@ -1392,7 +1427,7 @@ impl RedcodeDesktop {
         std::mem::take(&mut self.composer_attachments)
     }
 
-    pub fn persist_prefs(&mut self) {
+    pub fn window_preferences(&self) -> DesktopPrefs {
         let mut prefs = DesktopPrefs {
             sidebar_open: self.sidebar_open,
             sidebar_width: self.sidebar_width.as_f32(),
@@ -1440,6 +1475,12 @@ impl RedcodeDesktop {
         prefs.set_density(self.skin.density());
         prefs.set_motion(self.skin.motion());
         prefs.set_inspector_tab(self.inspector_tab);
+        prefs
+    }
+
+    pub fn persist_prefs(&mut self) {
+        if self.detached { return; }
+        let prefs = self.window_preferences();
         // Debounced background disk write so UI drags/resizes never block the GPUI main thread.
         let handle = self.runtime.spawn(async move {
             tokio::time::sleep(Duration::from_millis(350)).await;
@@ -1502,6 +1543,42 @@ impl RedcodeDesktop {
             projected: Arc::clone(&projected),
         });
         projected
+    }
+
+    pub(crate) fn search_home_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.home_search_request = None;
+        self.home_search_epoch += 1;
+        self.home_search_results.clear();
+        self.home_search_failed = false;
+        let query = self.session_filter_input.read(cx).value().trim().to_owned();
+        if query.is_empty() || self.page != Page::Home {
+            return;
+        }
+        let archived = self.home_show_archived;
+        let directory = self.home_worktree_filter.clone().or_else(|| self.home_project_scope.clone());
+        let epoch = self.home_search_epoch;
+        let client = self.client.clone();
+        let task = self.runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(180)).await;
+            client.search_sessions(&query, archived, directory.as_deref()).await
+        });
+        self.home_search_request = Some(AbortOnDrop(task.abort_handle()));
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = task.await;
+            let _ = owner.update_in(cx, |app, _, cx| {
+                if epoch != app.home_search_epoch {
+                    return;
+                }
+                app.home_search_request = None;
+                match result {
+                    Ok(Ok(rows)) => app.home_search_results = rows,
+                    _ => app.home_search_failed = true,
+                }
+                if app.page == Page::Home {
+                    cx.notify();
+                }
+            });
+        }).detach();
     }
 
     pub fn cached_sidebar_groups(&self, filter: &str) -> Arc<Vec<ProjectGroup>> {
@@ -2131,6 +2208,11 @@ impl RedcodeDesktop {
         self.connection = ConnectionState::Connecting;
         self.sse_connected = false;
         self.sessions.clear();
+        self.home_search_epoch += 1;
+        self.home_search_request = None;
+        self.home_search_failed = false;
+        self.home_search_results.clear();
+        self.archived_sessions.clear();
         self.agents.clear();
         self.models.clear();
         self.catalog_directory = None;
@@ -2146,6 +2228,8 @@ impl RedcodeDesktop {
         self.expanded_work.clear();
         self.workers = None;
         self.harnesses = None;
+        self.harness_inspected_run = None;
+        self.harness_control = Default::default();
         self.sync_keep_awake();
         self.latest_invite = None;
         self.status_banner = None;
@@ -2164,10 +2248,16 @@ impl RedcodeDesktop {
 
         let task = self.runtime.spawn(async move {
             let info = client.server_info().await?;
-            let sessions = client.list_sessions().await.unwrap_or_default();
-            let active = client.list_active_sessions().await.unwrap_or_default();
-            let workers = client.list_workers().await.ok();
-            let harnesses = client.list_harnesses().await.ok();
+            let (sessions, active, workers, harnesses) = tokio::join!(
+                client.list_sessions(),
+                client.list_active_sessions(),
+                client.list_workers(),
+                client.list_harnesses(),
+            );
+            let sessions = sessions.unwrap_or_default();
+            let active = active.unwrap_or_default();
+            let workers = workers.ok();
+            let harnesses = harnesses.ok();
             Ok::<_, redcode_client::ClientError>((info, sessions, active, workers, harnesses))
         });
 
@@ -2365,17 +2455,26 @@ impl RedcodeDesktop {
         let is_running =
             self.active_sessions.contains(&session_id) || self.active_session.sending;
 
+        self.goal_epoch += 1;
+        let goal_epoch = self.goal_epoch;
         let task = self.runtime.spawn(async move {
             let mut messages = client
                 .list_messages(&sid)
                 .await
                 .map_err(|e| e.to_string())?;
-            let forms = client.list_forms(&sid).await.unwrap_or_default();
-            let permissions = client.list_permissions(&sid).await.unwrap_or_default();
-            let diffs = client.list_session_diffs(&sid).await.unwrap_or_default();
-            let todos = client.list_todos(&sid).await.unwrap_or_default();
-            let inbox = client.list_inbox(&sid).await.unwrap_or_default();
-            let goal = client.get_goal(&sid).await.ok();
+            let (forms, permissions, diffs, todos, inbox, goal) = tokio::join!(
+                client.list_forms(&sid),
+                client.list_permissions(&sid),
+                client.list_session_diffs(&sid),
+                client.list_todos(&sid),
+                client.list_inbox(&sid),
+                client.get_goal(&sid),
+            );
+            let forms = forms.unwrap_or_default();
+            let permissions = permissions.unwrap_or_default();
+            let diffs = diffs.unwrap_or_default();
+            let todos = todos.unwrap_or_default();
+            let inbox = inbox.unwrap_or_default();
 
             let sid_for_proj = sid.clone();
             let inbox_for_proj = inbox.clone();
@@ -2496,7 +2595,9 @@ impl RedcodeDesktop {
                         app.active_session.diffs = diffs;
                         app.active_session.todos = todos;
                         app.active_session.inbox = inbox;
-                        app.active_session.goal = goal;
+                        if app.goal_epoch == goal_epoch && let Ok(goal) = goal {
+                            app.active_session.goal = goal;
+                        }
                         *app.timeline_cache.borrow_mut() = Some(timeline_cache);
                         app.review_diff_fingerprint.set(diff_fp);
                         app.review_diff_had_secret.set(had_secret);
@@ -2689,6 +2790,15 @@ impl RedcodeDesktop {
         self.switch_model(model, window, cx);
     }
 
+    pub fn begin_group_session(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_session(id.clone(), window, cx);
+        self.begin_rename_session(id.clone(), window, cx);
+        self.editing_group = true;
+        let group = self.sessions.iter().find(|s| s.id == id).and_then(SessionInfo::thread_group).unwrap_or_default().to_owned();
+        self.rename_input.update(cx, |field, cx| field.set_value(group, window, cx));
+        cx.notify();
+    }
+
     pub fn begin_rename_session(
         &mut self,
         session_id: String,
@@ -2701,6 +2811,7 @@ impl RedcodeDesktop {
             .find(|s| s.id == session_id)
             .and_then(|s| s.title.clone())
             .unwrap_or_default();
+        self.editing_group = false;
         self.renaming_session_id = Some(session_id);
         self.rename_input.update(cx, |field, cx| {
             field.set_value(current, window, cx);
@@ -2719,6 +2830,39 @@ impl RedcodeDesktop {
             return;
         };
         let title = self.rename_input.read(cx).value().trim().to_owned();
+        if self.editing_group {
+            if title.encode_utf16().count() > 80 {
+                self.status_banner = Some("Group names can contain up to 80 characters.".into());
+                self.renaming_session_id = Some(session_id);
+                cx.notify();
+                return;
+            }
+            let client = self.client.clone();
+            let generation = self.generation;
+            let sid = session_id.clone();
+            let name = title.clone();
+            let job = self.runtime.spawn(async move { client.update_session_group(&sid, &name).await });
+            cx.spawn_in(window, async move |owner, cx| {
+                let result = job.await;
+                let _ = owner.update_in(cx, |app, _, cx| {
+                    if app.generation != generation { return; }
+                    match result {
+                        Ok(Ok(())) => {
+                            if let Some(session) = app.sessions.iter_mut().find(|s| s.id == session_id) {
+                                session.metadata.get_or_insert_with(Default::default).group =
+                                    (!title.is_empty()).then_some(Value::String(title));
+                            }
+                            app.sidebar_mode = SidebarMode::ByProject;
+                        }
+                        Ok(Err(e)) => app.status_banner = Some(format!("Could not change group: {e}")),
+                        Err(e) => app.status_banner = Some(e.to_string()),
+                    }
+                    cx.notify();
+                });
+            }).detach();
+            cx.notify();
+            return;
+        }
         if title.is_empty() {
             cx.notify();
             return;
@@ -4293,8 +4437,9 @@ impl RedcodeDesktop {
                                 cx.notify();
                             }
                             app.record_sse_debug(&data);
-                            let was_active = app.active_sessions.clone();
-                            let was_attention = app.attention_sessions.clone();
+                            let before = app.notifications_enabled.then(|| {
+                                (app.active_sessions.clone(), app.attention_sessions.clone())
+                            });
                             let selected_id = app.selected_session_id.clone();
                             let fx = apply_sse_event(
                                 &data,
@@ -4305,7 +4450,7 @@ impl RedcodeDesktop {
                                 &mut app.active_sessions,
                                 &mut app.attention_sessions,
                             );
-                            if app.notifications_enabled {
+                            if let Some((was_active, was_attention)) = before {
                                 let newly_idles: Vec<String> = was_active
                                     .difference(&app.active_sessions)
                                     .cloned()
@@ -4357,6 +4502,10 @@ impl RedcodeDesktop {
                             if let Some((sid, rid)) = fx.auto_approve_permission {
                                 app.auto_approve_permission(sid, rid, window, cx);
                             }
+                            if let Some(goal) = fx.goal_update {
+                                app.goal_epoch += 1;
+                                app.active_session.goal = goal;
+                            }
                             if fx.reload_sessions {
                                 app.refresh_sessions_list(window, cx);
                             }
@@ -4386,7 +4535,20 @@ impl RedcodeDesktop {
                             if fx.reload_workers || fx.reload_harnesses {
                                 app.refresh_fleet(window, cx);
                             }
-                            if fx.changed {
+                            if fx.background_title {
+                                // Keep the latest text immediately, but paint a burst only once
+                                // per interval. Continuous traffic cannot postpone the timer.
+                                if !app.title_refresh_pending {
+                                    app.title_refresh_pending = true;
+                                    cx.spawn_in(window, async move |owner, cx| {
+                                        cx.background_executor().timer(Duration::from_millis(120)).await;
+                                        let _ = owner.update_in(cx, |app, _, cx| {
+                                            app.title_refresh_pending = false;
+                                            cx.notify();
+                                        });
+                                    }).detach();
+                                }
+                            } else if fx.changed {
                                 if live_perf::is_enabled() {
                                     live_perf::emit(format!(
                                         "APP_SSE_NOTIFY changed=true msgs={} diffs={} sess={}",
@@ -4706,7 +4868,7 @@ impl RedcodeDesktop {
 impl Drop for RedcodeDesktop {
     fn drop(&mut self) {
         #[cfg(not(test))]
-        if self.quit_daemon_on_exit {
+        if !self.detached && self.quit_daemon_on_exit {
             crate::daemon::stop_local_daemon_detached();
         }
     }

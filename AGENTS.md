@@ -5,6 +5,12 @@
 - The default and sole development branch of this fork is `main`. Keep current implementation work on `main` and use `main` or `origin/main` for diffs.
 - Do not create topic branches, development worktrees, or pull requests for this migration unless the requester explicitly asks.
 
+## Product language
+
+- Redcode is English-only across the CLI, server, web app, Electron, Rust desktop and built-in extensions. Use English for product copy, documentation and examples.
+- Keep existing English message keys and interpolation helpers where useful. Do not add translation catalogs, a language picker, language detection or locale preferences when porting upstream changes.
+- Preserve user content, file names, model output and provider data in their original language.
+
 ## Provider Configuration
 
 - Never create a connection, activate a model provider, discover its remote models, or fill its configuration merely because environment variables exist.

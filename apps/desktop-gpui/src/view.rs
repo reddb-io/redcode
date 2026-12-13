@@ -26,7 +26,7 @@ use crate::icons::{
 use crate::state::{
     AgentsView, ConnectionState, InspectorTab, Page, SettingsSection, SidebarMode,
     compute_context_percent, directory_basename, format_relative_age, monogram,
-    online_worker_count, session_display_title, summarize_todos, truncate_chars,
+    online_worker_count, session_display_title, summarize_todos, truncate_chars, visible_session_tabs,
 };
 use crate::timeline_view::{canonical_entry_matches, render_canonical_timeline_entry};
 use std::sync::Arc;
@@ -405,14 +405,6 @@ impl RedcodeDesktop {
         let back_disabled = !self.can_go_back();
         let fwd_disabled = !self.can_go_forward();
 
-        // Build titlebar session tabs directly in the top bar (1:1 with RedCode Desktop).
-        let tab_ids: Vec<String> = self
-            .open_tabs
-            .iter()
-            .filter(|id| self.sessions.iter().any(|s| &s.id == *id))
-            .cloned()
-            .collect();
-
         let mut tab_strip = div()
             .flex_1()
             .min_w_0()
@@ -422,10 +414,11 @@ impl RedcodeDesktop {
             .gap(px(2.))
             .overflow_hidden();
 
-        for (idx, id) in tab_ids.iter().enumerate() {
-            let Some(session) = self.sessions.iter().find(|s| &s.id == id) else {
-                continue;
-            };
+        for (idx, session) in visible_session_tabs(&self.open_tabs, &self.sessions)
+            .into_iter()
+            .enumerate()
+        {
+            let id = &session.id;
             let active =
                 self.page == Page::Threads && self.selected_session_id.as_deref() == Some(id.as_str());
             let busy = self.active_sessions.contains(id)
@@ -1403,9 +1396,8 @@ impl RedcodeDesktop {
                 rows.push(SidebarRow::ProjectsHeader);
                 let primary_count = groups
                     .iter()
-                    .filter(|g| g.sessions.len() > 1)
-                    .count()
-                    .clamp(1, groups.len());
+                    .rposition(|g| g.sessions.len() > 1 || g.directory.starts_with("\0group:"))
+                    .map_or(1, |idx| idx + 1);
                 let (primary, rest) = groups.split_at(primary_count.min(groups.len()));
 
                 for (g_idx, group) in primary.iter().enumerate() {
@@ -1576,6 +1568,7 @@ impl RedcodeDesktop {
                                             MouseButton::Right,
                                             cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
                                                 cx.stop_propagation();
+                                                if dir_ctx.starts_with("\0group:") { return; }
                                                 app.open_context_menu(
                                                     ContextMenuTarget::Project(dir_ctx.clone()),
                                                     ev.position,
@@ -1650,7 +1643,7 @@ impl RedcodeDesktop {
                                                     ),
                                             ),
                                         )
-                                        .child(
+                                        .when(!directory.starts_with("\0group:"), |header| header.child(
                                             Button::new(
                                                 a,
                                                 SharedString::from(format!("proj-add-{g_idx}")),
@@ -1667,7 +1660,7 @@ impl RedcodeDesktop {
                                                     cx,
                                                 );
                                             })),
-                                        )
+                                        ))
                                         .into_any_element()
                                 }
                                 SidebarRow::SessionRow {
@@ -2654,15 +2647,11 @@ impl RedcodeDesktop {
                                         } else {
                                             "Show Internal Notices"
                                         };
-                                        let visible: Vec<&String> = app
-                                            .open_tabs
-                                            .iter()
-                                            .filter(|id| app.sessions.iter().any(|s| &s.id == *id))
-                                            .collect();
+                                        let visible = visible_session_tabs(&app.open_tabs, &app.sessions);
                                         let pos = if visible.len() > 1 {
                                             visible
                                                 .iter()
-                                                .position(|id| id.as_str() == sid_for_menu.as_str())
+                                                .position(|session| session.id == sid_for_menu)
                                                 .map(|p| (p, visible.len()))
                                         } else {
                                             None
@@ -2789,7 +2778,7 @@ impl RedcodeDesktop {
                         .child(div().flex_1().min_w_0().child(a.field(
                             "rename-session-input",
                             &self.rename_input,
-                            "Session title",
+                            if self.editing_group { "Thread group · clear to ungroup" } else { "Session title" },
                         )))
                         .child(
                             Button::new(a, "btn-rename-save", "Save")
@@ -4601,7 +4590,7 @@ impl RedcodeDesktop {
                     Text::new(
                         a,
                         format!(
-                            "Active goal ({}): {}",
+                            "Goal ({}) · {}",
                             goal_state
                                 .and_then(|g| g.status.as_deref())
                                 .unwrap_or("running"),
@@ -4611,6 +4600,9 @@ impl RedcodeDesktop {
                     .role(TextRole::Caption)
                     .medium(true),
                 )
+            })
+            .when_some(goal_state.and_then(|g| g.iteration.zip(g.max_iterations)), |c, (used, max)| {
+                c.child(Text::new(a, format!("{used} of {max} steps used")).role(TextRole::Caption))
             })
             .child(
                 div()
@@ -4622,14 +4614,14 @@ impl RedcodeDesktop {
                         &self.goal_input,
                         "Goal objective",
                     )))
-                    .child(
+                    .when(!active, |row| row.child(
                         Button::new(a, "btn-start-goal", "Start /goal")
                             .variant(ButtonVariant::Primary)
                             .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.start_session_goal(window, cx);
                             })),
-                    )
+                    ))
                     .when(active, |r| {
                         r.child(
                             Button::new(a, "btn-pause-goal", "Pause")
@@ -4639,12 +4631,24 @@ impl RedcodeDesktop {
                                     app.control_session_goal("pause", window, cx);
                                 })),
                         )
-                        .child(
-                            Button::new(a, "btn-stop-goal", "Stop")
+                    })
+                    .when(goal_state.is_some_and(|g| matches!(g.status.as_deref(), Some("paused" | "blocked"))), |r| {
+                        r.child(
+                            Button::new(a, "btn-resume-goal", "Resume")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.control_session_goal("resume", window, cx);
+                                })),
+                        )
+                    })
+                    .when(!active && goal_state.is_some(), |r| {
+                        r.child(
+                            Button::new(a, "btn-drop-goal", "Remove goal")
                                 .variant(ButtonVariant::Ghost)
                                 .size(ControlSize::Sm)
                                 .on_click(cx.listener(|app, _, window, cx| {
-                                    app.control_session_goal("stop", window, cx);
+                                    app.control_session_goal("drop", window, cx);
                                 })),
                         )
                     }),
@@ -4736,6 +4740,14 @@ impl RedcodeDesktop {
             );
         };
 
+        if let ContextMenuTarget::Tab(id) | ContextMenuTarget::Session(id) = &target {
+            let sid = id.clone();
+            push_item("ctx-thread-window".into(), "Open in New Window".into(),
+                Box::new(move |app, _, cx| app.open_thread_window(sid.clone(), cx)));
+            let sid = id.clone();
+            push_item("ctx-thread-group".into(), "Set Thread Group…".into(),
+                Box::new(move |app, w, cx| app.begin_group_session(sid.clone(), w, cx)));
+        }
         match target {
             ContextMenuTarget::Tab(sid) => {
                 let pinned = self.is_session_pinned(&sid);

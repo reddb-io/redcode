@@ -4,7 +4,7 @@ Built-in features of the desktop and web app, each behind the SDK in `src/sdk/`.
 
 ## Structure
 
-- One folder per extension: `index.ts` (`Extension.define({ id, legacy?, os?, provides?, uses?, requires?, stores?, i18n })`), `contract.ts`, `renderer.tsx`, an optional `main.ts`, and `i18n/<locale>.ts`.
+- One folder per extension: `index.ts` (`Extension.define({ id, legacy?, os?, provides?, uses?, requires?, stores?, i18n })`), `contract.ts`, `renderer.tsx`, an optional `main.ts`, and `i18n/en.ts`.
 - `src/renderer.ts` and `src/main.ts` are the only files that list the built-ins, each through `Extension.compose`. Main never imports window code. `src/builtins.typecheck.ts` fails the typecheck when a window `uses` or `requires` an Ipc that no main entry provides.
 - Every extension here ships. Do not add an extension, fixture or wrapper only to document or demonstrate the SDK; the guide shows shipping code.
 - Another extension may import only your `contract.ts` (tokens and schemas, no runtime code). Declare what other extensions provide in `uses` (or `requires`). Your own tokens, your Ipc included, go in `provides` only: the window reads each as `ctx.uses.<key>` too, and a key that names one token in `provides` and another in `uses` fails to compile. To declare an Ipc without loading its schemas at startup, use `Ipc.ref<typeof Token>("id")` and `ctx.uses.name.load(Token)` from the chunk that loads them; never put a reference in `requires`.
@@ -89,10 +89,10 @@ Read [You Might Not Need an Effect](https://react.dev/learn/you-might-not-need-a
 - Return stable objects from `Panel.list` and reactive contributions, so the host never remounts a trigger or a panel.
 - Never add work to timeline rows. The session header slot is the only timeline surface.
 
-## Localization
+## Product language
 
-- Each extension owns its copy in `i18n/en.ts` with short keys. `ctx.t` falls back to the app's keys only for shared vocabulary such as `common.*`; feature copy belongs to the extension. Count-sensitive copy goes through `ctx.plural`.
-- When moving copy, keep the English byte-for-byte and carry every locale's translation. The localization rules in `packages/app/AGENTS.md` apply.
+- Redcode supports English only. Keep English copy and placeholders intact when porting upstream code. Do not add translation catalogs, locale detection or language settings.
+- Each extension owns its English copy in `i18n/en.ts`. Use `ctx.t` and `ctx.plural` for existing keys.
 
 ## Tests
 

@@ -19,8 +19,9 @@ import {
   AntigravityRuntimeProtocol,
   extractAntigravityAuthorizationUrl,
 } from "../src/agent-runtime/adapters/antigravity"
-import { AcpRuntimeProtocol } from "../src/agent-runtime/adapters/acp"
-import type { Frame, Wire } from "../src/harness-wire"
+import { AcpAgentRuntime, AcpRuntimeProtocol } from "../src/agent-runtime/adapters/acp"
+import { harnessCapabilities } from "../src/agent-runtime/adapter"
+import { object, type Frame, type Wire } from "../src/harness-wire"
 
 function makeRun(overrides?: Partial<Harness.Run>): Harness.Run {
   return {
@@ -132,6 +133,74 @@ describe("antigravity usage limits parser", () => {
 })
 
 describe("antigravity ACP runtime adapter", () => {
+  function connection(id: string, version: string, resume: boolean | Frame, loadSession: boolean) {
+    const run = makeRun({ id, nativeID: "session" })
+    const sent: Frame[] = []
+    const wire: Wire = {
+      available: () => true,
+      pid: 1,
+      send: (frame) => {
+        sent.push(frame)
+      },
+      request: async () => ({
+        agentInfo: { version },
+        agentCapabilities: { sessionCapabilities: { resume }, loadSession },
+      }),
+      close: async () => {},
+    }
+    return { appVersion: "1", directory: run.directory, run, wire, sent }
+  }
+
+  test("uses the connected CLI's steering and resume capabilities without leaking across runs", async () => {
+    const adapter = AntigravityAgentRuntime
+    for (const [id, version, resume, load, steer] of [
+      ["old", "1.4.99", false, false, false],
+      ["current", "agy_acp_server_1.5.0", {}, false, true],
+      ["unknown", "", false, true, false],
+    ] as const) {
+      const input = connection(id, version, resume, load)
+      await adapter.initialize(input)
+      const features = harnessCapabilities(adapter, id)
+      expect(features.steer).toBe(steer)
+      expect(Harness.supports(features, Harness.Feature.steer)).toBe(steer)
+      expect(features.resume).toBe(load || !!resume)
+      expect(Harness.supports(features, Harness.Feature.resumeAfterRestart)).toBe(load || !!resume)
+      if (!steer) {
+        await expect(
+          adapter.prompt({ ...input, steer: true, turn: "active", prompt: { id: "p", text: "wait" } }),
+        ).rejects.toThrow("cannot steer")
+        expect(input.sent).toHaveLength(0)
+      }
+      const acp = { ...input.run, id: "acp-" + id, driver: "acp" as const }
+      await AcpAgentRuntime.initialize({ ...input, run: acp })
+      expect(harnessCapabilities(AcpAgentRuntime, acp.id)).toMatchObject({ resume: load || !!resume, steer: false })
+      AcpAgentRuntime.cleanup?.(acp.id)
+    }
+    expect(harnessCapabilities(adapter, "current").steer).toBeTrue()
+    expect(harnessCapabilities(adapter, "old").steer).toBeFalse()
+    for (const id of ["old", "current", "unknown"]) adapter.cleanup?.(id)
+    expect(harnessCapabilities(adapter, "current").steer).toBeFalse()
+  })
+
+  test.each([true, false])("waits for both ACP replies when steering (original first: %p)", async (originalFirst) => {
+    const input = connection("steering-" + originalFirst, "1.5.24", {}, true)
+    const { run, sent } = input
+    const adapter = AntigravityAgentRuntime
+    await adapter.initialize(input)
+    const first = await adapter.prompt({ ...input, steer: false, turn: "", prompt: { id: "a", text: "review" } })
+    const turn = first.turn!
+    const steer = await adapter.prompt({ ...input, steer: true, turn, prompt: { id: "b", text: "also test" } })
+    expect(steer.turn).toBeUndefined()
+    expect(sent.map((frame) => frame.method)).toEqual(["session/prompt", "session/prompt"])
+    const reply = (index: number) =>
+      adapter.events({ run, turn, frame: { id: sent[index]!.id!, result: { stopReason: "end_turn" } } })
+    const early = originalFirst ? 0 : 1
+    expect(reply(early).some((event) => event.type === "completed")).toBeFalse()
+    expect(reply(early)).toEqual([])
+    expect(reply(1 - early)).toMatchObject([{ type: "completed", outcome: "completed" }])
+    adapter.cleanup?.(run.id)
+  })
+
   test("extracts OAuth URL from stdout prefix and rejects non-http protocols", () => {
     const url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=xyz"
     expect(extractAntigravityAuthorizationUrl(`${ANTIGRAVITY_AUTH_STDOUT_PREFIX}${url}`)).toBe(url)
@@ -238,29 +307,45 @@ describe("antigravity ACP runtime adapter", () => {
     if (qEvents[0]?.type === "request") {
       expect(qEvents[0].questions).toHaveLength(1)
       expect(qEvents[0].questions[0]?.options).toEqual(["Staging", "Production"])
-      AntigravityAgentRuntime.answer({
-        wire: mockWire,
-        item: {
-          frame: interactionFrame,
-          request: {
-            id: "req-q1",
-            kind: "question",
-            title: qEvents[0].title,
-            detail: qEvents[0].detail,
-            questions: qEvents[0].questions,
-          },
+      const item = {
+        frame: interactionFrame,
+        request: {
+          id: "req-q1",
+          kind: "question" as const,
+          title: qEvents[0].title,
+          detail: qEvents[0].detail,
+          questions: qEvents[0].questions,
         },
-        answer: {
-          request: "req-q1",
-          allow: true,
-          answers: { interaction_choice_1: "Production" },
-        },
-      })
+      }
+      const choose = (answers: Record<string, string>) =>
+        AntigravityAgentRuntime.answer({
+          wire: mockWire,
+          item,
+          answer: { request: "req-q1", allow: true, answers },
+        })
+      expect(() => choose({ interaction_choice_1: "Prod" })).toThrow("Choose one")
+      expect(() => choose({ interaction_choice_1: "unknown" })).toThrow("Choose one")
+      expect(() => choose({ unrelated: "Staging" })).toThrow("Choose one")
+      expect(sent).toHaveLength(0)
+      choose({ unrelated: "Staging", interaction_choice_1: "Production" })
       expect(sent.at(-1)).toEqual({
         jsonrpc: "2.0",
         id: "req-q1",
         result: { outcome: { outcome: "selected", optionId: "opt-prod" } },
       })
+      item.frame = {
+        ...interactionFrame,
+        params: {
+          ...object(interactionFrame.params),
+          options: [
+            { optionId: "a", name: "Yes" },
+            { optionId: "b", name: "Yes" },
+          ],
+        },
+      }
+      expect(() => choose({ interaction_choice_1: "Yes" })).toThrow("Choose one")
+      choose({ interaction_choice_1: "b" })
+      expect(sent.at(-1)?.result).toEqual({ outcome: { outcome: "selected", optionId: "b" } })
     }
 
     // Enriched ACP approval cards extract real command, cwd, file path, and agy.security.warning

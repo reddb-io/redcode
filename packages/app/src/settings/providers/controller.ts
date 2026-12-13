@@ -336,6 +336,7 @@ export function createProviderSettingsController(services: ProviderSettingsServi
     reconcile,
     integration,
     type,
+    connectionSource: source,
     canDisconnect,
     keyRole,
     canManageAccounts,

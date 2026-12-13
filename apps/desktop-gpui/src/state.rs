@@ -17,7 +17,7 @@ use redcode_client::{
     VcsInfo, WorkerInvitation, WorkerSnapshot, discover_local_service,
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 
@@ -485,6 +485,10 @@ pub struct TodoSummary {
 /// the whole conversation on every streamed token delta.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SseEffects {
+    /// Background titles can share a redraw. Interactive state stays immediate.
+    pub background_title: bool,
+    /// Outer None means no update. A null goal explicitly clears the current goal.
+    pub goal_update: Option<Option<GoalState>>,
     pub reload_sessions: bool,
     pub reload_messages: bool,
     pub reload_diffs: bool,
@@ -708,37 +712,75 @@ pub fn compute_context_percent(session: &SessionInfo, models: &[ModelInfo]) -> O
     Some(pct.clamp(0.0, 100.0) as u32)
 }
 
-pub fn group_sessions_by_project(sessions: &[SessionInfo], filter: &str) -> Vec<ProjectGroup> {
-    let trimmed_filter = filter.trim();
-    let needle = trimmed_filter.to_lowercase();
-    let exact_session_id = looks_like_session_id(trimmed_filter);
-    let mut map: BTreeMap<String, Vec<SessionInfo>> = BTreeMap::new();
+/// Resolve saved tab order without cloning IDs or indexing the entire history.
+pub fn visible_session_tabs<'a>(
+    tabs: &[String],
+    sessions: &'a [SessionInfo],
+) -> Vec<&'a SessionInfo> {
+    if tabs.len() <= 4 {
+        return tabs
+            .iter()
+            .filter_map(|id| sessions.iter().find(|session| session.id == *id))
+            .collect();
+    }
+    let mut slots: HashMap<&str, Option<&SessionInfo>> =
+        tabs.iter().map(|id| (id.as_str(), None)).collect();
+    let mut missing = slots.len();
     for session in sessions {
-        if !needle.is_empty() {
-            if exact_session_id {
-                if session.id != trimmed_filter {
-                    continue;
-                }
-            } else {
-                let title = session_display_title(session).to_lowercase();
-                let dir = session.location.directory.to_lowercase();
-                let norm_dir = crate::engine::normalize_workspace_key(&session.location.directory)
-                    .to_lowercase();
-                if !title.contains(&needle)
-                    && !dir.contains(&needle)
-                    && !norm_dir.contains(&needle)
-                {
-                    continue;
-                }
+        if let Some(slot) = slots.get_mut(session.id.as_str())
+            && slot.is_none()
+        {
+            *slot = Some(session);
+            missing -= 1;
+            if missing == 0 {
+                break;
             }
         }
-        let key = crate::engine::normalize_workspace_key(&session.location.directory);
+    }
+    tabs.iter().filter_map(|id| slots[id.as_str()]).collect()
+}
+
+fn normalize_search(value: &str) -> String {
+    value.to_lowercase().replace(['‘', '’'], "'").replace('\\', "/")
+}
+
+pub fn session_search_words(query: &str) -> Vec<String> {
+    normalize_search(query).split_whitespace().map(str::to_owned).collect()
+}
+
+pub fn matches_session_search(session: &SessionInfo, words: &[String], project: &str) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    if words.len() == 1 && looks_like_session_id(&words[0]) {
+        return session.id.eq_ignore_ascii_case(&words[0]);
+    }
+    let title = session_display_title(session);
+    let text = normalize_search(&[
+        title.as_str(), project, &session.location.directory, session.agent.as_deref().unwrap_or(""),
+        session.thread_group().unwrap_or(""), &session.id,
+    ].join("\n"));
+    words.iter().all(|term| text.contains(term))
+}
+
+pub fn group_sessions_by_project(sessions: &[SessionInfo], filter: &str) -> Vec<ProjectGroup> {
+    let words = session_search_words(filter);
+    let mut map: BTreeMap<String, Vec<SessionInfo>> = BTreeMap::new();
+    for session in sessions {
+        if !words.is_empty() && !matches_session_search(
+            session, &words, &crate::engine::normalize_workspace_key(&session.location.directory),
+        ) {
+            continue;
+        }
+        let key = session.thread_group().map(|name| format!("\0group:{name}"))
+            .unwrap_or_else(|| crate::engine::normalize_workspace_key(&session.location.directory));
         map.entry(key).or_default().push(session.clone());
     }
     let mut groups: Vec<ProjectGroup> = map
         .into_iter()
         .map(|(directory, sessions)| {
-            let label = directory_basename(&directory);
+            let label = directory.strip_prefix("\0group:").map(str::to_owned)
+                .unwrap_or_else(|| directory_basename(&directory));
             let mono = monogram(&label);
             ProjectGroup {
                 directory,
@@ -1057,6 +1099,22 @@ pub fn apply_sse_event(
                 fx.changed = true;
             }
         }
+        "session.goal.updated" if is_selected => {
+            if let Some(value) = data.get("goal")
+                && let Ok(goal) = GoalState::decode(value.clone())
+            {
+                fx.goal_update = Some(goal);
+                fx.changed = true;
+            }
+        }
+        "session.metadata.updated" => {
+            if let Some(sid) = event_sid
+                && let Some(session) = sessions.iter_mut().find(|s| s.id == sid)
+            {
+                session.metadata = data.get("metadata").and_then(|m| serde_json::from_value(m.clone()).ok());
+                fx.changed = true;
+            }
+        }
         "session.agent.selected" => {
             if let (Some(sid), Some(agent)) = (event_sid, data.get("agent").and_then(Value::as_str))
                 && let Some(session) = sessions.iter_mut().find(|s| s.id == sid)
@@ -1079,8 +1137,10 @@ pub fn apply_sse_event(
         "session.renamed" => {
             if let (Some(sid), Some(title)) = (event_sid, data.get("title").and_then(Value::as_str))
                 && let Some(session) = sessions.iter_mut().find(|s| s.id == sid)
+                && session.title.as_deref() != Some(title)
             {
                 session.title = Some(title.to_owned());
+                fx.background_title = !is_selected;
                 fx.changed = true;
             }
         }
@@ -1286,9 +1346,32 @@ mod tests {
     use redcode_client::{SessionLocation, TunnelKind, WorkerRegistration, WorkerStatus};
 
     #[test]
+    fn visible_tabs_keep_saved_order_and_skip_unloaded_sessions() {
+        let sessions: Vec<SessionInfo> = ["a", "b", "c", "d", "extra"]
+            .map(|id| {
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "location": { "directory": "/repo" }
+                }))
+                .unwrap()
+            })
+            .into();
+        let tabs = ["d", "missing", "b", "a", "c"].map(str::to_string);
+        let ids = |order: &[String]| {
+            visible_session_tabs(order, &sessions)
+                .into_iter()
+                .map(|session| session.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&tabs[..3]), ["d", "b"]);
+        assert_eq!(ids(&tabs), ["d", "b", "a", "c"]);
+        assert!(ids(&[]).is_empty());
+    }
+
+    #[test]
     fn groups_sessions_by_normalized_directory_and_supports_exact_session_id_search() {
         let sessions = vec![
             SessionInfo {
+                metadata: None,
                 id: "ses_01JXYZABCDEF1234567890".into(),
                 title: Some("Fix ACP".into()),
                 location: SessionLocation {
@@ -1305,6 +1388,7 @@ mod tests {
                 parent_id: None,
             },
             SessionInfo {
+                metadata: None,
                 id: "ses_2".into(),
                 title: None,
                 location: SessionLocation {
@@ -1321,6 +1405,7 @@ mod tests {
                 parent_id: None,
             },
             SessionInfo {
+                metadata: None,
                 id: "ses_3".into(),
                 title: Some("K8s rollout".into()),
                 location: SessionLocation {
@@ -1357,6 +1442,19 @@ mod tests {
 
         let missing_id = group_sessions_by_project(&sessions, "ses_99ZZZZZZZZZZZZZZZZZZ");
         assert!(missing_id.is_empty());
+        let mut named = sessions.clone();
+        for session in &mut named {
+            session.metadata = serde_json::from_value(serde_json::json!({"redcode.threadGroup":"Roadmap"})).ok();
+        }
+        let grouped = group_sessions_by_project(&named, "ROADMAP");
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].label, "Roadmap");
+        assert_eq!(grouped[0].sessions.len(), named.len());
+        named[0].title = Some("Fix Julius’s sidebar scroll at 100%".into());
+        let results = group_sessions_by_project(&named, "scroll roadmap JULIUS'S c:/users 100% fix");
+        assert_eq!(results[0].sessions.len(), 1);
+        assert_eq!(results[0].sessions[0].id, named[0].id);
+        assert!(group_sessions_by_project(&named, "fix_scroll").is_empty());
     }
 
     #[test]
@@ -1375,6 +1473,7 @@ mod tests {
     #[test]
     fn collapses_timestamped_session_fallback_titles_via_redcode_app() {
         let base = SessionInfo {
+            metadata: None,
             id: "ses_1234567890".into(),
             title: Some("New session - 2026-07-30T18:45:03.662Z".into()),
             location: SessionLocation {
@@ -1399,8 +1498,50 @@ mod tests {
     }
 
     #[test]
+    fn only_new_titles_in_background_sessions_can_wait_for_a_redraw() {
+        let mut sessions: Vec<SessionInfo> = serde_json::from_value(serde_json::json!([
+            {"id": "other", "title": "Before", "location": {"directory": "/project"}},
+            {"id": "selected", "location": {"directory": "/project"}}
+        ])).unwrap();
+        let mut rename = |id: &str| apply_sse_event(
+            &serde_json::json!({"type":"session.renamed","data":{"sessionID":id,"title":"After"}}).to_string(),
+            Some("selected"), false, &mut sessions, &mut vec![],
+            &mut BTreeSet::new(), &mut BTreeSet::new(),
+        );
+        let other = rename("other");
+        assert!(other.changed && other.background_title);
+        assert!(!rename("other").changed);
+        let selected = rename("selected");
+        assert!(selected.changed && !selected.background_title);
+        assert_eq!(sessions[0].title.as_deref(), Some("After"));
+    }
+
+    #[test]
+    fn goal_progress_is_scoped_and_clears_without_reloading_messages() {
+        let event = |sid: &str, goal: Value| {
+            apply_sse_event(
+                &serde_json::json!({"type":"session.goal.updated","data":{"sessionID":sid,"goal":goal}}).to_string(),
+                Some("selected"), false, &mut vec![], &mut vec![],
+                &mut BTreeSet::new(), &mut BTreeSet::new(),
+            )
+        };
+        let goal = serde_json::json!({
+            "status":"waiting", "objective":"Ship a small binary", "turns":{"used":2,"max":20}
+        });
+        assert!(!event("other", goal.clone()).changed);
+        let update = event("selected", goal);
+        assert!(update.changed && !update.reload_messages);
+        let value = update.goal_update.flatten().unwrap();
+        assert!(value.active);
+        assert_eq!(value.goal.as_deref(), Some("Ship a small binary"));
+        assert_eq!((value.iteration, value.max_iterations), (Some(2), Some(20)));
+        assert_eq!(event("selected", Value::Null).goal_update, Some(None));
+    }
+
+    #[test]
     fn applies_incremental_sse_deltas_without_refetching() {
         let mut sessions = vec![SessionInfo {
+            metadata: None,
             id: "ses_1".into(),
             title: Some("Initial".into()),
             location: SessionLocation {

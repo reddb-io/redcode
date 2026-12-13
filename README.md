@@ -95,6 +95,21 @@ redcode desktop
 Or download a **full native archive** from [Releases](https://github.com/reddb-io/redcode/releases).
 Open your project and use **Connect provider** to add a model.
 
+Electron is the default desktop. Full Windows x64 archives that include the **Rust desktop beta**
+let you try it with `redcode desktop --native`. Both clients use the same Redcode service.
+Use `redcode desktop --electron` for a one-time return to Electron.
+
+| Command | Result |
+| --- | --- |
+| `redcode desktop --native --path` | Check the beta executable without starting it. |
+| `redcode desktop --default native` | Save the installed beta as the default without opening it. |
+| `redcode desktop --default electron` | Restore Electron as the default. |
+
+A one-time flag takes precedence over `REDCODE_DESKTOP_ENGINE` (`native` or `electron`) and the
+saved preference. If the beta is missing or exits with an error during startup, the launcher
+warns you and tries Electron. Developers can point `REDCODE_DESKTOP_NATIVE_APP` at a separate
+Rust executable or build it from the checkout with `cargo build --release -p redcode-desktop-gpui`.
+
 Model providers require a saved connection or explicit configuration. Environment variables alone
 do not activate or configure them. User-declared references such as `{env:MY_API_KEY}` remain
 supported. [Provider configuration](docs/provider-configuration.md).

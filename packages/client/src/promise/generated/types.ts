@@ -2323,6 +2323,24 @@ export type AgentUpdated = {
   data: {}
 }
 
+export type SessionGoalUpdated = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.goal.updated"
+  location?: LocationRef
+  data: {
+    sessionID: string
+    goal: {
+      id: string
+      revision: number
+      status: "active" | "waiting" | "paused" | "blocked" | "done"
+      objective: string
+      turns: { used: number; max: number }
+    } | null
+  }
+}
+
 export type SessionUsageUpdated = {
   id: string
   created: number
@@ -3502,6 +3520,7 @@ export type ServerInfo = {
 export type HarnessRun = {
   id: string
   driver: HarnessDriver
+  mcpServers?: Array<string>
   providerInstanceID?: string
   directory: string
   model?: string
@@ -4923,6 +4942,7 @@ export type V2Event =
   | SessionRenamed
   | SessionArchived
   | SessionMetadataUpdated
+  | SessionGoalUpdated
   | SessionPermissions
   | SessionViewed
   | SessionUsageUpdated
@@ -10425,13 +10445,23 @@ export type SessionUpdateInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
   readonly title?: {
     readonly title?: string | undefined
+    readonly threadGroup?: string | undefined
     readonly metadata?: { readonly [x: string]: JsonValue } | undefined
     readonly permissions?:
       | ReadonlyArray<{ readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }>
       | undefined
   }["title"]
+  readonly threadGroup?: {
+    readonly title?: string | undefined
+    readonly threadGroup?: string | undefined
+    readonly metadata?: { readonly [x: string]: JsonValue } | undefined
+    readonly permissions?:
+      | ReadonlyArray<{ readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }>
+      | undefined
+  }["threadGroup"]
   readonly metadata?: {
     readonly title?: string | undefined
+    readonly threadGroup?: string | undefined
     readonly metadata?: { readonly [x: string]: JsonValue } | undefined
     readonly permissions?:
       | ReadonlyArray<{ readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }>
@@ -10439,6 +10469,7 @@ export type SessionUpdateInput = {
   }["metadata"]
   readonly permissions?: {
     readonly title?: string | undefined
+    readonly threadGroup?: string | undefined
     readonly metadata?: { readonly [x: string]: JsonValue } | undefined
     readonly permissions?:
       | ReadonlyArray<{ readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }>
@@ -14300,7 +14331,9 @@ export type HarnessReconcileInput = { readonly runID: { readonly runID: string }
 
 export type HarnessReconcileOutput = HarnessRun
 
-export type HarnessInstallInput = { readonly driver: { readonly driver: "claude" | "codex" | "acp" | "antigravity" }["driver"] }
+export type HarnessInstallInput = {
+  readonly driver: { readonly driver: "claude" | "codex" | "acp" | "antigravity" }["driver"]
+}
 
 export type HarnessInstallOutput = HarnessProvider
 
@@ -14418,6 +14451,7 @@ export type HarnessLoginStatusOutput = HarnessLogin
 export type HarnessOpenInput = {
   readonly driver: {
     readonly driver: "claude" | "codex" | "acp" | "antigravity"
+    readonly mcpServers?: ReadonlyArray<string>
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14427,8 +14461,21 @@ export type HarnessOpenInput = {
     readonly delegation?: boolean
     readonly computerUse?: { readonly hostID: string; readonly capabilityID: string; readonly server?: string }
   }["driver"]
+  readonly mcpServers?: {
+    readonly driver: "claude" | "codex" | "acp" | "antigravity"
+    readonly mcpServers?: ReadonlyArray<string>
+    readonly providerInstanceID?: string
+    readonly directory: string
+    readonly model?: string
+    readonly effort?: "low" | "medium" | "high" | "xhigh" | "max"
+    readonly permissionMode?: "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions"
+    readonly backgroundWait?: boolean
+    readonly delegation?: boolean
+    readonly computerUse?: { readonly hostID: string; readonly capabilityID: string; readonly server?: string }
+  }["mcpServers"]
   readonly providerInstanceID?: {
     readonly driver: "claude" | "codex" | "acp" | "antigravity"
+    readonly mcpServers?: ReadonlyArray<string>
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14440,6 +14487,7 @@ export type HarnessOpenInput = {
   }["providerInstanceID"]
   readonly directory: {
     readonly driver: "claude" | "codex" | "acp" | "antigravity"
+    readonly mcpServers?: ReadonlyArray<string>
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14451,6 +14499,7 @@ export type HarnessOpenInput = {
   }["directory"]
   readonly model?: {
     readonly driver: "claude" | "codex" | "acp" | "antigravity"
+    readonly mcpServers?: ReadonlyArray<string>
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14462,6 +14511,7 @@ export type HarnessOpenInput = {
   }["model"]
   readonly effort?: {
     readonly driver: "claude" | "codex" | "acp" | "antigravity"
+    readonly mcpServers?: ReadonlyArray<string>
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14473,6 +14523,7 @@ export type HarnessOpenInput = {
   }["effort"]
   readonly permissionMode?: {
     readonly driver: "claude" | "codex" | "acp" | "antigravity"
+    readonly mcpServers?: ReadonlyArray<string>
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14484,6 +14535,7 @@ export type HarnessOpenInput = {
   }["permissionMode"]
   readonly backgroundWait?: {
     readonly driver: "claude" | "codex" | "acp" | "antigravity"
+    readonly mcpServers?: ReadonlyArray<string>
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14495,6 +14547,7 @@ export type HarnessOpenInput = {
   }["backgroundWait"]
   readonly delegation?: {
     readonly driver: "claude" | "codex" | "acp" | "antigravity"
+    readonly mcpServers?: ReadonlyArray<string>
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string
@@ -14506,6 +14559,7 @@ export type HarnessOpenInput = {
   }["delegation"]
   readonly computerUse?: {
     readonly driver: "claude" | "codex" | "acp" | "antigravity"
+    readonly mcpServers?: ReadonlyArray<string>
     readonly providerInstanceID?: string
     readonly directory: string
     readonly model?: string

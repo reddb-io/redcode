@@ -1886,9 +1886,14 @@ impl RedcodeDesktop {
 
         let focus_color = p.primary.gpui();
         let click_focus = self.terminal_focus.clone();
-        let line_count = screen.lines.len();
+        let query = self.terminal_search_input.read(cx).value();
+        let matches = crate::vt100::matching_rows(&screen.plain_text, &query);
+        let line_count = matches.as_ref().map_or(screen.lines.len(), Vec::len);
+        let search = div().flex().items_center().gap(s.gap_sm())
+            .child(div().flex_1().child(a.field("terminal-find", &self.terminal_search_input, "Find in terminal output")))
+            .child(Text::new(a, format!("{line_count} lines")).role(TextRole::Caption));
         let is_empty_screen = line_count == 0
-            || (line_count == 1 && screen.lines[0].spans.is_empty());
+            || (matches.is_none() && line_count == 1 && screen.lines[0].spans.is_empty());
 
         let mut container = div()
             .id("vt100-screen-scroll")
@@ -1946,7 +1951,7 @@ impl RedcodeDesktop {
             container = container.child(
                 Text::new(
                     a,
-                    "Terminal ready — click Focus PTY to type directly, or launch a PTY session.",
+                    if matches.is_some() { "No matching lines" } else { "Terminal ready — click Focus PTY to type directly, or launch a PTY session." },
                 )
                 .role(TextRole::Code)
                 .muted(true),
@@ -1969,6 +1974,7 @@ impl RedcodeDesktop {
                 };
                 let mut rows = Vec::with_capacity(range.len());
                 for idx in range {
+                    let idx = matches.as_ref().map_or(idx, |rows| rows[idx]);
                     let Some(line) = term_screen.lines.get(idx) else {
                         continue;
                     };
@@ -2034,6 +2040,7 @@ impl RedcodeDesktop {
             .flex_col()
             .gap(px(6.))
             .child(toolbar)
+            .child(search)
             .child(container)
             .into_any_element()
     }

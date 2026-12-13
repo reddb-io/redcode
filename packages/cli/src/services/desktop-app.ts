@@ -1,11 +1,11 @@
 export * as DesktopApp from "./desktop-app"
 
 import { execFile, spawn } from "node:child_process"
-import { existsSync, realpathSync } from "node:fs"
+import { existsSync, realpathSync, statSync } from "node:fs"
 import { mkdir, open } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 
 /**
  * Where Redcode Desktop comes from. It ships in the same `vX.Y.Z` release archive as redcode (which mise installs),
@@ -26,13 +26,26 @@ export interface Options {
 }
 
 export interface Located {
-  readonly source: "environment" | "archive"
+  readonly source: "environment" | "archive" | "checkout"
   /** The app the desktop knows itself as: the bundle on macOS, the executable elsewhere. */
   readonly app: string
   /** What starts it. */
   readonly executable: string
   /** The folder this installation unpacked the app into, which preparing it never reaches outside of. */
   readonly root?: string
+}
+
+/** Only look beside the installed CLI or in the checkout running this command, never in the user's project. */
+export function native(options: Options): Located | undefined {
+  const name = options.target.startsWith("windows-") ? "redcode-desktop.exe" : "redcode-desktop"
+  const override = options.env.REDCODE_DESKTOP_NATIVE_APP?.trim()
+  const app = override
+    ? path.resolve(override)
+    : options.source
+      ? path.resolve(options.source, "../../target/release", name)
+      : path.join(path.dirname(options.executable), "desktop-native", name)
+  if (!statSync(app, { throwIfNoEntry: false })?.isFile()) return
+  return { source: override ? "environment" : options.source ? "checkout" : "archive", app, executable: app }
 }
 
 /** The desktop app of this redcode, first match wins: `REDCODE_DESKTOP_APP`, or the `desktop/` folder beside redcode. */
@@ -105,9 +118,35 @@ export function pointer(state: string) {
   return path.join(state, "desktop.json")
 }
 
-/** The pointer's contents: the installation's CLI, and the app as the desktop knows itself (see Located.app). */
-export function record(input: { readonly version: string; readonly cli: string; readonly app: string }) {
-  return JSON.stringify({ version: input.version, cli: input.cli, app: input.app }, null, 2)
+export type Engine = "electron" | "native"
+
+const decodePointer = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+
+export function readPointer(text: string) {
+  const fields = Option.getOrUndefined(decodePointer(text))
+  const engine: Engine | undefined =
+    fields?.engine === "native" || fields?.engine === "electron" ? fields.engine : undefined
+  return { fields, engine }
+}
+
+export function engine(flags: { native: boolean; electron: boolean }, env: Options["env"], saved?: Engine): Engine {
+  if (flags.native && flags.electron) throw new Error("Choose either --native or --electron.")
+  if (flags.native) return "native"
+  if (flags.electron) return "electron"
+  const value = env.REDCODE_DESKTOP_ENGINE?.trim()
+  if (!value) return saved ?? "electron"
+  if (value === "native" || value === "electron") return value
+  throw new Error("REDCODE_DESKTOP_ENGINE must be native or electron.")
+}
+
+/** Keep Electron's last prepared installation separate from the user's preferred engine. */
+export function record(input: {
+  readonly version: string
+  readonly cli: string
+  readonly app: string
+  readonly engine?: Engine
+}) {
+  return JSON.stringify({ version: input.version, cli: input.cli, app: input.app, engine: input.engine }, null, 2)
 }
 
 /** Recover a local Linux desktop session for terminals started outside the graphical session. */

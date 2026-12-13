@@ -1700,7 +1700,12 @@ const EndpointSessionUpdate = (raw: RawClient["server.session"]) => (input: Sess
   preserveEffect<SessionUpdateOutput>()(
     raw["session.update"]({
       params: { sessionID: input["sessionID"] },
-      payload: { title: input["title"], metadata: input["metadata"], permissions: input["permissions"] },
+      payload: {
+        title: input["title"],
+        threadGroup: input["threadGroup"],
+        metadata: input["metadata"],
+        permissions: input["permissions"],
+      },
     }).pipe(Effect.mapError(mapClientError)),
   )
 
@@ -3519,6 +3524,7 @@ const EndpointHarnessOpen = (raw: RawClient["server.harness"]) => (input: Harnes
     raw["harness.open"]({
       payload: {
         driver: input["driver"],
+        mcpServers: input["mcpServers"],
         providerInstanceID: input["providerInstanceID"],
         directory: input["directory"],
         model: input["model"],

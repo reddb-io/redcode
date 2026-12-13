@@ -1,4 +1,6 @@
 import type { SessionInfo } from "@opencode/client/promise"
+import { sessionHref } from "@/shell/routes/session"
+import { partitionThreads } from "./thread-groups"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { useNativeDialog } from "@/runtime/react/dialog"
 import { sharedSource } from "@/runtime/react/source"
@@ -49,7 +51,7 @@ export type { HomeSessionRecord } from "./records"
 const selectSessions = (sessions: SessionInfo[]) => () => sessions
 
 export type HomeSessionGroup = {
-  id: "today" | "yesterday" | "week" | "older"
+  id: "today" | "yesterday" | "week" | "older" | `group-${string}`
   title: string
   sessions: HomeSessionRecord[]
 }
@@ -158,7 +160,7 @@ export function createHomeSessionsController(home: HomeController, dashboard: Ho
     if (!ctx) return []
     return retainHomeSessions(
       ctx.data.session.apply(
-        mergeHomeSessionIndex([...index.sessions(), ...(scoped.data?.() ?? [])], ctx.data.session.list(), archived()),
+        mergeHomeSessionIndex([...index.sessions(), ...(scoped.isPending ? [] : scoped.data?.() ?? [])], ctx.data.session.list(), archived()),
       ),
       HOME_SESSION_LIMIT,
       Date.now(),
@@ -360,22 +362,36 @@ export function createHomeSessionsController(home: HomeController, dashboard: Ho
       showProjectName: () => !home.project.selected(),
       server: () => home.selection.value().server,
       canCreate: () => !!home.project.newSession(),
-      lookup: async (sessionID: string) => {
-        if (dashboard.filter()) return searchRecords().find(record => record.session.id === sessionID)
+      history: (query: string, exact: boolean) => {
+        if (dashboard.filter()) return
         const ctx = home.server.focusedContext()
-
         if (!ctx) return
-        const result = await ctx.sdk.api.session.get({ sessionID })
-
-        if (!dashboard.matches(result)) return
-        if ((result.time.archived !== undefined) !== archived()) return
-
+        const id = home.project.selected()?.id
+        const directory = home.selection.value().directory
+        const scope = id && id !== "global" ? { project: id, worktree: dashboard.worktree() } : { directory }
+        const mode = archived() ? "only" : "exclude"
+        // Track connection changes too, so reconnecting retries the current query.
+        const connected = ctx.sdk.connection.status() === "connected"
+        return async (signal: AbortSignal) => {
+          if (!connected) throw new Error("Server disconnected")
+          if (exact) return [await ctx.sdk.api.session.get({ sessionID: query }, { signal })]
+          const page = await ctx.sdk.api.session.list({
+            ...scope, search: query, limit: 100, parentID: null, order: "desc", archived: mode,
+          }, { signal })
+          return page.data
+        }
+      },
+      historyRows: (items: SessionInfo[]) => {
+        const ctx = home.server.focusedContext()
+        if (!ctx || !items.length || dashboard.filter()) return []
+        const current = ctx.data.session.apply(items.map((item) => ctx.data.session.get(item.id) ?? item))
         return buildHomeSessionRecords({
-          sessions: () => [result],
+          sessions: () => current.filter((item) =>
+            (item.time.archived !== undefined) === archived() && dashboard.matches(item)),
           projectDirectories: () => undefined,
           projects: home.project.list,
-          resolveProject: ctx.projects.forSession,
-        })[0]
+          resolveProject: (session) => ctx.projects.forSession(session),
+        })
       },
       create: home.project.openNewSession,
       open: (session: SessionInfo, options?: OpenSessionOptions) => {
@@ -427,6 +443,26 @@ export function createHomeSessionsController(home: HomeController, dashboard: Ho
           onError: failure,
         })
       },
+      openWindow: (session: SessionInfo) => {
+        const server = home.selection.value().server
+        if (!server) return
+        const route = sessionHref(server, session.id)
+        const url = platform.platform === "desktop" ? new URL("index.html#" + route, window.location.href).href : route
+        window.open(url, "_blank", "noopener,noreferrer")
+      },
+      group: async (session: SessionInfo, value: string) => {
+        const ctx = home.server.focusedContext()
+        if (!ctx) return false
+        try {
+          await ctx.sdk.api.session.update({ sessionID: session.id, threadGroup: value.trim() })
+          const updated = await ctx.sdk.api.session.get({ sessionID: session.id })
+          ctx.data.session.remember(updated)
+          return true
+        } catch (cause) {
+          showToast({ variant: "error", title: "Could not change thread group", description: String(cause) })
+          return false
+        }
+      },
       rename,
       export: exportSession,
       pinned: (session: SessionInfo) => {
@@ -455,7 +491,8 @@ export function homeSessionSearchKey(record: HomeSessionRecord) {
 }
 
 function groupSessions(records: HomeSessionRecord[], language: ReturnType<typeof useLanguage>): HomeSessionGroup[] {
-  const groups = groupByDay(records, (record) => record.session.time.updated ?? record.session.time.created, new Date())
+  const { named, rest } = partitionThreads(records)
+  const groups = groupByDay(rest, (record) => record.session.time.updated ?? record.session.time.created, new Date())
   const titles = {
     today: language.t("home.sessions.group.today"),
     yesterday: language.t("home.sessions.group.yesterday"),
@@ -463,7 +500,7 @@ function groupSessions(records: HomeSessionRecord[], language: ReturnType<typeof
     // A lone "Older" group reads as the whole recent list.
     older: language.t(groups.length === 1 ? "sidebar.project.recentSessions" : "home.sessions.group.older"),
   }
-  return groups.map((group) => ({ id: group.id, title: titles[group.id], sessions: group.items }))
+  return [...named, ...groups.map((group) => ({ id: group.id, title: titles[group.id], sessions: group.items }))]
 }
 
 export type HomeSessionsController = ReturnType<typeof createHomeSessionsController>

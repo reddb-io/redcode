@@ -42,14 +42,8 @@ impl Direction {
     }
 }
 
-pub const RTL_LOCALES: [&str; 6] = ["ar", "he", "ur", "pa", "fa", "dv"];
-
-pub fn locale_direction(locale: &str) -> Direction {
-    if RTL_LOCALES.contains(&locale) {
-        Direction::Rtl
-    } else {
-        Direction::Ltr
-    }
+pub fn locale_direction(_locale: &str) -> Direction {
+    Direction::Ltr
 }
 
 /// A part returned by [`rich_template_parts`] or [`localized_list_parts`].
@@ -133,12 +127,8 @@ pub const LOCALES: &[Locale] = &DESKTOP_NATIVE_LOCALES;
 
 pub const STORED_LOCALE_KEY: &str = "opencode.global.dat:language";
 
-pub fn normalize_locale(value: &str) -> Locale {
-    DESKTOP_NATIVE_LOCALES
-        .iter()
-        .copied()
-        .find(|&candidate| candidate == value)
-        .unwrap_or("en")
+pub fn normalize_locale(_value: &str) -> Locale {
+    "en"
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,16 +213,12 @@ pub fn base_dictionary() -> &'static HashMap<&'static str, &'static str> {
 /// English-only dictionary loader (Rule 8): always resolves with the English catalog.
 pub async fn load_locale_dict(_locale: Locale) {}
 
-/// Resolves the initial locale from stored state or navigator preferences.
+/// Older clients may have persisted another UI language.
 pub async fn load_initial_locale(
-    stored: Option<Locale>,
-    navigator_languages: &[&str],
+    _stored: Option<Locale>,
+    _navigator_languages: &[&str],
 ) -> Locale {
-    let warm = stored.unwrap_or_else(|| detect_locale(navigator_languages));
-    if warm != "en" {
-        load_locale_dict(warm).await;
-    }
-    warm
+    "en"
 }
 
 pub type NativeTranslationsCallback = Arc<dyn Fn(DesktopNativeBundle) + Send + Sync>;
@@ -316,23 +302,8 @@ impl Default for LanguageContext {
 
 impl LanguageContext {
     pub fn new(props: LanguageProviderProps) -> Self {
-        let stored = props
-            .storage
-            .as_deref()
-            .and_then(read_stored_locale);
-        let nav_refs: Vec<&str> = props
-            .navigator_languages
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let initial = props
-            .locale
-            .map(normalize_locale)
-            .or(stored)
-            .unwrap_or_else(|| detect_locale(&nav_refs));
-
         let inner = LanguageStateInner {
-            locale: initial,
+            locale: "en",
             direction_override: None,
             ready: true,
             extra_entries: HashMap::new(),
@@ -596,16 +567,16 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_and_persists_locale_with_rtl_override_and_bridge() {
-        assert_eq!(normalize_locale("fr"), "fr");
+    fn ignores_legacy_locales_and_keeps_layout_overrides_separate_from_copy() {
+        assert_eq!(normalize_locale("fr"), "en");
         assert_eq!(normalize_locale("invalid"), "en");
-        assert_eq!(locale_direction("ar"), Direction::Rtl);
+        assert_eq!(locale_direction("ar"), Direction::Ltr);
         assert_eq!(locale_direction("en"), Direction::Ltr);
 
         assert_eq!(
             language_schema(&json!({ "locale": "de" }), "en"),
             LanguageStoreState {
-                locale: "de".to_owned()
+                locale: "en".to_owned()
             }
         );
         assert_eq!(
@@ -617,7 +588,7 @@ mod tests {
         assert_eq!(
             language_schema(&json!({ "locale": 123 }), "fr"),
             LanguageStoreState {
-                locale: "fr".to_owned()
+                locale: "en".to_owned()
             }
         );
 
@@ -635,20 +606,18 @@ mod tests {
             })),
         });
 
-        assert_eq!(lang.locale(), "he");
-        assert_eq!(lang.intl(), "he-IL");
-        assert_eq!(lang.direction(), Direction::Rtl);
-        assert_eq!(lang.layout_locale(), "he-IL");
-
-        lang.set_direction(Direction::Ltr);
+        assert_eq!(lang.locales(), &["en"]);
+        assert_eq!(lang.locale(), "en");
+        assert_eq!(lang.intl(), "en");
         assert_eq!(lang.direction(), Direction::Ltr);
         assert_eq!(lang.layout_locale(), "en");
 
         lang.set_direction(Direction::Rtl);
         assert_eq!(lang.direction(), Direction::Rtl);
-        assert_eq!(lang.layout_locale(), "he-IL");
+        assert_eq!(lang.layout_locale(), "ar");
+        assert_eq!(lang.native_bundle().locale, "en");
 
-        lang.set_locale("en");
+        lang.set_locale("fr");
         assert_eq!(lang.locale(), "en");
         assert_eq!(read_stored_locale(storage.as_ref()), Some("en"));
         assert_eq!(bundles.lock().unwrap().len(), 2);

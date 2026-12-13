@@ -77,8 +77,11 @@ export const PermissionMode = Schema.Literals(["default", "acceptEdits", "plan",
   },
 )
 export type PermissionMode = typeof PermissionMode.Type
+// Only persist references. Resolve the workspace's current configuration on each attach.
+const ServerNames = Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(64))
 export const Open = Schema.Struct({
   driver: Driver,
+  mcpServers: optional(ServerNames),
   providerInstanceID: optional(Schema.NonEmptyString),
   directory: AbsolutePath,
   model: optional(Schema.NonEmptyString),
@@ -140,6 +143,7 @@ export function supports(
 export const Run = Schema.Struct({
   id: Schema.String,
   driver: Driver,
+  mcpServers: optional(ServerNames),
   providerInstanceID: optional(Schema.NonEmptyString),
   directory: AbsolutePath,
   model: optional(Schema.String),

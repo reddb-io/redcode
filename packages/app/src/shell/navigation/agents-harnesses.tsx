@@ -77,6 +77,9 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
     driver: "redcode" as Harness.Driver | "redcode",
     providerInstanceID: "",
     directory: "",
+    mcpScope: "",
+    mcpServers: [] as string[],
+    originalImages: false,
     model: "",
     customModel: false,
     effort: "" as Harness.Effort | "",
@@ -176,13 +179,15 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
   // Each change gives the instruction a new identity, so a retried send never repeats an older one.
   const attach = (files: File[]) =>
     void action(async () => {
+      const runID = state.runID
       const images = await Promise.all(
         files
           .filter((file) => file.type.startsWith("image/"))
           .slice(0, MAX_IMAGES - state.images.length)
           // An image the browser cannot decode or encode is rejected like an unsupported one.
-          .map((file) => harnessImage(file).catch(() => undefined)),
+          .map((file) => harnessImage(file, state.originalImages).catch(() => undefined)),
       )
+      if (runID !== state.runID || !lifetime.active) return
       const accepted = images.filter((image) => image !== undefined)
       if (accepted.length) setState({ images: [...state.images, ...accepted], promptID: uuid() })
       if (accepted.length < images.length) throw new Error(language.t("harness.imageRejected"))
@@ -203,11 +208,17 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
     inspectorElement.focus({ preventScroll: true })
     inspectorElement.scrollIntoView({ block: "nearest" })
   }
+  const drafts = new Map<string, { prompt: string; images: Harness.Image[]; delivery: "queue" | "steer"; promptID: string }>()
   const inspect = (runID: string) => {
     if (runID === state.runID && state.inspecting) return focusInspector()
     const visible = state.inspecting
     batch(() => {
       if (runID !== state.runID) {
+        if (state.runID && (state.prompt || state.images.length)) {
+          drafts.set(state.runID, {
+            prompt: state.prompt, images: [...state.images], delivery: state.delivery, promptID: state.promptID,
+          })
+        }
         setState("answers", reconcile({}))
         setState("declineMessages", reconcile({}))
       }
@@ -219,11 +230,13 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
               images: [],
               delivery: "queue" as const,
               promptID: uuid(),
+              ...drafts.get(runID),
             }
           : {}),
         runID,
         inspecting: !!runID,
       })
+      drafts.delete(runID)
     })
     if (visible) queueMicrotask(focusInspector)
   }
@@ -243,6 +256,16 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
     const provider = query.data?.providers.find((item) => item.driver === state.driver)
     return state.providerInstanceID || (provider ? providerID(provider) : state.driver)
   }
+  const acp = () => state.driver === "acp" || state.driver === "antigravity"
+  const scope = () => JSON.stringify([ServerConnection.key(props.server), selectedProviderID(), directory()])
+  const selectedMcp = () => (acp() && state.mcpScope === scope() ? state.mcpServers : [])
+  const servers = useQuery(() => ({
+    queryKey: ["harness-mcp", scope()],
+    enabled: false,
+    retry: false,
+    queryFn: ({ signal }) =>
+      global.ensureServerCtx(props.server).sdk.api.mcp.list({ location: { directory: directory() } }, { signal }),
+  }))
   return (
     <div class="flex flex-col gap-4 text-13-regular leading-[var(--line-height-base)]">
       <Show when={query.isError || !connected()}>
@@ -322,6 +345,26 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                   })}
                 >
                   <HarnessExecution run={result().run} host={serverName(props.server)} />
+                  <Show when={result().tasks?.some((task) => task.kind === "agent")}>
+                    <section aria-label="Subagents" class="flex flex-col gap-2">
+                      <h3 class="text-body font-medium">Subagents</h3>
+                      <Key each={result().tasks?.filter((task) => task.kind === "agent")} by="id">
+                        {(task) => (
+                          <details>
+                            <summary class="cursor-pointer break-words">
+                              {task().title || task().id} · {task().status}
+                              {task().wait?.state === "waiting" ? " · Waiting" : ""}
+                            </summary>
+                            <Show when={task().parentTaskID}>
+                              <p class="text-ink-muted">Parent · {task().parentTaskID}</p>
+                            </Show>
+                            <pre class="max-h-60 overflow-auto whitespace-pre-wrap break-words">{task().output}</pre>
+                            <Show when={task().truncated}><p>Showing the most recent output.</p></Show>
+                          </details>
+                        )}
+                      </Key>
+                    </section>
+                  </Show>
                   <Show when={result().run.state === "unknown"}>
                     <section class="flex flex-col gap-2">
                       <p>{language.t("harness.reconcileNote")}</p>
@@ -503,14 +546,18 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                     onSubmit={(event) => {
                       event.preventDefault()
                       void action(async () => {
+                        const { runID, promptID } = state
                         await api().prompt({
-                          runID: state.runID,
-                          id: state.promptID,
+                          runID,
+                          id: promptID,
                           text: state.prompt,
                           ...(state.images.length ? { images: state.images } : {}),
-                          delivery: state.delivery,
+                          delivery: result().run.capabilities.steer && result().run.state === "running" ? state.delivery : "queue",
                         })
-                        if (lifetime.active) setState({ prompt: "", images: [], promptID: uuid() })
+                        if (!lifetime.active) return
+                        if (drafts.get(runID)?.promptID === promptID) drafts.delete(runID)
+                        if (state.runID === runID && state.promptID === promptID)
+                          setState({ prompt: "", images: [], promptID: uuid() })
                       })
                     }}
                     class="flex flex-col gap-2"
@@ -594,13 +641,18 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                       >
                         {language.t("harness.attachImages")}
                       </Button>
+                      <label class="flex items-center gap-2">
+                        <input type="checkbox" checked={state.originalImages}
+                          onChange={(event) => setState("originalImages", event.currentTarget.checked)} />
+                        Keep original resolution for new images (5 MiB encoded limit)
+                      </label>
                     </Show>
                     <label>
                       {language.t("harness.delivery")}
                       <select
                         aria-label={language.t("harness.delivery")}
                         class={input({ size: "sm" })}
-                        value={state.delivery}
+                        value={result().run.capabilities.steer && result().run.state === "running" ? state.delivery : "queue"}
                         onChange={(event) =>
                           setState({
                             delivery: event.currentTarget.value === "steer" ? "steer" : "queue",
@@ -609,7 +661,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                         }
                       >
                         <option value="queue">{language.t("harness.queue")}</option>
-                        <Show when={result().run.capabilities.steer}>
+                        <Show when={result().run.capabilities.steer && result().run.state === "running"}>
                           <option value="steer">{language.t("harness.steer")}</option>
                         </Show>
                       </select>
@@ -630,6 +682,9 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                       {language.t("harness.executionControls")}
                     </summary>
                     <p class="break-all text-ink-muted">{result().run.directory}</p>
+                    <Show when={result().run.mcpServers?.length}>
+                      <p class="break-all text-ink-muted">Workspace MCP · {result().run.mcpServers?.join(", ")}</p>
+                    </Show>
                     <Show when={result().run.detail}>
                       <p role="status">{result().run.detail}</p>
                     </Show>
@@ -647,6 +702,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                         disabled={
                           state.busy ||
                           !["interrupted", "failed"].includes(result().run.state) ||
+                          !result().run.capabilities.resume ||
                           !result().run.nativeID
                         }
                         onClick={() => void action(() => api().resume({ runID: state.runID }))}
@@ -844,6 +900,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                     const run = await api().open({
                       driver: state.driver,
                       providerInstanceID: selectedProviderID(),
+                      ...(selectedMcp().length ? { mcpServers: selectedMcp() } : {}),
                       directory: directory(),
                       ...(state.model.trim() ? { model: state.model.trim() } : {}),
                       ...(state.effort ? { effort: state.effort } : {}),
@@ -1040,6 +1097,38 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                       }}
                     />
                   </label>
+                  <Show when={acp() && directory().trim()}>
+                    <div class="flex flex-col gap-2 @md/harness-workspace:col-span-2">
+                      <Button type="button" variant="outline" disabled={servers.isFetching || !connected()}
+                        onClick={() => void servers.refetch()}>
+                        {servers.isFetching ? "Loading workspace tools…" : "Choose workspace MCP servers"}
+                      </Button>
+                      <Show when={servers.isError}><p role="alert">Could not load workspace MCP servers.</p></Show>
+                      <Show when={servers.data}>
+                        <p class="text-ink-muted">The agent can start selected tools in this workspace. Private connections stay in the agent profile.</p>
+                        <SearchSelect
+                          label="Add an MCP server"
+                          class="w-full"
+                          value=""
+                          options={[
+                            { value: "", label: "Select a connected server" },
+                            ...(servers.data?.data ?? [])
+                              .filter((entry) => ["connected", "pending"].includes(entry.status.status) && !selectedMcp().includes(entry.name))
+                              .map((entry) => ({ value: entry.name, label: entry.name, description: entry.status.status })),
+                          ]}
+                          onChange={(name) => {
+                            if (name && !selectedMcp().includes(name))
+                              setState({ mcpScope: scope(), mcpServers: [...selectedMcp(), name] })
+                          }}
+                        />
+                      </Show>
+                      <For each={selectedMcp()}>{(name) => (
+                        <Button type="button" variant="outline" onClick={() => setState("mcpServers", selectedMcp().filter((s) => s !== name))}>
+                          Remove {name}
+                        </Button>
+                      )}</For>
+                    </div>
+                  </Show>
                   <Button type="submit" disabled={state.busy || !connected() || !directory().trim()}>
                     {language.t(state.driver === "redcode" ? "harness.native.start" : "harness.start")}
                   </Button>
@@ -1556,19 +1645,20 @@ const MAX_IMAGE_BASE64 = 5 * 1024 * 1024
 // Claude Code downsizes larger images before sending them, so a smaller copy loses nothing.
 const MAX_IMAGE_EDGE = 2000
 
-async function harnessImage(file: File) {
+async function harnessImage(file: File, originalResolution: boolean) {
   const mediaType = IMAGE_TYPES.find((type) => type === file.type)
   if (!mediaType) return undefined
+  const fits = Math.ceil(file.size / 3) * 4 <= MAX_IMAGE_BASE64
+  if (originalResolution && !fits) return undefined
   const bitmap = await createImageBitmap(file)
   const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height))
-  const original = { mediaType, data: await base64(file) }
-  if (scale === 1 && original.data.length <= MAX_IMAGE_BASE64) {
+  if ((originalResolution || scale === 1) && fits) {
     bitmap.close()
-    return original
+    return { mediaType, data: await base64(file) }
   }
   const canvas = document.createElement("canvas")
-  canvas.width = Math.round(bitmap.width * scale)
-  canvas.height = Math.round(bitmap.height * scale)
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale))
   canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
   bitmap.close()
   // A redrawn GIF keeps only its first frame, so it is stored as a PNG.

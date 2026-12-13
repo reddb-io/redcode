@@ -43,7 +43,7 @@ type Entry = {
   readonly selected: Queue.Queue<Change>
 }
 
-type SelectedEvent = Extract<OpenCodeEvent, { type: "session.model.selected" | "session.agent.selected" }>
+type SelectedEvent = Extract<OpenCodeEvent, { type: "session.model.selected" | "session.agent.selected" | "session.goal.updated" }>
 
 export const make = Effect.fnUntraced(function* (input: {
   readonly client: OpenCodeClient
@@ -61,11 +61,17 @@ export const make = Effect.fnUntraced(function* (input: {
     Stream.tap((event) => (event.type === "server.connected" ? Deferred.succeed(connected, undefined) : Effect.void)),
     Stream.filter(
       (event): event is SelectedEvent =>
-        event.type === "session.model.selected" || event.type === "session.agent.selected",
+        event.type === "session.model.selected" || event.type === "session.agent.selected" || event.type === "session.goal.updated",
     ),
     Stream.runForEach((event) => {
       const entry = sessions.get(event.data.sessionID)
       if (!entry) return Effect.void
+      if (event.type === "session.goal.updated") {
+        return input.connection.sessionUpdate({
+          sessionId: entry.attached.id,
+          update: { sessionUpdate: "session_info_update", _meta: { "opencode/goal": event.data.goal } },
+        }).pipe(Effect.ignore)
+      }
       return Queue.offer(
         entry.selected,
         event.type === "session.model.selected" ? { model: event.data.model } : { modeID: event.data.agent },

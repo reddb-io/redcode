@@ -3078,6 +3078,10 @@ test("adds, disconnects, and reconnects MCP servers at runtime", async () => {
           expect((yield* service.servers()).find((server) => server.name === "dynamic")?.status).toEqual({
             status: "connected",
           })
+          const selected = yield* service.selectedServers(["dynamic", "dynamic"])
+          expect(selected.map((entry) => entry.name)).toEqual(["dynamic"])
+          expect(selected[0]?.config.type).toBe("local")
+          expect((yield* service.selectedServers(["missing"]).pipe(Effect.flip)).message).toContain("unavailable")
 
           yield* service.add(
             "dynamic",
@@ -3090,6 +3094,7 @@ test("adds, disconnects, and reconnects MCP servers at runtime", async () => {
           expect((yield* service.servers()).find((server) => server.name === "dynamic")?.status).toEqual({
             status: "disabled",
           })
+          expect(yield* service.selectedServers(["dynamic"]).pipe(Effect.flip)).toBeInstanceOf(Error)
           expect(yield* service.tools()).toEqual([])
 
           yield* service.connect("dynamic")
@@ -3394,6 +3399,33 @@ test("isolates nested configured MCP mutations and reconciles them", async () =>
     ),
   )
 })
+
+testEffect(Layer.empty).live("keeps MCP schema bytes stable across cached reads and reconnects", () =>
+  Effect.gen(function* () {
+    const server = yield* resourceServer()
+    const properties = { zebra: { type: "integer", minimum: 0 }, alpha: { type: "string", enum: ["b", "a"] } }
+    const schema = { type: "object" as const, properties, required: ["zebra", "alpha"] }
+    server.state.toolPages = { initial: { tools: [{ name: "ordered", inputSchema: schema }] } }
+    yield* Effect.gen(function* () {
+      const service = yield* Mcp.Service
+      const snapshot = service.tools().pipe(Effect.map((tools) => tools.find((tool) => tool.name === "ordered")?.inputSchema))
+      yield* service.connect("resources")
+      const first = yield* snapshot
+      expect(first).toMatchObject(schema)
+      expect(JSON.stringify(first?.properties)).toBe(JSON.stringify(properties))
+      const requests = server.state.toolLists
+      expect(JSON.stringify(yield* snapshot)).toBe(JSON.stringify(first))
+      expect(server.state.toolLists).toBe(requests)
+      yield* service.disconnect("resources")
+      yield* Effect.promise(server.restart)
+      yield* service.connect("resources")
+      expect(JSON.stringify(yield* snapshot)).toBe(JSON.stringify(first))
+      expect(server.state.toolLists).toBeGreaterThan(requests)
+    }).pipe(
+      Effect.provide(resourceMcpLayer(new ConfigMCP.Remote({ type: "remote", url: server.url, oauth: false, disabled: true }))),
+    )
+  }),
+)
 
 testEffect(Layer.empty).live("batches MCP transforms without connecting intermediate configurations", () =>
   Effect.gen(function* () {

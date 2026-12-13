@@ -135,7 +135,7 @@ export const makeMainWindows = Effect.fn("Window.make")(function* () {
     return list.map((id) => create(id, usable?.id === id ? usable : undefined))
   }
 
-  const create = (id: string = randomUUID(), early?: EarlyWindow) => {
+  const create = (id: string = randomUUID(), early?: EarlyWindow, route?: string): BrowserWindow => {
     const stateFile = path.join(app.getPath("userData"), windowStateFile(id))
     const state = early?.state ?? resolveWindowState(readWindowState(stateFile), { width: 1280, height: 800 }, displays)
     const appearance = windowAppearance(path, paths)
@@ -156,13 +156,15 @@ export const makeMainWindows = Effect.fn("Window.make")(function* () {
         },
       })
 
-    // The early window was secured and loaded when it was created; only its external-URL policy is
-    // upgraded to the logged one.
-    if (early) early.openExternal = (url) => runFork(openExternalURL(url))
+    const openThread = (route: string) => create(randomUUID(), undefined, route)
+    if (early) {
+      early.openExternal = (url) => runFork(openExternalURL(url))
+      early.openThread = openThread
+    }
 
     if (!early) {
       allowRendererPermissions(win)
-      wireNavigationPolicy(win, (url) => runFork(openExternalURL(url)))
+      wireNavigationPolicy(win, (url) => runFork(openExternalURL(url)), openThread)
       wireRendererHeaders(win)
       manageWindowState(win, stateFile, state, displays)
     }
@@ -171,7 +173,7 @@ export const makeMainWindows = Effect.fn("Window.make")(function* () {
     register(win, id)
     wireFullscreen(win)
 
-    if (!early) loadWindow(win, "index.html")
+    if (!early) loadWindow(win, route ? "index.html#" + route : "index.html")
     wireZoom(win)
     let contentReady = false
     let appliedTheme = false

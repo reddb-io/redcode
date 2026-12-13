@@ -1082,6 +1082,7 @@ const makeSessionGroupPart2 = <I extends HttpApiMiddleware.AnyId, S, FormI exten
         params: { sessionID: Session.ID },
         payload: Schema.Struct({
           title: Schema.String.pipe(Schema.optional),
+          threadGroup: Schema.String.check(Schema.isMaxLength(80)).pipe(Schema.optional),
           metadata: Session.Metadata.pipe(Schema.optional),
           permissions: Permission.Ruleset.pipe(Schema.optional),
         }),

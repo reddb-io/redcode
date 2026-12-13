@@ -3,7 +3,7 @@ export { AppBaseProviders, AppInterface, preloadRoute } from "./app"
 export { useCommand } from "./shell/commands/command"
 
 export { currentRoute, type LayoutRoute, useCurrentRoute } from "./shell/state/layout"
-export { loadInitialLocale, loadLocaleDict, normalizeLocale, type Locale, useLanguage } from "./runtime/i18n/language"
+export { loadInitialLocale, type Locale, useLanguage } from "./runtime/i18n/language"
 export { type FatalRendererErrorLog, type Platform, PlatformProvider } from "./runtime/platform/platform"
 
 export { ServerConnection, useServers } from "./runtime/server/registry"

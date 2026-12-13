@@ -9,7 +9,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  like,
   lt,
   notInArray,
   or,
@@ -20,6 +19,7 @@ import { Context, Effect, Layer, Schema } from "effect"
 import { ExecutionOwner } from "../execution-owner.js"
 import { executionGate } from "../worker-lease.js"
 import { FSUtil } from "@opencode/util/fs-util"
+import { sessionWords } from "@opencode/util/session-search"
 import path from "node:path"
 import { Project } from "@opencode/schema/project"
 import { Workspace } from "@opencode/schema/workspace"
@@ -263,7 +263,23 @@ const layer = Layer.effect(
           if (scope) conditions.push(scope)
         }
         if ("project" in input && input.subpath !== undefined) conditions.push(eq(SessionTable.path, input.subpath))
-        if (input.search) conditions.push(like(SessionTable.title, `%${input.search}%`))
+        if (input.search?.trim()) {
+          const words = sessionWords(input.search)
+          if (words.length === 1 && words[0]!.startsWith("ses_") && words[0]!.length > 20) {
+            conditions.push(sql`lower(${SessionTable.id}) = ${words[0]}`)
+          } else {
+            // Match before applying the cursor and limit. One bound JSON array also avoids
+            // generating an unbounded number of SQL variables for a pasted query.
+            const fields = sql`coalesce(${SessionTable.title}, '') || char(10) || ${SessionTable.directory}
+              || char(10) || coalesce(${SessionTable.agent}, '') || char(10)
+              || coalesce(json_extract(${SessionTable.metadata}, '$."redcode.threadGroup"'), '')
+              || char(10) || ${SessionTable.id}`
+            const text = sql`lower(replace(replace(replace(${fields}, char(92), '/'), '’', char(39)), '‘', char(39)))`
+            conditions.push(sql`not exists (
+              select 1 from json_each(${JSON.stringify(words)}) as word where instr(${text}, word.value) = 0
+            )`)
+          }
+        }
         if (input.parentID !== undefined)
           conditions.push(
             input.parentID === null ? isNull(SessionTable.parent_id) : eq(SessionTable.parent_id, input.parentID),

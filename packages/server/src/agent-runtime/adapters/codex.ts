@@ -95,6 +95,21 @@ async function models(wire: Wire) {
   return models
 }
 
+// A snapshot may be the only copy of the final response. Reconcile it with
+// streamed text before the harness closes the turn and drains queued input.
+function completedReply(input: AgentRuntimeEventInput, item: Record<string, unknown>): AgentRuntimeEvent[] {
+  if (!input.replies || (item.type !== "agentMessage" && item.type !== "plan")) return []
+  const id = string(item.id)
+  const text = string(item.text)
+  if (!id || !text || (item.status && item.status !== "completed")) return []
+  const prefix = input.replies.get(id)
+  if (prefix === null || (prefix === undefined && input.replies.has(""))) return []
+  if (prefix && !text.startsWith(prefix)) return []
+  input.replies.set(id, null)
+  const suffix = text.slice(prefix?.length ?? 0)
+  return suffix ? [{ type: "text", text: suffix }] : []
+}
+
 function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
   const params = object(input.frame.params)
   if (params.threadId && params.threadId !== input.run.nativeID) return []
@@ -166,9 +181,18 @@ function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
   }
   if (method === "serverRequest/resolved") return [{ type: "request.resolved", id: String(params.requestId) }]
   if (method === "turn/started") return [{ type: "started", turn: string(object(params.turn).id) }]
-  if (method === "item/agentMessage/delta") return [{ type: "text", text: string(params.delta) }]
-  // Plan mode proposes its plan as an item of its own, which is the turn's reply.
-  if (method === "item/plan/delta") return [{ type: "text", text: string(params.delta) }]
+  if (method === "error" && params.threadId && params.willRetry === true) {
+    const message = string(object(params.error).message)
+    return message ? [{ type: "activity", text: `Retrying: ${message}` }] : []
+  }
+  if (method === "item/agentMessage/delta" || method === "item/plan/delta") {
+    const id = string(params.itemId)
+    const text = string(params.delta)
+    const prefix = input.replies?.get(id)
+    if (prefix === null || !text) return []
+    input.replies?.set(id, id ? (prefix ?? "") + text : "")
+    return [{ type: "text", text }]
+  }
   // Reasoning streams as summary sections (OpenAI models) or as raw text (open models).
   if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta")
     return [{ type: "reasoning", text: string(params.delta) }]
@@ -204,6 +228,7 @@ function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
   }
   if (method === "item/completed") {
     const item = object(params.item)
+    if (params.threadId && (item.type === "agentMessage" || item.type === "plan")) return completedReply(input, item)
     if (item.type === "contextCompaction") {
       const id = string(item.id)
       return id ? [{ type: "tool.result", id, status: "succeeded", output: "Context compacted" }] : []
@@ -223,8 +248,14 @@ function events(input: AgentRuntimeEventInput): AgentRuntimeEvent[] {
   }
   if (method !== "turn/completed") return []
   const turn = object(params.turn)
+  if (turn.id && input.turn && turn.id !== input.turn) return []
+  const replies =
+    params.threadId && Array.isArray(turn.items)
+      ? turn.items.flatMap((item) => completedReply(input, object(item)))
+      : []
   const outcome = turn.status === "failed" ? "failed" : turn.status === "interrupted" ? "interrupted" : "completed"
   return [
+    ...replies,
     {
       type: "completed",
       outcome,

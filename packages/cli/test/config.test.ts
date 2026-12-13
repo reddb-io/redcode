@@ -5,6 +5,7 @@ import { Effect, FileSystem, Option, Schema } from "effect"
 import { expect, test } from "bun:test"
 import { applyEdits, modify, parse } from "jsonc-parser"
 import path from "path"
+import { unlink } from "node:fs/promises"
 import { Config } from "../src/config"
 import { tmpdir } from "./fixture/tmpdir"
 
@@ -198,6 +199,36 @@ test("updates a config draft while preserving JSONC comments", async () => {
     },
   })
   expect(await Bun.file(path.join(directory.path, "cli.json")).text()).toContain("// Keep this comment")
+})
+
+test("reload retains valid settings through a partial save, blocks writes and respects deletion", async () => {
+  await using directory = await tmpdir()
+  const file = path.join(directory.path, "cli.json")
+  await run(
+    directory.path,
+    Effect.gen(function* () {
+      const config = yield* Config.Service
+      yield* Effect.promise(() => Bun.write(file, '{"animations":'))
+      expect((yield* config.get()).animations).toBeUndefined()
+      yield* Effect.promise(() => Bun.write(file, '{"animations":false}'))
+      expect((yield* config.get()).animations).toBe(false)
+      for (const partial of ['{"animations":', '{"animations":"wrong"}']) {
+        yield* Effect.promise(() => Bun.write(file, partial))
+        expect((yield* config.get()).animations).toBe(false)
+        const result = yield* config
+          .update((draft) => {
+            draft.animations = true
+          })
+          .pipe(Effect.flip)
+        expect(result.message).toContain("Failed to update CLI config")
+        expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(partial)
+      }
+      yield* Effect.promise(() => Bun.write(file, '{"animations":true}'))
+      expect((yield* config.get()).animations).toBe(true)
+      yield* Effect.promise(() => unlink(file))
+      expect((yield* config.get()).animations).toBeUndefined()
+    }),
+  )
 })
 
 test("does not rewrite or implicitly convert older CLI settings", async () => {

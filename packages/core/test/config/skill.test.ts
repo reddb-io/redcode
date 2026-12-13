@@ -63,6 +63,7 @@ const startEntries = Effect.fnUntraced(function* (
   })
   yield* ConfigCompatibilityPlugin.Plugin.effect(pluginHost).pipe(
     Effect.provide(Config.testLayer(entries, compatibility)),
+    Effect.provideService(Global.Service, Global.Service.of({ ...Global.make(), home })),
   )
   yield* ConfigSkillPlugin.Plugin.effect(pluginHost).pipe(
     Effect.provide(Config.testLayer(entries, compatibility)),
@@ -173,6 +174,73 @@ metadata:
 })
 
 describe("ConfigSkillPlugin.Plugin", () => {
+  it.live("reloads enabled local Claude skills from source and uses the cache only for a missing checkout", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const home = path.join(tmp.path, ".claude")
+          const registry = path.join(home, "plugins")
+          const market = path.join(tmp.path, "local")
+          const folder = path.join(market, "bundle")
+          const source = path.join(folder, "skills", "review")
+          const cache = path.join(registry, "cache", "local", "tools", "1")
+          const cached = path.join(cache, "skills", "review")
+          const settings = path.join(home, "settings.json")
+          const manifest = path.join(market, ".claude-plugin", "marketplace.json")
+          const json = (file: string, data: unknown) => fs.writeFile(file, JSON.stringify(data))
+          const set = (value: boolean) => json(settings, { enabledPlugins: { "tools@local": value } })
+          const configure = (source: string) => json(manifest, { plugins: [{ name: "tools", source }] })
+          yield* Effect.promise(async () => {
+            for (const dir of [source, cached, path.dirname(manifest)]) await fs.mkdir(dir, { recursive: true })
+            await write(path.dirname(source), "review", "Live")
+            await write(path.dirname(cached), "review", "Cached")
+            await configure("./bundle")
+            await json(path.join(registry, "known_marketplaces.json"), {
+              local: { source: { source: "directory" }, installLocation: market },
+            })
+            await json(path.join(registry, "installed_plugins.json"), {
+              version: 2,
+              plugins: { "tools@local": [{ scope: "user", installPath: cache }] },
+            })
+            await set(true)
+          })
+          const skills = yield* startEntries([], tmp.path, tmp.path, emptyDiscovery, {
+            claude: [AbsolutePath.make(home)],
+            agents: [],
+          })
+          expect(yield* skills.list()).toMatchObject([
+            { id: "tools:review", name: "tools:review", description: "Live" },
+          ])
+          yield* Effect.promise(() => write(path.dirname(source), "review", "Updated"))
+          yield* emitAndWait({ type: "update", path: path.join(source, "SKILL.md") })
+          expect((yield* skills.list())[0]?.description).toBe("Updated")
+          yield* Effect.promise(() => fs.rename(path.join(folder, "skills"), path.join(folder, "old")))
+          yield* emitAndWait({ type: "delete", path: path.join(folder, "skills") })
+          expect(yield* skills.list()).toEqual([])
+          yield* Effect.promise(() => fs.rename(folder, path.join(market, "offline")))
+          yield* emitAndWait({ type: "delete", path: folder })
+          expect((yield* skills.list())[0]?.description).toBe("Cached")
+          yield* Effect.promise(() => set(false))
+          yield* emitAndWait({ type: "update", path: settings })
+          expect(yield* skills.list()).toEqual([])
+          yield* Effect.promise(() => Promise.all([configure("./../outside"), set(true)]))
+          yield* emitAndWait({ type: "update", path: settings })
+          expect(yield* skills.list()).toEqual([])
+          const markets = path.join(registry, "known_marketplaces.json")
+          yield* Effect.promise(async () => {
+            await configure("./bundle")
+            await json(markets, { local: { source: { source: "github" }, installLocation: market } })
+          })
+          yield* emitAndWait({ type: "update", path: markets })
+          expect(yield* skills.list()).toEqual([])
+          yield* Effect.promise(() => fs.writeFile(markets, "{"))
+          yield* emitAndWait({ type: "update", path: markets })
+          expect(yield* skills.list()).toEqual([])
+        }),
+      ),
+    ),
+  )
+
   it.live("maps config entry types to skill directories", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) =>

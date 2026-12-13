@@ -17,6 +17,7 @@ import { SerializeAddon } from "./serialize"
 import { disposeIfDisposable, getHoveredLinkText, setOptionIfSupported } from "./runtime-adapters"
 import { terminalKeyInput } from "./terminal-key-event"
 import { terminalWriter } from "./writer"
+import { findInTerminal, nextHit, type TerminalHit } from "./search"
 import { persistentConnection } from "./persistent-connection"
 
 // Serialization on unmount is a synchronous O(rows x cols) walk on the main thread and the
@@ -307,6 +308,54 @@ export const Terminal = (props: TerminalProps) => {
   const scrollY = local.pty.scrollY
   let ws: WebSocket | undefined
   let term: Term | undefined
+  let findField!: HTMLInputElement
+  const [finding, setFinding] = createSignal(false)
+  const [matches, setMatches] = createSignal<TerminalHit[]>([])
+  const [position, setPosition] = createSignal(-1)
+  let searchFrame: number | undefined
+  function revealMatch(position: number) {
+    setPosition(position)
+    const hit = matches()[position]
+    const t = term
+    if (!t) return
+    t.clearSelection()
+    if (!hit) return
+    const buffer = t.buffer.active
+    const bottom = Math.max(0, buffer.length - t.rows)
+    const top = Math.min(bottom, Math.max(0, hit.row - Math.floor(t.rows / 2)))
+    t.scrollToLine(bottom - top)
+    const line = buffer.getLine(hit.row)
+    let offset = 0
+    let column = 0
+    let start = 0
+    while (line && column < line.length && offset < hit.end) {
+      const cell = line.getCell(column)
+      if (!cell) break
+      if (offset <= hit.start) start = column
+      offset += cell.getChars().length || 1
+      column += Math.max(1, cell.getWidth())
+    }
+    if (column > start) t.select(start, hit.row - top, column - start)
+  }
+  function search() {
+    if (searchFrame !== undefined) cancelAnimationFrame(searchFrame)
+    searchFrame = requestAnimationFrame(() => {
+      searchFrame = undefined
+      if (!term || !finding()) return
+      const hits = findInTerminal(term.buffer.active, findField.value)
+      setMatches(hits)
+      revealMatch(hits.length - 1)
+    })
+  }
+  function closeSearch() {
+    setFinding(false)
+    setMatches([])
+    revealMatch(-1)
+    term?.focus()
+  }
+  onCleanup(() => {
+    if (searchFrame !== undefined) cancelAnimationFrame(searchFrame)
+  })
   let persistent: ReturnType<typeof persistentConnection> | undefined
   const attachmentID = uuid()
   let applyingCanonical = false
@@ -620,6 +669,15 @@ export const Terminal = (props: TerminalProps) => {
 
       t.attachCustomKeyEventHandler((event) => {
         const key = event.key.toLowerCase()
+        if (key === "f" && ((event.ctrlKey && event.shiftKey) || event.metaKey) && !event.altKey) {
+          event.preventDefault()
+          event.stopPropagation()
+          setFinding(true)
+          findField.focus()
+          findField.select()
+          search()
+          return true
+        }
 
         const input = terminalKeyInput(event)
 
@@ -1026,6 +1084,7 @@ export const Terminal = (props: TerminalProps) => {
   })
 
   return (
+    <div class="relative size-full min-w-0 min-h-0">
     <div
       ref={container}
       data-component="terminal"
@@ -1041,5 +1100,23 @@ export const Terminal = (props: TerminalProps) => {
       }}
       {...others}
     />
+    <div hidden={!finding()} class="absolute right-3 top-2 z-20 rounded-md bg-surface-raised-base shadow-md"
+      onKeyDown={(event) => {
+        event.stopPropagation()
+        if (event.key === "Escape") closeSearch()
+        if (event.key === "Enter" && event.target === findField && !event.isComposing) {
+          event.preventDefault()
+          revealMatch(nextHit(matches().length, position(), event.shiftKey ? -1 : 1))
+        }
+      }}>
+      <div class="flex items-center gap-2 px-3 py-2 text-sm text-text-base">
+        <input ref={findField} type="search" aria-label="Find in terminal" placeholder="Find in terminal" onInput={search} />
+        <span aria-live="polite">{position() + 1} / {matches().length}</span>
+        <button aria-label="Previous match" disabled={!matches().length} onClick={() => revealMatch(nextHit(matches().length, position(), -1))}>↑</button>
+        <button aria-label="Next match" disabled={!matches().length} onClick={() => revealMatch(nextHit(matches().length, position(), 1))}>↓</button>
+        <button aria-label="Close search" onClick={closeSearch}>×</button>
+      </div>
+    </div>
+    </div>
   )
 }

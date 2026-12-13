@@ -19,6 +19,7 @@ export type EarlyWindow = {
   shownAt: number
   // Navigation policy is wired before the layers exist; the adopter swaps in the logged version.
   openExternal: (url: string) => void
+  openThread?: (route: string) => void
 }
 
 let pending: EarlyWindow | undefined
@@ -87,7 +88,7 @@ export function createEarlyWindow() {
   // page needs before its first request is wired here; the IPC port arrives once the layers are up.
   registerRendererProtocol(path.join(root, "../renderer"))
   allowRendererPermissions(win)
-  wireNavigationPolicy(win, (url) => record.openExternal(url))
+  wireNavigationPolicy(win, (url) => record.openExternal(url), (route) => record.openThread?.(route))
   wireRendererHeaders(win)
   loadWindow(win, "index.html")
 }

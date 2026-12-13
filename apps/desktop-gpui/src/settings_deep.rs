@@ -1695,6 +1695,53 @@ impl RedcodeDesktop {
         let dir = self.active_directory(cx);
         let safe_dir = redact_diagnostic_text(&dir);
         let mut launch_btns = div().flex().flex_wrap().gap(s.gap_sm());
+        let mut servers = div().flex().flex_col().gap(s.gap_sm()).child(
+            Button::new(a, "harness-mcp-load", "Load workspace MCP servers for Antigravity and ACP")
+                .size(ControlSize::Sm).on_click(cx.listener(|app, _, w, cx| {
+                    let client = app.client.clone();
+                    let directory = app.active_directory(cx);
+                    let workspace = directory.clone();
+                    let task = app.runtime.spawn(async move { client.list_mcp_servers(&workspace).await });
+                    cx.spawn_in(w, async move |owner, cx| {
+                        let result = task.await;
+                        let _ = owner.update_in(cx, |app, _, cx| {
+                            if app.active_directory(cx) != directory { return; }
+                            match result {
+                                Ok(Ok(list)) => {
+                                    app.harness_control.workspace = directory;
+                                    app.harness_control.servers = list.into_iter()
+                                        .filter(|m| m.status_label() == "connected").map(|m| m.name).collect();
+                                    app.harness_control.selected.clear();
+                                }
+                                Ok(Err(e)) => app.status_banner = Some(e.to_string()),
+                                Err(e) => app.status_banner = Some(e.to_string()),
+                            }
+                            cx.notify();
+                        });
+                    }).detach();
+                })),
+        );
+        if self.harness_control.workspace == dir {
+            let query = self.harness_server_search.read(cx).value().trim().to_lowercase();
+            servers = servers.child(a.field("harness-server-search", &self.harness_server_search, "Search MCP servers"));
+            let mut list = div().flex().flex_wrap().gap(s.gap_sm());
+            for (index, name) in self.harness_control.servers.iter().enumerate() {
+                if !name.to_lowercase().contains(&query) { continue; }
+                let name = name.clone();
+                let selected = self.harness_control.selected.contains(&name);
+                list = list.child(Button::new(a, SharedString::from(format!("mcp-server-{index}")),
+                    if selected { format!("✓ {name}") } else { name.clone() })
+                    .variant(if selected { ButtonVariant::Primary } else { ButtonVariant::Secondary })
+                    .size(ControlSize::Sm).on_click(cx.listener(move |app, _, _, cx| {
+                        if !app.harness_control.selected.remove(&name) {
+                            app.harness_control.selected.insert(name.clone());
+                        }
+                        cx.notify();
+                    })));
+            }
+            servers = servers.child(Text::new(a, format!("{} connected · {} selected for the next ACP or Antigravity run",
+                self.harness_control.servers.len(), self.harness_control.selected.len())).role(TextRole::Caption)).child(list);
+        }
         for &(driver, label) in &[
             ("antigravity", "Launch Antigravity Run"),
             ("codex", "Launch Codex Run"),
@@ -1721,14 +1768,32 @@ impl RedcodeDesktop {
                         {
                             obj.insert("model".into(), json!(model_override));
                         }
-                        app.runtime.spawn(async move {
-                            let _ = client.open_harness_run(payload).await;
-                        });
-                        app.status_banner = Some(format!(
-                            "Starting external {driver} run in {}",
-                            directory_basename(&d)
-                        ));
-                        app.load_agents_view_data(crate::state::AgentsView::Harness, window, cx);
+                        if matches!(driver, "acp" | "antigravity") && app.harness_control.workspace == d {
+                            payload["mcpServers"] = json!(&app.harness_control.selected);
+                        }
+                        let d = d.clone();
+                        let task = app.runtime.spawn(async move { client.open_harness_run(payload).await });
+                        app.status_banner = Some(format!("Starting {driver} in {}", directory_basename(&d)));
+                        cx.spawn_in(window, async move |owner, cx| {
+                            let result = task.await;
+                            let _ = owner.update_in(cx, |app, w, cx| {
+                                match result {
+                                    Ok(Ok(run)) => {
+                                        app.status_banner = None;
+                                        if matches!(driver, "acp" | "antigravity") && app.harness_control.workspace == d {
+                                            app.harness_control.selected.clear();
+                                        }
+                                        if let Some(id) = run["id"].as_str() {
+                                            app.inspect_harness_run_action(id.to_owned(), w, cx);
+                                        }
+                                    }
+                                    Ok(Err(e)) => app.status_banner = Some(e.to_string()),
+                                    Err(e) => app.status_banner = Some(e.to_string()),
+                                }
+                                app.load_agents_view_data(crate::state::AgentsView::Harness, w, cx);
+                                cx.notify();
+                            });
+                        }).detach();
                     })),
             );
         }
@@ -1753,7 +1818,7 @@ impl RedcodeDesktop {
                     )))
                     .child({
                         let label = match self.harness_perm_mode {
-                            "bypass" => "Permissions: Bypass",
+                            "bypassPermissions" => "Permissions: Bypass",
                             "plan" => "Permissions: Plan",
                             _ => "Permissions: Ask",
                         };
@@ -1764,13 +1829,13 @@ impl RedcodeDesktop {
                             label,
                             vec![
                                 ("default".into(), "Ask".into()),
-                                ("bypass".into(), "Bypass".into()),
+                                ("bypassPermissions".into(), "Bypass".into()),
                                 ("plan".into(), "Plan".into()),
                             ],
                             move |val, _, cx| {
                                 let _ = weak_hrn.update(cx, |app, cx| {
                                     app.harness_perm_mode = match val.as_str() {
-                                        "bypass" => "bypass",
+                                        "bypassPermissions" => "bypassPermissions",
                                         "plan" => "plan",
                                         _ => "default",
                                     };
@@ -1780,6 +1845,7 @@ impl RedcodeDesktop {
                         )
                     }),
             )
+            .child(servers)
             .child(launch_btns)
             .into_any_element()
     }

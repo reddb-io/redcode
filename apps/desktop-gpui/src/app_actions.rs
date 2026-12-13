@@ -464,6 +464,7 @@ impl RedcodeDesktop {
     }
 
     pub fn load_home_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_home_history(window, cx);
         let client = self.client.clone();
         let generation = self.generation;
         let (from_ms, to_ms) = home_period_bounds_ms(self.home_period);
@@ -1228,6 +1229,8 @@ impl RedcodeDesktop {
         let client = self.client.clone();
         let generation = self.generation;
         let sid = session_id.clone();
+        self.goal_epoch += 1;
+        let goal_epoch = self.goal_epoch;
         let task = self.runtime.spawn(async move { client.get_goal(&sid).await });
         cx.spawn_in(window, async move |owner, cx| {
             if let Ok(Ok(goal)) = task.await {
@@ -1235,7 +1238,8 @@ impl RedcodeDesktop {
                     if app.generation == generation
                         && app.selected_session_id.as_deref() == Some(session_id.as_str())
                     {
-                        app.active_session.goal = Some(goal);
+                        if app.goal_epoch != goal_epoch { return; }
+                        app.active_session.goal = goal;
                         cx.notify();
                     }
                 });
@@ -1252,8 +1256,8 @@ impl RedcodeDesktop {
         if goal.is_empty() {
             return;
         }
-        self.goal_input
-            .update(cx, |f, cx| f.set_value("", window, cx));
+        let submitted = goal.clone();
+        let generation = self.generation;
         let client = self.client.clone();
         let sid_req = sid.clone();
         let task = self
@@ -1264,7 +1268,11 @@ impl RedcodeDesktop {
             let _ = owner.update_in(cx, |app, w, cx| {
                 match res {
                     Ok(Ok(())) => {
-                        app.status_banner = Some("Autonomous /goal started.".into());
+                        if app.generation != generation || app.selected_session_id.as_ref() != Some(&sid) { return; }
+                        if app.goal_input.read(cx).value().trim() == submitted {
+                            app.goal_input.update(cx, |f, cx| f.set_value("", w, cx));
+                        }
+                        app.status_banner = Some("Goal started.".into());
                         app.reload_session_goal(sid, w, cx);
                     }
                     Ok(Err(err)) => {
@@ -1294,12 +1302,18 @@ impl RedcodeDesktop {
         let task = self
             .runtime
             .spawn(async move { client.control_goal(&sid_req, action).await });
+        let generation = self.generation;
         cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(())) = task.await {
-                let _ = owner.update_in(cx, |app, w, cx| {
-                    app.reload_session_goal(sid, w, cx);
-                });
-            }
+            let result = task.await;
+            let _ = owner.update_in(cx, |app, w, cx| {
+                if app.generation != generation || app.selected_session_id.as_ref() != Some(&sid) { return; }
+                match result {
+                    Ok(Ok(())) => app.reload_session_goal(sid, w, cx),
+                    Ok(Err(err)) => app.status_banner = Some(format!("Could not update goal: {err}")),
+                    Err(err) => app.status_banner = Some(err.to_string()),
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -4324,53 +4338,124 @@ impl RedcodeDesktop {
         cx: &mut Context<Self>,
     ) {
         let client = self.client.clone();
+        self.harness_control.revision += 1;
+        let revision = self.harness_control.revision;
+        let generation = self.generation;
         let rid = run_id.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.read_harness_run(&rid).await });
+        let task = self.runtime.spawn(async move { client.read_harness_run(&rid).await });
         cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(val)) = task.await {
-                let _ = owner.update_in(cx, |app, _, cx| {
-                    app.harness_inspected_run = Some((run_id, val));
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+            let result = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation || app.harness_control.revision != revision { return; }
+                match result {
+                    Ok(Ok(val)) => {
+                        if app.harness_control.inspecting.as_ref() != Some(&run_id) {
+                            if let Some(id) = app.harness_control.inspecting.replace(run_id.clone()) {
+                                let text = app.harness_followup_input.read(cx).value().to_string();
+                                if !text.is_empty() { app.harness_control.drafts.insert(id, text); }
+                            }
+                            let draft = app.harness_control.drafts.remove(&run_id).unwrap_or_default();
+                            app.harness_followup_input.update(cx, |st, cx| st.set_value(draft, window, cx));
+                        }
+                        let running = matches!(val["run"]["state"].as_str(), Some("starting" | "running" | "waiting"))
+                            || val["tasks"].as_array().is_some_and(|tasks| tasks.iter().any(|t| t["status"] == "running"));
+                        if running {
+                            let rid = run_id.clone();
+                            cx.spawn_in(window, async move |owner, cx| {
+                                cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                                let _ = owner.update_in(cx, |app, w, cx| {
+                                    if app.generation == generation && app.harness_control.revision == revision
+                                        && matches!(app.page, Page::Harnesses | Page::Workers)
+                                        && app.agents_view == AgentsView::Harness {
+                                        app.inspect_harness_run_action(rid, w, cx);
+                                    }
+                                });
+                            }).detach();
+                        }
+                        if let Some(run) = app.harnesses.as_mut().and_then(|snap| snap.runs.iter_mut().find(|r| r.id == run_id))
+                            && let Ok(updated) = serde_json::from_value(val["run"].clone()) {
+                            *run = updated;
+                        }
+                        app.harness_inspected_run = Some((run_id, val));
+                    }
+                    Ok(Err(e)) => app.status_banner = Some(format!("Cannot inspect run: {e}")),
+                    Err(e) => app.status_banner = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        }).detach();
     }
 
     pub fn prompt_harness_run_action(
         &mut self,
         run_id: String,
+        steer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let text = self.harness_followup_input.read(cx).value().trim().to_owned();
-        if text.is_empty() {
-            return;
-        }
-        self.harness_followup_input
-            .update(cx, |st, cx| st.set_value("", window, cx));
+        let Some(id) = self.harness_control.begin(&run_id, &text) else { return; };
         let client = self.client.clone();
         let rid = run_id.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.prompt_harness_run(&rid, &text, "steer").await });
+        let body = text.clone();
+        let delivery = if steer { "steer" } else { "queue" };
+        let task = self.runtime.spawn(async move {
+            client.prompt_harness_run(&rid, &id, &body, delivery).await
+        });
         cx.spawn_in(window, async move |owner, cx| {
-            let res = task.await;
+            let result = task.await;
             let _ = owner.update_in(cx, |app, w, cx| {
-                match res {
-                    Ok(Ok(_)) => {
-                        app.status_banner = Some("Sent prompt to harness run.".into());
-                        app.inspect_harness_run_action(run_id, w, cx);
+                app.harness_control.finish(&run_id, matches!(result, Ok(Ok(()))));
+                match result {
+                    Ok(Ok(())) => {
+                        if app.harness_control.inspecting.as_ref() == Some(&run_id) {
+                            if app.harness_followup_input.read(cx).value().trim() == text {
+                                app.harness_followup_input.update(cx, |st, cx| st.set_value("", w, cx));
+                            }
+                        } else if app.harness_control.drafts.get(&run_id).is_some_and(|s| s.trim() == text) {
+                            app.harness_control.drafts.remove(&run_id);
+                        }
+                        app.status_banner = Some("Instruction accepted.".into());
                     }
                     Ok(Err(e)) => app.status_banner = Some(format!("Harness prompt failed: {e}")),
                     Err(e) => app.status_banner = Some(format!("Harness prompt error: {e}")),
                 }
+                if app.harness_inspected_run.as_ref().is_some_and(|(id, _)| id == &run_id) {
+                    app.inspect_harness_run_action(run_id, w, cx);
+                }
                 cx.notify();
             });
-        })
-        .detach();
+        }).detach();
+    }
+
+    pub fn respond_harness_action(
+        &mut self, run: String, answer: Option<Value>, window: &mut Window, cx: &mut Context<Self>,
+    ) {
+        if !self.harness_control.pending.insert(run.clone()) { return; }
+        let client = self.client.clone();
+        let rid = run.clone();
+        let task = self.runtime.spawn(async move {
+            match answer {
+                Some(payload) => client.answer_harness_run(&rid, payload).await,
+                None => client.resume_harness_run(&rid).await.map(|_| ()),
+            }
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = task.await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                app.harness_control.pending.remove(&run);
+                app.status_banner = match result {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => Some(error.to_string()),
+                    Err(error) => Some(error.to_string()),
+                };
+                if app.harness_inspected_run.as_ref().is_some_and(|(id, _)| id == &run) {
+                    app.inspect_harness_run_action(run, window, cx);
+                }
+                app.load_agents_view_data(AgentsView::Harness, window, cx);
+                cx.notify();
+            });
+        }).detach();
     }
 
     pub fn close_or_reconcile_harness_run(

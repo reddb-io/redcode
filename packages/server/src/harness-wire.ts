@@ -125,9 +125,11 @@ export function wire(input: {
       clearTimeout(item.timer)
       pending.delete(key)
       const error = frame.error ?? response.error
-      if (error || response.subtype === "error")
-        item.reject(new Error(string(object(error).message) || string(error) || "Harness rejected the request"))
-      else item.resolve(object(frame.result ?? response.response))
+      if (error || response.subtype === "error") {
+        const reason = new Error(string(object(error).message) || string(error) || "Harness rejected the request")
+        const code = object(error).code
+        item.reject(typeof code === "number" ? Object.assign(reason, { code }) : reason)
+      } else item.resolve(object(frame.result ?? response.response))
       return
     }
     input.frame(frame)

@@ -16,7 +16,7 @@ import { useTabs } from "@/shell/tabs/tabs"
 import { createTabComposerState } from "@/composer/persistence"
 import { base64Encode } from "@opencode/util/encode"
 import { showToast } from "@/shell/notifications/toast"
-import { adjacentTabKey, mergeVisibleTabOrder } from "./tab-order"
+import { adjacentTabKey, indexVisibleTabs, mergeVisibleTabOrder } from "./tab-order"
 import type { SessionInfo } from "@opencode/client/promise"
 
 function SessionTabSlot(props: {
@@ -263,8 +263,13 @@ export function TitlebarTabStrip(props: {
   const vertical = () => props.orientation === "vertical"
   let listRef!: HTMLDivElement
   const [visibility, setVisibility] = createStore<Record<string, boolean>>({})
-  const visibleTabs = createMemo(() => props.tabs.filter((tab) => tab.type === "draft" || visibility[tabKey(tab)]))
-  const visibleTabIds = () => visibleTabs().map(tabKey)
+  const order = createMemo(() =>
+    indexVisibleTabs(props.tabs, (tab) => {
+      const id = tabKey(tab)
+      return tab.type === "draft" || visibility[id] ? id : undefined
+    }),
+  )
+  const visibleTabIds = () => order().keys
 
   command.register("titlebar-tab-cycle", () => [
     {
@@ -371,7 +376,7 @@ export function TitlebarTabStrip(props: {
               {(tab) => {
                 const id = tabKey(tab)
                 let ref!: HTMLDivElement
-                const visibleIndex = () => visibleTabs().findIndex((item) => tabKey(item) === id)
+                const visibleIndex = () => order().positions.get(id) ?? -1
                 useTabShortcut(visibleIndex, () => props.onNavigate(tab, ref))
 
                 const serverCtx = useServerCtx(() => {

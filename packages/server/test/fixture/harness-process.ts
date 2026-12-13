@@ -163,6 +163,17 @@ const complete = () => {
 for await (const line of createInterface({ input: process.stdin })) {
   appendFileSync(capture, line + "\n")
   const value = JSON.parse(line)
+  if (driver === "acp" || driver === "antigravity") {
+    if (value.method === "initialize")
+      send({
+        jsonrpc: "2.0",
+        id: value.id,
+        result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } },
+      })
+    if (value.method === "session/new")
+      send({ jsonrpc: "2.0", id: value.id, result: { sessionId: "desktop-fixture" } })
+    continue
+  }
   if (driver === "codex") {
     if (value.method === "initialize") send({ id: value.id, result: {} })
     if (value.method === "account/login/start") {

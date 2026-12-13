@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod agents_hub;
+mod harness_control;
 mod app;
 mod app_actions;
 mod composer;
@@ -52,6 +53,39 @@ use state::resolve_initial_endpoint;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
+
+impl RedcodeDesktop {
+    pub fn open_thread_window(&mut self, id: String, cx: &mut Context<Self>) {
+        let mut prefs = self.window_preferences();
+        prefs.open_tabs = vec![id.clone()];
+        prefs.selected_session_id = Some(id);
+        prefs.session_drafts.clear();
+        prefs.auto_spawn_daemon = false;
+        prefs.quit_daemon_on_exit = false;
+        let skin = self.skin.clone();
+        let runtime = self.runtime.clone();
+        let endpoint = self.client.endpoint().clone();
+        let bounds = Bounds::centered(None, size(px(1120.), px(800.)), cx);
+        let result = reddb_design_system_gpui::gpui::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(920.), px(640.))),
+                titlebar: Some(TitlebarOptions { title: Some("Redcode".into()), ..TitleBar::title_bar_options() }),
+                ..TitleBar::window_options()
+            },
+            cx,
+            move |window, cx| cx.new(|cx| {
+                let mut app = RedcodeDesktop::new(skin, runtime, endpoint, prefs, window, cx);
+                app.detached = true;
+                app
+            }),
+        );
+        if let Err(error) = result {
+            self.status_banner = Some(format!("Could not open session window: {error}"));
+            cx.notify();
+        }
+    }
+}
 
 struct RecordedKeybinding {
     combo: String,

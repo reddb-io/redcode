@@ -87,6 +87,26 @@ pub struct TerminalScreen {
     pub plain_text: String,
 }
 
+/// Index the displayed screen, including scrollback, after decoding ANSI and redacting diagnostics.
+pub fn matching_rows(text: &str, query: &str) -> Option<Vec<usize>> {
+    if query.is_empty() {
+        return None;
+    }
+    let needle = query.to_lowercase();
+    Some(text.split('\n').enumerate().filter_map(|(i, line)| {
+        line.to_lowercase().contains(&needle).then_some(i)
+    }).collect())
+}
+
+#[test]
+fn find_terminal_rows_preserves_offsets_and_matches_unicode() {
+    let text = "OK\n\nΔ status\nok";
+    assert_eq!(matching_rows(text, ""), None);
+    assert_eq!(matching_rows(text, "ok"), Some(vec![0, 3]));
+    assert_eq!(matching_rows(text, "δ"), Some(vec![2]));
+    assert_eq!(matching_rows(text, "absent"), Some(vec![]));
+}
+
 struct GridBuffer {
     cols: usize,
     rows: usize,

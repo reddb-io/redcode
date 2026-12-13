@@ -44,6 +44,21 @@ describe("Open Responses completed item text", () => {
     )
   })
 
+  it.effect("recovers a terminal refusal exactly once with or without an earlier output item", () =>
+    Effect.gen(function* () {
+      const item = { type: "message", id: "msg_1", content: [{ type: "refusal", refusal: "Cannot help." }] }
+      const final = { type: "response.completed", response: { id: "resp_1", output: [item] } }
+      for (const response of [
+        yield* generate(final),
+        yield* generate({ type: "response.output_item.done", item }, final),
+      ]) {
+        expect(response.text).toBe("Cannot help.")
+        expect(response.finishReason.normalized).toBe("content-filter")
+        expect(response.events.filter(LLMEvent.is.textEnd)).toHaveLength(1)
+      }
+    }),
+  )
+
   it.effect("joins completed text and refusal parts without streamed text", () =>
     Effect.gen(function* () {
       const response = yield* generate(
@@ -62,6 +77,7 @@ describe("Open Responses completed item text", () => {
         completed,
       )
       expect(response.text).toBe("Answer. Cannot help.")
+      expect(response.finishReason.normalized).toBe("content-filter")
       expect(response.events.filter(LLMEvent.is.textStart)).toHaveLength(1)
       expect(response.events.filter(LLMEvent.is.textEnd)).toHaveLength(1)
     }),

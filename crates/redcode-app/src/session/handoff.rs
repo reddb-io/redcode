@@ -458,7 +458,7 @@ mod tests {
         handoffs.dispose();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn recovers_missed_echo_with_invalidation_and_sync_and_clears_even_on_sync_error() {
         let bus = create_open_code_event_source();
         let data = Arc::new(StubHandoffData {
@@ -499,7 +499,7 @@ mod tests {
         handoffs.dispose();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn syncs_immediately_when_reconnecting_after_disconnected_settle() {
         let bus = create_open_code_event_source();
         let data = Arc::new(StubHandoffData::default());

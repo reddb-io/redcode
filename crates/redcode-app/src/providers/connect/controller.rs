@@ -1839,7 +1839,7 @@ mod tests {
         assert!(events.contains(&"invalidate:model".to_owned()));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn console_desktop_oauth_rewrites_url_handles_status_retry_and_prepare() {
         let completed = Arc::new(AtomicUsize::new(0));
         let completed_ref = Arc::clone(&completed);
@@ -1929,7 +1929,7 @@ mod tests {
         assert_eq!(completed.load(Ordering::SeqCst), 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn handles_command_streaming_code_completion_external_and_dispose_cancellation() {
         let completed = Arc::new(AtomicUsize::new(0));
         let completed_ref = Arc::clone(&completed);

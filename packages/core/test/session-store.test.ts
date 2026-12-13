@@ -21,7 +21,7 @@ const it = testEffect(
   ]),
 )
 
-const seedSessions = (rows: { id: string; updated: number }[]) =>
+const seedSessions = (rows: { id: string; updated: number; title?: string }[]) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
     const bus = yield* Bus.Service
@@ -43,7 +43,7 @@ const seedSessions = (rows: { id: string; updated: number }[]) =>
           aggregateID: sessionID,
           seq: 1,
           type: Bus.versionedType(SessionEvent.Renamed.type, 1),
-          data: { sessionID, title: row.id },
+          data: { sessionID, title: row.title ?? row.id },
         })
       }),
     )
@@ -51,6 +51,37 @@ const seedSessions = (rows: { id: string; updated: number }[]) =>
   })
 
 describe("SessionStore", () => {
+  it.effect("matches every literal search word before limiting the newest sessions", () =>
+    Effect.gen(function* () {
+      yield* seedSessions([
+        { id: "ses_recent", updated: 30, title: "Fix scroll at 1000" },
+        { id: "ses_older", updated: 10, title: "Fix Julius’s sidebar scroll at 100%" },
+      ])
+      const store = yield* SessionStore.Service
+      const results = yield* store.list({ search: "SCROLL julius's fix 100% project", limit: 1 })
+      expect(results.map((item) => String(item.id))).toEqual(["ses_older"])
+      expect(yield* store.list({ search: "fix_scroll" })).toHaveLength(0)
+    }),
+  )
+
+  it.effect("honors group, archive and directory scope even for an exact ID", () =>
+    Effect.gen(function* () {
+      const id = "ses_abcdefghijklmnopq"
+      const bus = yield* seedSessions([
+        { id, updated: 10, title: "Fix scrolling" },
+        { id: "ses_collision", updated: 20, title: id },
+      ])
+      const sessionID = Session.ID.make(id)
+      yield* bus.publish(SessionEvent.MetadataUpdated, { sessionID, metadata: { "redcode.threadGroup": "Inbox" } })
+      yield* bus.publish(SessionEvent.Archived, { sessionID, archived: true })
+      const store = yield* SessionStore.Service
+      expect(yield* store.list({ search: "inbox scroll", archived: "only" })).toHaveLength(1)
+      expect(yield* store.list({ search: id, archived: "exclude" })).toHaveLength(0)
+      expect(yield* store.list({ search: id, directory: AbsolutePath.make("/other") })).toHaveLength(0)
+      expect((yield* store.list({ search: id.toUpperCase() })).map((item) => String(item.id))).toEqual([id])
+    }),
+  )
+
   it.effect("lists by updated time and ID with exclusive two-item pages in either direction", () =>
     Effect.gen(function* () {
       yield* seedSessions([

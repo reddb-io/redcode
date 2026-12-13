@@ -50,6 +50,26 @@ impl From<serde_json::Error> for ClientError {
     }
 }
 
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn history_search_encodes_scope_and_literal_terms() {
+        let client = RedcodeClient::new(Endpoint::new("http://localhost:35555", None));
+        let request = client.session_search_request(" Fix 100% & C++ ", true, Some(r"D:\code & docs"))
+            .build().unwrap();
+        let params: BTreeMap<_, _> = request.url().query_pairs().into_owned().collect();
+        assert_eq!(params["parentID"], "null");
+        assert_eq!(params["archived"], "only");
+        assert_eq!(params["search"], "Fix 100% & C++");
+        assert_eq!(params["directory"], r"D:\code & docs");
+        let all = client.session_search_request("hello", false, None).build().unwrap();
+        assert!(all.url().query_pairs().any(|(k, v)| k == "archived" && v == "exclude"));
+        assert!(!all.url().query_pairs().any(|(k, _)| k == "directory"));
+    }
+}
+
 /// Typed client for Redcode's HTTP & SSE API (`redcode serve`).
 #[derive(Clone)]
 pub struct RedcodeClient {
@@ -143,10 +163,32 @@ impl RedcodeClient {
             ("order", "desc".to_owned()),
         ]);
         if let Some(arch) = archived {
-            req = req.query(&[("archived", if arch { "true" } else { "false" })]);
+            req = req.query(&[("archived", if arch { "only" } else { "exclude" })]);
         }
         let envelope: DataEnvelope<Vec<SessionInfo>> = self.send_json(req).await?;
         Ok(envelope.data)
+    }
+
+    fn session_search_request(&self, search: &str, archived: bool, directory: Option<&str>) -> RequestBuilder {
+        let request = self.request(Method::GET, "/api/session").query(&[
+            ("search", search.trim()),
+            ("parentID", "null"),
+            ("limit", "100"),
+            ("order", "desc"),
+            ("archived", if archived { "only" } else { "exclude" }),
+        ]);
+        match directory {
+            Some(path) => request.query(&[("directory", path)]),
+            None => request,
+        }
+    }
+
+    pub async fn search_sessions(
+        &self, search: &str, archived: bool, directory: Option<&str>,
+    ) -> Result<Vec<SessionInfo>, ClientError> {
+        let request = self.session_search_request(search, archived, directory);
+        let response: DataEnvelope<Vec<SessionInfo>> = self.send_json(request).await?;
+        Ok(response.data)
     }
 
     pub async fn list_active_sessions(
@@ -208,6 +250,11 @@ impl RedcodeClient {
                 .json(&json!({ "model": model })),
         )
         .await
+    }
+
+    pub async fn update_session_group(&self, id: &str, group: &str) -> Result<(), ClientError> {
+        let path = format!("/api/session/{id}");
+        self.send_empty(self.request(Method::PATCH, &path).json(&json!({ "threadGroup": group }))).await
     }
 
     pub async fn update_session_title(
@@ -395,18 +442,11 @@ impl RedcodeClient {
         .await
     }
 
-    pub async fn get_goal(&self, session_id: &str) -> Result<GoalState, ClientError> {
+    pub async fn get_goal(&self, session_id: &str) -> Result<Option<GoalState>, ClientError> {
         let path = format!("/api/experimental/session/{session_id}/goal");
         let body: Value = self.send_json(self.request(Method::GET, &path)).await?;
         let target = body.get("data").cloned().unwrap_or(body);
-        Ok(serde_json::from_value(target).unwrap_or(GoalState {
-            active: false,
-            status: None,
-            goal: None,
-            summary: None,
-            iteration: None,
-            max_iterations: None,
-        }))
+        Ok(GoalState::decode(target)?)
     }
 
     pub async fn start_goal(
@@ -417,9 +457,9 @@ impl RedcodeClient {
     ) -> Result<(), ClientError> {
         let path = format!("/api/experimental/session/{session_id}/goal");
         let mut payload = serde_json::Map::new();
-        payload.insert("goal".to_owned(), json!(goal));
+        payload.insert("objective".to_owned(), json!(goal));
         if let Some(max) = max_iterations {
-            payload.insert("maxIterations".to_owned(), json!(max));
+            payload.insert("maxTurns".to_owned(), json!(max));
         }
         self.send_empty(
             self.request(Method::POST, &path)
@@ -2036,15 +2076,26 @@ impl RedcodeClient {
     pub async fn prompt_harness_run(
         &self,
         run_id: &str,
+        prompt_id: &str,
         text: &str,
         delivery: &str,
-    ) -> Result<Value, ClientError> {
+    ) -> Result<(), ClientError> {
         let path = format!("/api/harness/runs/{run_id}/prompt");
-        self.send_json(
+        self.send_empty(
             self.request(Method::POST, &path)
-                .json(&json!({ "text": text, "delivery": delivery })),
+                .json(&json!({ "id": prompt_id, "text": text, "delivery": delivery })),
         )
         .await
+    }
+
+    pub async fn resume_harness_run(&self, run_id: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/harness/runs/{run_id}/resume");
+        self.send_json(self.request(Method::POST, &path)).await
+    }
+
+    pub async fn answer_harness_run(&self, run_id: &str, answer: Value) -> Result<(), ClientError> {
+        let path = format!("/api/harness/runs/{run_id}/answer");
+        self.send_empty(self.request(Method::POST, &path).json(&answer)).await
     }
 
     pub async fn configure_harness(&self, payload: Value) -> Result<Value, ClientError> {

@@ -1,9 +1,12 @@
+import { sessionServers } from "../acp-servers"
 import { Harness } from "@opencode/schema/harness"
 import { object, string, type Frame, type Wire } from "../../harness-wire"
 import { type AgentRuntimeAdapter } from "../adapter"
+import { resumeSession } from "../acp-resume"
 import { type AgentRuntimeEvent, type AgentRuntimeEventInput } from "../events"
 
 type AcpSessionCapabilities = {
+  httpMcp: boolean
   loadSession: boolean
   resumeSession: boolean
 }
@@ -16,6 +19,7 @@ export type AcpInitializeInfo = {
   protocolVersion: number
   agentName?: string
   agentVersion?: string
+  httpMcp: boolean
   loadSession: boolean
   resumeSession: boolean
   authMethods: number
@@ -49,8 +53,13 @@ async function initialize(
     protocolVersion: typeof result.protocolVersion === "number" ? result.protocolVersion : 1,
     agentName: string(agentInfo.title) || string(agentInfo.name) || undefined,
     agentVersion: string(agentInfo.version) || undefined,
+    httpMcp: object(agentCapabilities.mcpCapabilities).http === true,
     loadSession: agentCapabilities.loadSession === true,
-    resumeSession: "resume" in sessionCapabilities && sessionCapabilities.resume !== null,
+    resumeSession:
+      sessionCapabilities.resume === true ||
+      (typeof sessionCapabilities.resume === "object" &&
+        sessionCapabilities.resume !== null &&
+        !Array.isArray(sessionCapabilities.resume)),
     authMethods: authMethods.length,
     authMethodIds: authMethods.map((item) => string(item.id)).filter(Boolean),
     antigravitySystemPromptAppend: object(antigravityMeta.systemPrompt).append === true,
@@ -409,6 +418,11 @@ export const AcpAgentRuntime: AgentRuntimeAdapter = {
     resumeAfterRestart: true,
     steer: false,
   },
+  sessionCapabilities(runID) {
+    const caps = capabilitiesByRun.get(runID)
+    const resume = !!(caps?.resumeSession || caps?.loadSession)
+    return { resume, resumeAfterRestart: resume, steer: false }
+  },
   accepts(input) {
     if (loadingRuns.has(input.run.id)) return false
     const frame = input.frame
@@ -423,42 +437,24 @@ export const AcpAgentRuntime: AgentRuntimeAdapter = {
   async initialize(input) {
     const info = await initialize(input.wire, input.appVersion)
     capabilitiesByRun.set(input.run.id, {
+      httpMcp: info.httpMcp,
       loadSession: info.loadSession,
       resumeSession: info.resumeSession,
     })
   },
   async open(input) {
     const caps = capabilitiesByRun.get(input.run.id)
+    const mcpServers = sessionServers(input.mcpServers, caps?.httpMcp)
     if (input.run.nativeID) {
-      if (caps?.resumeSession) {
-        const result = await input.wire.request(
-          "session/resume",
-          { sessionId: input.run.nativeID, cwd: input.directory, mcpServers: [] },
-          "acp",
-        )
-        const effectiveModel = string(object(result.models).currentModelId) || undefined
-        return { nativeID: input.run.nativeID, effectiveModel }
-      }
-      if (caps?.loadSession) {
-        loadingRuns.add(input.run.id)
-        try {
-          const result = await input.wire.request(
-            "session/load",
-            { sessionId: input.run.nativeID, cwd: input.directory, mcpServers: [] },
-            "acp",
-          )
-          const effectiveModel = string(object(result.models).currentModelId) || undefined
-          return { nativeID: input.run.nativeID, effectiveModel }
-        } finally {
-          loadingRuns.delete(input.run.id)
-        }
-      }
-      throw new Error("This ACP agent does not support resuming or loading existing sessions")
+      return resumeSession({
+        wire: input.wire, driver: "acp", runID: input.run.id, sessionId: input.run.nativeID,
+        cwd: input.directory, mcpServers, capabilities: caps, loading: loadingRuns,
+      })
     }
 
     const result = await input.wire.request(
       "session/new",
-      { cwd: input.directory, mcpServers: [] },
+      { cwd: input.directory, mcpServers },
       "acp",
     )
     const nativeID = string(result.sessionId)

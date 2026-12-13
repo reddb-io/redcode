@@ -6,6 +6,7 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { agentRuntime, agentRuntimes } from "../src/agent-runtime/registry"
 import { harnessCapabilities } from "../src/agent-runtime/adapter"
 import { createAgentRuntimeSupervisor } from "../src/agent-runtime/supervisor"
+import { bindComputerUse } from "../src/agent-runtime/acp-computer-use"
 import type { Wire } from "../src/harness-wire"
 
 function run(driver: Harness.Driver): Harness.Run {
@@ -24,13 +25,17 @@ function run(driver: Harness.Driver): Harness.Run {
 
 describe("agent runtime registry", () => {
   test("registers each provider once and exposes honest harness capabilities", () => {
-    expect(agentRuntimes().map((adapter) => adapter.driver).sort()).toEqual(["acp", "antigravity", "claude", "codex"])
+    expect(
+      agentRuntimes()
+        .map((adapter) => adapter.driver)
+        .sort(),
+    ).toEqual(["acp", "antigravity", "claude", "codex"])
     expect(agentRuntime("antigravity").capabilities).toMatchObject({
       interrupt: true,
       multipleThreadsPerRuntime: false,
       resume: true,
       resumeAfterRestart: true,
-      steer: true,
+      steer: false,
     })
     expect(agentRuntime("acp").capabilities).toMatchObject({
       interrupt: true,
@@ -102,8 +107,9 @@ describe("agent runtime registry", () => {
   test("local Codex refuses to resume a different native thread", async () => {
     const runtime = run("codex")
     const wire = { request: async () => ({ thread: { id: "other-thread" } }) } as unknown as Wire
-    await expect(agentRuntime("codex").open({ appVersion: "test", directory: runtime.directory, run: runtime, wire }))
-      .rejects.toThrow("different thread identity")
+    await expect(
+      agentRuntime("codex").open({ appVersion: "test", directory: runtime.directory, run: runtime, wire }),
+    ).rejects.toThrow("different thread identity")
   })
 
   test("managed Codex refuses a different thread, model or provider on resume", async () => {
@@ -115,13 +121,94 @@ describe("agent runtime registry", () => {
       [{ ...original, modelProvider: "openai" }, "did not select the Redcode ChatGPT connection"],
     ] as const) {
       const wire = { request: async () => result } as unknown as Wire
-      await expect(agentRuntime("codex").open({ appVersion: "test", directory: runtime.directory, run: runtime, wire }))
-        .rejects.toThrow(message)
+      await expect(
+        agentRuntime("codex").open({ appVersion: "test", directory: runtime.directory, run: runtime, wire }),
+      ).rejects.toThrow(message)
     }
   })
 })
 
+test("ACP desktop access is isolated by run, rejects browser origins and cancels work on revoke", async () => {
+  const calls: AbortSignal[] = []
+  const create = () =>
+    bindComputerUse({
+      tools: [{ name: "observe", description: "Read the test host", inputSchema: { type: "object" } }],
+      async call(_name, _args, signal) {
+        calls.push(signal)
+        return { content: [] }
+      },
+      async close() {},
+    })
+  const first = create()
+  const second = create()
+  try {
+    const a = first.expose()
+    const b = second.expose()
+    const send = (authorization: string, origin?: string) =>
+      fetch(a.url, {
+        method: "POST",
+        headers: { authorization, "Content-Type": "application/json", ...(origin ? { origin } : {}) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "observe" } }),
+      })
+    expect((await send(b.headers[0]!.value)).status).toBe(403)
+    expect((await send(a.headers[0]!.value, "https://example.org")).status).toBe(403)
+    expect(calls).toHaveLength(0)
+    expect(await (await send(a.headers[0]!.value)).json()).toMatchObject({ result: { content: [] } })
+    expect(calls).toHaveLength(1)
+    await first.close()
+    expect(calls[0]!.aborted).toBeTrue()
+      expect(first.tools).toHaveLength(0)
+      await expect(first.call("observe", {}, new AbortController().signal)).rejects.toThrow("revoked")
+      expect(calls).toHaveLength(1)
+    expect(() => first.expose()).toThrow("unavailable")
+  } finally {
+    await Promise.all([first.close(), second.close()])
+  }
+})
+
 describe("agent runtime event normalization", () => {
+  test("Codex reconciles streamed prefixes, item snapshots and completed turns once", () => {
+    const runtime = run("codex")
+    const replies = new Map<string, string | null>()
+    const emit = (method: string, params: Record<string, unknown>) =>
+      agentRuntime("codex").events({
+        run: runtime,
+        replies,
+        turn: "turn-1",
+        frame: { method, params: { threadId: runtime.nativeID, ...params } },
+      })
+    const item = { type: "agentMessage", id: "reply", text: "Hello, world!" }
+    const delta = { itemId: item.id, delta: "Hello" }
+    expect(emit("item/agentMessage/delta", delta)).toEqual([{ type: "text", text: "Hello" }])
+    expect(emit("item/completed", { item, threadId: "another" })).toEqual([])
+    expect(emit("item/completed", { item })).toEqual([{ type: "text", text: ", world!" }])
+    expect(emit("item/agentMessage/delta", delta)).toEqual([])
+    const items = [
+      item,
+      { type: "plan", id: "plan", text: "Next steps" },
+      { ...item, id: "final", text: "Finished" },
+      { ...item, id: "draft", status: "interrupted", text: "" },
+    ]
+    expect(emit("turn/completed", { turn: { id: "older", items } })).toEqual([])
+    expect(emit("turn/completed", { turn: { id: "turn-1", items } })).toMatchObject([
+      { type: "text", text: "Next steps" },
+      { type: "text", text: "Finished" },
+      { type: "completed", outcome: "completed" },
+    ])
+  })
+
+  test("Codex treats a retryable 429 as activity only for the affected thread", () => {
+    const runtime = run("codex")
+    const frame = (threadId?: string) => ({
+      method: "error",
+      params: { threadId, error: { message: "HTTP 429" }, willRetry: true },
+    })
+    const emit = (id?: string) => agentRuntime("codex").events({ frame: frame(id), run: runtime, turn: "turn-1" })
+    expect(emit()).toEqual([])
+    expect(emit("other")).toEqual([])
+    expect(emit(runtime.nativeID)).toEqual([{ type: "activity", text: "Retrying: HTTP 429" }])
+  })
+
   test("projects native context compaction without changing runtime identity", () => {
     const params = {
       threadId: "native-session",
@@ -222,7 +309,12 @@ describe("agent runtime event normalization", () => {
         turn: "",
         frame: {
           type: "assistant",
-          message: { content: [{ type: "text", text: "done" }, { type: "tool_use", name: "Bash" }] },
+          message: {
+            content: [
+              { type: "text", text: "done" },
+              { type: "tool_use", name: "Bash" },
+            ],
+          },
           parent_tool_use_id: null,
         },
       }),
@@ -505,7 +597,10 @@ describe("agent runtime supervisor", () => {
     expect(second.generation).toBe(first.generation)
     expect(second.wire.pid).toBe(first.wire.pid)
     await second.release()
-    await until(() => supervisor.snapshot().length === 0, () => JSON.stringify(supervisor.snapshot()))
+    await until(
+      () => supervisor.snapshot().length === 0,
+      () => JSON.stringify(supervisor.snapshot()),
+    )
     await supervisor.dispose()
   })
 
@@ -632,7 +727,12 @@ describe("ACP client agent runtime", () => {
     } as unknown as Wire
 
     await adapter.initialize({ appVersion: "1.0.0", directory: acpRun.directory, run: acpRun, wire: loadWire })
-    const resumed = await adapter.open({ appVersion: "1.0.0", directory: acpRun.directory, run: acpRun, wire: loadWire })
+    const resumed = await adapter.open({
+      appVersion: "1.0.0",
+      directory: acpRun.directory,
+      run: acpRun,
+      wire: loadWire,
+    })
     expect(acceptedDuringLoad).toBeFalse()
     expect(resumed).toEqual({ nativeID: "existing-session", effectiveModel: "loaded-model" })
     adapter.cleanup?.(acpRun.id)

@@ -21,6 +21,7 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/cl
 const decode = Schema.decodeUnknownOption(Info, { onExcessProperty: "error" })
 const decodeRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 const empty: Info = {}
+class SchemaMismatch extends Error {}
 
 export const layer = Layer.effect(
   Service,
@@ -32,11 +33,8 @@ export const layer = Layer.effect(
       ? Option.getOrUndefined(decode(parseRecord(process.env.OPENCODE_CLI_CONFIG_CONTENT)))
       : undefined
 
-    const readJson = Effect.fnUntraced(function* () {
-      const text = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => undefined))
-      if (text === undefined) return undefined
-      return parseRecord(text)
-    })
+    let last: Info | undefined
+    const read = fs.readFileString(file).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined))
 
     const write = Effect.fnUntraced(function* (text: string) {
       const temp = file + ".tmp"
@@ -58,33 +56,51 @@ export const layer = Layer.effect(
         ),
       )
     const load = Effect.fnUntraced(function* () {
-      const raw = yield* readJson()
-      const info = raw === undefined ? undefined : Option.getOrUndefined(decode(raw))
-      if (raw !== undefined && info === undefined)
-        return yield* Effect.die(
-          new Error("CLI configuration does not match the current schema. Use redcode migrate inspect --kind display."),
+      const text = yield* read
+      if (text === undefined) return { text, info: merge(content) }
+      const raw = parseRecord(text)
+      if (!raw) return yield* Effect.fail(new Error("Cannot parse cli.json"))
+      const info = Option.getOrUndefined(decode(raw))
+      if (!info)
+        return yield* Effect.fail(
+          new SchemaMismatch(
+            "CLI configuration does not match the current schema. Use redcode migrate inspect --kind display.",
+          ),
         )
-      return merge(info, content)
+      return { text, info: merge(info, content) }
     })
 
-    const get = Effect.fn("cli.config.get")(() => withLock(load()))
+    // A failed reload must not reset a live connection. A missing file is a valid reset.
+    const get = Effect.fn("cli.config.get")(() =>
+      withLock(
+        load().pipe(
+          Effect.map(({ info }) => (last = info)),
+          Effect.catch((error) => {
+            if (last) return Effect.succeed(last)
+            if (error instanceof SchemaMismatch) return Effect.die(error)
+            return Effect.succeed(merge(content))
+          }),
+        ),
+      ),
+    )
 
     const update = Effect.fn("cli.config.update")((update: (draft: Draft<Info>) => void) =>
       withLock(
         Effect.gen(function* () {
-          const current = yield* load()
+          const snapshot = yield* load()
+          const current = snapshot.info
+          last = current
           const next = produce(current, update)
           const edits = changes(current, next)
           if (!edits.length) return current
-          const text = yield* fs
-            .readFileString(file)
-            .pipe(Effect.orElseSucceed(() => JSON.stringify({ $schema: SchemaURL }, null, 2)))
+          const text = snapshot.text ?? JSON.stringify({ $schema: SchemaURL }, null, 2)
           const updated = edits.reduce((text, edit) => applyChange(text, edit), text)
           const errors: ParseError[] = []
           const config = Option.getOrUndefined(decode(parse(updated, errors, { allowTrailingComma: true })))
           if (errors.length || config === undefined) return yield* Effect.fail(new Error("Invalid CLI config update"))
           yield* write(updated.endsWith("\n") ? updated : updated + "\n")
-          return merge(config, content)
+          last = merge(config, content)
+          return last
         }),
       ).pipe(Effect.mapError((cause) => new Error("Failed to update CLI config", { cause }))),
     )

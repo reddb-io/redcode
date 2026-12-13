@@ -66,6 +66,17 @@ const archives = await Promise.all(
             verbatimSymlinks: true,
             mode: constants.COPYFILE_FICLONE,
           })
+        if (desktop === "windows-x64") {
+          const native = path.join(desktops, "native", desktop, "redcode-desktop.exe")
+          if (await Bun.file(native).exists()) {
+            await mkdir(path.join(stage, "desktop-native"))
+            await copyFile(
+              native,
+              path.join(stage, "desktop-native", "redcode-desktop.exe"),
+              constants.COPYFILE_FICLONE,
+            )
+          }
+        }
         const files = await archiveEntries(stage)
         if (windows) await zip(stage, path.join(output, archive), files)
         if (!windows)

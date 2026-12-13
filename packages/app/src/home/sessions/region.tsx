@@ -30,6 +30,7 @@ export function HomeSessions(props: {
           searchPlaceholder={props.search.query.placeholder()}
           searchOpen={props.search.query.open()}
           searchLoading={props.search.result.loading()}
+          searchFailed={props.search.result.failed()}
           searchResults={props.search.result.list()}
           searchActive={props.search.result.active()}
           searchNoResultsLabel={props.search.result.noResultsLabel()}
@@ -38,6 +39,8 @@ export function HomeSessions(props: {
           onCreateSession={props.sessions.session.create}
           onOpenSession={props.sessions.session.open}
           onRenameSession={props.sessions.session.rename}
+          onGroupSession={props.sessions.session.group}
+          onOpenWindow={props.sessions.session.openWindow}
           onExportSession={props.sessions.session.export}
           onDeleteSession={props.sessions.session.showDelete}
           isPinned={props.sessions.session.pinned}

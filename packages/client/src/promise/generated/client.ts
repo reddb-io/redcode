@@ -2245,7 +2245,12 @@ export function make(options: ClientOptions) {
           {
             method: "PATCH",
             path: `/api/session/${encodeURIComponent(input.sessionID)}`,
-            body: { title: input["title"], metadata: input["metadata"], permissions: input["permissions"] },
+            body: {
+              title: input["title"],
+              threadGroup: input["threadGroup"],
+              metadata: input["metadata"],
+              permissions: input["permissions"],
+            },
             successStatus: 204,
             declaredStatuses: [400, 401, 403, 404, 409],
             empty: true,
@@ -4772,6 +4777,7 @@ export function make(options: ClientOptions) {
             path: `/api/harness/runs`,
             body: {
               driver: input["driver"],
+              mcpServers: input["mcpServers"],
               providerInstanceID: input["providerInstanceID"],
               directory: input["directory"],
               model: input["model"],

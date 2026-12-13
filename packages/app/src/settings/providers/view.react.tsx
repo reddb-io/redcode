@@ -138,11 +138,11 @@ export function Providers(props: { services: ProviderSettingsServices }) {
                       <Button size="sm" variant="ghost" onClick={() => void controller.disconnect(item, item.name)}>
                         {language.t("common.disconnect")}
                       </Button>
-                    ) : (
+                    ) : controller.connectionSource(item) === "env" ? (
                       <span className="settings-provider-env-hint">
                         {language.t("settings.providers.connected.environmentDescription")}
                       </span>
-                    )}
+                    ) : null}
                     {!controller.canManageAccounts(item) && (
                       <>
                         {controller.integration(item)?.metadata?.source !== "mcp" && (

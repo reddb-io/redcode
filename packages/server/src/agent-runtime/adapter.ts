@@ -18,6 +18,7 @@ export type AgentRuntimeCapabilities = {
 }
 
 export type AgentRuntimeOpen = {
+  mcpServers?: Frame[]
   appVersion: string
   directory: string
   run: Harness.Run
@@ -43,6 +44,7 @@ export type AgentRuntimeAdapter = {
   answer(input: { answer: Harness.Answer; item: AgentRuntimeRequest; wire: Wire }): void
   accepts(input: AgentRuntimeEventInput): boolean
   capabilities: AgentRuntimeCapabilities
+  sessionCapabilities?(runID: string): Pick<AgentRuntimeCapabilities, "resume" | "resumeAfterRestart" | "steer">
   cleanup?(runID: string): void
   driver: Harness.Driver
   // The permission modes the provider can honor; others are refused when a run opens.
@@ -60,7 +62,9 @@ export type AgentRuntimeAdapter = {
   prompt(input: AgentRuntimePrompt): Promise<{ turn?: string }>
 }
 
-export function harnessCapabilities(adapter: AgentRuntimeAdapter): Harness.Run["capabilities"] {
+export function harnessCapabilities(adapter: AgentRuntimeAdapter, runID?: string): Harness.Run["capabilities"] {
+  const session = runID ? adapter.sessionCapabilities?.(runID) : undefined
+  const capabilities = session ?? adapter.capabilities
   const version = Capability.Version.make(1)
   return {
     protocol: Capability.Protocol.make(1),
@@ -72,12 +76,12 @@ export function harnessCapabilities(adapter: AgentRuntimeAdapter): Harness.Run["
       ...(adapter.capabilities.multipleThreadsPerRuntime
         ? { [Harness.Feature.multipleThreadsPerRuntime]: version }
         : {}),
-      ...(adapter.capabilities.resume ? { [Harness.Feature.resume]: version } : {}),
-      ...(adapter.capabilities.resumeAfterRestart ? { [Harness.Feature.resumeAfterRestart]: version } : {}),
-      ...(adapter.capabilities.steer ? { [Harness.Feature.steer]: version } : {}),
+      ...(capabilities.resume ? { [Harness.Feature.resume]: version } : {}),
+      ...(capabilities.resumeAfterRestart ? { [Harness.Feature.resumeAfterRestart]: version } : {}),
+      ...(capabilities.steer ? { [Harness.Feature.steer]: version } : {}),
     },
     interrupt: adapter.capabilities.interrupt,
-    resume: adapter.capabilities.resume,
-    steer: adapter.capabilities.steer,
+    resume: capabilities.resume,
+    steer: capabilities.steer,
   }
 }

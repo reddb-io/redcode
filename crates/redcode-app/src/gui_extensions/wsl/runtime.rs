@@ -863,6 +863,25 @@ mod tests {
         );
     }
 
+    fn script_test_distro(items: Vec<WslInstalledDistro>) -> Option<String> {
+        items
+            .into_iter()
+            .filter(|item| !super::super::model::is_hidden_distro(&item.name))
+            .max_by_key(|item| item.is_default)
+            .map(|item| item.name)
+    }
+
+    #[test]
+    fn script_test_uses_a_user_distro_even_when_docker_is_default() {
+        let mut items = parse_installed_distros(
+            "  NAME  STATE  VERSION\n* docker-desktop  Stopped  2\n  docker-desktop-data  Stopped  2",
+        );
+        assert_eq!(items.len(), 2);
+        assert_eq!(script_test_distro(items.clone()), None);
+        items.extend(parse_installed_distros("  NAME  STATE  VERSION\n  Ubuntu  Running  2"));
+        assert_eq!(script_test_distro(items).as_deref(), Some("Ubuntu"));
+    }
+
     // Exercise the real wsl.exe argv path: with `--`, WSL routes the command line through the distro's
     // default shell, which expands `$cli` to "" before `sh` runs the script (#48640).
     #[tokio::test]
@@ -874,14 +893,9 @@ mod tests {
         if !runtime.probe_runtime(None).await.available {
             return;
         }
-        let distro = runtime
-            .list_installed(None)
-            .await
-            .ok()
-            .and_then(|items| items.into_iter().find(|item| item.is_default))
-            .map(|item| item.name);
-
-        let Some(distro) = distro else {
+        let installed = runtime.list_installed(None).await.expect("list WSL distributions");
+        let Some(distro) = script_test_distro(installed) else {
+            eprintln!("No user WSL distribution installed for the shell integration test");
             return;
         };
 

@@ -9,7 +9,7 @@ use crate::engine::{format_elapsed_ms, normalize_workspace_key, project_display_
 use crate::icons::{GhostMenuItem, RcIcon, ghost_chip_dropdown, icon_button};
 use crate::state::{
     AgentsView, ConnectionState, Page, format_relative_age, monogram, online_worker_count,
-    session_display_title, truncate_chars,
+    matches_session_search, session_display_title, session_search_words, truncate_chars,
 };
 use redcode_app::session::search::looks_like_session_id;
 use redcode_client::SessionInfo;
@@ -314,7 +314,7 @@ impl RedcodeDesktop {
             .trim()
             .to_owned();
         let is_session_id_query = looks_like_session_id(&search_query);
-        let search_lc = search_query.to_lowercase();
+        let words = session_search_words(&search_query);
 
         let source_sessions: &[SessionInfo] = if self.home_show_archived {
             &self.archived_sessions
@@ -322,37 +322,26 @@ impl RedcodeDesktop {
             &self.sessions
         };
 
-        // Filter sessions by search query (title, directory, project, or exact ses_... ID),
-        // project scope, worktree filter, and drilldown.
+        // A rename can arrive while history is in flight. Always prefer the live record.
+        let known: BTreeSet<&str> = if words.is_empty() {
+            BTreeSet::new()
+        } else {
+            source_sessions.iter().map(|item| item.id.as_str()).collect()
+        };
         let filtered_sessions: Vec<&SessionInfo> = source_sessions
             .iter()
+            .chain(self.home_search_results.iter().filter(|row| {
+                !words.is_empty() && !known.contains(row.id.as_str())
+            }))
             .filter(|ses| {
-                if !search_query.is_empty() {
-                    if is_session_id_query {
-                        if !ses.id.eq_ignore_ascii_case(&search_query) {
-                            return false;
-                        }
-                    } else {
-                        let proj_key = normalize_workspace_key(&ses.location.directory);
-                        let proj = project_display_name(
-                            &ses.location.directory,
-                            project_names.get(&proj_key).map(String::as_str),
-                        );
-                        let title = session_display_title(ses);
-                        let matches_query = title.to_lowercase().contains(&search_lc)
-                            || ses.location.directory.to_lowercase().contains(&search_lc)
-                            || proj.to_lowercase().contains(&search_lc)
-                            || ses.id.to_lowercase().contains(&search_lc)
-                            || ses
-                                .agent
-                                .as_deref()
-                                .is_some_and(|ag| ag.to_lowercase().contains(&search_lc));
-                        if !matches_query {
-                            return false;
-                        }
+                if !words.is_empty() {
+                    let proj_key = normalize_workspace_key(&ses.location.directory);
+                    let proj = project_display_name(&ses.location.directory, project_names.get(&proj_key).map(String::as_str));
+                    if ses.parent_id.is_some() || !matches_session_search(ses, &words, &proj) {
+                        return false;
                     }
                 }
-                if let Some(scope_key) = active_scope_key.as_deref()
+                if self.home_worktree_filter.is_none() && let Some(scope_key) = active_scope_key.as_deref()
                     && normalize_workspace_key(&ses.location.directory) != scope_key
                 {
                     return false;
@@ -1311,7 +1300,7 @@ impl RedcodeDesktop {
                 let age = format_relative_age(
                     ses.time.as_ref().and_then(|t| t.updated.or(t.created)),
                 );
-                let agent_name = ses.agent.clone().unwrap_or_else(|| "build".into());
+                let agent_name = ses.agent.as_deref().unwrap_or("build");
                 let running_label = ses
                     .time
                     .as_ref()
@@ -1329,10 +1318,8 @@ impl RedcodeDesktop {
                     }
                     _ => None,
                 });
-                let subtitle = match duration_label {
-                    Some(dur) => format!("{proj} · {agent_name} · {dur}"),
-                    None => format!("{proj} · {agent_name}"),
-                };
+                let subtitle = [Some(proj.as_str()), ses.thread_group(), Some(agent_name), duration_label.as_deref()]
+                    .into_iter().flatten().map(|label| truncate_chars(label, 24)).collect::<Vec<_>>().join(" · ");
 
                 bucket_card = bucket_card.child(
                     div()
@@ -1354,6 +1341,11 @@ impl RedcodeDesktop {
                                 .py(px(6.))
                                 .rounded(a.radius())
                                 .on_click(cx.listener(move |app, _, window, cx| {
+                                    if !app.sessions.iter().any(|row| row.id == sid_open)
+                                        && let Some(found) = app.home_search_results.iter().find(|row| row.id == sid_open)
+                                    {
+                                        app.sessions.push(found.clone());
+                                    }
                                     app.page = Page::Threads;
                                     app.select_session(sid_open.clone(), window, cx);
                                 }))
@@ -1491,7 +1483,14 @@ impl RedcodeDesktop {
             || self.home_project_scope.is_some()
             || !search_query.is_empty();
         let sessions_body = if filtered_sessions.is_empty() {
-            let mut empty = EmptyState::new(a, "home-sessions-empty", "No matching sessions")
+            let title = if self.home_search_request.is_some() {
+                "Searching session history…"
+            } else if self.home_search_failed {
+                "Could not search older sessions"
+            } else {
+                "No matching sessions"
+            };
+            let mut empty = EmptyState::new(a, "home-sessions-empty", title)
                 .size(EmptyStateSize::Small)
                 .description(if has_filters {
                     "Clear the active search query, project scope, or drilldown filter, or start a new session."
@@ -1542,6 +1541,12 @@ impl RedcodeDesktop {
             }))
             .when(is_session_id_query, |row| {
                 row.child(Badge::new(a, "home-search-id-badge", "Session ID").tone(Tone::Info))
+            })
+            .when(self.home_search_request.is_some(), |row| {
+                row.child(Badge::new(a, "home-search-pending", "Searching…").tone(Tone::Info))
+            })
+            .when(self.home_search_failed, |row| {
+                row.child(Badge::new(a, "home-search-offline", "Local results only").tone(Tone::Warning))
             })
             .when(!search_query.is_empty(), |row| {
                 row.child(icon_button(

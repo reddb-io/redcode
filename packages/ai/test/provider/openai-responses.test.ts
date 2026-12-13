@@ -2240,7 +2240,7 @@ describe("OpenAI Responses route", () => {
     }),
   )
 
-  it.effect("preserves standard refusal content as ordinary assistant text", () =>
+  it.effect("preserves refusal text for history and reports a filtered response", () =>
     Effect.gen(function* () {
       const response = yield* LLMClient.generate(request).pipe(
         Effect.provide(
@@ -2303,7 +2303,7 @@ describe("OpenAI Responses route", () => {
       )
 
       expect(response.text).toBe("I can't help with that.")
-      expect(response.finishReason).toEqual({ normalized: "stop", raw: undefined })
+      expect(response.finishReason).toEqual({ normalized: "content-filter", raw: undefined })
       expect(response.message.content).toEqual([
         {
           type: "text",

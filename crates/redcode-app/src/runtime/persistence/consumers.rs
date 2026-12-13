@@ -656,23 +656,23 @@ mod tests {
     }
 
     #[test]
-    fn language_preserves_runtime_defaults_and_normalizes_unsupported_locales_to_english() {
+    fn language_ignores_legacy_defaults_and_non_english_locales() {
         assert_eq!(
             decode_language(&json!({}), "fr"),
             LanguageStoreState {
-                locale: "fr".to_owned()
+                locale: "en".to_owned()
             }
         );
         assert_eq!(
             decode_language(&json!({ "locale": null }), "fr"),
             LanguageStoreState {
-                locale: "fr".to_owned()
+                locale: "en".to_owned()
             }
         );
         assert_eq!(
             decode_language(&json!({ "locale": 42 }), "fr"),
             LanguageStoreState {
-                locale: "fr".to_owned()
+                locale: "en".to_owned()
             }
         );
         assert_eq!(
@@ -684,7 +684,7 @@ mod tests {
         assert_eq!(
             decode_language(&json!({ "locale": "ar" }), "fr"),
             LanguageStoreState {
-                locale: "ar".to_owned()
+                locale: "en".to_owned()
             }
         );
     }

@@ -103,16 +103,6 @@ pub const CLIENT_SETTINGS: &[SettingsCatalogEntry<SettingsRootTab>] = &[
     },
     SettingsCatalogEntry {
         tab: SettingsRootTab::General,
-        label: "settings.general.row.language.title",
-        target: Some("settings-language"),
-        keywords: None,
-        description: None,
-        section: None,
-        subtab: None,
-        available: None,
-    },
-    SettingsCatalogEntry {
-        tab: SettingsRootTab::General,
         label: "settings.general.row.quitOptions.title",
         target: Some("settings-quit-options"),
         available: Some(SettingsSearchAvailability::Desktop),
@@ -587,7 +577,7 @@ mod tests {
 
     #[test]
     fn catalog_counts_and_platform_guards_match_source() {
-        assert_eq!(CLIENT_SETTINGS.len(), 32);
+        assert_eq!(CLIENT_SETTINGS.len(), 31);
         assert_eq!(SERVER_SETTINGS.len(), 13);
         assert_eq!(PROJECT_SETTINGS.len(), 9);
 

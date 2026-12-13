@@ -1587,7 +1587,7 @@ impl RedcodeDesktop {
             .flex_col()
             .gap(s.gap_md())
             .child(
-                PageHeading::new(a, "External Agent Harnesses (Claude, Codex, ACP)")
+                PageHeading::new(a, "External Agents · Antigravity, Claude, Codex and ACP")
                     .eyebrow("EXECUTION")
                     .description(
                         "Probe providers, verify authentication, and control active harness runs.",
@@ -1922,6 +1922,73 @@ impl RedcodeDesktop {
 
         if let Some((ref run_id, ref val)) = self.harness_inspected_run {
             let rid_send = run_id.clone();
+            let rid_steer = run_id.clone();
+            let rid_refresh = run_id.clone();
+            let state = val["run"]["state"].as_str().unwrap_or("unknown");
+            let busy = matches!(state, "running" | "waiting");
+            let mut actions = div().flex().flex_wrap().items_center().gap(s.gap_sm())
+                .child(Text::new(a, format!("{} · {} queued", state, val["run"]["queued"].as_u64().unwrap_or_default())))
+                .child(Button::new(a, "run-refresh", "Refresh").size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, w, cx| app.inspect_harness_run_action(rid_refresh.clone(), w, cx))));
+            if matches!(state, "interrupted" | "failed") && val["run"]["nativeID"].is_string()
+                && val["run"]["capabilities"]["resume"] == true {
+                let rid = run_id.clone();
+                actions = actions.child(Button::new(a, "run-resume", "Resume").size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, w, cx| app.respond_harness_action(rid.clone(), None, w, cx))));
+            }
+            let mut requests = div().flex().flex_col().gap(s.gap_sm());
+            let mut tasks = div().flex().flex_col().gap(s.gap_sm());
+            let agents = val["tasks"].as_array().into_iter().flatten().filter(|t| t["kind"] == "agent");
+            for (idx, task) in agents.enumerate() {
+                if idx == 0 { tasks = tasks.child(Eyebrow::new(a, "Subagents")); }
+                let status = task["status"].as_str().unwrap_or("unknown");
+                let title = sanitize_text(task["title"].as_str().unwrap_or("Agent"));
+                tasks = tasks.child(Text::new(a, format!("{title} · {status}")));
+                if let Some(output) = task["output"].as_str().filter(|s| !s.is_empty()) {
+                    tasks = tasks.child(Text::new(a, truncate_chars(&sanitize_text(output), 400)).role(TextRole::Caption));
+                }
+            }
+            if let Some(detail) = val["run"]["detail"].as_str() {
+                tasks = tasks.child(Text::new(a, sanitize_text(detail)).role(TextRole::Caption));
+            }
+            if let Some(events) = val["events"].as_array() {
+                for event in events.iter().rev().filter(|v| matches!(v["kind"].as_str(), Some("input" | "text" | "error"))).take(6).collect::<Vec<_>>().into_iter().rev() {
+                    let kind = event["kind"].as_str().unwrap_or_default();
+                    let text = sanitize_text(event["text"].as_str().unwrap_or_default());
+                    tasks = tasks.child(Text::new(a, format!("{kind} · {}", truncate_chars(&text, 1200))));
+                }
+            }
+            for (index, request) in val["requests"].as_array().into_iter().flatten().enumerate() {
+                let Some(id) = request["id"].as_str() else { continue; };
+                let mut row = div().flex().flex_wrap().gap(s.gap_sm());
+                let mut choices = vec![("Decline".to_owned(), serde_json::json!({"request":id,"allow":false,"answers":{}}))];
+                requests = requests.child(Text::new(a, sanitize_text(request["title"].as_str().unwrap_or("Request"))))
+                    .child(Text::new(a, sanitize_text(request["detail"].as_str().unwrap_or(""))).role(TextRole::Caption));
+                match request["kind"].as_str() {
+                    Some("permission" | "plan") => choices.push(("Allow once".into(), serde_json::json!({"request":id,"allow":true,"answers":{}}))),
+                    Some("question") => {
+                        let questions = request["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+                        if let [q] = questions && let Some(key) = q["id"].as_str() {
+                            requests = requests.child(Text::new(a, sanitize_text(q["text"].as_str().unwrap_or(""))));
+                            for opt in q["options"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                                choices.push((opt.into(), serde_json::json!({"request":id,"allow":true,"answers":{(key):opt}})));
+                            }
+                        }
+                        if choices.len() == 1 {
+                            requests = requests.child(Text::new(a, "Open the web client to answer this form."));
+                        }
+                    }
+                    _ => {}
+                }
+                for (i, (label, payload)) in choices.into_iter().enumerate() {
+                    let rid = run_id.clone();
+                    row = row.child(Button::new(a, SharedString::from(format!("hrun-choice-{index}-{i}")), label)
+                        .size(ControlSize::Sm).on_click(cx.listener(move |app, _, w, cx| {
+                            app.respond_harness_action(rid.clone(), Some(payload.clone()), w, cx);
+                        })));
+                }
+                requests = requests.child(row);
+            }
             root = root.child(
                 Card::new(a)
                     .child(
@@ -1935,12 +2002,16 @@ impl RedcodeDesktop {
                                     .variant(ButtonVariant::Ghost)
                                     .size(ControlSize::Sm)
                                     .on_click(cx.listener(|app, _, _, cx| {
+                                        app.harness_control.revision += 1;
                                         app.harness_inspected_run = None;
                                         cx.notify();
                                     })),
                             ),
                     )
-                    .child(
+                    .child(actions)
+                    .child(tasks)
+                    .child(requests)
+                    .when(busy || state == "ready", |card| card.child(
                         div()
                             .flex()
                             .items_center()
@@ -1951,18 +2022,23 @@ impl RedcodeDesktop {
                                 "Follow-up prompt",
                             )))
                             .child(
-                                Button::new(a, "btn-hrun-followup-send", "Send Follow-Up")
+                                Button::new(a, "btn-hrun-followup-send", if busy { "Queue" } else { "Send" })
                                     .variant(ButtonVariant::Primary)
                                     .size(ControlSize::Sm)
                                     .on_click(cx.listener(move |app, _, window, cx| {
                                         app.prompt_harness_run_action(
-                                            rid_send.clone(),
+                                            rid_send.clone(), false,
                                             window,
                                             cx,
                                         );
                                     })),
-                            ),
-                    )
+                            ).when(crate::harness_control::can_steer(val), |row| row.child(
+                                Button::new(a, "hrun-steer", "Steer").size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, w, cx| {
+                                        app.prompt_harness_run_action(rid_steer.clone(), true, w, cx);
+                                    })),
+                            )),
+                    ))
                     .child(
                         CodeBlock::new(a, "hrun-insp-json", sanitize_json_pretty(val, 4000))
                             .language("json"),

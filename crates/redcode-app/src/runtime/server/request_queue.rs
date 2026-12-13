@@ -727,7 +727,7 @@ mod tests {
         assert!(h.logs.lock().unwrap().is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn logs_what_is_in_flight_and_queued_once_per_burst_after_requests_stall() {
         let h = setup(None, None, Some(5.0), None, None);
         let _r1 = tokio::spawn(

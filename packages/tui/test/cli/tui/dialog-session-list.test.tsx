@@ -27,6 +27,7 @@ test("scopes sessions to the active location and prioritizes sessions needing in
   const active = "/tmp/opencode/project-b"
   const events = createEventStream()
   const requestedProjects: string[] = []
+  const searches: string[] = []
   const calls = createFetch((url) => {
     if (url.pathname === "/api/location") {
       const directory = url.searchParams.get("location[directory]") ?? process.cwd()
@@ -39,6 +40,11 @@ test("scopes sessions to the active location and prioritizes sessions needing in
     if (parentID && parentID !== "null") return json({ data: [], cursor: {} })
     const project = url.searchParams.get("project") ?? ""
     requestedProjects.push(project)
+    const search = url.searchParams.get("search")
+    if (search) {
+      searches.push(search)
+      return json({ data: [], cursor: {} })
+    }
     return json({
       data: [
         {
@@ -158,6 +164,13 @@ test("scopes sessions to the active location and prioritizes sessions needing in
       (value) => value.includes("Project B session") && !value.includes("Needs input"),
     )
     expect(answered).not.toContain("? Project B session")
+    await app.mockInput.typeText("session active")
+    const filtered = await app.waitForFrame(
+      (value) => searches.includes("session active") && value.includes("Active session"),
+      { maxPasses: 150 },
+    )
+    expect(filtered).not.toContain("Project B session")
+    expect(filtered).not.toContain("Recent session")
   } finally {
     app.renderer.destroy()
     await storage.flush()

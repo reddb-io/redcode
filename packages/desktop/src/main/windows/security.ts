@@ -2,6 +2,7 @@ import type { BrowserWindow } from "electron"
 import { SidecarCredentials } from "../service/sidecar-credentials"
 import { addRendererHeaders, hasHeader, upsertHeader } from "./headers"
 import { isRendererUrl } from "./scheme"
+import { threadRoute } from "../../shared/thread-window"
 import { allowsAudioCapture } from "./media-permission"
 
 const rendererPermissions = new Set(["clipboard-sanitized-write", "notifications"])
@@ -38,9 +39,14 @@ export function allowRendererPermissions(win: BrowserWindow) {
   })
 }
 
-export function wireNavigationPolicy(win: BrowserWindow, openExternalURL: (url: string) => unknown) {
+export function wireNavigationPolicy(win: BrowserWindow, openExternalURL: (url: string) => unknown, openThread: (route: string) => void) {
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (!isRendererUrl(url)) openExternalURL(url)
+    else if (isRendererUrl(win.webContents.getURL(), true)) {
+      const target = new URL(url)
+      const route = threadRoute(target.hash)
+      if (route && target.pathname === "/index.html" && !target.search) openThread(route)
+    }
 
     return { action: "deny" }
   })

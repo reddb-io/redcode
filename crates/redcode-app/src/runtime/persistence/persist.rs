@@ -367,7 +367,7 @@ mod tests {
     static GLOBAL_FLUSH_LOCK: LazyLock<tokio::sync::Mutex<()>> =
         LazyLock::new(|| tokio::sync::Mutex::new(()));
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn marks_the_store_dirty_on_set_and_writes_once_after_the_delay() {
         let _guard = GLOBAL_FLUSH_LOCK.lock().await;
         let h = setup(None, Some(15), None);
@@ -377,7 +377,8 @@ mod tests {
         assert_eq!(h.store.lock().unwrap().count, 2);
         assert!(h.writes.lock().unwrap().is_empty());
         wait_ms(45).await;
-        assert_eq!(*h.writes.lock().unwrap(), vec![json_state(2, "a")]);
+        let writes = h.writes.lock().unwrap().clone();
+        assert_eq!(writes, vec![json_state(2, "a")]);
         drop(h);
     }
 
