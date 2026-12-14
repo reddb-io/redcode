@@ -12,14 +12,13 @@ pub mod specs;
 mod tokens;
 
 pub use design_system::{
-    BrandAssets, DESIGN_SYSTEM_SCHEMA_VERSION, DesignSystemBundle, DesignSystemError,
+    BrandAssets, DESIGN_SYSTEM_SCHEMA_VERSION, DesignSystemBundle, DesignSystemError, ThemeDirection,
     DesignSystemSource, WorkspaceColors,
 };
 /// GPUI and GPUI Kit types at the version used by this crate.
 pub use gpui_kit as gpui;
 pub use tokens::{Color, Density, MotionLevel, MotionSpec, Palette, Scheme, SeriesRole, Spacing, SpatialRoles};
 
-use self::{design_system::WorkspaceRoles, tokens::Tokens};
 use gpui_kit::component::{
     Icon, Selectable, Sizable, Size, WindowExt,
     button::{Button, ButtonRounded, ButtonVariants},
@@ -47,6 +46,7 @@ const BUNDLED_ICONS: &[(&str, &[u8])] = &[
     ("reddb/icons/code.svg", include_bytes!("../assets/icons/code.svg")),
     ("reddb/icons/database.svg", include_bytes!("../assets/icons/database.svg")),
     ("reddb/icons/eye.svg", include_bytes!("../assets/icons/eye.svg")),
+    ("reddb/icons/loader.svg", include_bytes!("../assets/icons/loader.svg")),
     ("reddb/icons/pencil.svg", include_bytes!("../assets/icons/pencil.svg")),
     ("reddb/icons/play.svg", include_bytes!("../assets/icons/play.svg")),
     ("reddb/icons/plug.svg", include_bytes!("../assets/icons/plug.svg")),
@@ -55,7 +55,7 @@ const BUNDLED_ICONS: &[(&str, &[u8])] = &[
 ];
 
 /// Zero-allocation static `AssetSource` serving the RedDB Design System's bundled
-/// icons (`reddb/icons/*.svg`) and delegating all other paths to `gpui_kit::assets::Assets`.
+/// icons (`reddb/icons/*.svg`) and delegating other paths to GPUI Kit on desktop.
 ///
 /// Always prefer registering `reddb_design_system_gpui::Assets` (or wrapping your own
 /// application icons with [`Assets::with_custom`]) over `Icon::default().data(bytes)`,
@@ -76,14 +76,22 @@ impl AssetSource for Assets {
         if let Some((_, bytes)) = BUNDLED_ICONS.iter().find(|(key, _)| *key == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
+        // The kit's web fallback fetches loose icons over HTTP. The guide is a
+        // self-contained build. Additional assets can still be supplied via with_custom.
+        #[cfg(target_family = "wasm")]
+        return Ok(None);
+        #[cfg(not(target_family = "wasm"))]
         gpui::assets::Assets.load(path)
     }
 
     fn list(&self, path: &str) -> GpuiResult<Vec<SharedString>> {
-        let mut out: Vec<SharedString> = BUNDLED_ICONS
+        let out: Vec<SharedString> = BUNDLED_ICONS
             .iter()
             .filter_map(|(key, _)| key.starts_with(path).then(|| SharedString::from(*key)))
             .collect();
+        #[cfg(not(target_family = "wasm"))]
+        let mut out = out;
+        #[cfg(not(target_family = "wasm"))]
         if let Ok(mut kit) = gpui::assets::Assets.list(path) {
             out.append(&mut kit);
         }
@@ -131,12 +139,21 @@ pub fn run(initial_scheme: Scheme, launch: impl FnOnce(&mut App, Appearance) + '
 
 struct DesignSystem {
     scheme: Cell<Scheme>,
-    source: DesignSystemSource,
-    tokens: Tokens,
-    workspace: WorkspaceRoles,
-    light: Rc<ThemeConfig>,
-    dark: Rc<ThemeConfig>,
+    direction: Cell<ThemeDirection>,
+    primary: design_system::ThemeProjection,
+    alternate: Option<design_system::ThemeProjection>,
     marks: [Arc<Image>; 2],
+}
+
+// Retained controls and regional Appearance clones share the same selector.
+// Both projections live for the whole application, including across a repaint.
+impl std::ops::Deref for DesignSystem {
+    type Target = design_system::ThemeProjection;
+    fn deref(&self) -> &Self::Target {
+        self.alternate.as_ref()
+            .filter(|theme| theme.source.direction == self.direction.get())
+            .unwrap_or(&self.primary)
+    }
 }
 
 struct InstalledAppearance(Appearance);
@@ -269,22 +286,14 @@ impl Appearance {
         if cx.try_global::<InstalledAppearance>().is_some() {
             return Err(DesignSystemError::AlreadyInstalled);
         }
-        let DesignSystemBundle {
-            source,
-            tokens,
-            themes: [light, dark],
-            workspace,
-            brand,
-        } = bundle;
+        let DesignSystemBundle { primary, alternate, brand } = bundle;
         let marks = brand.install(cx)?;
         gpui_kit::init(cx);
         let system = Rc::new(DesignSystem {
             scheme: Cell::new(initial_scheme),
-            source,
-            tokens,
-            workspace,
-            light: Rc::new(light),
-            dark: Rc::new(dark),
+            direction: Cell::new(primary.source.direction),
+            primary,
+            alternate,
             marks,
         });
         let appearance = Self {
@@ -305,6 +314,27 @@ impl Appearance {
         &self.system.source
     }
 
+    /// The direction selected for all controls in this application.
+    pub fn theme(&self) -> ThemeDirection {
+        self.system.direction.get()
+    }
+
+    /// Switch direction without rebuilding the window or discarding input state.
+    /// A direction excluded from the delivery leaves the active theme unchanged.
+    pub fn set_theme(&self, direction: ThemeDirection, cx: &mut App) -> Result<(), DesignSystemError> {
+        if self.theme() == direction {
+            return Ok(());
+        }
+        if self.system.alternate.is_none() {
+            return Err(DesignSystemError::InvalidContract(
+                format!("{direction:?} was not included in the GPUI delivery"),
+            ));
+        }
+        self.system.direction.set(direction);
+        self.apply_theme(cx);
+        Ok(())
+    }
+
     /// Updates the color scheme of the application and its GPUI Kit controls.
     pub fn set_scheme(&self, scheme: Scheme, cx: &mut App) {
         if self.system.scheme.replace(scheme) != scheme {
@@ -318,8 +348,8 @@ impl Appearance {
 
     fn config(&self) -> &Rc<ThemeConfig> {
         match self.scheme() {
-            Scheme::Light => &self.system.light,
-            Scheme::Dark => &self.system.dark,
+            Scheme::Light => &self.system.themes[0],
+            Scheme::Dark => &self.system.themes[1],
         }
     }
 

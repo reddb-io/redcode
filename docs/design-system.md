@@ -9,7 +9,7 @@ host's density when one is set; otherwise it uses tiny on narrow viewports and
 compact on wider ones. Editable text and toolbar controls retain the DS touch
 floor on devices with a coarse pointer.
 
-Both desktop deliveries pin `v2026.12.34`. Electron uses the official compiled
+Both desktop deliveries pin `v2026.12.35`. Electron uses the official compiled
 React distribution and GPUI uses the source kit. Settings and the migrated shell surfaces consume native
 React controls through canonical Base, App and Data imports. Shared service adapters
 retain the existing router, persistence, server subscriptions and extension owners.

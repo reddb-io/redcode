@@ -1,7 +1,7 @@
 use super::{label_size, roving::RovingFocus};
 use crate::{Appearance, IconName, TextRole};
 use gpui_kit::{
-    AnyElement, App, Axis, BoxShadow, ElementId, InteractiveElement as _, IntoElement,
+    AnyElement, App, Axis, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
     TestSupportExt as _, Window,
     base::{Accordion as KitAccordion, AccordionHeader, AccordionTrigger, Button},
@@ -213,12 +213,7 @@ impl RenderOnce for Accordion {
                         header_style(trigger, appearance)
                             .cursor_pointer()
                             .hover(move |style| style.bg(hover))
-                            .focus_visible(move |style| {
-                                style.shadow(vec![
-                                    BoxShadow::new(px(0.), px(0.), focus_color)
-                                        .spread_radius(px(2.)),
-                                ])
-                            })
+                            .focus_visible(move |style| super::motion::focus_ring(style, focus_color))
                             .child(contents),
                     )
                     .id(heading)

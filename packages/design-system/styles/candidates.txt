@@ -6332,6 +6332,8 @@ pe-[var(--reddb-spatial-control-height-sm)]
 pe-[var(--reddb-spatial-inset-sm)]
 peak/trough
 peer
+peer-[:enabled:hover:checked]:bg-primary-active
+peer-[:enabled:hover:not([aria-invalid=true])]:border-foreground
 peer-active:scale-[var(--reddb-motion-press-scale)]
 peer-aria-invalid:border-feedback-danger-border
 peer-aria-invalid:text-feedback-danger-foreground

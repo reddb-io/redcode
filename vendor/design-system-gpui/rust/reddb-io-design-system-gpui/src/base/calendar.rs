@@ -1,7 +1,7 @@
 use super::{label_size, roving::RovingFocus};
 use crate::{Appearance, IconName, TextRole};
 use gpui_kit::{
-    App, AppContext as _, BoxShadow, ElementId, Entity, FontWeight, InteractiveElement as _,
+    App, AppContext as _, ElementId, Entity, FontWeight, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window,
     base::{
@@ -564,12 +564,7 @@ impl CalendarGrid {
                                             .when(!selected, |button| {
                                                 button.hover(|style| style.bg(palette.hover.gpui()))
                                             })
-                                            .focus_visible(move |style| {
-                                                style.shadow(vec![
-                                                    BoxShadow::new(px(0.), px(0.), focus_color)
-                                                        .spread_radius(px(2.)),
-                                                ])
-                                            })
+                                            .focus_visible(move |style| super::motion::focus_ring(style, focus_color))
                                             .on_click({
                                                 let prevent_deselect = self.prevent_deselect;
                                                 move |_, window, cx| {
@@ -773,11 +768,7 @@ impl CalendarGrid {
                 button
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
-                    .focus_visible(move |style| {
-                        style.shadow(vec![
-                            BoxShadow::new(px(0.), px(0.), focus).spread_radius(px(2.)),
-                        ])
-                    })
+                    .focus_visible(move |style| super::motion::focus_ring(style, focus))
                     .on_click(move |_, _, cx| move_cursor(&memory, month, None, false, cx))
             })
             .child(icon.render(glyph))

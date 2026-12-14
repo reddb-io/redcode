@@ -1,9 +1,10 @@
 use crate::{Appearance, TextRole, tokens::GlyphSpacing};
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    component::{Icon, IconName, Sizable, spinner::Spinner},
-    div, px, relative,
+    Animation, AnimationExt as _, App, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Transformation, Window,
+    component::{Icon, Sizable},
+    div, percentage, px, relative,
 };
 use gpui_kit as gpui;
 
@@ -76,16 +77,21 @@ impl Appearance {
 }
 
 pub(super) fn spinner(a: &Appearance, size: gpui::Pixels, color: gpui::Hsla) -> gpui::AnyElement {
+    // The same quarter arc and track as the web Button. Bundle it here so a
+    // loading control never needs an HTTP fetch for the platform's icons.
+    let icon = Icon::default()
+        .path("reddb/icons/loader.svg")
+        .with_size(size)
+        .text_color(color);
     if a.motion() == crate::MotionLevel::Calm {
-        Icon::new(IconName::Loader)
-            .with_size(size)
-            .text_color(color)
-            .into_any_element()
+        icon.into_any_element()
     } else {
-        Spinner::new()
-            .with_size(size)
-            .color(color)
-            .into_any_element()
+        icon.with_animation(
+            "loader-spin",
+            Animation::new(std::time::Duration::from_secs(1)).repeat(),
+            |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
+        )
+        .into_any_element()
     }
 }
 

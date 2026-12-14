@@ -1,6 +1,6 @@
 {
-  "version": "v2026.12.34",
-  "revision": "f19160670fd6ecee63a6744fd0a02cecdc763399",
+  "version": "v2026.12.35",
+  "revision": "6459b7b9c9ed9ae2f268fab8ca371c9b9293813d",
   "distribution": {
     "format": "compiled",
     "minify": false,
@@ -392,7 +392,7 @@
     "client/kits/base/src/card.variants.js": "f8102d54103b0213cdc54bf2fe7811a847d45128484ca546f74ec127447d1c76",
     "client/kits/base/src/carousel.variants.js": "8edadd8ec061e93538ac3710e8115d3aa70ee990b5c8602b77ecca0c2f98eeaf",
     "client/kits/base/src/celebration.variants.js": "2ec806d63f1be3832055b4328861286c7e8ca3b916e0321ba8445c9219e3cc3d",
-    "client/kits/base/src/checkbox.variants.js": "90b9f810291ccd82b96911c99d18dedb17d0dfee597edbd0b77a58b558244fe4",
+    "client/kits/base/src/checkbox.variants.js": "3cb387cb77c67f2ea1ca98065927dc8428a4bae21e050e645c5d3a0b4b4b357d",
     "client/kits/base/src/code-block.variants.js": "b6ef297b25f2431e980cc4c5f35ce7ef8764d9b821b24c741ea57dd4d122f6de",
     "client/kits/base/src/combobox.variants.js": "68ec6b0ab514c586bbf6ef2cb0073ec4695e77c99ffd6f6fd81b27bf37f4c5fa",
     "client/kits/base/src/composition.variants.js": "c4a381edae68a5cead15f897777c6c4e590d7bd9dc28cc95fa24837e2ee36f76",
@@ -1769,7 +1769,7 @@
     "styles/all.css": "a742e4eba8b4d6a6c624fd035362962d249a812b59bc3f0688a0ad30d0c77bc8",
     "styles/application.css": "a742e4eba8b4d6a6c624fd035362962d249a812b59bc3f0688a0ad30d0c77bc8",
     "styles/base.css": "dea2a397d4f4ffc35ae102d59b1267acdb717d66beff122826cc0210f237474c",
-    "styles/candidates.txt": "8f6fbe4f5648569d875b587af43ee74c8c6bdddbbb8af355d33ebe412c25b87f",
+    "styles/candidates.txt": "4339652bfcfa2216b5015dbcebd5bed6c7e5f67df070571a6eaa14e7c2152fb9",
     "package.json": "58c1817d15b3177df849b67b1e603489c61c5797633af8bfb26c44ee0a207e43",
     "recipe-base.js": "adf1df1ebae48b5653abf87006d916efb6f9415984c5b47951a45c65f4e0ba65",
     "recipe-base.d.ts": "89eba3e1d261e372f6c892a7175af2ae2ef105840cdf6751abaa93b7a72c044b",

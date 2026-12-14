@@ -4,6 +4,7 @@ const choiceBox = [
   "border border-control-edge bg-background",
   "transition-[transform,scale] duration-[var(--reddb-motion-press-duration)] ease-[var(--reddb-easing-spring)] peer-active:scale-[var(--reddb-motion-press-scale)]",
   "peer-checked:border-primary peer-checked:bg-primary",
+  "peer-[:enabled:hover:not([aria-invalid=true])]:border-foreground peer-[:enabled:hover:checked]:bg-primary-active",
   "peer-aria-invalid:border-feedback-danger-border",
   "peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus",
   "forced-colors:hidden"

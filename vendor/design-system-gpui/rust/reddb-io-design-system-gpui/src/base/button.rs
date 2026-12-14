@@ -34,19 +34,17 @@ fn resolve_button_colors(
         (ButtonVariant::Primary, Tone::Neutral) => {
             let bg = p.primary.gpui();
             let fg = p.on_primary.gpui();
-            let hover_bg = bg.opacity(0.88);
+            let hover_bg = p.primary_active.unwrap_or(p.primary).gpui();
             (bg, fg, bg, hover_bg, fg, hover_bg)
         }
         (ButtonVariant::Primary, tone) => {
             let c = feedback::colors(a, tone);
-            let bg = c.foreground.gpui();
-            let fg = p
-                .feedback
-                .as_ref()
-                .map(|fb| fb.on_fill)
+            let bg = c.fill.unwrap_or(c.foreground).gpui();
+            let fg = c.on_fill
+                .or_else(|| p.feedback.as_ref().map(|fb| fb.on_fill))
                 .unwrap_or(p.on_primary)
                 .gpui();
-            let hover_bg = bg.opacity(0.88);
+            let hover_bg = c.fill_active.unwrap_or(c.foreground).gpui();
             (bg, fg, bg, hover_bg, fg, hover_bg)
         }
         (ButtonVariant::Secondary, Tone::Neutral) => {
@@ -196,7 +194,7 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let a = &self.appearance.for_app(cx);
         let s = a.spatial();
         let height = a.control_height(self.size);
@@ -206,13 +204,12 @@ impl RenderOnce for Button {
             ControlSize::Md | ControlSize::Lg => (label_size(a), a.label_glyph()),
         };
         let inactive = self.disabled || self.loading;
-        let tactile = !inactive && a.motion_spec().press_scale < 0.999;
         let focus_color = a.workspace_colors().focus.gpui();
         let (bg, fg, border, hover_bg, hover_fg, hover_border) =
             resolve_button_colors(a, self.variant, self.tone, false);
 
         let mut el = div()
-            .id(self.id)
+            .id(self.id.clone())
             .test_support()
             .role(Role::Button)
             .aria_label(self.label.clone())
@@ -224,11 +221,9 @@ impl RenderOnce for Button {
             .gap(px(glyph.gap))
             .h(height)
             .min_w(s.target_min())
-            .px(inset)
+            // The painted face owns the stroke. Reserve its inset without shrinking the face.
+            .px(inset + px(1.))
             .rounded(a.radius())
-            .border_1()
-            .border_color(border)
-            .bg(bg)
             .text_color(fg)
             .font_family(a.sans_family())
             .text_size(font_size)
@@ -238,32 +233,40 @@ impl RenderOnce for Button {
             .when(inactive, |el| el.opacity(0.5))
             .when(!inactive, |el| {
                 el.cursor_pointer()
-                    .hover(move |style| {
-                        style
-                            .bg(hover_bg)
-                            .text_color(hover_fg)
-                            .border_color(hover_border)
+                    .focus_visible(move |style| {
+                        // Keep the focus border inside the existing horizontal space.
+                        #[cfg(target_family = "wasm")]
+                        let style = style.px(inset - px(1.));
+                        super::motion::focus_ring(style, focus_color)
                     })
-                    .focus_visible(move |style| style.border_color(focus_color))
-                    .when(tactile, |el| el.active(|style| style.top(px(1.))))
             })
             .when_some(self.tooltip, |el, tip| {
                 el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             });
 
+        let (target, motion) = super::motion::control_motion(el, self.id, a, inactive, window, cx);
+        let hot = motion.hovered || motion.pressed;
+        let face = div()
+            .rounded(a.radius())
+            .border_1()
+            .border_color(if hot { hover_border } else { border })
+            .bg(if hot { hover_bg } else { bg });
+        el = target.text_color(if hot { hover_fg } else { fg })
+            .child(motion.face(a, face, self.variant != ButtonVariant::Ghost));
         if !inactive && let Some(handler) = self.on_click {
             el = el
                 .tab_index(0)
                 .on_click(move |event, window, cx| handler(event, window, cx));
         }
 
+        let mut content = div().relative().top(-motion.lift).flex().items_center().gap(px(glyph.gap));
         if self.loading {
-            el = el.child(super::loading_indicator::spinner(a, px(glyph.size), fg));
+            content = content.child(super::loading_indicator::spinner(a, px(glyph.size), fg));
         } else if let Some(icon) = self.icon {
-            el = el.child(icon.with_size(px(glyph.size)));
+            content = content.child(icon.with_size(px(glyph.size) * motion.scale));
         }
 
-        el.child(self.label)
+        el.child(content.child(self.label))
     }
 }
 
@@ -364,7 +367,7 @@ impl IconButton {
 }
 
 impl RenderOnce for IconButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let a = &self.appearance.for_app(cx);
         let s = a.spatial();
         let palette = a.palette();
@@ -375,14 +378,13 @@ impl RenderOnce for IconButton {
             ControlSize::Lg => s.icon_size_lg(),
         };
         let inactive = self.disabled || self.loading;
-        let tactile = !inactive && a.motion_spec().press_scale < 0.999;
         let focus_color = a.workspace_colors().focus.gpui();
         let tip = self.tooltip.unwrap_or_else(|| self.label.clone());
         let (bg, fg, border, hover_bg, hover_fg, hover_border) =
             resolve_button_colors(a, self.variant, self.tone, self.selected);
 
         let mut el = div()
-            .id(self.id)
+            .id(self.id.clone())
             .test_support()
             .role(Role::Button)
             .aria_label(self.label)
@@ -400,24 +402,23 @@ impl RenderOnce for IconButton {
             .h(extent)
             .min_w(extent)
             .rounded(a.radius())
-            .border_1()
-            .border_color(border)
-            .bg(bg)
             .text_color(fg)
             .when(inactive, |el| el.opacity(0.5))
             .when(!inactive, |el| {
                 el.cursor_pointer()
-                    .hover(move |style| {
-                        style
-                            .bg(hover_bg)
-                            .text_color(hover_fg)
-                            .border_color(hover_border)
-                    })
-                    .focus_visible(move |style| style.border_color(focus_color))
-                    .when(tactile, |el| el.active(|style| style.top(px(1.))))
+                    .focus_visible(move |style| super::motion::focus_ring(style, focus_color))
             })
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
 
+        let (target, motion) = super::motion::control_motion(el, self.id, a, inactive, window, cx);
+        let hot = motion.hovered || motion.pressed;
+        let face = div()
+            .rounded(a.radius())
+            .border_1()
+            .border_color(if hot { hover_border } else { border })
+            .bg(if hot { hover_bg } else { bg });
+        el = target.text_color(if hot { hover_fg } else { fg })
+            .child(motion.face(a, face, self.variant != ButtonVariant::Ghost));
         if !inactive && let Some(handler) = self.on_click {
             el = el
                 .tab_index(0)
@@ -427,7 +428,7 @@ impl RenderOnce for IconButton {
         if self.loading {
             el = el.child(super::loading_indicator::spinner(a, glyph_size, fg));
         } else {
-            el = el.child(self.icon.with_size(glyph_size));
+            el = el.child(div().relative().top(-motion.lift).child(self.icon.with_size(glyph_size * motion.scale)));
         }
 
         if let Some(count) = self.badge {

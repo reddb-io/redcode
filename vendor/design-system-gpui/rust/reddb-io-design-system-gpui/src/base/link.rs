@@ -1,7 +1,7 @@
 use super::overlays::overlay;
 use crate::{Appearance, TextRole};
 use gpui_kit::{
-    Anchor, AnyElement, App, BoxShadow, ClickEvent, ElementId, FocusHandle,
+    Anchor, AnyElement, App, ClickEvent, ElementId, FocusHandle,
     InteractiveElement as _, IntoElement, KeyboardButton, ParentElement as _, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
     UnderlineStyle, Window,
@@ -101,9 +101,7 @@ impl Link {
                         if caption {
                             style.text_style().color = Some(ink);
                         }
-                        style.shadow(vec![
-                            BoxShadow::new(px(0.), px(0.), focus).spread_radius(px(2.)),
-                        ])
+                        super::motion::focus_ring(style, focus)
                     })
             })
             .on_click(move |event, window, cx| {

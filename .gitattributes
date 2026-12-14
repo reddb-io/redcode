@@ -5,3 +5,6 @@ packages/core/src/**/*.txt text eol=lf
 packages/core/test/fixture/*.txt text eol=lf
 packages/httpapi-codegen/test/generated/*.ts text eol=lf
 packages/design-system/** text=auto eol=lf
+# Preserve the exact bytes hashed by the GPUI delivery receipt, including the CRLF font license.
+vendor/design-system-gpui/** -text
+vendor/design-system-gpui/**/SpaceGrotesk-OFL.txt whitespace=cr-at-eol,-blank-at-eol

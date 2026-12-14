@@ -12,6 +12,9 @@ pub(crate) fn colors(appearance: &Appearance, tone: Tone) -> FeedbackColors {
     let palette = appearance.palette();
     let measurements = appearance.system.tokens.measure_colors(appearance.scheme());
     let neutral = FeedbackColors {
+        fill: None,
+        fill_active: None,
+        on_fill: None,
         foreground: palette.ink,
         surface: measurements.muted_surface,
         border: measurements.muted_surface,
@@ -34,6 +37,9 @@ pub(crate) fn colors(appearance: &Appearance, tone: Tone) -> FeedbackColors {
         Tone::Danger => (palette.danger, palette.danger_surface),
     };
     FeedbackColors {
+        fill: None,
+        fill_active: None,
+        on_fill: None,
         foreground,
         surface,
         border: palette.border,

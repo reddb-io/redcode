@@ -2,7 +2,7 @@
 
 A crate privada `reddb-io-design-system-gpui` é entregue por `ds-sync` a partir de um pin CalVer de `reddb-io/design-system`. No código Rust, importe `reddb_design_system_gpui`, seguindo a distinção entre nome do pacote e nome da biblioteca usada pelos crates do RedDB.
 
-A entrega contém a projeção nativa do Theme Application, os dois Color Schemes, todas as densidades e os arquivos da Brand do mesmo pin. O código da Product Application escolhe o tema inicial e a densidade de cada região. Os componentes usam GPUI Kit 0.11.0, Rust 1.100 ou posterior e, no Windows, MSVC com Desktop C++ Build Tools, Windows SDK e CMake.
+A entrega inclui por padrão as projeções nativas de Application e Marketing, os dois Color Schemes, todas as densidades e os arquivos da Brand do mesmo pin. O código da Product Application escolhe o tema inicial e a densidade de cada região. Os componentes usam GPUI Kit 0.11.0, Rust 1.100 ou posterior e, no Windows, MSVC com Desktop C++ Build Tools, Windows SDK e CMake.
 
 ## Consumir
 
@@ -14,6 +14,10 @@ reddb-io-design-system-gpui = { path = "vendor/design-system/rust/reddb-io-desig
 ```
 
 > **Performance:** ative sempre `features = ["gpui-fast"]` em aplicações desktop de produção para ligar o cache retido de sub-views e as otimizações de layout/renderização do GPUI Fast.
+
+A escolha de Kit é independente do tema. Sem `styles`, a entrega inclui as duas direções e inicia em Application. Use `styles: ["marketing"]` ou `styles: ["application"]` no manifesto para incluir apenas uma. Pins antigos podem disponibilizar somente Application.
+
+Com as duas projeções, use `appearance.set_theme(ThemeDirection::Marketing, cx)?;` e consulte `appearance.theme()`. A troca vale para as regiões que compartilham a mesma aparência e mantém o esquema, a densidade, o movimento e o estado dos controles. Se o tema não estiver no pacote, a chamada retorna um erro e preserva o tema anterior.
 
 Execute `reddb_design_system_gpui::run` para carregar o tema, as fontes, as marcas e os recursos estáticos (`reddb_design_system_gpui::Assets`) antes de abrir a primeira janela. Se a aplicação tiver ícones SVG próprios, registre-os compondo `Assets::with_custom(MeusIcones)` em `gpui::application().with_assets(...)`.
 

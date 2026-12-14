@@ -358,7 +358,8 @@ impl RenderOnce for Form {
                 }
                 bar = bar.child(cancel).child(save);
             } else {
-                let mut edit = Button::new(a, (base_id, "edit"), "✎ Edit")
+                let mut edit = Button::new(a, (base_id, "edit"), "Edit")
+                    .icon(Icon::default().path("reddb/icons/pencil.svg"))
                     .variant(ButtonVariant::Secondary)
                     .size(ControlSize::Sm);
                 if let Some(handler) = self.on_edit {

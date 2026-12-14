@@ -383,7 +383,7 @@ impl RenderOnce for TraceWaterfall {
         let mut col = div().w_full().flex().flex_col().gap(px(4.));
         for (name, offset_pct, dur_pct, tone) in self.spans {
             let start = offset_pct.clamp(0.0, 1.0);
-            let width = dur_pct.clamp(0.02, 1.0 - start);
+            let width = dur_pct.clamp(0.02, 1.0).min(1.0 - start);
             let c = feedback::colors(a, tone);
             col = col.child(
                 div()

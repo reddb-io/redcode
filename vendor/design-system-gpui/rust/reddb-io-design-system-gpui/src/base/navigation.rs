@@ -1,7 +1,7 @@
 use super::label_size;
 use crate::{Appearance, TextRole};
 use gpui_kit::{
-    AnyElement, App, Axis, BoxShadow, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Axis, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
     TestSupportExt as _, Window,
     base::{
@@ -108,7 +108,7 @@ impl Tabs {
 }
 
 impl RenderOnce for Tabs {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let appearance = &self.appearance.for_app(cx);
         let selected = self
             .value
@@ -157,8 +157,11 @@ impl RenderOnce for Tabs {
                     let value = item.value;
                     tab.on_click(move |_, window, cx| change(&value, window, cx))
                 });
+            let (tab, motion) = super::motion::selection_motion(
+                tab, id.clone(), appearance, disabled, window, cx,
+            );
             list = list.child(
-                nav_control(tab, appearance, item.label.clone(), active, disabled)
+                nav_control_surface(tab, appearance, item.label.clone(), active, disabled, Some(motion))
                     .when(horizontal, |tab| tab.rounded_b(px(0.)).mb(px(-1.)))
                     .when(active, |tab| {
                         let edge = if horizontal {
@@ -379,6 +382,17 @@ pub(super) fn nav_control<
     selected: bool,
     disabled: bool,
 ) -> T {
+    nav_control_surface(control, appearance, label, selected, disabled, None)
+}
+
+fn nav_control_surface<T: Styled + StatefulInteractiveElement + ParentElement + FluentBuilder>(
+    control: T,
+    appearance: &Appearance,
+    label: SharedString,
+    selected: bool,
+    disabled: bool,
+    motion: Option<super::motion::ControlFrame>,
+) -> T {
     let palette = appearance.palette();
     let focus = appearance.workspace_colors().focus.gpui();
     let ink = palette.ink.gpui();
@@ -392,23 +406,20 @@ pub(super) fn nav_control<
         .font_family(appearance.sans_family())
         .text_size(label_size(appearance))
         .text_color(ink)
-        .when(selected, |control| control.bg(palette.selected.gpui()))
+        .when(selected && motion.is_none(), |control| control.bg(palette.selected.gpui()))
+        .when_some(motion, |control, frame| control.child(frame.selection_face(appearance, selected)))
         .when(disabled, |control| {
             control.opacity(0.5).cursor_not_allowed()
         })
         .when(!disabled, |control| {
-            let tactile = appearance.motion_spec().press_scale < 0.999;
+            let tactile = motion.is_none() && appearance.motion_spec().press_scale < 0.999;
             control
                 .cursor_pointer()
                 .when(tactile, |control| control.active(|style| style.top(px(1.))))
-                .when(!selected, |control| {
+                .when(!selected && motion.is_none(), |control| {
                     control.hover(move |style| style.bg(hover))
                 })
-                .focus_visible(move |style| {
-                    style.shadow(vec![
-                        BoxShadow::new(px(0.), px(0.), focus).spread_radius(px(2.)),
-                    ])
-                })
+                .focus_visible(move |style| super::motion::focus_ring(style, focus))
         })
         .child(
             div()

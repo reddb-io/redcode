@@ -1,9 +1,8 @@
 use super::{label_size, roving::RovingFocus};
 use crate::{Appearance, Color, IconName, TextRole};
 use gpui::{
-    Animation, AnimationExt as _, App, Axis, BoxShadow, Div, ElementId, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
-    Styled, Window,
+    App, Axis, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
     base::{
         Checkbox as NativeCheckbox, Radio as NativeRadio, RadioGroup as NativeRadioGroup,
         Switch as NativeSwitch,
@@ -13,7 +12,7 @@ use gpui::{
     px,
 };
 use gpui_kit as gpui;
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
 pub use gpui::base::CheckboxState;
 
@@ -34,6 +33,7 @@ struct ChoiceStyle {
     canvas: Hsla,
     off_track: Hsla,
     primary: Hsla,
+    primary_active: Hsla,
     on_primary: Hsla,
 }
 
@@ -71,6 +71,7 @@ impl ChoiceStyle {
                 .unwrap_or(palette.sunken)
                 .gpui(),
             primary: palette.primary.gpui(),
+            primary_active: palette.primary_active.unwrap_or(palette.primary).gpui(),
             on_primary: palette.on_primary.gpui(),
         }
     }
@@ -95,30 +96,48 @@ impl ChoiceStyle {
         if disabled {
             row.cursor_not_allowed()
         } else {
-            let tactile = appearance.motion_spec().press_scale < 0.999;
-            let row = row.relative().cursor_pointer().focus_visible(|style| {
-                style.shadow(vec![
-                    BoxShadow::new(px(0.), px(0.), self.focus).spread_radius(px(2.)),
-                ])
-            });
-            if tactile {
-                row.active(|style| style.top(px(1.)))
-            } else {
-                row
-            }
+            row.relative()
+                .cursor_pointer()
+                .focus_visible(|style| super::motion::focus_ring(style, self.focus))
         }
     }
 
-    fn indicator(&self, selected: bool, disabled: bool) -> Div {
+    fn slot(&self) -> Div {
         div()
             .flex()
             .items_center()
             .justify_center()
-            .size(self.glyph)
+            .size(self.target)
+            .flex_shrink_0()
+    }
+
+    fn indicator(
+        &self,
+        selected: bool,
+        disabled: bool,
+        motion: super::motion::ControlFrame,
+    ) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(self.glyph * motion.scale)
             .flex_shrink_0()
             .border_1()
-            .border_color(if selected { self.primary } else { self.edge })
-            .bg(if selected { self.primary } else { self.canvas })
+            .border_color(if motion.hovered {
+                self.ink
+            } else if selected {
+                self.primary
+            } else {
+                self.edge
+            })
+            .bg(if selected && motion.hovered {
+                self.primary_active
+            } else if selected {
+                self.primary
+            } else {
+                self.canvas
+            })
             .when(disabled, |indicator| indicator.opacity(0.5))
     }
 }
@@ -169,11 +188,23 @@ impl Checkbox {
 }
 
 impl RenderOnce for Checkbox {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let appearance = self.appearance.for_app(cx);
         let style = ChoiceStyle::new(&appearance);
+        let (control, motion) = super::motion::selection_motion(
+            NativeCheckbox::new(self.id.clone()),
+            self.id,
+            &appearance,
+            self.disabled,
+            window,
+            cx,
+        );
         let indicator = style
-            .indicator(self.state != CheckboxState::Unchecked, self.disabled)
+            .indicator(
+                self.state != CheckboxState::Unchecked,
+                self.disabled,
+                motion,
+            )
             .rounded(style.radius)
             .when(self.state == CheckboxState::Checked, |indicator| {
                 indicator.child(IconName::check(style.glyph * 0.85).text_color(style.on_primary))
@@ -183,7 +214,7 @@ impl RenderOnce for Checkbox {
             });
         style
             .row(
-                NativeCheckbox::new(self.id)
+                control
                     .state(self.state)
                     .disabled(self.disabled)
                     .accessibility_label(self.label.clone())
@@ -193,7 +224,7 @@ impl RenderOnce for Checkbox {
                 &appearance,
                 self.disabled,
             )
-            .child(indicator)
+            .child(style.slot().child(indicator))
             .child(self.label)
     }
 }
@@ -241,7 +272,7 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let appearance = self.appearance.for_app(cx);
         let style = ChoiceStyle::new(&appearance);
         let pad = ((style.track - style.thumb) / 2. - px(1.)).max(px(0.));
@@ -254,44 +285,42 @@ impl RenderOnce for Switch {
         } else {
             style.muted
         });
-        let thumb = if press_ms == 0 {
-            thumb_base.into_any_element()
-        } else {
-            thumb_base
-                .with_animation(
-                    (
-                        self.id.clone(),
-                        if checked { "thumb-on" } else { "thumb-off" },
-                    ),
-                    Animation::new(Duration::from_millis(u64::from(press_ms))),
-                    move |el, progress| {
-                        let remaining = (1.0 - progress).powi(3);
-                        let offset = if checked {
-                            -travel * remaining
-                        } else {
-                            travel * remaining
-                        };
-                        el.relative().left(offset)
-                    },
-                )
-                .into_any_element()
-        };
+        let position = super::motion::switch_position(
+            self.id.clone(),
+            checked,
+            if self.disabled { 0 } else { press_ms },
+            &appearance,
+            window,
+            cx,
+        );
+        let (control, motion) = super::motion::selection_motion(
+            NativeSwitch::new(self.id.clone()),
+            self.id,
+            &appearance,
+            self.disabled,
+            window,
+            cx,
+        );
+        let thumb = thumb_base.relative().left(travel * position);
         let track = div()
             .flex()
             .items_center()
-            .when(self.checked, |track| track.justify_end())
             .flex_shrink_0()
             .h(style.track)
             .w(track_width)
             .px(pad)
             .rounded_full()
             .border_1()
-            .border_color(if self.checked {
+            .border_color(if motion.hovered {
+                style.ink
+            } else if self.checked {
                 style.primary
             } else {
                 style.edge
             })
-            .bg(if self.checked {
+            .bg(if self.checked && motion.hovered {
+                style.primary_active
+            } else if self.checked {
                 style.primary
             } else {
                 style.off_track
@@ -300,7 +329,7 @@ impl RenderOnce for Switch {
             .child(thumb);
         style
             .row(
-                NativeSwitch::new(self.id)
+                control
                     .checked(self.checked)
                     .disabled(self.disabled)
                     .accessibility_label(self.label.clone())
@@ -424,7 +453,16 @@ impl RenderOnce for RadioGroup {
                 let disabled = self.disabled || option.disabled;
                 let checked = selected == Some(option.id);
                 let id = option.id;
-                let radio = NativeRadio::new((self.id.clone(), id.to_string()))
+                let target = ElementId::from((self.id.clone(), id.to_string()));
+                let (radio, motion) = super::motion::selection_motion(
+                    NativeRadio::new(target.clone()),
+                    target,
+                    &appearance,
+                    disabled,
+                    window,
+                    cx,
+                );
+                let radio = radio
                     .set_position(position + 1, total)
                     .checked(checked)
                     .disabled(disabled)
@@ -440,17 +478,21 @@ impl RenderOnce for RadioGroup {
                     });
                 style
                     .row(radio, &appearance, disabled)
-                    .child(style.indicator(checked, disabled).rounded_full().when(
-                        checked,
-                        |indicator| {
-                            indicator.child(
-                                div()
-                                    .size(style.glyph * 0.4)
-                                    .rounded_full()
-                                    .bg(style.on_primary),
-                            )
-                        },
-                    ))
+                    .child(
+                        style.slot().child(
+                            style
+                                .indicator(checked, disabled, motion)
+                                .rounded_full()
+                                .when(checked, |indicator| {
+                                    indicator.child(
+                                        div()
+                                            .size(style.glyph * 0.4)
+                                            .rounded_full()
+                                            .bg(style.on_primary),
+                                    )
+                                }),
+                        ),
+                    )
                     .child(
                         div()
                             .flex()

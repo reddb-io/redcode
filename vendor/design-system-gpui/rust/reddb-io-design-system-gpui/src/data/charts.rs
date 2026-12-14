@@ -853,6 +853,7 @@ pub struct BarChart {
     id: ElementId,
     label: SharedString,
     categories: Vec<BarCategory>,
+    horizontal: bool,
     contiguous: bool,
     size: ChartSize,
     height: Option<Pixels>,
@@ -873,6 +874,7 @@ impl BarChart {
             id: id.into(),
             label: label.into(),
             categories: categories.into_iter().collect(),
+            horizontal: false,
             contiguous: false,
             size: ChartSize::Medium,
             height: None,
@@ -906,6 +908,74 @@ impl BarChart {
     }
 }
 
+impl BarChart {
+    /// Render labeled horizontal comparisons with a shared zero baseline.
+    /// Each row has a distinct categorical role and an always-visible reading.
+    pub fn horizontal(mut self) -> Self {
+        self.horizontal = true;
+        self
+    }
+}
+
+fn horizontal_bars(
+    a: &Appearance,
+    categories: Vec<BarCategory>,
+    range: Range,
+    height: Pixels,
+    fill: bool,
+) -> Div {
+    let gap = a.small_gap();
+    let row_height = a.spacing().row();
+    let zero = range.fraction(0.);
+    let hover = a.palette().hover.gpui();
+    let count = categories.len();
+    let plot = div()
+        .flex()
+        .flex_col()
+        .gap(gap)
+        .justify_center()
+        .children(categories.into_iter().enumerate().map(|(index, category)| {
+            let value = category.value.map_or_else(|| "—".into(), super::plot::number);
+            let end = category.value.map_or(zero, |v| range.fraction(v));
+            let series = SeriesRole::CATEGORICAL;
+            let color = a.series_color(series[index % series.len()]).gpui();
+            div()
+                .id(("category", index))
+                .test_support()
+                .role(Role::Group)
+                .aria_label(format!("{}, {value}", category.label))
+                .flex()
+                .items_center()
+                .h(row_height)
+                .gap(gap)
+                .px(gap)
+                .rounded(a.radius())
+                .hover(move |style| style.bg(hover))
+                .child(
+                    a.text(TextRole::Caption)
+                        .w(relative(0.16))
+                        .truncate()
+                        .child(category.label),
+                )
+                .child(
+                    div().flex_1().min_w_0().relative().h(row_height - gap)
+                        .bg(a.palette().sunken.gpui())
+                        .child(div().absolute().h_full()
+                            .left(relative(zero.min(end)))
+                            .w(relative((end - zero).abs()))
+                            .bg(color)),
+                )
+                .child(
+                    a.text(TextRole::Body)
+                        .w(relative(0.18))
+                        .text_right()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(value),
+                )
+        }));
+    plot_height(plot, height.max((row_height + gap) * count as f32), fill)
+}
+
 impl RenderOnce for BarChart {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let a = &self.appearance.with_density_typography();
@@ -914,6 +984,11 @@ impl RenderOnce for BarChart {
             Range::from_values(self.categories.iter().filter_map(|category| category.value));
         let title = plot_title(a, self.label.clone());
         let chart = figure(a, self.id, self.label, readings, self.fill_height).child(title);
+        if self.horizontal && let Some(range) = readings {
+            return chart.child(horizontal_bars(
+                a, self.categories, range.include_zero(), height, self.fill_height,
+            ));
+        }
         let labels = div()
             .flex()
             .children(self.categories.iter().enumerate().map(|(index, category)| {

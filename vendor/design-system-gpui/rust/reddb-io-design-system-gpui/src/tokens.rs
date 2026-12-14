@@ -119,6 +119,7 @@ pub struct Palette {
     pub hover: Color,
     pub selected: Color,
     pub primary: Color,
+    pub(crate) primary_active: Option<Color>,
     pub on_primary: Color,
     pub success: Color,
     pub success_surface: Color,
@@ -138,6 +139,9 @@ pub(crate) struct IconActionColors {
 
 #[derive(Clone, Copy, Deserialize)]
 pub(crate) struct FeedbackColors {
+    pub fill: Option<Color>,
+    pub fill_active: Option<Color>,
+    pub on_fill: Option<Color>,
     pub foreground: Color,
     pub surface: Color,
     pub border: Color,
@@ -440,6 +444,9 @@ pub(crate) struct Tokens {
     spacing: Densities<Spacing>,
     spatial_roles: Option<Densities<SpatialRoles>>,
     motion: Option<Motions>,
+    pub(crate) press_easing: Option<[f32; 4]>,
+    pub(crate) sheen_easing: Option<[f32; 4]>,
+    pub(crate) sheen_duration_ms: Option<u32>,
     choice_spacing: Option<Densities<ChoiceSpacing>>,
     loading_icons: Option<Densities<[f32; 3]>>,
     content_control_heights: Option<Densities<ContentControlHeights>>,
@@ -675,7 +682,7 @@ mod tests {
 
     #[test]
     fn legacy_motion_defaults_match_the_bundled_specifications() {
-        let tokens = DesignSystemBundle::bundled().tokens;
+        let tokens = DesignSystemBundle::bundled().primary.tokens;
         let motion = tokens.motion.as_ref().expect("bundled motion specifications");
         for level in MotionLevel::ALL {
             assert_eq!(motion.get(level), MotionSpec::default_for(level), "{level:?}");
@@ -691,13 +698,17 @@ mod tests {
     }
 
     #[test]
-    fn exports_both_gpui_themes_with_the_expected_application_palette() {
-        let bundle = DesignSystemBundle::bundled();
+    fn exports_both_schemes_with_the_requested_palette() {
+        let bundle = DesignSystemBundle::bundled().primary;
         let tokens = bundle.tokens;
         assert!(!bundle.themes[0].mode.is_dark());
         assert!(bundle.themes[1].mode.is_dark());
-        assert_eq!(tokens.palette(Scheme::Light).canvas.0, 0xffffffff);
-        assert_eq!(tokens.palette(Scheme::Dark).canvas.0, 0x12141bff);
+        let (light, dark) = match bundle.source.direction {
+            crate::ThemeDirection::Application => (0xffffffff, 0x12141bff),
+            crate::ThemeDirection::Marketing => (0xf4f5f7ff, 0x07080aff),
+        };
+        assert_eq!(tokens.palette(Scheme::Light).canvas.0, light);
+        assert_eq!(tokens.palette(Scheme::Dark).canvas.0, dark);
         assert_eq!(
             tokens.palette(Scheme::Light).primary.0,
             tokens.palette(Scheme::Dark).primary.0
@@ -706,7 +717,7 @@ mod tests {
 
     #[test]
     fn all_four_local_densities_resolve_to_distinct_tokenized_geometry() {
-        let tokens = DesignSystemBundle::bundled().tokens;
+        let tokens = DesignSystemBundle::bundled().primary.tokens;
         assert_eq!(
             Density::ALL.map(|density| tokens.spacing(density).row),
             [24., 28., 32., 40.]

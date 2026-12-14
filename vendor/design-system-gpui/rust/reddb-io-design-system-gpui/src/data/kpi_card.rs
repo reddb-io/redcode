@@ -1,5 +1,5 @@
 use super::{Sparkline, plot::number};
-use crate::{Appearance, Color, TextRole};
+use crate::{Appearance, Color, TextRole, base::{Tone, feedback}};
 use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
@@ -28,6 +28,7 @@ pub struct KpiCard {
     description: Option<SharedString>,
     sparkline: Option<Sparkline>,
     action: Option<AnyElement>,
+    tone: Tone,
     compact: bool,
     progress: Option<f32>,
 }
@@ -51,9 +52,16 @@ impl KpiCard {
             description: None,
             sparkline: None,
             action: None,
+            tone: Tone::Neutral,
             compact: false,
             progress: None,
         }
+    }
+
+    /// Applies the same semantic surface, border and text roles as the web KPI card.
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.tone = tone;
+        self
     }
 
     /// Switches to a compact wallboard/NOC layout with inline delta and tighter insets.
@@ -109,6 +117,12 @@ impl RenderOnce for KpiCard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let a = &self.appearance.for_app(cx).with_density_typography();
         let palette = a.palette();
+        let (surface, border, label, value) = if self.tone == Tone::Neutral {
+            (palette.raised, palette.border, palette.muted, palette.ink)
+        } else {
+            let colors = feedback::colors(a, self.tone);
+            (colors.surface, colors.border, colors.foreground, colors.foreground)
+        };
         let spacing = a.spacing();
         let gap = a.small_gap();
         let name = format!("{}, {}", self.label, self.value);
@@ -121,7 +135,7 @@ impl RenderOnce for KpiCard {
             .child(
                 a.text(TextRole::Caption)
                     .truncate()
-                    .text_color(palette.muted.gpui())
+                    .text_color(label.gpui())
                     .child(self.label),
             )
             .child(
@@ -129,6 +143,7 @@ impl RenderOnce for KpiCard {
                     .id("kpi-value")
                     .test_support()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(value.gpui())
                     .child(self.value),
             );
         let progress_bar = self.progress.map(|pct| {
@@ -182,8 +197,8 @@ impl RenderOnce for KpiCard {
                 .py(spacing.gap())
                 .gap(gap)
                 .border_1()
-                .border_color(palette.border.gpui())
-                .bg(palette.raised.gpui())
+                .border_color(border.gpui())
+                .bg(surface.gpui())
                 .rounded(a.panel_radius())
                 .flex()
                 .flex_col()

@@ -381,7 +381,7 @@ impl RenderOnce for Gantt {
         }
         for t in self.tasks {
             let start = t.start_pct.clamp(0.0, 1.0);
-            let width = t.duration_pct.clamp(0.02, 1.0 - start);
+            let width = t.duration_pct.clamp(0.02, 1.0).min(1.0 - start);
             let c = feedback::colors(a, t.tone);
             col = col.child(
                 div()

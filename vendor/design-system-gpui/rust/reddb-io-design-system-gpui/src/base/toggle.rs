@@ -1,7 +1,7 @@
 use super::{label_size, roving::RovingFocus};
 use crate::{Appearance, ControlSize, TextRole};
 use gpui_kit::{
-    App, Axis, BoxShadow, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    App, Axis, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window,
     base::{LayoutDirection, LogicalStyledExt as _, Toggle, ToggleGroup as KitToggleGroup},
@@ -62,7 +62,7 @@ impl ToggleButton {
         self
     }
 
-    fn native(self, cx: &App) -> Toggle {
+    fn native(self, window: &mut Window, cx: &mut App) -> Toggle {
         let appearance = &self.appearance.for_app(cx);
         let palette = appearance.palette();
         let focus = appearance.workspace_colors().focus.gpui();
@@ -73,7 +73,10 @@ impl ToggleButton {
         } else {
             label_size(appearance)
         };
-        Toggle::new(self.id)
+        let (button, motion) = super::motion::selection_motion(
+            Toggle::new(self.id.clone()), self.id, appearance, self.disabled, window, cx,
+        );
+        button
             .accessibility_label(self.label.clone())
             .pressed(self.pressed)
             .disabled(self.disabled)
@@ -83,29 +86,16 @@ impl ToggleButton {
             .font_family(appearance.sans_family())
             .text_size(font_size)
             .text_color(ink)
-            .styles(|state| {
-                state
-                    .pressed(|style| style.bg(palette.selected.gpui()).text_color(ink))
-                    .disabled(|style| style.opacity(0.5))
-            })
+            .styles(|state| state.disabled(|style| style.opacity(0.5)))
             .when(!self.disabled, |button| {
-                let hover = palette.hover.gpui();
-                let tactile = appearance.motion_spec().press_scale < 0.999;
                 button
                     .cursor_pointer()
-                    .when(tactile, |button| button.active(|style| style.top(px(1.))))
-                    .when(!self.pressed, |button| {
-                        button.hover(move |style| style.bg(hover))
-                    })
-                    .focus_visible(move |style| {
-                        style.shadow(vec![
-                            BoxShadow::new(px(0.), px(0.), focus).spread_radius(px(2.)),
-                        ])
-                    })
+                    .focus_visible(move |style| super::motion::focus_ring(style, focus))
             })
             .when_some(self.on_change, |button, change| {
                 button.on_change(move |pressed, _, window, cx| change(&pressed, window, cx))
             })
+            .child(motion.selection_face(appearance, self.pressed))
             .child(
                 div()
                     .absolute()
@@ -129,11 +119,11 @@ impl ToggleButton {
 }
 
 impl RenderOnce for ToggleButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let radius = self.appearance.radius();
         let edge = self.appearance.workspace_colors().edge.gpui();
         let canvas = self.appearance.palette().canvas.gpui();
-        self.native(cx)
+        self.native(window, cx)
             .rounded(radius)
             .border_1()
             .border_color(edge)
@@ -307,7 +297,7 @@ impl RenderOnce for ToggleGroup {
                         }
                     })
                 })
-                .native(cx)
+                .native(window, cx)
                 .h(height - px(2.))
                 .flex_shrink_0()
                 .border_color(edge)
