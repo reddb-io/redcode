@@ -135,10 +135,10 @@ fn server() -> (
             let body = if path == "/api/session/ses_root/message" {
                 let (range, next) = if first.contains("cursor=older%2Bpage") {
                     assert!(!first.contains("order="));
-                    (0..20, None)
+                    (0..15, None)
                 } else {
-                    assert!(first.contains("order=desc") && first.contains("limit=10&"));
-                    (20..30, Some("older+page"))
+                    assert!(first.contains("order=desc") && first.contains("limit=15&"));
+                    (15..30, Some("older+page"))
                 };
                 let messages: Vec<_> = range.rev().map(|i| json!({
                     "type":"user","id":format!("msg_{i}"),"text":format!("Row {i}")
@@ -334,7 +334,7 @@ fn has_reply(desktop: &RedcodeDesktop, expected: &str) -> bool {
 }
 
 #[test]
-fn returning_to_a_tab_shows_ten_rows_then_prepends_the_previous_page() {
+fn returning_to_a_recent_tab_shows_fifteen_rows_then_prepends_the_previous_page() {
     let (mut app, handle, entity) = open_headless_desktop();
     let (client, connection, worker) = server();
     app.update_window(handle, |_, window, cx| {
@@ -348,21 +348,21 @@ fn returning_to_a_tab_shows_ten_rows_then_prepends_the_previous_page() {
             desktop.select_session("ses_child".into(), window, cx);
             desktop.select_session("ses_root".into(), window, cx);
             // Before any request can complete, the restored preview belongs to this tab.
-            assert_eq!(desktop.active_session.messages.len(), 10);
-            assert!(matches!(&desktop.active_session.messages[0], SessionMessage::User { id, .. } if id == "msg_20"));
+            assert_eq!(desktop.active_session.messages.len(), 15);
+            assert!(matches!(&desktop.active_session.messages[0], SessionMessage::User { id, .. } if id == "msg_15"));
         });
     }).unwrap();
     app.run_until_parked();
     let stream = connection.recv_timeout(Duration::from_secs(20)).unwrap();
     let started = Instant::now();
-    for page in [10, 30] {
+    for page in [15, 30] {
         loop {
             app.run_until_parked();
             if app.update(|cx| {
                 let desktop = entity.read(cx);
                 !desktop.active_session.loading
                     && desktop.active_session.messages.len() == page
-                    && desktop.older_messages_label().is_some() == (page == 10)
+                    && desktop.older_messages_label().is_some() == (page == 15)
             }) {
                 break;
             }

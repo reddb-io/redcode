@@ -92,6 +92,7 @@ export const api: ElectronAPI = {
   exportDebugLogs: () => invoke("AppExportDebugLogs"),
   setForceFocus: (enabled) => invoke("AppSetForceFocus", { enabled }),
   setKeepAwake: (enabled) => invoke("AppSetKeepAwake", { enabled }),
+  memoryPressure: () => invoke("AppMemoryPressure"),
   recordFatalRendererError: (error) => invoke("AppRecordFatalRendererError", { error }),
   setNativeTranslations: (bundle) => invoke("AppSetNativeTranslations", { value: bundle }),
 }

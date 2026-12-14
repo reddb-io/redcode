@@ -29,6 +29,7 @@ export function createDesktopPlatform(api: ElectronAPI, windowState: DesktopWind
     exportDebugLogs: () => api.exportDebugLogs(),
     setForceFocus: (enabled) => api.setForceFocus(enabled),
     setKeepAwake: (enabled) => api.setKeepAwake(enabled),
+    memoryPressure: () => api.memoryPressure(),
     recordFatalRendererError: (error) => api.recordFatalRendererError(error),
     restart: async () => api.relaunch(),
     quitOptions: () => api.quitOptions(),

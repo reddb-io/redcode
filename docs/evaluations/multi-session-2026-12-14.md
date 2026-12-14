@@ -72,7 +72,7 @@ Every idle interval recorded zero root notifications. Targeting the thread remov
 
 With 24 tabs, streaming used less CPU in all four pairs (about 25% lower median). With 8 tabs, the result split two pairs each way. Private memory was similar. The 24-tab median render duration rose from 12.58 to 13.32 ms, and median return time rose from 49.6 to 63.9 ms. The switch happens before streaming, so it also serves as a check on run-to-run noise. These results support narrower notifications. They do not establish a general latency improvement. Background compilation was especially visible in tail latency during the paired series.
 
-## Suspended conversation history
+## Suspended conversation history in 0.94.1
 
 A tab switch changes the amount of history held by the client. It does not delete server history or stop the agent. Fresh conversations request the normal page (20 messages, or 40 with compact detail). Background previews hold the last ten messages. This is a count of message records, so a user prompt and an assistant reply usually occupy two slots.
 
@@ -82,7 +82,7 @@ A tab switch changes the amount of history held by the client. It does not delet
 
 ### Store retention measurement
 
-Run `bun script/bench-suspended-history.ts` from `packages/client`. This standalone fixture loads 200 synthetic sessions with 100 messages each, keeps one active and suspends the other 199. It samples the same JavaScriptCore heap after garbage collection at each stage.
+Run `bun script/bench-suspended-history.ts` from `packages/client` at tag `v0.94.1` to reproduce the fixed limit. This standalone fixture loads 200 synthetic sessions with 100 messages each, keeps one active and suspends the other 199. It samples the same JavaScriptCore heap after garbage collection at each stage.
 
 | Run | Empty heap, bytes | All 20,000 messages, bytes | 2,090 retained messages, bytes | Difference, MiB |
 | ---: | ---: | ---: | ---: | ---: |
@@ -104,6 +104,39 @@ The production Chromium tab-switch benchmark used long markdown and the review p
 | History requests during switch | 0 | 0 |
 
 The heap fell in every pair, by about 12.73 MiB at the median. The stable destination split two pairs each way. Treat this as a memory improvement. The results do not establish a speedup. The measurements use CDP heap counters in the shared production renderer. They exclude Electron's main process, graphics memory and other processes.
+
+## Adaptive history after 0.94.1
+
+Electron and GPUI keep the selected conversation at its current depth. Each inactive tab ages independently from the moment the user leaves it. Switching back does not restore rows that have already been discarded.
+
+| Condition | Delivered messages per inactive tab | Total rows in the 200-tab fixture |
+| --- | ---: | ---: |
+| Under 5 minutes | 15 | 3,085 |
+| 5 to under 30 minutes | 10 | 2,090 |
+| 30 minutes or longer | 3 | 697 |
+| Available system RAM at or below 10% | 0 | 100 |
+
+The totals include 100 messages in the active tab and exclude pending inputs. Both clients check age on return and run one maintenance loop per window at 30-second intervals while previews are retained. The Electron main process sends only a pressure flag. GPUI samples system RAM off the UI thread. Without a desktop memory reading, the web client uses age alone. The 5-minute window and 10% threshold are initial tuning choices.
+
+Pressure clears delivered previews without closing tabs, discarding drafts, cancelling requests to agents or deleting server history. A tab with an evicted preview fetches a normal page when selected again. Recovery of available RAM alone does not repopulate background tabs. The Electron store keeps pending inputs and unacknowledged submissions separate from the delivered quota. GPUI keeps composer state outside the preview and synchronizes inbox state on selection.
+
+### Store measurements
+
+Run `bun script/bench-suspended-history.ts` from `packages/client`. Across three runs, the median JavaScriptCore heap after garbage collection was 41,285,710 bytes with 20,000 loaded messages, 17,120,156 bytes with recent previews, and 12,975,820 bytes after simulated memory pressure. The empty store measured 12,385,865 bytes. The two intermediate row totals in the table are calculated from the limits tested with controlled time. The benchmark does not measure desktop process memory.
+
+The recent window retains 995 more rows than the fixed limit in 0.94.1. Once all inactive tabs reach 30 minutes, the same fixture holds 1,393 fewer rows than the fixed limit.
+
+### Switching in the production renderer
+
+The Chromium tab-switch benchmark ran once per scenario on each build using the same pair of 400-message conversations. Each cell gives milliseconds to first correct content and then to a stable destination.
+
+| Switch | Fixed preview in 0.94.1 | Adaptive preview |
+| --- | ---: | ---: |
+| Cold, review closed | 400.2 / 432.3 | 569.2 / 646.3 |
+| Warm, review closed | 115.2 / 163.1 | 147.5 / 231.6 |
+| Warm, review resized | 278.1 / 362.1 | 289.2 / 406.8 |
+
+All three runs were slower after the change. System CPU utilization reached 99% during the second benchmark, including unrelated builds. A single observation per scenario under different loads cannot isolate the effect of rendering five extra rows. Repeat under controlled load before drawing conclusions about latency.
 
 ## Follow-up
 

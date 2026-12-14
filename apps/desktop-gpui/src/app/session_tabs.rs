@@ -247,6 +247,7 @@ impl RedcodeDesktop {
         old.terminals.clear();
         old.context_messages.clear();
         old.fs_file_content = None;
+        self.maintain_previews(window, cx);
         self.review_diff_fingerprint.set(0);
         self.review_diff_state
             .update(cx, |state, cx| state.set_files(Vec::new(), cx));

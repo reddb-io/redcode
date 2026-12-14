@@ -506,8 +506,8 @@ test("returning to a tab reuses its tail and retrieves discarded rows only when 
   await page.mouse.wheel(0, -100_000)
   await expect.poll(() => reads.length).toBe(2)
   // The virtualizer keeps the reader at the boundary while it prepends the older page.
-  await expect(reply(4)).toBeAttached()
-  await expect(reply(5)).toBeInViewport()
+  await expect(reply(2)).toBeAttached()
+  await expect(reply(3)).toBeInViewport()
   await page.mouse.wheel(0, -100_000)
   await expect(reply(0)).toBeInViewport()
   expect(reads).toHaveLength(2)

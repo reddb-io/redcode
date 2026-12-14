@@ -69,6 +69,7 @@ export type ElectronAPI = {
   exportDebugLogs(): Promise<string>
   setForceFocus(enabled: boolean): Promise<void>
   setKeepAwake(enabled: boolean): Promise<void>
+  memoryPressure(): Promise<boolean>
   recordFatalRendererError(error: FatalRendererError): Promise<void>
   setNativeTranslations(bundle: DesktopNativeBundle): Promise<void>
 }

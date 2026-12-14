@@ -121,6 +121,9 @@ type PlatformBase = {
   /** Keep the host awake while active coding agents are running (desktop only) */
   setKeepAwake?(enabled: boolean): Promise<void>
 
+  /** Whether the desktop should release inactive transcript previews. */
+  memoryPressure?(): Promise<boolean>
+
   /** Record a fatal renderer error in platform logs (desktop only) */
   recordFatalRendererError?(error: FatalRendererErrorLog): Promise<void>
 

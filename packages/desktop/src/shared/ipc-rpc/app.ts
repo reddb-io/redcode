@@ -38,6 +38,8 @@ export const AppSetBackgroundColor = Rpc.make("AppSetBackgroundColor", {
 
 export const AppExportDebugLogs = Rpc.make("AppExportDebugLogs", { success: Schema.String })
 
+export const AppMemoryPressure = Rpc.make("AppMemoryPressure", { success: Schema.Boolean })
+
 export const AppSetForceFocus = Rpc.make("AppSetForceFocus", {
   payload: { enabled: Schema.Boolean },
 })
@@ -77,6 +79,7 @@ export const AppRpcs = RpcGroup.make(
   AppExportDebugLogs,
   AppSetForceFocus,
   AppSetKeepAwake,
+  AppMemoryPressure,
   AppRecordFatalRendererError,
   AppSetNativeTranslations,
   AppRelaunch,

@@ -9,6 +9,7 @@ import { createKeepAwake } from "../native/keep-awake"
 import { showCliInstaller } from "../native/install-cli"
 import { DesktopLogging, scoped } from "../native/logging"
 import { createMenu, sendMenuCommand } from "../native/menu"
+import { memoryPressure } from "../native/memory-pressure"
 import { setNativeTranslations } from "../native/translations"
 import { IpcPortHandoff } from "../ipc-transport"
 import { ApplicationLifecycle } from "../lifecycle"
@@ -45,6 +46,7 @@ export const appHandlers = AppRpcs.toLayer(
       AppExportDebugLogs: () => logging.exportDebug,
       AppSetForceFocus: ({ enabled }, context) => promise(() => setForceFocus(sender(handoff, context), enabled)),
       AppSetKeepAwake: ({ enabled }, context) => Effect.sync(() => awake.set(enabled, sender(handoff, context))),
+      AppMemoryPressure: () => Effect.sync(() => memoryPressure(process.getSystemMemoryInfo())),
       AppRecordFatalRendererError: ({ error }) =>
         scoped("renderer", Effect.logError("fatal renderer error", { ...error })),
       AppSetNativeTranslations: ({ value }, context) =>

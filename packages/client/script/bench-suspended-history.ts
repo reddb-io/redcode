@@ -43,9 +43,15 @@ try {
   const loaded = await snapshot()
   for (const id of tabs.slice(1)) message.suspend(id)
   const suspended = await snapshot()
-  if (loaded.rows !== tabs.length * perTab || suspended.rows !== perTab + (tabs.length - 1) * 10)
+  message.rebalance(true)
+  const pressure = await snapshot()
+  if (
+    loaded.rows !== tabs.length * perTab ||
+    suspended.rows !== perTab + (tabs.length - 1) * 15 ||
+    pressure.rows !== perTab
+  )
     throw new Error("Unexpected transcript retention")
-  console.log(JSON.stringify({ tabs: tabs.length, perTab, empty, loaded, suspended }))
+  console.log(JSON.stringify({ tabs: tabs.length, perTab, empty, loaded, suspended, pressure }))
 } finally {
   client.dispose()
 }

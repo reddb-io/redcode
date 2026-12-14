@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createData, type CreateDataInput } from "../src/solid"
 import { OpenCode, type OpenCodeEvent, type SessionInfo } from "../src/promise"
@@ -53,7 +53,7 @@ test("evicts a whole family while preserving metadata and attention", async () =
   }
 })
 
-test("a suspended tab retains ten delivered messages plus its inbox and rebuilds the discarded page on demand", async () => {
+test("suspended history ages from fifteen to ten to three delivered rows and restores the page on demand", async () => {
   const requests: URL[] = []
   const rows = Array.from({ length: 45 }, (_, i) => ({
     id: "msg_" + i,
@@ -76,12 +76,24 @@ test("a suspended tab retains ten delivered messages plus its inbox and rebuilds
     await message.loadMore(id)
     await setup.data.session.pending.sync(id)
     expect(ids()).toHaveLength(41)
+    const now = Date.now()
+    setSystemTime(now)
     message.suspend(id)
+    expect(ids()).toEqual([...rows.slice(-15).map((row) => row.id), "msg_pending"])
+    setSystemTime(now + 5 * 60_000 - 1)
+    expect(message.rebalance(false)).toBe(true)
+    expect(ids()).toHaveLength(16)
+    setSystemTime(now + 5 * 60_000)
+    message.rebalance(false)
     expect(ids()).toEqual([...rows.slice(-10).map((row) => row.id), "msg_pending"])
     expect(message.get(id, "msg_34")).toBeUndefined()
     expect(message.get(id, "msg_35")?.id).toBe("msg_35")
+    setSystemTime(now + 30 * 60_000)
+    message.rebalance(false)
+    expect(ids()).toEqual(["msg_42", "msg_43", "msg_44", "msg_pending"])
     expect(message.trimmed(id)).toBe(true)
     message.resume(id)
+    expect(message.rebalance(false)).toBe(false)
     await message.sync(id)
     expect(requests).toHaveLength(2)
     await message.loadMore(id)
@@ -89,12 +101,54 @@ test("a suspended tab retains ten delivered messages plus its inbox and rebuilds
     expect(requests[2]?.searchParams.get("order")).toBe("desc")
     expect(message.trimmed(id)).toBe(false)
     await message.loadMore(id)
+    expect(ids()[0]).toBe("msg_1")
+    expect(message.more(id)).toBe(true)
+    await message.loadMore(id)
+    expect(requests[4]?.searchParams.get("cursor")).toBe("1")
     expect(ids()).toEqual([...rows.map((row) => row.id), "msg_pending"])
     expect(message.more(id)).toBe(false)
     message.suspend(id)
     setup.emit(enqueued(id, "msg_new"))
     expect(ids().slice(-2)).toEqual(["msg_pending", "msg_new"])
-    expect(ids()).toHaveLength(12)
+    expect(ids()).toHaveLength(17)
+  } finally {
+    setSystemTime()
+    setup.dispose()
+  }
+})
+
+test("pressure drops only suspended history, keeps the inbox and fetches once on return", async () => {
+  let requests = 0
+  const setup = fixture(async (url) => {
+    if (!url.pathname.endsWith("/message")) return
+    requests++
+    return Response.json({
+      data: [{ id: "msg_" + requests, type: "user", text: "Delivered", time: { created: requests } }],
+      cursor: { next: "earlier" },
+    })
+  })
+  const message = setup.data.session.message
+  const id = "ses_child"
+  const ids = () => message.list(id).map((row) => row.id)
+  try {
+    await message.sync(id)
+    await setup.data.session.pending.sync(id)
+    await message.sync("ses_other")
+    message.suspend(id)
+    expect(message.rebalance(true)).toBe(false)
+    expect(ids()).toEqual(["msg_pending"])
+    expect(message.more(id)).toBe(false)
+    expect(message.get(id, "msg_1")).toBeUndefined()
+    expect(message.get("ses_other", "msg_2")).toMatchObject({ text: "Delivered" })
+    setup.emit(enqueued(id, "msg_new"))
+    expect(message.rebalance(false)).toBe(false)
+    expect(ids()).toEqual(["msg_pending", "msg_new"])
+    expect(requests).toBe(2)
+    message.resume(id)
+    await Promise.all([message.sync(id), message.sync(id)])
+    expect(requests).toBe(3)
+    expect(ids()).toEqual(["msg_3", "msg_pending", "msg_new"])
+    expect(message.more(id)).toBe(true)
   } finally {
     setup.dispose()
   }
@@ -129,7 +183,7 @@ test("a page finishing after a quick switch cannot refill the suspended transcri
     message.resume(id)
     release.resolve()
     await pending
-    expect(message.list(id)).toHaveLength(10)
+    expect(message.list(id)).toHaveLength(15)
     expect(message.loading(id)).toBe(false)
     expect(message.trimmed(id)).toBe(true)
   } finally {

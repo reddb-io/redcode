@@ -87,7 +87,8 @@ export type CreateDataInput = {
 
 const messageIDFromEvent = (eventID: string) => eventID.replace(/^evt_/, "msg_")
 const messagePageLimit = 20
-const suspendedMessageLimit = 10
+const recentMessageLimit = 15
+type SuspendedHistory = { since: number; limit: number }
 // Trailing window for event bursts that each ask for the same refetch.
 export const settleMs = 150
 
@@ -433,7 +434,7 @@ export function createData(config: CreateDataInput) {
   // failure does not block the next.
   const sending = new Map<string, Promise<unknown>>()
   const messageLoads = new Map<string, Promise<unknown>>()
-  const suspended = new Set<string>()
+  const suspended = new Map<string, SuspendedHistory>()
   const compacting = new Map<string, { id: string; observed: Set<string>; request: Promise<SessionInboxCompaction> }>()
   onCleanup(() => compacting.clear())
 
@@ -511,13 +512,29 @@ export function createData(config: CreateDataInput) {
     })
   }
 
+  function ageHistory(sessionID: string, preview: SuspendedHistory, now: number, pressure: boolean) {
+    const age = now - preview.since
+    const limit = pressure ? 0 : age >= 30 * 60_000 ? 3 : age >= 5 * 60_000 ? 10 : recentMessageLimit
+    // An evicted preview stays empty until the tab is reopened, even when RAM recovers.
+    if (limit >= preview.limit) return
+    preview.limit = limit
+    trimHistory(sessionID)
+  }
+
   function trimHistory(sessionID: string) {
+    const preview = suspended.get(sessionID)
+    if (!preview) return
+    const { limit } = preview
+    if (limit === 0) {
+      sync.invalidate(`session.message:${sessionID}`)
+      setStore("session", "messageCursor", sessionID, undefined)
+    }
     const rows = store.session.message[sessionID]
-    if (!rows || rows.length <= suspendedMessageLimit) return
+    if (!rows || rows.length <= limit) return
     const pending = new Set((store.session.pending[sessionID] ?? []).map((item) => item.id))
     const local = (item: SessionMessageInfo) => pending.has(item.id) || outbox.has(item.id)
     let start = rows.length
-    let remaining = suspendedMessageLimit
+    let remaining = limit
     while (start > 0 && remaining > 0) {
       start--
       if (!local(rows[start]!)) remaining--
@@ -529,7 +546,7 @@ export function createData(config: CreateDataInput) {
     messageIndex.set(sessionID, new Map(tail.map((item, position) => [item.id, position])))
     // Replace the array itself so the old slots and their reactive indexes can be collected.
     setStore("session", "message", sessionID, tail)
-    setStore("session", "messageCursor", sessionID, null)
+    if (limit > 0) setStore("session", "messageCursor", sessionID, null)
   }
 
   const message = {
@@ -542,7 +559,7 @@ export function createData(config: CreateDataInput) {
             fn((draft[sessionID] ??= []), index(sessionID))
           }),
         )
-        if (suspended.has(sessionID)) trimHistory(sessionID)
+        trimHistory(sessionID)
       })
     },
     append(messages: SessionMessageInfo[], index: Map<string, number>, item: SessionMessageInfo) {
@@ -1940,14 +1957,30 @@ export function createData(config: CreateDataInput) {
       },
       message: {
         suspend(sessionID: string) {
-          suspended.add(sessionID)
+          if (suspended.has(sessionID)) return
+          suspended.set(sessionID, { since: Date.now(), limit: recentMessageLimit })
           messageLoads.delete(sessionID)
           batch(() => {
             setStore("session", "messageLoading", sessionID, false)
             trimHistory(sessionID)
           })
         },
+        rebalance(pressure: boolean) {
+          const now = Date.now()
+          let retained = false
+          batch(() => {
+            for (const [id, preview] of suspended) {
+              ageHistory(id, preview, now, pressure)
+              if (preview.limit > 0) retained = true
+            }
+          })
+          return retained
+        },
         resume(sessionID: string) {
+          const preview = suspended.get(sessionID)
+          if (!preview) return
+          // Timers may have been throttled while the window was hidden.
+          ageHistory(sessionID, preview, Date.now(), false)
           suspended.delete(sessionID)
         },
         trimmed(sessionID: string) {
@@ -2008,7 +2041,7 @@ export function createData(config: CreateDataInput) {
               messageIndex.set(sessionID, new Map(messages.map((message, index) => [message.id, index])))
               setStore("session", "message", sessionID, reconcile(messages))
               setStore("session", "messageCursor", sessionID, response.cursor.next ?? undefined)
-              if (suspended.has(sessionID)) trimHistory(sessionID)
+              trimHistory(sessionID)
             })
           })
         },

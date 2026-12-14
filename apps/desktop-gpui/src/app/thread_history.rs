@@ -1,16 +1,45 @@
 //! Inactive tabs own a short preview, never a projection or a history page.
 use super::*;
+use std::time::Instant;
+use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 
-const TAIL: usize = 10;
 const PAGE: usize = 20;
+const RECENT: usize = 15;
+
+struct Preview {
+    since: Instant,
+    rows: Vec<SessionMessage>,
+}
+
+impl Preview {
+    fn trim(&mut self, now: Instant) -> usize {
+        let limit = match now.duration_since(self.since).as_secs() {
+            0..300 => RECENT,
+            300..1800 => 10,
+            _ => 3,
+        };
+        if self.rows.len() > limit {
+            self.rows = self.rows.split_off(self.rows.len() - limit);
+        }
+        limit
+    }
+}
+
+fn memory_pressure() -> bool {
+    let memory = System::new_with_specifics(
+        RefreshKind::new().with_memory(MemoryRefreshKind::new().with_ram()),
+    );
+    memory.total_memory() > 0 && memory.available_memory() <= memory.total_memory() / 10
+}
 
 #[derive(Default)]
 pub(super) struct ThreadHistory {
-    tails: BTreeMap<String, Vec<SessionMessage>>,
+    tails: BTreeMap<String, Preview>,
+    maintenance: Option<Task<()>>,
     older: Option<String>,
     loading: bool,
     revision: u64,
-    resumed: bool,
+    resumed: Option<usize>,
     prepended: Cell<bool>,
 }
 
@@ -19,14 +48,34 @@ impl ThreadHistory {
         if rows.is_empty() {
             return;
         }
-        let tail = rows.split_off(rows.len().saturating_sub(TAIL));
-        self.tails.insert(id.to_owned(), tail);
+        let rows = rows.split_off(rows.len().saturating_sub(RECENT));
+        self.tails.insert(
+            id.to_owned(),
+            Preview {
+                since: Instant::now(),
+                rows,
+            },
+        );
+    }
+
+    fn rebalance(&mut self, pressure: bool) {
+        if pressure {
+            self.tails.clear();
+            return;
+        }
+        let now = Instant::now();
+        for preview in self.tails.values_mut() {
+            preview.trim(now);
+        }
     }
 
     pub(super) fn resume(&mut self, id: &str) -> Vec<SessionMessage> {
-        let rows = self.tails.remove(id);
-        self.resumed = rows.is_some();
-        rows.unwrap_or_default()
+        let Some(mut preview) = self.tails.remove(id) else {
+            self.resumed = None;
+            return Vec::new();
+        };
+        self.resumed = Some(preview.trim(Instant::now()));
+        preview.rows
     }
 
     pub(super) fn forget(&mut self, id: &str) {
@@ -39,18 +88,14 @@ impl ThreadHistory {
 
     pub(super) fn leave(&mut self) {
         self.refresh_complete(None);
-        self.resumed = false;
+        self.resumed = None;
         self.prepended.set(false);
     }
 
     pub(super) fn refresh_limit(&self, detail: &str, loaded: usize) -> usize {
-        let initial = if self.resumed {
-            TAIL
-        } else if detail == "compact" {
-            40
-        } else {
-            PAGE
-        };
+        let initial = self
+            .resumed
+            .unwrap_or(if detail == "compact" { 40 } else { PAGE });
         initial.max(loaded).min(200)
     }
 
@@ -62,6 +107,36 @@ impl ThreadHistory {
 }
 
 impl RedcodeDesktop {
+    pub(super) fn maintain_previews(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let history = &mut self.tab_memory.history;
+        if history.tails.is_empty() || history.maintenance.is_some() {
+            return;
+        }
+        history.maintenance = Some(cx.spawn_in(window, async move |owner, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(30))
+                    .await;
+                let pressure = cx
+                    .background_executor()
+                    .spawn(async { memory_pressure() })
+                    .await;
+                let keep = owner.update_in(cx, |desktop, _, _| {
+                    let history = &mut desktop.tab_memory.history;
+                    history.rebalance(pressure);
+                    if history.tails.is_empty() {
+                        history.maintenance = None;
+                        return false;
+                    }
+                    true
+                });
+                if !matches!(keep, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
     pub(crate) fn older_messages_label(&self) -> Option<&'static str> {
         let history = &self.tab_memory.history;
         history.older.as_ref()?;
@@ -136,5 +211,55 @@ impl RedcodeDesktop {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, PAGE, SessionMessage, ThreadHistory};
+
+    fn rows() -> Vec<SessionMessage> {
+        (0..30)
+            .map(|i| {
+                serde_json::from_value(serde_json::json!({
+                    "type":"user", "id":format!("msg_{i}"), "text":"Row"
+                }))
+                .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sleeping_tabs_age_independently_and_revalidate_only_the_retained_range() {
+        let mut history = ThreadHistory::default();
+        for (id, seconds) in [("recent", 0), ("idle", 300), ("old", 1800)] {
+            history.suspend(id, rows());
+            history.tails.get_mut(id).unwrap().since -= Duration::from_secs(seconds);
+        }
+        history.rebalance(false);
+        for (id, count) in [("recent", 15), ("idle", 10), ("old", 3)] {
+            assert_eq!(history.tails[id].rows.len(), count);
+            let retained = history.resume(id);
+            assert!(
+                matches!(&retained[0], SessionMessage::User { id, .. } if id == &format!("msg_{}", 30-count))
+            );
+            assert_eq!(history.refresh_limit("compact", count), count);
+            assert_eq!(history.refresh_limit("compact", 25), 25);
+            history.leave();
+        }
+    }
+
+    #[test]
+    fn pressure_keeps_the_current_tab_and_reopens_evicted_tabs_with_a_fresh_page() {
+        let mut history = ThreadHistory::default();
+        history.suspend("active", rows());
+        let active = history.resume("active");
+        history.suspend("idle", rows());
+        history.rebalance(true);
+        assert_eq!(history.refresh_limit("compact", active.len()), 15);
+        history.leave();
+        assert!(history.resume("idle").is_empty());
+        assert_eq!(history.refresh_limit("full", 0), PAGE);
+        assert_eq!(history.refresh_limit("compact", 0), 40);
     }
 }
