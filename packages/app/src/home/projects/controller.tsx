@@ -1,6 +1,6 @@
 import { useDirectoryPicker } from "@/workspaces/selection/picker"
 import { useServerActionsController } from "@/servers/registry/controller"
-import { useSettingsCommand } from "@/settings/command"
+import { useSettingsDialog } from "@/settings/command"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ServerConnection } from "@/runtime/server/registry"
@@ -22,7 +22,7 @@ export function createHomeProjectsController(home: HomeController) {
   const pickDirectory = useDirectoryPicker()
   const dialog = useDialog()
   const language = useLanguage()
-  const openSettings = useSettingsCommand()
+  const openSettings = useSettingsDialog()
   const serverManagement = useServerActionsController()
   const actions = useProjectActions()
   const [_state, setState, _, ready] = persisted(Persist.global("home.servers"), HomeServersSchema, { collapsed: {} })

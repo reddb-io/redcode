@@ -12,7 +12,7 @@ export function useSettingsDialog(defaultValue?: SettingsRootTab) {
 export function useSettingsCommand() {
   const command = useCommand()
   const language = useLanguage()
-  const show = useSettingsDialog()
+  const settings = useSettingsSurface()
 
   command.register("settings", () => [
     {
@@ -20,9 +20,8 @@ export function useSettingsCommand() {
       title: language.t("command.settings.open"),
       category: language.t("command.category.settings"),
       keybind: "mod+comma",
-      onSelect: show,
+      disabled: settings.active(),
+      onSelect: () => settings.open(),
     },
   ])
-
-  return show
 }

@@ -1,5 +1,4 @@
 import { useDialog } from "@opencode/ui/context/dialog"
-import { useSettingsCommand } from "@/settings/command"
 import { useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK } from "@/runtime/server/client"
@@ -21,7 +20,6 @@ export function useNewSessionCommands(input: {
   const language = useLanguage()
   const serverSDK = useServerSDK()
 
-  useSettingsCommand()
   command.register("new-session", () => [
     {
       id: "session.goal",

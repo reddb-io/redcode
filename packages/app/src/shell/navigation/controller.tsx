@@ -17,6 +17,7 @@ import { useGlobal, useServerCtx } from "@/runtime/server/runtime"
 import { isSessionForm } from "@/session/requests/session-request-tree"
 import { useSettings } from "@/settings/model"
 import { useSettingsSurface } from "@/settings/surface"
+import { useSettingsCommand } from "@/settings/command"
 import { useCommand } from "@/shell/commands/command"
 import { homeProjectDirectories } from "@/shell/layout/helpers"
 import { useLayout, type LocalProject } from "@/shell/state/layout"
@@ -82,6 +83,8 @@ export function createNavigationController() {
   const language = useLanguage()
   const navigate = useNavigate()
   const settings = useSettingsSurface()
+  // Route content can still be loading when the shell receives the first shortcut.
+  useSettingsCommand()
   const preferences = useSettings()
   const platform = usePlatform()
   const pickDirectory = useDirectoryPicker()
