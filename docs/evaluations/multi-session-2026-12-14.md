@@ -138,6 +138,60 @@ The Chromium tab-switch benchmark ran once per scenario on each build using the 
 
 All three runs were slower after the change. System CPU utilization reached 99% during the second benchmark, including unrelated builds. A single observation per scenario under different loads cannot isolate the effect of rendering five extra rows. Repeat under controlled load before drawing conclusions about latency.
 
+### Matched previews of 10 and 15 messages
+
+The single runs above suggested a slowdown. To isolate the recent preview size, the next comparison used the same production renderer from `a2eebc5a9` for both variants. A loopback server changed just the bundled value of `recentMessageLimit` to 10 in the control response. Both variants kept the time and pressure logic enabled. The original bundle stayed unchanged on disk.
+
+Each of eight pairs ran the three scenarios in separate Chromium 147.0.7727.15 contexts at 1440 × 900, with one worker and alternating order between pairs. The [recorded samples](adaptive-history-2026-12-14.jsonl) include timings, retained JavaScript heap after garbage collection, and the system CPU average for each three-scenario run. All 48 scenarios passed. Each cold switch issued one history request. All 32 warm switches reused the preview without a history request. The probe observed no empty samples or previous conversation content during warm switches. Cold switches showed empty samples with both limits.
+
+| Scenario | 10 rows, first correct / stable (ms) | 15 rows, first correct / stable (ms) | Median paired change, first correct / stable (ms) | Paired heap change (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Cold, review closed | 415.55 / 483.25 | 388.95 / 436.20 | −24.15 / −60.40 | −0.003 |
+| Warm, review closed | 115.55 / 163.80 | 111.50 / 163.05 | −0.50 / −4.90 | +0.289 |
+| Warm, review resized | 218.35 / 293.60 | 204.40 / 285.75 | −14.75 / −10.40 | +0.290 |
+
+Each paired change subtracts the 10-row measurement from the 15-row measurement before taking the median. The two middle columns give independent medians. The heap values cover the renderer with two conversations.
+
+With review closed, the paired time to see the correct answer changed by only half a millisecond at the median. Individual changes ranged from −15.6 to +7.2 ms. The larger preview retained more heap in every warm pair. System load still varied. Median CPU use was 25.25% with 10 rows and 21% with 15. Restricting the comparison to the four pairs within five percentage points of CPU use left the closed-panel result at −0.50 ms and reduced the resized-panel difference to −6.85 ms. These measurements do not establish a speed advantage for either size.
+
+To rerun one renderer variant from `packages/app`, use the command below with a unique output directory for each run. For a paired comparison, build the two values of `recentMessageLimit` in `packages/client/src/solid/data.ts` and alternate their order. Keep traces disabled during timings. The reporter records per-scenario metrics in `tab-switch-benchmark.jsonl`. The system CPU column in the linked data comes from sampling the host before and after each three-scenario run.
+
+```powershell
+$env:PLAYWRIGHT_BUILD = "1"
+$env:OPENCODE_PERFORMANCE_MEMORY = "1"
+$output = Join-Path $env:TEMP ("redcode-preview-" + [guid]::NewGuid())
+bunx playwright test --config e2e/performance/playwright.config.ts timeline/session-tab-switch-benchmark.spec.ts -g "review closed|review resized" --workers=1 --retries=0 --reporter=line,./e2e/performance/tab-switch-reporter.ts --output $output
+```
+
+### Native preview drawing
+
+Four independent Windows release test processes used the same Markdown as the Chromium benchmark. Each GPUI process drew two warm-up pairs, then 20 measured pairs. Each pair contained both sizes and each size appeared equally often in both tabs. The test checked the last answer in the projected destination after every draw. It measures projection and rendering in a headless window. It excludes the click, network refresh and physical display presentation.
+
+| GPUI process | 10 rows, median ms | 15 rows, median ms | Median paired change, ms |
+| --- | ---: | ---: | ---: |
+| 1 | 6.96 | 6.82 | +0.07 |
+| 2 | 10.20 | 11.25 | +0.58 |
+| 3 | 6.06 | 5.92 | +0.28 |
+| 4 | 7.95 | 8.56 | +0.62 |
+| All 80 pairs | 7.22 | 7.60 | +0.45 |
+
+**Decision.** Keep 15 recent messages on both desktops. Five additional messages are available immediately. The paired cost was about 0.29 MiB of renderer heap across the two conversations and 0.45 ms per GPUI draw. The closed-panel renderer measurements showed no consistent latency penalty. Keep the reductions to 10 after five minutes and three after thirty minutes, and retain the existing pressure behavior. These results cover two long conversations. They cannot predict total memory use with many recently visited tabs.
+
+To reproduce the native measurement from the repository root in PowerShell, export the last 15 rows of each renderer conversation. The test reads the fixture from a temporary file and uses isolated preferences.
+
+```powershell
+$env:REDCODE_PREVIEW_FIXTURE = Join-Path $env:TEMP ("redcode-previews-" + [guid]::NewGuid() + ".json")
+$env:REDCODE_DESKTOP_PREFS = Join-Path $env:TEMP ("redcode-prefs-" + [guid]::NewGuid() + ".json")
+$env:RUST_MIN_STACK = "16777216"
+Push-Location packages/app
+try {
+  bun -e 'import {messages} from "./e2e/utils/markdown-sessions"; await Bun.write(process.env.REDCODE_PREVIEW_FIXTURE, JSON.stringify(Object.entries(messages).map(([id, rows]) => [id, rows.slice(-15)])))'
+} finally {
+  Pop-Location
+}
+cargo test --release --locked -p redcode-desktop-gpui --bins multi_session_bench::preview_frame -- --ignored --nocapture --test-threads=1
+```
+
 ## Follow-up
 
 Profile retained Electron tab and session data with access to an allocation trace. Validate the GPUI change with a packaged window, including the debugger and context panel, and measure display presentation under a live stream. Keep the two transports separate in the report.

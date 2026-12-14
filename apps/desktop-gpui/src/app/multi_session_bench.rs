@@ -401,3 +401,61 @@ fn eight_tabs() {
 fn full_tab_bar() {
     run(24);
 }
+
+// Compare the first projected frame at equal content and window size, before
+// HTTP revalidation. See the multi-session evaluation for the Chromium fixture.
+#[test]
+#[ignore = "manual preview rendering benchmark"]
+fn preview_frame() {
+    let path = std::env::var_os("REDCODE_PREVIEW_FIXTURE").expect("provide the markdown fixture");
+    let mut tabs: [(String, Vec<SessionMessage>); 2] =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    for (_, rows) in &mut tabs {
+        super::compact_session_messages(rows);
+    }
+    let (mut app, handle, entity) = open_headless_desktop();
+    app.update_window(handle, |_, window, cx| {
+        entity.update(cx, |desktop, _| {
+            desktop.generation += 1;
+            desktop.page = Page::Threads;
+            desktop.inspector_open = false;
+            let template = desktop.sessions[0].clone();
+            desktop.sessions = tabs.iter().map(|(id, _)| {
+                let mut session = template.clone();
+                session.id = id.clone();
+                session
+            }).collect();
+            desktop.open_tabs = tabs.iter().map(|(id, _)| id.clone()).collect();
+        });
+        let mut samples = Vec::new();
+        // Alternate which size runs first and balance both sizes across both tabs.
+        for pair in 0..22 {
+            let limits = if pair % 2 == 0 { [10, 15] } else { [15, 10] };
+            for (index, limit) in limits.into_iter().enumerate() {
+                let (id, rows) = &tabs[index];
+                let preview = rows[rows.len() - limit..].to_vec();
+                entity.update(cx, |desktop, cx| {
+                    desktop.leave_thread(window, cx);
+                    desktop.selected_session_id = Some(id.clone());
+                    desktop.active_session.messages = preview;
+                    desktop.active_session.loading = true;
+                    cx.notify();
+                });
+                let start = Instant::now();
+                window.render_frame(cx);
+                let ms = start.elapsed().as_secs_f64() * 1000.;
+                let cache = entity.read(cx).timeline_cache.borrow();
+                let timeline = &cache.as_ref().expect("projected timeline").projected;
+                let marker = format!("Renderer review {id} / 199");
+                assert!(timeline.entries.iter().any(|entry| matches!(
+                    entry, CanonicalTimelineEntry::AssistantReply { text, .. } if text.contains(&marker)
+                )), "missing destination answer for {id}");
+                if pair >= 2 {
+                    samples.push(json!({"pair":pair-1, "limit":limit, "tab":index, "frameMs":ms}));
+                }
+            }
+        }
+        println!("PREVIEW_FRAMES {}", Value::Array(samples));
+    })
+    .unwrap();
+}
