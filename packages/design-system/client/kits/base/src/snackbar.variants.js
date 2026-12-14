@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 const snackbarMarks = {
   neutral: "\u2022",

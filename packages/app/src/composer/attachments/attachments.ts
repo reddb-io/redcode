@@ -50,7 +50,7 @@ export function createComposerAttachments(
 
     if (!editor) return
 
-    return { prompt, cursor: prompt.cursor() ?? cursorPosition(editor) }
+    return { prompt, cursor: prompt.cursor() ?? cursorPosition(editor), destination: input.destination() }
   }
 
   // Uploads this composer started; they finish (or fail) even if the composer unmounts.
@@ -62,7 +62,7 @@ export function createComposerAttachments(
   const add = async (file: File, target = capture(), clipboard = false) => {
     if (!target) return false
     const mime = await attachmentMime(file)
-    const destination = input.destination()
+    const { destination } = target
 
     if (native(mime, destination.input) && file.size <= MAX_INLINE_BYTES) return addInline(file, mime, target, clipboard)
     const sourcePath = input.getPathForFile?.(file) || undefined
@@ -97,7 +97,7 @@ export function createComposerAttachments(
     }
 
     const attachment: ImageAttachmentPart = { type: "image", id: uuid(), filename: file.name, sourcePath, mime, blob }
-    target.prompt.set([...target.prompt.current(), attachment], target.cursor)
+    target.prompt.set([...target.prompt.current(), attachment], target.prompt.cursor() ?? target.cursor)
 
     return true
   }
@@ -199,8 +199,18 @@ export function createComposerAttachments(
     put()
   }
 
+  const canDrop = (event: DragEvent) => {
+    if (event.dataTransfer?.types.includes("Files")) event.preventDefault()
+    const editor = input.editor()
+    if (input.isDialogActive() || !editor?.isConnected || !editor.checkVisibility()) {
+      clearDrag()
+      return false
+    }
+    return true
+  }
+
   const handleDrop = async (event: DragEvent) => {
-    if (input.isDialogActive()) return
+    if (!canDrop(event)) return
     event.preventDefault()
     clearDrag()
     const plainText = event.dataTransfer?.getData("text/plain")
@@ -223,14 +233,14 @@ export function createComposerAttachments(
 
     if (cancel) onCleanup(cancel)
     makeEventListener(document, "dragover", (event) => {
-      if (input.isDialogActive()) return
+      if (!canDrop(event)) return
       event.preventDefault()
 
       if (event.dataTransfer?.types.includes("Files")) input.setDraggingType("image")
       else if (event.dataTransfer?.types.includes("text/plain")) input.setDraggingType("@mention")
     })
     makeEventListener(document, "dragleave", (event) => {
-      if (!input.isDialogActive() && !event.relatedTarget) clearDrag()
+      if (!event.relatedTarget) clearDrag()
     })
     makeEventListener(document, "keydown", (event) => {
       if (event.key === "Escape") clearDrag()
@@ -254,8 +264,10 @@ export function createComposerAttachments(
         return
       }
 
+      const target = capture()
+      if (!target) return
       void input
-        .picker({ defaultPath: input.directory(), multiple: true }, (file) => add(file))
+        .picker({ defaultPath: input.directory(), multiple: true }, (file) => add(file, target))
         .then(done)
         .catch(input.onError)
     },

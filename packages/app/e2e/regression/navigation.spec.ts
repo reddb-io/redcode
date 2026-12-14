@@ -157,6 +157,169 @@ test("shows the shared directory on the project and renames a session inline fro
   await expect(row.getByText("Updated from sidebar", { exact: true })).toBeVisible()
 })
 
+test("range actions preserve the draft, skip hidden rows and retry only failed archives", async ({ page }) => {
+  const calls: string[] = []
+  const sessions = ["Keep", "Work A", "Work B", "Work C"].map((title, i) => ({
+    id: "ses_range_" + i,
+    title,
+    created: 1700000000000 + i,
+  }))
+  await mockWorkspace(page, {
+    name: "Batch",
+    sessions,
+    seed: { tabs: [sessions[0].id] },
+    onSessionArchive: (id) => {
+      calls.push(id)
+      return id !== sessions[1].id || calls.filter((item) => item === id).length > 1
+    },
+  })
+  await page.goto(sessionHref(sessions[0].id))
+  const editor = page.locator('[data-component="composer-editor"]:visible')
+  await editor.fill("keep editing")
+  const toggle = page.locator('[data-slot="titlebar-v2"]').getByRole("button", { name: "Toggle sidebar", exact: true })
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
+  const panel = page.getByRole("complementary", { name: "Projects and sessions" })
+  const action = (name: string) => panel.getByRole("button", { name, exact: true })
+  const row = (i: number) => panel.locator(`[data-session="${sessions[i].id}"]`)
+  await action("Select sessions").click()
+  await row(3).click()
+  await row(1).click({ modifiers: ["Shift"] })
+  await expect(row(2)).toHaveAttribute("aria-pressed", "true")
+  await expect(row(0)).toHaveAttribute("aria-pressed", "false")
+  await action("Pin").click()
+  await expect(panel.locator('[data-section="pinned"] [data-session]')).toHaveCount(3)
+  await action("Unpin").click()
+  await expect(panel.locator('[data-section="pinned"]')).toHaveCount(0)
+  await panel.getByRole("searchbox").fill("Work")
+  await expect(panel.getByText("Selected (0)", { exact: true })).toBeVisible()
+  await action("Select all visible").click()
+  await row(2).click()
+  await action("Archive").click()
+  await expect(action("Confirm archive")).toBeVisible()
+  await action("Cancel").click()
+  await expect(row(3)).toHaveAttribute("aria-pressed", "true")
+  await action("Archive").click()
+  expect(calls).toEqual([])
+  await action("Confirm archive").click()
+  await expect(panel.getByRole("status")).toContainText("Work A")
+  await expect(row(3)).toHaveCount(0)
+  await expect(row(1)).toHaveAttribute("aria-pressed", "true")
+  await expect(row(2)).toHaveAttribute("aria-pressed", "false")
+  await action("Archive").click()
+  await action("Confirm archive").click()
+  await expect(row(1)).toHaveCount(0)
+  await expect(row(2)).toBeVisible()
+  await expect(page).toHaveURL(sessionHref(sessions[0].id))
+  await expect(editor).toHaveText("keep editing")
+  expect(calls.toSorted()).toEqual([sessions[1].id, sessions[1].id, sessions[3].id])
+})
+
+test("searching subagents keeps the parent reachable and out of the selection", async ({ page }) => {
+  const parent = { id: "ses_picker_parent", title: "Release review" }
+  const child = { id: "ses_picker_child", title: "Inspect changelog", agent: "explore", parentID: parent.id }
+  const nested = { id: "ses_picker_nested", title: "Verify assets", parentID: child.id }
+  const calls: string[] = []
+  const request = { id: "allow_read", sessionID: child.id, action: "read", resources: ["notes.md"] }
+  await mockWorkspace(page, {
+    name: "Picker",
+    sessions: [parent, child, nested],
+    seed: { tabs: [parent.id] },
+    permissions: [request],
+    attention: {
+      data: [
+        {
+          session: {
+            ...child,
+            projectID: "proj_picker",
+            cost: 0,
+            location: { directory: "C:/OpenCode/Picker" },
+            time: { created: 1, updated: 1 },
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          },
+          permissions: [request],
+          forms: [],
+        },
+      ],
+      unavailable: [],
+    },
+    onSessionArchive: (id) => {
+      calls.push(id)
+      return true
+    },
+  })
+  await page.goto(sessionHref(parent.id))
+  await expect(page.locator('[data-component="composer-editor"]')).toBeEditable()
+  const toggle = page.locator('[data-slot="titlebar-v2"]').getByRole("button", { name: "Toggle sidebar", exact: true })
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
+  const panel = page.getByRole("complementary", { name: "Projects and sessions" })
+  await panel.getByRole("button", { name: "Subagents", exact: true }).click()
+  const list = panel.getByRole("region", { name: "Subagent sessions" })
+  await expect(list.getByRole("button", { name: /Inspect changelog/ })).toBeVisible()
+  await expect(list.getByRole("button", { name: /Inspect changelog/ })).toContainText("Needs input")
+  await panel.getByRole("searchbox", { name: "Find subagents" }).fill("assets")
+  await expect(list.getByRole("button", { name: /Inspect changelog/ })).toHaveCount(0)
+  await list.getByRole("button", { name: /Verify assets/ }).click()
+  await expect(page).toHaveURL(sessionHref(nested.id))
+  await list.getByRole("button", { name: /Release review/ }).click()
+  await expect(page).toHaveURL(sessionHref(parent.id))
+  await expect(page.locator('[data-component="composer-editor"]:visible')).toBeEditable()
+  await panel.getByRole("button", { name: "By attention" }).click()
+  await panel.getByRole("button", { name: "Select sessions" }).click()
+  await panel.getByRole("button", { name: "Select all visible" }).click()
+  await expect(panel.getByText("Selected (1)", { exact: true })).toBeVisible()
+  await panel.getByRole("button", { name: "Archive", exact: true }).click()
+  await panel.getByRole("button", { name: "Confirm archive" }).click()
+  await expect(panel.getByRole("status")).toContainText("Release review — busy or awaiting input")
+  expect(calls).toEqual([])
+})
+
+test("archive follows missing ancestors and skips a project when a parent cannot be verified", async ({ page }) => {
+  const root = { id: "ses_guard_root", title: "Check before archive" }
+  const parent = "ses_guard_intermediate"
+  const pending = {
+    id: "ses_guard_nested",
+    parentID: parent,
+    title: "Approve release",
+    projectID: "proj_guard",
+    location: { directory: "C:/OpenCode/Guard" },
+    time: { created: 1, updated: 1 },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  }
+  const permission = { id: "allow_read", sessionID: pending.id, action: "read", resources: ["notes.md"] }
+  const archived: string[] = []
+  await mockWorkspace(page, {
+    name: "Guard",
+    sessions: [root],
+    attention: { data: [{ session: pending, permissions: [permission], forms: [] }], unavailable: [] },
+    onSessionArchive: (id) => {
+      archived.push(id)
+      return true
+    },
+  })
+  let checks = 0
+  await page.route(/\/api\/session\/ses_guard_intermediate(?:\?.*)?$/, async (route) => {
+    if (++checks > 1) return route.fulfill({ status: 404, json: {} })
+    await route.fulfill({ json: { data: { ...pending, id: parent, parentID: root.id } } })
+  })
+  await page.goto(sessionHref(root.id))
+  await expect(page.locator('[data-component="composer-editor"]:visible')).toBeEditable()
+  const toggle = page.locator('[data-slot="titlebar-v2"]').getByRole("button", { name: "Toggle sidebar", exact: true })
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
+  const panel = page.getByRole("complementary", { name: "Projects and sessions" })
+  const action = (name: string) => panel.getByRole("button", { name, exact: true })
+  await action("Select sessions").click()
+  await action("Select all visible").click()
+  for (const reason of ["busy or awaiting input", "could not verify pending requests"]) {
+    await action("Archive").click()
+    await action("Confirm archive").click()
+    await expect(panel.getByRole("status")).toContainText(reason)
+    await expect(panel.getByText("Selected (1)", { exact: true })).toBeVisible()
+  }
+  expect(checks).toBe(2)
+  expect(archived).toEqual([])
+})
+
 test("navigation shares pins, filtering, keyboard focus and persisted panel width", async ({ page }, testInfo) => {
   await mockStressTimeline(page)
   await seed(page, {

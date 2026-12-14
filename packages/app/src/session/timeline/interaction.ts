@@ -45,7 +45,12 @@ export function createSessionTimelineInteraction(session: SessionModel) {
   const pin = () => setState("follow", { sessionKey: session.identity.sessionKey(), pinned: true })
 
   const unpin = () => {
-    if (!scroller || scroller.scrollHeight - scroller.clientHeight <= 1) return
+    if (!scroller) return
+    if (scroller.scrollHeight - scroller.clientHeight <= 1) {
+      // A short restored preview cannot produce a native scroll event.
+      if (timeline.history.trimmed()) void loadOlder()
+      return
+    }
     setState("follow", { sessionKey: session.identity.sessionKey(), pinned: false })
   }
 
@@ -255,7 +260,7 @@ export function createSessionTimelineInteraction(session: SessionModel) {
 
       if (!session.identity.params.id || !timeline.ready()) return
 
-      if (!pinned() || timeline.history.loading() || !scroller) return
+      if (!pinned() || timeline.history.loading() || timeline.history.trimmed() || !scroller) return
 
       if (scroller.scrollHeight > scroller.clientHeight + 1 || !timeline.history.more()) return
       void loadOlder()

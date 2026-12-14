@@ -3,6 +3,8 @@ import { lazy, Suspense, useState, useSyncExternalStore } from "react"
 import type { ComponentProps } from "react"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { Card } from "@reddb-io/design-system/base/Card"
+import { Meter } from "@reddb-io/design-system/base/Meter"
+import type { limitRows } from "./usage-limits"
 import { Icon } from "@reddb-io/design-system/base/Icon"
 import { Icon as CatalogIcon } from "@/runtime/react/icon.react"
 import { tokenColor } from "@reddb-io/design-system/base/recipes"
@@ -27,7 +29,15 @@ type Services = {
     language: SharedLanguage
     connected: boolean
     days: number
+    limits?: {
+      rows: ReturnType<typeof limitRows>
+      targeted: boolean
+      loading: boolean
+      failed: boolean
+    }
     project: string
+    hiddenActivity: readonly string[]
+    hiddenCosts: readonly string[]
     projects: readonly Project[]
     projectsError: boolean
     data: SessionStatsInfo | undefined
@@ -35,12 +45,81 @@ type Services = {
     error: boolean
   }>
   selectDays: (days: number) => void
+  selectPanel: (limits: boolean) => void
   selectProject: (project: string) => void
+  hideActivity: (hidden: readonly string[]) => void
+  hideCosts: (hidden: readonly string[]) => void
   refresh: () => void
 }
 
 export function AgentUsageView(props: { services: Services }) {
   const view = useSyncExternalStore(props.services.snapshot.subscribe, props.services.snapshot.getSnapshot)
+  const limits = view.limits
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <ToggleGroup
+        legend="Usage view"
+        className="self-start [&>legend]:sr-only"
+        value={limits ? "limits" : "overview"}
+        options={[
+          { value: "overview", label: "Overview" },
+          { value: "limits", label: "Limits" },
+        ]}
+        onValueChange={(value) => props.services.selectPanel(value === "limits")}
+      />
+      {limits ? (
+        <section aria-label="Provider limits" className="flex min-w-0 flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="m-0 text-title font-medium">Provider limits</h2>
+            <Button size="sm" variant="ghost" disabled={!view.connected || limits.loading} onClick={props.services.refresh}>
+              {limits.loading ? "Refreshing…" : "Refresh limits"}
+            </Button>
+          </div>
+          {limits.failed ? (
+            <p role="alert">
+              Could not refresh limits.{limits.rows.length > 0 && " Showing the last reported values."}
+            </p>
+          ) : !limits.loading && !limits.rows.length ? (
+            <p role="status">No usage limits reported by this server.</p>
+          ) : !limits.loading && limits.targeted && !limits.rows.some((row) => row.selected) ? (
+            <p role="status">The selected limit is no longer reported.</p>
+          ) : null}
+          {limits.rows.map((row) => (
+            <Card
+              key={JSON.stringify([row.driver, row.provider, row.window, row.model])}
+              padding="md"
+              className={row.selected ? "border-ink" : undefined}
+            >
+              <article
+                aria-label={[row.label, row.name].join(" · ")}
+                aria-current={row.selected || undefined}
+                className="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1 text-caption text-ink-muted">
+                  <span>{view.language.t(`harness.executor.${row.driver}`)} · {row.label}</span>
+                  {row.selected && <span className="font-medium text-ink">Selected</span>}
+                </div>
+                <Meter
+                  label={row.name}
+                  value={row.used}
+                  max={100}
+                  tone={row.used >= 90 ? "danger" : row.used >= 70 ? "warning" : "info"}
+                  formatValue={(value) => Math.round(value) + "% used"}
+                />
+                <div className="text-caption text-ink-muted">{row.reset}</div>
+              </article>
+            </Card>
+          ))}
+        </section>
+      ) : (
+        <UsageOverview services={props.services} view={view} />
+      )}
+    </div>
+  )
+}
+
+function UsageOverview(props: { services: Services; view: ReturnType<Services["snapshot"]["getSnapshot"]> }) {
+  const view = props.view
   const language = view.language
   const [activeX, setActiveX] = useState<number | null>(null)
   const [selectedToken, setSelectedToken] = useState<string | null>(null)
@@ -217,6 +296,8 @@ export function AgentUsageView(props: { services: Services }) {
               <div className="grid min-w-0 divide-y divide-muted @3xl/usage-dashboard:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] @3xl/usage-dashboard:divide-x @3xl/usage-dashboard:divide-y-0">
                 <div className="min-w-0">
                   <UsagePlot
+                    hidden={view.hiddenActivity}
+                    setHidden={props.services.hideActivity}
                     language={language}
                     note={language.t("usage.activityNote")}
                     period={period}
@@ -279,6 +360,8 @@ export function AgentUsageView(props: { services: Services }) {
                 </div>
                 <div className="min-w-0">
                   <UsagePlot
+                    hidden={view.hiddenCosts}
+                    setHidden={props.services.hideCosts}
                     language={language}
                     note={language.t("usage.costNote")}
                     height={96}
@@ -467,6 +550,8 @@ export function AgentUsageView(props: { services: Services }) {
 }
 
 function UsagePlot(props: {
+  hidden: readonly string[]
+  setHidden: (hidden: readonly string[]) => void
   language: SharedLanguage
   note: string
   period: readonly string[]
@@ -474,7 +559,7 @@ function UsagePlot(props: {
   chart: ComponentProps<typeof CompositeChart>
 }) {
   const [expanded, setExpanded] = useState(false)
-  const [hidden, setHidden] = useState<readonly string[]>([])
+  const { hidden, setHidden } = props
   const palette = props.chart.palette ?? automaticChartPalette(props.chart.data)
   const activeX = props.chart.activeX
   const coordinates = props.chart.data[0]?.data.map((point) => +point.x) ?? []

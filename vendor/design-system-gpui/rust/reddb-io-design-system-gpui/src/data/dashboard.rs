@@ -212,7 +212,7 @@ pub struct DashboardGrid {
     label: SharedString,
     dense: bool,
     palette: ChartColorPreset,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl DashboardGrid {
@@ -223,7 +223,7 @@ impl DashboardGrid {
             label: "Dashboard".into(),
             dense: false,
             palette: ChartColorPreset::Series,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -326,7 +326,9 @@ impl RenderOnce for DashboardToolbar {
         let s = a.spatial();
 
         let mut leading = div()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(s.gap_md())
             .child(
@@ -350,8 +352,8 @@ impl RenderOnce for DashboardToolbar {
             };
             leading = leading.child(
                 a.text(TextRole::Caption)
-                    .px(px(8.0))
-                    .py(px(1.5))
+                    .px(s.inset_sm())
+                    .py(s.gap_sm())
                     .rounded(px(999.0))
                     .border_1()
                     .border_color(color)
@@ -361,13 +363,13 @@ impl RenderOnce for DashboardToolbar {
             );
         }
 
-        let mut trailing = div().flex().items_center().gap(s.gap_sm());
+        let mut trailing = div().min_w_0().flex().flex_wrap().items_center().gap(s.gap_sm());
         for chip in self.chips {
             trailing = trailing.child(
                 a.text(TextRole::Caption)
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(4.0))
+                    .px(s.inset_sm())
+                    .py(s.gap_sm())
+                    .rounded(a.radius())
                     .bg(p.sunken.gpui())
                     .border_1()
                     .border_color(p.border.gpui())

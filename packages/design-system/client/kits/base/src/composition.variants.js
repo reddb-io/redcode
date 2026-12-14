@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const CHROME = {
   default: "",
   bare: "[--reddb-composition-inset:0px]"

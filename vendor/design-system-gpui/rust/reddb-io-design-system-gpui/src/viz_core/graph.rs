@@ -40,11 +40,14 @@ pub struct PositionedNode {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SceneEdge {
     pub id: String,
     pub source: String,
     pub target: String,
+    #[serde(alias = "source_index")]
     pub source_index: usize,
+    #[serde(alias = "target_index")]
     pub target_index: usize,
     pub weight: f64,
 }
@@ -250,9 +253,13 @@ pub fn compute_layout(
 
 /// Result of 1-hop neighborhood focus-dimming on a `SceneGraph`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FocusedGraphState {
+    #[serde(alias = "active_node")]
     pub active_node: Option<String>,
+    #[serde(alias = "highlighted_nodes")]
     pub highlighted_nodes: HashSet<String>,
+    #[serde(alias = "highlighted_edges")]
     pub highlighted_edges: HashSet<String>,
 }
 

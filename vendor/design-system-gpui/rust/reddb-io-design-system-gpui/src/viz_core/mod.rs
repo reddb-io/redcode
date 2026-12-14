@@ -18,8 +18,8 @@ pub use graph::{
 pub use interaction::{
     CompactUnit, VizAnnotationTone, VizComparisonDelta, VizDensityProfile, VizDensityTier,
     VizEventAnnotation, VizInteraction, VizLegendPlacement, VizMotionLevel, VizMotionPolicy,
-    VizPinnedPoint, VizReferenceLine, VizScaleMode, VizState, VizSyncState, VizThresholdBand,
-    compute_comparison_delta, format_compact_number, solve_label_collisions,
+    VizPinnedPoint, VizReferenceLine, VizScaleMode, VizState, VizSyncSnapshot, VizSyncState,
+    VizThresholdBand, compute_comparison_delta, format_compact_number, solve_label_collisions,
 };
 pub use scales::{Domain, HistogramBin, finite_domain, histogram_bins, nice_ticks, project};
 pub use stream::{RingStream, YAxisHysteresis};

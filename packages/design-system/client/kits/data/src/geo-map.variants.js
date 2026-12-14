@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 import { typeRoleMerge } from "@reddb-io/design-system/base/recipes";
 const geoMap = tv({ slots: {
   root: "relative m-0 flex min-w-0 flex-col gap-[var(--reddb-spatial-gap-md)] text-foreground",

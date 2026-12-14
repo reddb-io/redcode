@@ -5884,6 +5884,8 @@ name = "redcode-desktop-gpui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jiff",
+ "lsp-types",
  "redcode-app",
  "redcode-client",
  "reddb-io-design-system-gpui",
@@ -5901,6 +5903,7 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "smallvec",
  "unicode-normalization",
 ]
 

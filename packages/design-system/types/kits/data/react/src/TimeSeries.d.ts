@@ -10,6 +10,8 @@ export interface TimeSeriesProps extends TimeSeriesContract {
     onActiveXChange?: (value: number | null) => void;
     /** Commits a sample with a pointer press or Enter/Space, independently of hover inspection. */
     onSelect?: (value: number) => void;
+    /** Called when a user drags a brush-to-zoom range, or clears it with null. */
+    onBrushChange?: (range: readonly [number, number] | null) => void;
     /** Extra classes, merged onto the chart's root `figure`. */
     className?: string;
 }

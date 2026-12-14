@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const reveal = tv({
   base: [
     "opacity-0 will-change-[opacity,transform]",

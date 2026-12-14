@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const actionPanel = tv({
   slots: {
     root: "w-full",

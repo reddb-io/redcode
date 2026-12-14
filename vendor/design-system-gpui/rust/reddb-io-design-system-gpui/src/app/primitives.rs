@@ -16,7 +16,7 @@ pub struct PageHeading {
     eyebrow: Option<SharedString>,
     title: SharedString,
     description: Option<SharedString>,
-    actions: Vec<AnyElement>,
+    actions: crate::Children,
 }
 
 impl PageHeading {
@@ -26,7 +26,7 @@ impl PageHeading {
             eyebrow: None,
             title: title.into(),
             description: None,
-            actions: Vec::new(),
+            actions: crate::Children::new(),
         }
     }
 
@@ -534,6 +534,7 @@ impl RenderOnce for UsageMeter {
             Tone::Success
         };
         let summary = self.summary.unwrap_or_else(|| format!("{pct:.0}%").into());
+        let summary_aria = summary.clone();
         div()
             .w_full()
             .flex()
@@ -549,7 +550,13 @@ impl RenderOnce for UsageMeter {
                     .child(Text::new(a, self.label.clone()).role(TextRole::Caption).medium(true))
                     .child(Text::new(a, summary).role(TextRole::Code).muted(true)),
             )
-            .child(Meter::new(a, self.id, self.label, pct).tone(tone))
+            .child(
+                Meter::new(a, self.id, self.label, pct)
+                    .tone(tone)
+                    .label_hidden(true)
+                    .value_hidden(true)
+                    .format_value(move |_| summary_aria.clone()),
+            )
     }
 }
 
@@ -618,7 +625,7 @@ pub struct OutcomeScreen {
     title: SharedString,
     summary: SharedString,
     tone: Tone,
-    actions: Vec<AnyElement>,
+    actions: crate::Children,
 }
 
 impl OutcomeScreen {
@@ -634,7 +641,7 @@ impl OutcomeScreen {
             title: title.into(),
             summary: summary.into(),
             tone: Tone::Success,
-            actions: Vec::new(),
+            actions: crate::Children::new(),
         }
     }
 
@@ -776,7 +783,7 @@ pub struct ActionPanel {
     appearance: Appearance,
     title: SharedString,
     description: SharedString,
-    actions: Vec<AnyElement>,
+    actions: crate::Children,
 }
 
 impl ActionPanel {
@@ -789,7 +796,7 @@ impl ActionPanel {
             appearance: appearance.clone(),
             title: title.into(),
             description: description.into(),
-            actions: Vec::new(),
+            actions: crate::Children::new(),
         }
     }
 

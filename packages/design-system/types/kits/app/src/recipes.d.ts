@@ -16,6 +16,7 @@ export * from "./composites/menubar.variants";
 export * from "./composites/multi-column-layout.variants";
 export * from "./composites/order-history.variants";
 export * from "./composites/order-summary.variants";
+export * from "./composites/page-frame.variants";
 export * from "./composites/page-heading.variants";
 export * from "./composites/product-feature.variants";
 export * from "./composites/product-list.variants";

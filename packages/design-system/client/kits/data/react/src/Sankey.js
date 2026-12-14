@@ -142,7 +142,7 @@ function Sankey(props) {
                                 y: (node.y0 + node.y1) / 2 + 13,
                                 textAnchor: node.x0 < 1 ? "end" : "start",
                                 fill: mutedInk,
-                                className: "font-mono text-caption",
+                                className: "font-code text-caption",
                                 children: format(node.value)
                               }
                             )

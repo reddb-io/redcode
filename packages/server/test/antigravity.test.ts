@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
+import { createHarnessTasks } from "../src/harness-tasks"
+import { createRunOverview } from "../src/harness-overview"
 import { createHash } from "node:crypto"
 import { Harness } from "@opencode/schema/harness"
 import { AbsolutePath } from "@opencode/schema/schema"
@@ -197,8 +200,52 @@ describe("antigravity ACP runtime adapter", () => {
     const early = originalFirst ? 0 : 1
     expect(reply(early).some((event) => event.type === "completed")).toBeFalse()
     expect(reply(early)).toEqual([])
+    // An interim agent message or even the end of a tool call cannot finish the remaining prompt.
+    for (const update of [
+      { sessionUpdate: "tool_call", toolCallId: "sub", name: "invoke_subagent", status: "in_progress" },
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Still working" } },
+      { sessionUpdate: "tool_call_update", toolCallId: "sub", status: "completed" },
+    ]) {
+      const frame = { method: "session/update", params: { sessionId: run.nativeID, update } }
+      const events = adapter.events({ run, turn, frame })
+      expect(events.length).toBeGreaterThan(0)
+      expect(events.some((event) => event.type === "completed")).toBeFalse()
+    }
     expect(reply(1 - early)).toMatchObject([{ type: "completed", outcome: "completed" }])
     adapter.cleanup?.(run.id)
+  })
+
+  test("a native subagent call can outlive a turn without other sessions or interim messages settling it", () => {
+    using db = new Database(":memory:")
+    db.exec(
+      "CREATE TABLE prompt(run TEXT,status TEXT); CREATE TABLE harness_delegation(child TEXT,parent TEXT,driver TEXT)",
+    )
+    const tasks = createHarnessTasks(db)
+    const overview = createRunOverview(db)
+    const run = makeRun({ nativeID: "session", state: "ready" })
+    const row = () => overview([run], () => 0).activity[0]
+    const observe = (update: Frame, sessionId = "session") =>
+      tasks.observe(run, { method: "session/update", params: { sessionId, update } })
+    const started = {
+      sessionUpdate: "tool_call",
+      name: "invoke_subagent",
+      toolCallId: "worker",
+      status: "in_progress",
+      title: "Writer",
+    }
+    const done = { sessionUpdate: "tool_call_update", toolCallId: "worker", status: "completed" }
+    observe(started, "foreign")
+    observe({ ...started, name: "read_file" })
+    expect(tasks.list(run.id)).toHaveLength(0)
+    observe(started)
+    observe({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Writing" } })
+    observe(done, "foreign")
+    expect(row()).toMatchObject({ working: true, activeTasks: 1 })
+    expect(tasks.list(run.id)[0]).toMatchObject({ kind: "agent", status: "running", title: "Subagent call · Writer" })
+    observe(done)
+    observe(started)
+    expect(row()).toMatchObject({ working: false, activeTasks: 0 })
+    expect(tasks.list(run.id)[0].status).toBe("succeeded")
   })
 
   test("extracts OAuth URL from stdout prefix and rejects non-http protocols", () => {

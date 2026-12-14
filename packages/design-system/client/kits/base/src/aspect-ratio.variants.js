@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const DEFAULT_ASPECT_RATIO = 16 / 9;
 const aspectRatio = tv({
   base: [

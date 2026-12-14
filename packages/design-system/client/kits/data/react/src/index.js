@@ -62,14 +62,30 @@ import { TableExplorer } from "./TableExplorer.js";
 import { GraphExplorer } from "./GraphExplorer.js";
 import { DeveloperPanel } from "./DeveloperPanel.js";
 import { DeveloperRequestInspector } from "./DeveloperRequestInspector.js";
+import { VizFrame } from "./VizFrame.js";
+import { VizSyncGroup } from "./VizSyncGroup.js";
+import { SmallMultiples } from "./SmallMultiples.js";
+import { PercentileFan } from "./PercentileFan.js";
+import { StateTimeline } from "./StateTimeline.js";
+import { HorizonChart } from "./HorizonChart.js";
+import { BulletChart } from "./BulletChart.js";
+import { DumbbellChart } from "./DumbbellChart.js";
+import { FunnelChart } from "./FunnelChart.js";
+import { FlameGraph } from "./FlameGraph.js";
+import { GaugeChart } from "./GaugeChart.js";
+import { DashboardGrid } from "./DashboardGrid.js";
+import { DashboardToolbar } from "./DashboardToolbar.js";
 export {
   ActivityTimeline,
   BarChart,
   BreakdownBar,
+  BulletChart,
   Candlestick,
   CodeField,
   CompositeChart,
+  DashboardGrid,
   DashboardPeriodFilter,
+  DashboardToolbar,
   DataTable,
   DeveloperPanel,
   DeveloperRequestInspector,
@@ -77,17 +93,22 @@ export {
   DiffExplorer,
   DocumentViewer,
   DonutChart,
+  DumbbellChart,
   EntityRelationship,
   EventLog,
   EventSeriesExplorer,
   ExplodedLayers,
+  FlameGraph,
+  FunnelChart,
   Gantt,
+  GaugeChart,
   GeoMap,
   Graph,
   GraphExplorer,
   Heatmap,
   HexViewer,
   Histogram,
+  HorizonChart,
   IsometricBlock,
   IsometricScene,
   JsonTree,
@@ -98,6 +119,7 @@ export {
   MetricStrip,
   ObjectStack,
   PanZoomViewport,
+  PercentileFan,
   PieChart,
   ProjectionChart,
   Quadrant,
@@ -110,8 +132,10 @@ export {
   SceneViewport,
   SchemaDiagram,
   SequenceDiagram,
+  SmallMultiples,
   Sparkline,
   StateGrid,
+  StateTimeline,
   StatsExplorer,
   StatusBreakdown,
   TableExplorer,
@@ -122,6 +146,8 @@ export {
   Treemap,
   VectorExplorer,
   VirtualList,
+  VizFrame,
+  VizSyncGroup,
   Waterfall,
   WorkflowDiagram,
   XmlTree

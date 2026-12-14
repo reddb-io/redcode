@@ -117,7 +117,7 @@ function Treemap(props) {
                           x: node.x0 + 8,
                           y: node.y0 + 38,
                           fill: mutedInk,
-                          className: "font-mono text-caption",
+                          className: "font-code text-caption",
                           children: format(node.value ?? 0)
                         }
                       ) }) : null

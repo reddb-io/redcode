@@ -1,4 +1,5 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
+import { typeRoleMerge } from "./type-roles.js";
 const toggleGroup = tv({
   slots: {
     root: "min-w-0",
@@ -8,7 +9,7 @@ const toggleGroup = tv({
     // dividers. This deliberately drops the inset the group carried since
     // issue 423.
     list: [
-      "box-border inline-flex max-w-full flex-nowrap items-stretch gap-0 rounded-md",
+      "box-border inline-flex w-fit max-w-full flex-nowrap items-stretch gap-0 rounded-md",
       "border border-control-edge"
     ].join(" "),
     // Every option carries the 2px bottom edge the pressed indicator paints,
@@ -38,7 +39,7 @@ const toggleGroup = tv({
     size: {
       sm: {
         list: "min-h-[var(--reddb-spatial-control-height-sm)]",
-        option: "px-[var(--reddb-spatial-inset-sm)] text-label leading-tight"
+        option: "px-[var(--reddb-spatial-inset-sm)] text-caption font-medium leading-tight"
       },
       md: {
         list: "min-h-[var(--reddb-spatial-control-height-md)]",
@@ -46,7 +47,7 @@ const toggleGroup = tv({
       },
       lg: {
         list: "min-h-[var(--reddb-spatial-control-height-lg)]",
-        option: "px-[var(--reddb-spatial-inset-lg)] text-base leading-tight"
+        option: "px-[var(--reddb-spatial-inset-lg)] text-label leading-tight"
       }
     },
     // An error edges the whole group in the danger role, as an invalid Input
@@ -73,7 +74,7 @@ const toggleGroup = tv({
     { overflow: "wrap", size: "lg", class: { option: "min-h-[var(--reddb-spatial-control-height-lg)]" } }
   ],
   defaultVariants: { size: "md", overflow: "scroll" }
-});
+}, typeRoleMerge);
 const TOGGLE_GROUP_OVERFLOWS = ["scroll", "wrap"];
 const TOGGLE_GROUP_SIZES = ["sm", "md", "lg"];
 export {

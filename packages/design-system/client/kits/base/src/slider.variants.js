@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 const slider = tv({
   slots: {
@@ -8,7 +8,7 @@ const slider = tv({
       "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
       "disabled:cursor-not-allowed disabled:opacity-50"
     ].join(" "),
-    output: "text-label font-regular tabular-nums text-ink-muted"
+    output: "text-label font-regular numeric text-ink-muted"
   }
 }, typeRoleMerge);
 export {

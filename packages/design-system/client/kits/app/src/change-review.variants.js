@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 import { typeRoleMerge } from "@reddb-io/design-system/base/recipes";
 const changeReview = tv(
   {
@@ -13,7 +13,7 @@ const changeReview = tv(
       comparison: "m-0 grid min-w-0 gap-[var(--reddb-spatial-gap-sm)] @md/change-review:grid-cols-2",
       pair: "grid min-w-0 content-start gap-[var(--reddb-spatial-gap-sm)]",
       term: "text-caption text-ink-muted",
-      value: "m-0 whitespace-pre-wrap rounded-[var(--reddb-radius-sm)] bg-elevation-sunken-surface p-[var(--reddb-spatial-inset-sm)] font-mono text-body wrap-break-word",
+      value: "m-0 whitespace-pre-wrap rounded-[var(--reddb-radius-sm)] bg-elevation-sunken-surface p-[var(--reddb-spatial-inset-sm)] text-code wrap-break-word",
       error: "m-0 text-body text-feedback-danger-foreground wrap-break-word",
       actions: "flex flex-wrap items-center justify-end gap-[var(--reddb-spatial-gap-sm)] border-t border-muted pt-[var(--reddb-spatial-inset-md)]"
     }

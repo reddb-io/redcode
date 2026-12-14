@@ -74,11 +74,15 @@ fn format_percent(value: f32) -> String {
 }
 
 pub(super) fn animated_percent(
+    appearance: &Appearance,
     id: &ElementId,
     value: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> f32 {
+    if appearance.motion() == crate::MotionLevel::Calm {
+        return value.clamp(0., 100.);
+    }
     let motion = cx.theme().motion_tokens();
     let transition_style =
         Transition::new(motion.duration_normal).easing(motion.easing_move.clone());
@@ -133,7 +137,7 @@ impl Progress {
 
 impl RenderOnce for Progress {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let appearance = &self.appearance;
+        let appearance = &self.appearance.for_app(cx);
         let thickness = appearance.spacing().gap();
         let radius = thickness / 2.;
         let (track_color, fill_color) = measure_colors(appearance, self.reading.tone);
@@ -142,7 +146,7 @@ impl RenderOnce for Progress {
             .rounded(radius)
             .bg(fill_color);
         let indicator = if let Some(value) = self.reading.value {
-            let width = animated_percent(&self.id, value, window, cx) / 100.;
+            let width = animated_percent(appearance, &self.id, value, window, cx) / 100.;
             indicator
                 .absolute()
                 .inset_s(px(0.), cx)
@@ -151,7 +155,7 @@ impl RenderOnce for Progress {
                 .into_any_element()
         } else {
             let indicator = indicator.w(relative(1. / 3.));
-            if cx.reduce_motion() {
+            if appearance.motion() == crate::MotionLevel::Calm {
                 indicator.into_any_element()
             } else {
                 indicator
@@ -215,7 +219,7 @@ pub struct RadialProgress {
 }
 
 impl RadialProgress {
-    /// Creates a ring using the medium control height for its size.
+    /// Sizes the ring from the medium control height with space for a full percentage.
     /// Finite percentages clamp to 0–100. Missing or non-finite values are indeterminate.
     pub fn new(
         appearance: &Appearance,
@@ -239,8 +243,12 @@ impl RadialProgress {
 
 impl RenderOnce for RadialProgress {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let appearance = &self.appearance;
+        let appearance = &self.appearance.for_app(cx);
         let (track_color, fill_color) = measure_colors(appearance, self.reading.tone);
+        // Match the medium web ring. The inset stroke leaves 28/36 of
+        // the diameter, so a 4em minimum fits the default "100%" reading.
+        let label = label_size(appearance);
+        let diameter = (appearance.spacing().row() * 2.).max(label * 4.);
         let root = self
             .reading
             .root(self.id.clone())
@@ -249,16 +257,16 @@ impl RenderOnce for RadialProgress {
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .size(appearance.spacing().row() * 2.)
+            .size(diameter)
             .font_family(appearance.sans_family())
-            .text_size(label_size(appearance))
+            .text_size(label)
             .text_color(appearance.palette().ink.gpui());
         if let Some(value) = self.reading.value {
-            let sweep = animated_percent(&self.id, value, window, cx) / 100. * TAU;
+            let sweep = animated_percent(appearance, &self.id, value, window, cx) / 100. * TAU;
             root.child(ring(track_color, fill_color, 0., sweep))
                 .child(div().relative().child(format_percent(value)))
                 .into_any_element()
-        } else if cx.reduce_motion() {
+        } else if appearance.motion() == crate::MotionLevel::Calm {
             root.child(ring(track_color, fill_color, 0., TAU / 4.))
                 .into_any_element()
         } else {

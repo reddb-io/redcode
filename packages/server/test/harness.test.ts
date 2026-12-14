@@ -148,6 +148,18 @@ testEffect(PluginTestLayer).live("managed Codex resumes after a hard restart wit
         await service.resume(run.id)
         await waitForRun(() => service.read(run.id).events.some((event) => event.text.includes("thread-1:after reconnect")))
         expect(await capture()).toContain(hash(jwt("primary", 3)))
+
+        await waitForRun(() => service.read(run.id).run.state === "ready")
+        await service.prompt(run.id, { id: "before-stop", text: "hold", delivery: "queue" })
+        await service.prompt(run.id, { id: "cancel-me", text: "obsolete request", delivery: "queue" })
+        await service.interrupt(run.id)
+        await waitForRun(() => service.read(run.id).run.state === "interrupted" && !service.read(run.id).run.wait)
+        const follow = { id: "after-stop", text: "continue after stop", delivery: "queue" } as const
+        await service.prompt(run.id, follow)
+        await service.prompt(run.id, follow)
+        await waitForRun(() => service.read(run.id).run.state === "ready" && !service.read(run.id).run.queued)
+        expect((await capture()).match(/continue after stop/g)).toHaveLength(1)
+        expect(await capture()).not.toContain("obsolete request")
       } finally {
         await service.dispose()
       }
@@ -685,6 +697,9 @@ for (const parentDriver of ["codex", "claude"] as const) {
       const response = service.read(parent.id).events.find((event) => event.text.startsWith("DELEGATE_RESULT "))
       expect(response).toBeDefined()
       await until(() => service.delegationStatus(parent.id, "fixture-delegation").status === "completed")
+      const overview = service.list()
+      expect(overview.activity.map((row) => [row.depth, row.parentRunID])).toEqual([[0, undefined], [1, parent.id]])
+      expect(overview.activity[0].runID).toBe(parent.id)
       expect(service.delegationStatus(parent.id, "fixture-delegation")).toMatchObject({
         driver: target,
         status: "completed",

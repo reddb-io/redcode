@@ -139,7 +139,7 @@ function IntervalPlot(props) {
                     y: 16,
                     textAnchor: "middle",
                     fill: mutedInk,
-                    className: "font-mono text-caption",
+                    className: "font-code text-caption",
                     children: formatTime(
                       kind === "TraceWaterfall" ? tick - full[0] : tick
                     )
@@ -247,7 +247,7 @@ function IntervalPlot(props) {
                               x: startX + 6,
                               y: y + 12,
                               fill: ink,
-                              className: "font-mono text-caption",
+                              className: "font-code text-caption",
                               children: formatDuration(item.end - item.start)
                             }
                           ) }) : null,
@@ -311,7 +311,7 @@ function IntervalPlot(props) {
               onChange: (event) => setZoom(Number(event.currentTarget.value))
             }
           ),
-          /* @__PURE__ */ jsxs("span", { className: "font-mono", children: [
+          /* @__PURE__ */ jsxs("span", { className: "font-code", children: [
             zoom,
             "\xD7"
           ] })
@@ -370,7 +370,7 @@ function IntervalPlot(props) {
             active.attributes ? /* @__PURE__ */ jsx(Fragment, { children: /* @__PURE__ */ jsx(
               "dl",
               {
-                className: "grid grid-cols-[auto_1fr] gap-x-[var(--reddb-spatial-gap-lg)] gap-y-[var(--reddb-spatial-gap-sm)] font-mono",
+                className: "grid grid-cols-[auto_1fr] gap-x-[var(--reddb-spatial-gap-lg)] gap-y-[var(--reddb-spatial-gap-sm)] font-code",
                 children: Object.entries(active.attributes).map(
                   ([key, value], index) => {
                     return /* @__PURE__ */ jsxs(Fragment2, { children: [

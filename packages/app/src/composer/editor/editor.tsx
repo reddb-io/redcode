@@ -22,6 +22,7 @@ import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { createAnimatedPresence } from "@/runtime/animated-presence"
 import { resolveBlobUrl } from "@/runtime/persistence/drafts"
+import { rememberSelection } from "./dom"
 import { ReactView } from "@opencode/ui/react-view"
 import { ComposerChoiceList, ComposerChoicePopover } from "./choices.react"
 import { useI18n } from "@opencode/ui/context/i18n"
@@ -131,7 +132,9 @@ export function ComposerEditor(props: ComposerEditorProps) {
   let localInput = false
 
   const updateCursor = () => {
-    if (!editor || !window.getSelection()?.isCollapsed) return
+    if (!editor || !editor.contains(window.getSelection()?.anchorNode ?? null)) return
+    rememberSelection(editor, props.controller.parts())
+    if (!window.getSelection()?.isCollapsed) return
     props.controller.onCursor(composerCursor(editor))
   }
 

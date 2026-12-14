@@ -663,14 +663,18 @@ impl RedcodeDesktop {
     }
 
     pub fn open_new_session_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.page = Page::NewSession;
-        self.composer_mode = ComposerMode::Normal;
         if self.draft_directory.is_none() {
             let dir = self.active_directory(cx);
             if !dir.is_empty() {
                 self.draft_directory = Some(dir);
             }
         }
+        if self.selected_session_id.is_some() {
+            self.leave_thread(window, cx);
+            self.selected_session_id = None;
+            self.restore_composer(None, window, cx);
+        }
+        self.page = Page::NewSession;
         self.load_draft_branches(window, cx);
         self.load_agents_view_data(AgentsView::Worktrees, window, cx);
         self.composer_input.update(cx, |f, cx| f.focus(window, cx));
@@ -725,6 +729,11 @@ impl RedcodeDesktop {
 
     /// 3-phase New Session Draft pipeline (`worktree` -> `session.create` -> `reasoning.apply` -> `prompt`).
     pub fn submit_new_session_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.uploading_attachments.iter().any(|item| item.error.is_none()) {
+            self.status_banner = Some("Wait for the attachment upload or cancel it before sending.".into());
+            cx.notify();
+            return;
+        }
         let prompt_text = self.composer_input.read(cx).value().trim().to_owned();
         let base_dir = self
             .draft_directory
@@ -1110,6 +1119,9 @@ impl RedcodeDesktop {
     }
 
     pub fn pick_composer_attachments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        let target = self.selected_session_id.clone();
+        let dir = self.active_directory(cx);
         let chooser = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -1118,12 +1130,10 @@ impl RedcodeDesktop {
         });
         cx.spawn_in(window, async move |owner, cx| {
             if let Ok(Ok(Some(paths))) = chooser.await {
-                let _ = owner.update_in(cx, |app, _, cx| {
-                    for p in paths {
-                        let att = attachment_from_path(&p);
-                        app.record_attachment(att);
+                let _ = owner.update_in(cx, |app, window, cx| {
+                    if generation == app.generation {
+                        app.attach_paths(paths, target, dir, window, cx);
                     }
-                    app.notify_composer(cx);
                 });
             }
         })
@@ -2389,6 +2399,30 @@ impl RedcodeDesktop {
         cx.notify();
     }
 
+    fn showing_harnesses(&self) -> bool {
+        matches!(self.page, Page::Harnesses | Page::Workers) && self.agents_view == AgentsView::Harness
+    }
+
+    pub(crate) fn schedule_harness_refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.harness_control.poll += 1;
+        if !self.showing_harnesses() && !self.has_harness_work() {
+            return;
+        }
+        let poll = self.harness_control.poll;
+        let generation = self.generation;
+        let delay = if self.showing_harnesses() { 3 } else { 5 };
+        cx.spawn_in(window, async move |owner, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(delay)).await;
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation == generation && app.harness_control.poll == poll
+                    && (app.showing_harnesses() || app.has_harness_work())
+                {
+                    app.load_agents_view_data(AgentsView::Harness, window, cx);
+                }
+            });
+        }).detach();
+    }
+
     pub fn load_agents_view_data(
         &mut self,
         view: AgentsView,
@@ -2457,6 +2491,9 @@ impl RedcodeDesktop {
                     .detach();
                 }
             }
+            AgentsView::Usage if self.harness_control.usage_limits => {
+                self.load_agents_view_data(AgentsView::Harness, window, cx);
+            }
             AgentsView::Usage => {
                 let task = self
                     .runtime
@@ -2497,16 +2534,40 @@ impl RedcodeDesktop {
                 .detach();
             }
             AgentsView::Harness => {
+                self.harness_control.poll += 1;
+                self.harness_control.checking_limits = true;
+                let poll = self.harness_control.poll;
                 let task = self.runtime.spawn(async move { client.list_harnesses().await });
                 cx.spawn_in(window, async move |owner, cx| {
-                    if let Ok(Ok(snap)) = task.await {
-                        let _ = owner.update_in(cx, |app, _, cx| {
-                            if app.generation == generation {
-                                app.harnesses = Some(snap);
-                                cx.notify();
+                    let result = task.await;
+                    let _ = owner.update_in(cx, |app, window, cx| {
+                        if app.generation != generation || app.harness_control.poll != poll {
+                            return;
+                        }
+                        let snap = result.ok().and_then(Result::ok);
+                        let stale = snap.is_none();
+                        app.harness_control.checking_limits = false;
+                        if app.agents_view == AgentsView::Usage && app.harness_control.usage_limits {
+                            cx.notify();
+                        }
+                        if app.harness_control.stale != stale || (!stale && snap != app.harnesses) {
+                            app.harness_control.stale = stale;
+                            if snap.is_some() {
+                                let reload = app.harness_inspected_run.as_ref().and_then(|(id, detail)| {
+                                    let current = snap.as_ref()?.runs.iter().find(|run| &run.id == id)?;
+                                    let previous = serde_json::from_value::<redcode_client::HarnessRun>(detail["run"].clone()).ok();
+                                    (app.showing_harnesses() && previous.as_ref() != Some(current)).then(|| id.clone())
+                                });
+                                app.harnesses = snap;
+                                if let Some(run_id) = reload {
+                                    app.inspect_harness_run_action(run_id, window, cx);
+                                }
                             }
-                        });
-                    }
+                            app.sync_keep_awake();
+                            cx.notify();
+                        }
+                        app.schedule_harness_refresh(window, cx);
+                    });
                 })
                 .detach();
             }
@@ -3846,6 +3907,17 @@ impl RedcodeDesktop {
         cx: &mut Context<Self>,
     ) {
         self.composer_drag_over = false;
+        self.attach_paths(paths, self.selected_session_id.clone(), self.active_directory(cx), window, cx);
+    }
+
+    pub(crate) fn attach_paths(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        owner: Option<String>,
+        dir: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let files: Vec<std::path::PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
         if files.is_empty() {
             cx.notify();
@@ -3857,25 +3929,28 @@ impl RedcodeDesktop {
 
         if is_local {
             let mut added = 0usize;
+            let (attachments, _, meta) = self.draft_attachments(owner.as_deref());
             for path in files {
                 let att = attachment_from_path(&path);
-                if !self.composer_attachments.iter().any(|a| a.path == att.path) {
-                    self.record_attachment(att);
+                if !attachments.iter().any(|a| a.path == att.path) {
+                    let size = std::fs::metadata(&path).ok().map(|m| m.len());
+                    meta.insert(att.path.clone(), (true, size));
+                    attachments.push(att);
                     added += 1;
                 }
             }
             if added > 0 {
                 self.status_banner = Some(format!(
-                    "Attached {added} dropped file{}.",
+                    "Attached {added} file{}.",
                     if added == 1 { "" } else { "s" }
                 ));
             }
+            self.notify_composer(cx);
             cx.notify();
             return;
         }
 
         // Remote server: stream each dropped file to `/api/experimental/fs/write`
-        let dir = self.active_directory(cx);
         let generation = self.generation;
         for (idx, path) in files.into_iter().enumerate() {
             let att = attachment_from_path(&path);
@@ -3884,11 +3959,11 @@ impl RedcodeDesktop {
                 "upl-{}-{}",
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis())
+                    .map(|d| d.as_nanos())
                     .unwrap_or(0),
                 idx
             );
-            self.uploading_attachments
+            self.draft_attachments(owner.as_deref()).1
                 .push(crate::composer_media::AttachmentUploadStatus {
                     id: upload_id.clone(),
                     filename: att.name.clone(),
@@ -3902,6 +3977,7 @@ impl RedcodeDesktop {
             let filename = att.name.clone();
             let mime = att.mime.clone();
             let uid = upload_id.clone();
+            let target = owner.clone();
             let base_url = endpoint_url.clone();
 
             let task = self.runtime.spawn(async move {
@@ -3941,25 +4017,12 @@ impl RedcodeDesktop {
                     if app.generation != generation {
                         return;
                     }
-                    app.upload_abort_handles.remove(&upload_id);
-                    match res {
-                        Ok(Ok(uploaded_att)) => {
-                            app.uploading_attachments.retain(|u| u.id != upload_id);
-                            app.record_attachment(uploaded_att);
-                        }
-                        Ok(Err(err)) => {
-                            if let Some(entry) = app
-                                .uploading_attachments
-                                .iter_mut()
-                                .find(|u| u.id == upload_id)
-                            {
-                                entry.error = Some(crate::engine::redact_sensitive_text(&err));
-                            }
-                        }
-                        Err(_) => {
-                            app.uploading_attachments.retain(|u| u.id != upload_id);
-                        }
+                    if app.upload_abort_handles.remove(&upload_id).is_none() {
+                        return;
                     }
+                    let result = res.unwrap_or_else(|_| Err("Upload stopped.".to_owned()));
+                    app.finish_attachment(target.as_deref(), &upload_id, result);
+                    app.notify_composer(cx);
                     cx.notify();
                 });
             })
@@ -4340,6 +4403,11 @@ impl RedcodeDesktop {
         let client = self.client.clone();
         self.harness_control.revision += 1;
         let revision = self.harness_control.revision;
+        if self.harness_control.inspecting.as_ref()!=Some(&run_id) {
+            self.harness_control.loading=Some(run_id.clone());
+            self.harness_inspected_run=None;
+            cx.notify();
+        }
         let generation = self.generation;
         let rid = run_id.clone();
         let task = self.runtime.spawn(async move { client.read_harness_run(&rid).await });
@@ -4347,15 +4415,33 @@ impl RedcodeDesktop {
             let result = task.await;
             let _ = owner.update_in(cx, |app, window, cx| {
                 if app.generation != generation || app.harness_control.revision != revision { return; }
+                app.harness_control.loading=None;
                 match result {
                     Ok(Ok(val)) => {
+                        if val["run"]["id"].as_str()!=Some(run_id.as_str()) {
+                            app.status_banner=Some("The execution host returned a different run.".into());
+                            cx.notify();
+                            return;
+                        }
+                        app.sync_harness_questions(&run_id,&val,window,cx);
+                        let output = app.harness_control.output.entry(run_id.clone()).or_default();
+                        if output.max_offset().y + output.offset().y < reddb_design_system_gpui::gpui::px(24.) {
+                            output.scroll_to_bottom();
+                        }
                         if app.harness_control.inspecting.as_ref() != Some(&run_id) {
                             if let Some(id) = app.harness_control.inspecting.replace(run_id.clone()) {
                                 let text = app.harness_followup_input.read(cx).value().to_string();
-                                if !text.is_empty() { app.harness_control.drafts.insert(id, text); }
+                                if !text.is_empty() {
+                                    app.harness_control.selection.insert(id.clone(),app.harness_followup_input.read(cx).selected_range());
+                                    app.harness_control.drafts.insert(id, text);
+                                }
                             }
                             let draft = app.harness_control.drafts.remove(&run_id).unwrap_or_default();
-                            app.harness_followup_input.update(cx, |st, cx| st.set_value(draft, window, cx));
+                            let selection=app.harness_control.selection.remove(&run_id);
+                            app.harness_followup_input.update(cx, |st, cx| {
+                                st.set_value(draft, window, cx);
+                                if let Some(range)=selection && range.end<=st.text().len(){st.set_selected_range(range,cx);}
+                            });
                         }
                         let running = matches!(val["run"]["state"].as_str(), Some("starting" | "running" | "waiting"))
                             || val["tasks"].as_array().is_some_and(|tasks| tasks.iter().any(|t| t["status"] == "running"));
@@ -4377,6 +4463,7 @@ impl RedcodeDesktop {
                             *run = updated;
                         }
                         app.harness_inspected_run = Some((run_id, val));
+                        app.sync_keep_awake();
                     }
                     Ok(Err(e)) => app.status_banner = Some(format!("Cannot inspect run: {e}")),
                     Err(e) => app.status_banner = Some(e.to_string()),
@@ -4399,12 +4486,14 @@ impl RedcodeDesktop {
         let rid = run_id.clone();
         let body = text.clone();
         let delivery = if steer { "steer" } else { "queue" };
+        let generation=self.generation;
         let task = self.runtime.spawn(async move {
             client.prompt_harness_run(&rid, &id, &body, delivery).await
         });
         cx.spawn_in(window, async move |owner, cx| {
             let result = task.await;
             let _ = owner.update_in(cx, |app, w, cx| {
+                if app.generation!=generation {return;}
                 app.harness_control.finish(&run_id, matches!(result, Ok(Ok(()))));
                 match result {
                     Ok(Ok(())) => {
@@ -4414,6 +4503,7 @@ impl RedcodeDesktop {
                             }
                         } else if app.harness_control.drafts.get(&run_id).is_some_and(|s| s.trim() == text) {
                             app.harness_control.drafts.remove(&run_id);
+                            app.harness_control.selection.remove(&run_id);
                         }
                         app.status_banner = Some("Instruction accepted.".into());
                     }
@@ -4432,6 +4522,7 @@ impl RedcodeDesktop {
         &mut self, run: String, answer: Option<Value>, window: &mut Window, cx: &mut Context<Self>,
     ) {
         if !self.harness_control.pending.insert(run.clone()) { return; }
+        let generation=self.generation;
         let client = self.client.clone();
         let rid = run.clone();
         let task = self.runtime.spawn(async move {
@@ -4443,6 +4534,7 @@ impl RedcodeDesktop {
         cx.spawn_in(window, async move |owner, cx| {
             let result = task.await;
             let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation!=generation {return;}
                 app.harness_control.pending.remove(&run);
                 app.status_banner = match result {
                     Ok(Ok(())) => None,

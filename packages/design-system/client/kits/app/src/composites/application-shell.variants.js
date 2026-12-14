@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const applicationShell = tv({
   slots: {
     root: "flex min-h-dvh w-full flex-col bg-elevation-base-surface text-foreground",

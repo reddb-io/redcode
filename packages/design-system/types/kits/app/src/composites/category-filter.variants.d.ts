@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /** One independently selectable category in a CategoryFilter. */
 export interface CategoryFilterOption {
     /** Stable native form value. */
@@ -13,16 +13,16 @@ export declare const categoryFilter: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
             option?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {
     [x: string]: {
         [x: string]: import("tailwind-variants").ClassValue | {
             option?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {
@@ -33,8 +33,8 @@ export declare const categoryFilter: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
             option?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {

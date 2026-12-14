@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const sidebarPanel = tv({
   slots: {
     root: "flex min-h-0 min-w-0 flex-col bg-elevation-sunken-surface text-foreground",

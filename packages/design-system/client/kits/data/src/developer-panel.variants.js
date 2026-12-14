@@ -1,5 +1,5 @@
 const developerPanelClasses = {
-  root: "@container inset-x-0 bottom-0 z-[var(--reddb-layer-dock)] flex flex-col border-t border-control-edge bg-elevation-base-surface text-foreground shadow-xl",
+  root: "@container inset-x-0 bottom-0 z-[var(--reddb-layer-dock)] flex flex-col border-t border-elevation-overlay-border bg-elevation-base-surface text-foreground shadow-elevation-overlay",
   expanded: "h-[min(50vh,35rem)] overflow-hidden",
   maximized: "top-0 h-auto overflow-hidden",
   resize: "absolute inset-x-0 top-0 z-[var(--reddb-layer-raised)] h-1 cursor-row-resize touch-none select-none bg-muted hover:bg-control-edge focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus before:absolute before:inset-x-0 before:-inset-y-2.5 before:content-['']",
@@ -11,7 +11,7 @@ const developerPanelClasses = {
   contextBody: "flex min-h-0 flex-1 flex-col overflow-hidden p-0 [&[hidden]]:hidden",
   contextToolbar: "shrink-0 border-b border-muted bg-elevation-raised-surface px-[var(--reddb-spatial-inset-sm)] [&_[data-toolbar-item]]:text-caption",
   title: "block min-w-[var(--reddb-spatial-target-min)] max-w-max flex-1 self-center truncate whitespace-nowrap text-start text-body font-medium text-foreground",
-  headerActions: "ms-auto flex min-w-0 shrink-0 items-center self-center [&_button]:text-caption",
+  headerActions: "ms-auto flex min-w-0 shrink-0 items-center self-center gap-[var(--reddb-spatial-gap-sm)]",
   customBody: "min-h-0 flex-1 overflow-auto text-caption",
   inspector: "@container/inspector h-full min-h-0 min-w-0",
   // Scroll the stacked regions together, so the filter cannot consume the history's entire track.
@@ -36,10 +36,10 @@ const developerPanelClasses = {
   summary: "flex min-w-0 shrink-0 flex-wrap items-center min-h-[var(--reddb-spatial-control-height-sm)] gap-[var(--reddb-spatial-gap-sm)] border-b border-muted bg-elevation-raised-surface px-[var(--reddb-spatial-inset-sm)]",
   // The target keeps at least 20ch: in a narrow panel the status wraps to the
   // next line instead of sitting over the truncated target.
-  summaryTarget: "min-w-0 flex-1 basis-[min(100%,20ch)] truncate font-mono",
-  requestActions: "ms-auto flex shrink-0 items-center [&_button]:text-caption",
+  summaryTarget: "min-w-0 flex-1 basis-[min(100%,20ch)] truncate font-code",
+  requestActions: "ms-auto flex shrink-0 items-center gap-[var(--reddb-spatial-gap-sm)]",
   tabActions: "border-0 bg-transparent p-0 [&_[data-toolbar-item]]:text-caption",
-  text: "min-w-0 whitespace-pre-wrap wrap-break-word font-mono text-caption",
+  text: "min-w-0 whitespace-pre-wrap wrap-break-word font-code text-caption",
   muted: "text-ink-muted",
   cell: "wrap-anywhere px-[var(--reddb-spatial-inset-sm)] py-[var(--reddb-spatial-inset-sm)] text-left align-top",
   stack: "flex flex-col gap-[var(--reddb-spatial-gap-md)]"

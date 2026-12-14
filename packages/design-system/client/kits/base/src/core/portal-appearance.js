@@ -2,7 +2,7 @@ function modalPortalContainer(source) {
   return source.closest("dialog[open]") ?? void 0;
 }
 function observePortalAppearance(source, changed) {
-  const keys = ["data-theme", "data-color-scheme", "data-density"];
+  const keys = ["data-theme", "data-color-scheme", "data-density", "data-motion"];
   const read = () => changed({
     attributes: Object.fromEntries(keys.flatMap((key) => {
       const value = source.closest(`[${key}]`)?.getAttribute(key);

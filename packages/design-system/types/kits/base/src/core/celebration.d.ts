@@ -25,5 +25,7 @@ export interface CelebrationOptions {
     reducedMotion?: boolean;
     seed?: number;
 }
+/** The platform preference takes precedence over component and inherited motion. */
+export declare function celebrationMotion(requested: MotionLevel | undefined, reduced: boolean): MotionLevel;
 /** Compute deterministic radial spark particles for a positive-feedback moment. */
 export declare function computeSparks(options?: CelebrationOptions): SparkParticle[];

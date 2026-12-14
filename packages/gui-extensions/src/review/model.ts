@@ -16,6 +16,7 @@ import {
   type SetupContext,
 } from "../sdk"
 import type Review from "./index"
+import type { ReviewDraft } from "./source"
 import {
   filterRenderableDiff,
   reviewDiffDirectory,
@@ -597,6 +598,8 @@ export function createReviewModel(input: {
   return {
     screen,
     view,
+    drafts: new Map<string, ReviewDraft>(),
+    refresh,
     activeFile,
     // The mode picker waits for the stored mode.
     canReview: () => !!view().project && !!stored(),

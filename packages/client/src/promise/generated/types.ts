@@ -940,6 +940,28 @@ export type PermissionSavedInfo = {
 
 export type FileSystemEntry = { path: string; type: "file" | "directory" }
 
+export type FileSystemEditorResults = {
+  status: "ready" | "unavailable" | "no-server"
+  items: Array<{ path: string; line: number; label: string }>
+  truncated: boolean
+}
+
+export type FileSystemEditorNavigation = {
+  status: "ready" | "no-server" | "unavailable" | "unsupported"
+  items: Array<{ path: string; line: number; character: number; label: string }>
+  hover: string
+  edits: Array<{ path: string; original: string; text: string; count: number }>
+  truncated: boolean
+}
+
+export type FileSystemEditorDiagnostics = {
+  status: "ready" | "unavailable" | "no-server"
+  items: Array<{ line: number; severity: "error" | "warning" | "info"; message: string }>
+  truncated: boolean
+}
+
+export type FileSystemReviewResult = { status: "saved" | "conflict" | "unavailable" }
+
 export type FileSystemWrite = { path: string }
 
 export type CommandInfo = { name: string; description?: string }
@@ -1314,6 +1336,17 @@ export type HarnessEffort = "low" | "medium" | "high" | "xhigh" | "max"
 export type HarnessPermissionMode = "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions"
 
 export type HarnessComputerUseBinding = { hostID: string; capabilityID: string; server?: string }
+
+export type HarnessRunActivity = {
+  runID: string
+  parentRunID?: string
+  parentSessionID?: string
+  depth: number
+  requests: number
+  activeTasks: number
+  activeDescendants: number
+  working: boolean
+}
 
 export type HarnessComputerUseTicket = { ticket: string; hostID: string; expiresAt: number }
 
@@ -4353,7 +4386,11 @@ export type SessionPermissions = {
 
 export type FormFields = [FormField, ...Array<FormField>]
 
-export type HarnessSnapshot = { providers: Array<HarnessProvider>; runs: Array<HarnessRun> }
+export type HarnessSnapshot = {
+  providers: Array<HarnessProvider>
+  runs: Array<HarnessRun>
+  activity?: Array<HarnessRunActivity>
+}
 
 export type HarnessDetail = {
   run: HarnessRun
@@ -12762,6 +12799,98 @@ export type FileFindInput = {
 }
 
 export type FileFindOutput = { location: LocationPublicRef; data: Array<FileSystemEntry> }
+
+export type FileEditorSearchInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly kind: {
+    readonly kind: "files" | "text" | "symbols" | "outline" | "problems"
+    readonly query: string
+    readonly path?: string | undefined
+  }["kind"]
+  readonly query: {
+    readonly kind: "files" | "text" | "symbols" | "outline" | "problems"
+    readonly query: string
+    readonly path?: string | undefined
+  }["query"]
+  readonly path?: {
+    readonly kind: "files" | "text" | "symbols" | "outline" | "problems"
+    readonly query: string
+    readonly path?: string | undefined
+  }["path"]
+}
+
+export type FileEditorSearchOutput = { location: LocationPublicRef; data: FileSystemEditorResults }
+
+export type FileEditorNavigateInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly path: {
+    readonly path: string
+    readonly text: string
+    readonly line: number
+    readonly character: number
+    readonly operation: "definition" | "references" | "hover" | "rename"
+    readonly name?: string | undefined
+  }["path"]
+  readonly text: {
+    readonly path: string
+    readonly text: string
+    readonly line: number
+    readonly character: number
+    readonly operation: "definition" | "references" | "hover" | "rename"
+    readonly name?: string | undefined
+  }["text"]
+  readonly line: {
+    readonly path: string
+    readonly text: string
+    readonly line: number
+    readonly character: number
+    readonly operation: "definition" | "references" | "hover" | "rename"
+    readonly name?: string | undefined
+  }["line"]
+  readonly character: {
+    readonly path: string
+    readonly text: string
+    readonly line: number
+    readonly character: number
+    readonly operation: "definition" | "references" | "hover" | "rename"
+    readonly name?: string | undefined
+  }["character"]
+  readonly operation: {
+    readonly path: string
+    readonly text: string
+    readonly line: number
+    readonly character: number
+    readonly operation: "definition" | "references" | "hover" | "rename"
+    readonly name?: string | undefined
+  }["operation"]
+  readonly name?: {
+    readonly path: string
+    readonly text: string
+    readonly line: number
+    readonly character: number
+    readonly operation: "definition" | "references" | "hover" | "rename"
+    readonly name?: string | undefined
+  }["name"]
+}
+
+export type FileEditorNavigateOutput = { location: LocationPublicRef; data: FileSystemEditorNavigation }
+
+export type FileEditorCheckInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly path: { readonly path: string; readonly text: string }["path"]
+  readonly text: { readonly path: string; readonly text: string }["text"]
+}
+
+export type FileEditorCheckOutput = { location: LocationPublicRef; data: FileSystemEditorDiagnostics }
+
+export type FileSaveReviewInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly path: { readonly path: string; readonly original: string; readonly text: string }["path"]
+  readonly original: { readonly path: string; readonly original: string; readonly text: string }["original"]
+  readonly text: { readonly path: string; readonly original: string; readonly text: string }["text"]
+}
+
+export type FileSaveReviewOutput = { location: LocationPublicRef; data: FileSystemReviewResult }
 
 export type FileWriteInput = {
   readonly location?: {

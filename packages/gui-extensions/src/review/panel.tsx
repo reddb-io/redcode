@@ -46,6 +46,10 @@ import {
 import type { ReviewModel } from "./model"
 import { ReviewPanelEmpty, ReviewScopeNotice, ReviewTitle } from "./parts"
 import { applyReviewLenses, loadReviewAnnotations } from "./contributions"
+import { SourceFrame, type EditorBinding } from "./source-frame"
+import { EditorTools, type EditorTab, type EditorTarget } from "./workspace"
+import { sourcePath } from "./source"
+import { navigationHistory } from "./navigation-history"
 
 type ReviewPanelState = {
   sidebar: PanelSidebar
@@ -56,6 +60,9 @@ type ReviewPanelState = {
 }
 
 type ReviewPanelProps = {
+  drafts: ReviewModel["drafts"]
+  refresh: () => void
+  mode: string
   session: MountedSession
   /** The session screen, whose workspace the panel reads files from. */
   screen: SessionScreen
@@ -96,6 +103,9 @@ export default function ReviewPanelContent(props: {
 
   return (
     <ReviewPanel
+      drafts={props.review.drafts}
+      refresh={props.review.refresh}
+      mode={props.review.mode()}
       session={props.session}
       screen={props.review.screen}
       title={<ReviewTitle review={props.review} />}
@@ -188,6 +198,78 @@ function ReviewPanel(props: ReviewPanelProps) {
 
   const sourceActiveItem = createMemo(() => diffs().find((diff) => diff.file === activeDiff()))
 
+  const sources = createMemo(() => {
+    const available = new Set(
+      diffs()
+        .filter((item) => item.status !== "deleted" && sourcePath(item.file))
+        .map((item) => item.file),
+    )
+    return navigationFiles().filter((path) => available.has(path))
+  })
+  let transfer: { visit: object; path: string; mode: string } | undefined
+  const [editor, setEditor] = createSignal<EditorBinding>()
+  const scope = createMemo(() => ({ visit: props.session.visit, root: props.screen.file.root }))
+  const [opened, setOpened] = createSignal<{ scope: ReturnType<typeof scope>; tabs: EditorTab[] }>()
+  const tabs = createMemo(() => {
+    const current = opened()
+    return current && current.scope === scope() ? current.tabs : []
+  })
+  const touch = (path: string, dirty: boolean) => {
+    const items = tabs()
+    const tab = items.find((item) => item.path === path)
+    if (tab?.dirty === dirty) return
+    const entry = { path, dirty }
+    setOpened({ scope: scope(), tabs: tab ? items.map((item) => (item === tab ? entry : item)) : [...items, entry] })
+  }
+  const [target, setTarget] = createSignal<EditorTarget & { scope: ReturnType<typeof scope> }>()
+  const standalone = () => (target()?.scope === scope() ? target() : undefined)
+  const jump = (item: EditorTarget) => {
+    if (editor()?.saving()) return
+    transfer = undefined
+    setTarget({ ...item, scope: scope() })
+  }
+  const history = createMemo(() => {
+    const context = scope()
+    return navigationHistory((at) => {
+      if (context === scope()) jump(at)
+    })
+  })
+  const activate = (path: string) => {
+    if (editor()?.saving() || editor()?.path() === path) return
+    const file = sources().find((file) => sourcePath(file) === path)
+    if (!file) return jump({ path })
+    if (!standalone() && activeDiff() === file) return editor()?.open()
+    transfer = { visit: props.session.visit, path: file, mode: props.mode }
+    props.onSelectFile(file)
+    setTarget(undefined)
+  }
+  const close = (path: string) => {
+    const items = tabs()
+    const index = items.findIndex((item) => item.path === path)
+    if (index < 0 || items[index].dirty || editor()?.saving()) return
+    const remaining = items.filter((item) => item.path !== path)
+    setOpened({ scope: scope(), tabs: remaining })
+    if (editor()?.path() !== path) return
+    const next = remaining[index] ?? remaining.at(-1)
+    if (next) activate(next.path)
+    else editor()?.back()
+  }
+  const cycleFiles = createMemo(() => (editor()?.active() ? sources() : navigationFiles()))
+  const navigate = (path: string) => {
+    if (editor()?.saving()) return
+    if (path === activeDiff()) return props.onSelectFile(path)
+    transfer =
+      editor()?.active() && sources().includes(path)
+        ? { visit: props.session.visit, path, mode: props.mode }
+        : undefined
+    props.onSelectFile(path)
+  }
+  const takeTransfer = (path: string) => {
+    const target = transfer
+    transfer = undefined
+    return target?.visit === props.session.visit && target.path === path && target.mode === props.mode
+  }
+
   const detailSource = createMemo(() => {
     const diff = sourceActiveItem()
     const load = props.loadDiff
@@ -225,21 +307,18 @@ function ReviewPanel(props: ReviewPanelProps) {
     return { diff, sources }
   })
 
-  const annotations = createLatest(
-    annotationTarget,
-    async (target, signal) => ({
+  const annotations = createLatest(annotationTarget, async (target, signal) => ({
+    file: target.diff.file,
+    values: await loadReviewAnnotations({
+      sources: target.sources,
+      session: props.session,
+      screen: props.screen,
       file: target.diff.file,
-      values: await loadReviewAnnotations({
-        sources: target.sources,
-        session: props.session,
-        screen: props.screen,
-        file: target.diff.file,
-        patch: target.diff.patch,
-        signal,
-        report: (owner, error) => console.error("[review] annotation source failed", { owner, error }),
-      }),
+      patch: target.diff.patch,
+      signal,
+      report: (owner, error) => console.error("[review] annotation source failed", { owner, error }),
     }),
-  )
+  }))
 
   const actionInput = (signal: AbortSignal, commentID?: string): ReviewActionInput => ({
     session: props.session,
@@ -276,7 +355,7 @@ function ReviewPanel(props: ReviewPanelProps) {
     </For>
   )
 
-  return (
+  const review = () => (
     <SessionReviewV2
       title={props.title}
       stats={<DiffChanges changes={diffs()} />}
@@ -304,7 +383,7 @@ function ReviewPanel(props: ReviewPanelProps) {
           notice={props.notice}
           state={props.state}
           diffsReady={props.diffsReady}
-          onSelectFile={props.onSelectFile}
+          onSelectFile={navigate}
           diffs={diffs()}
           filteredFiles={filteredFiles()}
           searching={searching()}
@@ -313,8 +392,8 @@ function ReviewPanel(props: ReviewPanelProps) {
         />
       }
       activeFile={activeDiff()}
-      files={navigationFiles()}
-      onSelectFile={props.onSelectFile}
+      files={cycleFiles()}
+      onSelectFile={navigate}
       diffStyle={props.diffStyle}
       onDiffStyleChange={props.onDiffStyleChange}
       expandMode={props.state.expandMode()}
@@ -327,35 +406,99 @@ function ReviewPanel(props: ReviewPanelProps) {
           {(file) => (
             <Show when={activeItem()}>
               {(diff) => (
-                <SessionReviewFilePreviewV2
-                  file={file}
+                <SourceFrame
+                  files={sources()}
+                  history={history()}
+                  dirty={tabs().find((tab) => tab.path === sourcePath(file))?.dirty}
+                  touch={touch}
+                  bind={setEditor}
+                  takeTransfer={takeTransfer}
+                  screen={props.screen}
+                  session={props.session}
                   diff={diff()}
-                  diffStyle={props.diffStyle}
-                  expandMode={props.state.expandMode()}
-                  readFile={readFile}
-                  onLineComment={props.onLineComment}
-                  onLineCommentUpdate={props.onLineCommentUpdate}
-                  onLineCommentDelete={props.onLineCommentDelete}
-                  lineCommentActions={props.lineCommentActions}
-                  comments={props.comments}
-                  focusedComment={props.focusedComment}
-                  onFocusedCommentChange={props.onFocusedCommentChange}
-                  externalAnnotations={annotations.latest?.file === file ? annotations.latest.values : []}
-                  headerAction={renderActions(["file"])}
-                  pluginCommentActions={(comment) =>
-                    actions(["comment"], comment.id).map((action) => ({
-                      id: `${action.owner}:${action.id}`,
-                      title: action.title,
-                      run: () => runAction(action, comment.id),
-                    }))
-                  }
-                />
+                  mode={props.mode}
+                  drafts={props.drafts}
+                  refresh={props.refresh}
+                >
+                  {(action) => (
+                    <SessionReviewFilePreviewV2
+                      selectionAction={action}
+                      file={file}
+                      diff={diff()}
+                      diffStyle={props.diffStyle}
+                      expandMode={props.state.expandMode()}
+                      readFile={readFile}
+                      onLineComment={props.onLineComment}
+                      onLineCommentUpdate={props.onLineCommentUpdate}
+                      onLineCommentDelete={props.onLineCommentDelete}
+                      lineCommentActions={props.lineCommentActions}
+                      comments={props.comments}
+                      focusedComment={props.focusedComment}
+                      onFocusedCommentChange={props.onFocusedCommentChange}
+                      externalAnnotations={annotations.latest?.file === file ? annotations.latest.values : []}
+                      headerAction={renderActions(["file"])}
+                      pluginCommentActions={(comment) =>
+                        actions(["comment"], comment.id).map((action) => ({
+                          id: `${action.owner}:${action.id}`,
+                          title: action.title,
+                          run: () => runAction(action, comment.id),
+                        }))
+                      }
+                    />
+                  )}
+                </SourceFrame>
               )}
             </Show>
           )}
         </Show>
       }
     />
+  )
+
+  return (
+    <div class="flex flex-col min-w-0 min-h-0 h-full overflow-hidden">
+      <Show when={scope()} keyed>
+        {(context) => (
+          <EditorTools
+            tabs={tabs()}
+            session={props.session}
+            root={context.root}
+            active={editor()?.path()}
+            busy={!!editor()?.saving()}
+            activate={activate}
+            close={close}
+            jump={jump}
+          />
+        )}
+      </Show>
+      <div class="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden">
+        <Show when={standalone()} keyed fallback={review()}>
+          {(item) => (
+            <SourceFrame
+              files={[]}
+              history={history()}
+              bind={setEditor}
+              touch={touch}
+              standalone={{ line: item.line, character: item.character, back: () => setTarget(undefined) }}
+              takeTransfer={() => false}
+              screen={props.screen}
+              session={props.session}
+              diff={{ file: item.path, patch: "" }}
+              mode={props.mode}
+              drafts={props.drafts}
+              refresh={props.refresh}
+            >
+              {(action) =>
+                action(
+                  () => null,
+                  () => {},
+                )
+              }
+            </SourceFrame>
+          )}
+        </Show>
+      </div>
+    </div>
   )
 }
 

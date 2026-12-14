@@ -10,13 +10,13 @@ function QuoteSlide({ quote, attribution, source, label, number, total, surface 
       quote,
       "\u201D"
     ] }) }),
-    /* @__PURE__ */ jsxs("figcaption", { children: [
+    /* @__PURE__ */ jsx("figcaption", { children: /* @__PURE__ */ jsxs("cite", { className: "not-italic", children: [
       /* @__PURE__ */ jsx(Text, { as: "span", children: attribution }),
       source && /* @__PURE__ */ jsxs(Text, { as: "span", ink: "muted", children: [
         ", ",
         source
       ] })
-    ] })
+    ] }) })
   ] }) }) });
 }
 export {

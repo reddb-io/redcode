@@ -1,5 +1,5 @@
 import { typeRoleMerge } from "@reddb-io/design-system/base/recipes";
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const chartFigure = tv({
   base: [
     "relative m-0 p-[var(--reddb-composition-inset,var(--reddb-spatial-inset-sm))] text-foreground",

@@ -13,14 +13,14 @@ use gpui_kit::{
 #[derive(IntoElement)]
 pub struct SlideFrame {
     appearance: Appearance,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl SlideFrame {
     pub fn new(appearance: &Appearance) -> Self {
         Self {
             appearance: appearance.region(Some(Density::Comfortable)),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }
@@ -57,7 +57,7 @@ impl RenderOnce for SlideFrame {
 pub struct Deck {
     appearance: Appearance,
     id: ElementId,
-    slides: Vec<AnyElement>,
+    slides: crate::Children,
 }
 
 impl Deck {
@@ -65,7 +65,7 @@ impl Deck {
         Self {
             appearance: appearance.clone(),
             id: id.into(),
-            slides: Vec::new(),
+            slides: crate::Children::new(),
         }
     }
 }

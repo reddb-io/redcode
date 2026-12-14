@@ -11,7 +11,7 @@ import { badge } from "@reddb-io/design-system/contracts/badge"
 import { multiColumnLayout } from "@reddb-io/design-system/contracts/multi-column-layout"
 import { SearchSelect } from "@/runtime/react/search-select"
 import { sidebarPanel } from "@reddb-io/design-system/contracts/sidebar-panel"
-import { batch, createSignal, For, onCleanup, Show } from "solid-js"
+import { batch, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { Key } from "@solid-primitives/keyed"
 import { useLanguage } from "@/runtime/i18n/language"
@@ -20,9 +20,11 @@ import { useGlobal } from "@/runtime/server/runtime"
 import { ServerConnection, serverName } from "@/runtime/server/registry"
 import { errorMessage } from "@/shell/layout/helpers"
 import { useNavigation } from "./controller"
+import { limitName, limitReset, limitTarget, type LimitTarget } from "./usage-limits"
 import { ServerCapabilities } from "@opencode/schema/server-capabilities"
 import { useSettingsSurface } from "@/settings/surface"
 import { IntegrationConnections } from "@opencode/util/integration-connections"
+import { CommandCenter } from "./command-center"
 
 function HarnessExecution(props: {
   run: Pick<Harness.Run, "driver" | "model" | "effectiveModel" | "modelReroute" | "account" | "providerInstanceID" | "host" | "wait">
@@ -64,7 +66,7 @@ function HarnessWait(props: { wait: NonNullable<Harness.Run["wait"]> }) {
   )
 }
 
-export default function AgentHarnesses(props: { server: ServerConnection.Any }) {
+export default function AgentHarnesses(props: { server: ServerConnection.Any; openLimit: (target: LimitTarget) => void }) {
   const language = useLanguage()
   const global = useGlobal()
   const navigation = useNavigation()
@@ -130,7 +132,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
   const tools = useQuery(() => ({
     queryKey: ["agent-tools", ServerConnection.key(props.server), "harness-binding"],
     queryFn: ({ signal }) => global.ensureServerCtx(props.server).sdk.api.agentTools.list({ signal }),
-    enabled: connected(),
+    enabled: connected() && state.view === "sessions" && state.driver !== "redcode",
     retry: false,
     refetchInterval: 5000,
   }))
@@ -195,32 +197,54 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
   let imageInput: HTMLInputElement | undefined
   let inspectorElement: HTMLElement | undefined
   let requestsElement: HTMLElement | undefined
-  let outputElement: HTMLElement | undefined
-  // New output stays in view while the reader is at the end; a reader who scrolled up keeps their place.
-  let followOutput = true
-  const revealOutput = () =>
-    queueMicrotask(() => {
-      if (followOutput && outputElement) outputElement.scrollTop = outputElement.scrollHeight
-    })
+  const outputPositions = new Map<string, number>()
   let openElement: HTMLButtonElement | undefined
   const focusInspector = () => {
     if (!inspectorElement?.isConnected) return
     inspectorElement.focus({ preventScroll: true })
     inspectorElement.scrollIntoView({ block: "nearest" })
   }
-  const drafts = new Map<string, { prompt: string; images: Harness.Image[]; delivery: "queue" | "steer"; promptID: string }>()
+  const drafts = new Map<
+    string,
+    { prompt: string; images: Harness.Image[]; delivery: "queue" | "steer"; promptID: string }
+  >()
+  const positions = new Map<string, { start: number; end: number; top: number }>()
+  const responses = new Map<string, { answers: Record<string, string>; declineMessages: Record<string, string> }>()
+  let composer: HTMLTextAreaElement | undefined
+  const rememberPosition = () => {
+    if (!composer?.isConnected || !state.runID || !state.prompt) return
+    positions.set(state.runID, { start: composer.selectionStart, end: composer.selectionEnd, top: composer.scrollTop })
+  }
+  function restorePosition(element: HTMLTextAreaElement) {
+    composer = element
+    const id = state.runID
+    queueMicrotask(() => {
+      const position = positions.get(id)
+      if (!position || !element.isConnected || state.runID !== id || composer !== element) return
+      element.setSelectionRange(position.start, position.end)
+      element.scrollTop = position.top
+    })
+  }
   const inspect = (runID: string) => {
     if (runID === state.runID && state.inspecting) return focusInspector()
     const visible = state.inspecting
     batch(() => {
       if (runID !== state.runID) {
+        rememberPosition()
         if (state.runID && (state.prompt || state.images.length)) {
           drafts.set(state.runID, {
-            prompt: state.prompt, images: [...state.images], delivery: state.delivery, promptID: state.promptID,
+            prompt: state.prompt,
+            images: [...state.images],
+            delivery: state.delivery,
+            promptID: state.promptID,
           })
         }
-        setState("answers", reconcile({}))
-        setState("declineMessages", reconcile({}))
+        if (state.runID && (Object.keys(state.answers).length || Object.keys(state.declineMessages).length))
+          responses.set(state.runID, { answers: { ...state.answers }, declineMessages: { ...state.declineMessages } })
+        const response = responses.get(runID)
+        setState("answers", reconcile(response?.answers ?? {}))
+        setState("declineMessages", reconcile(response?.declineMessages ?? {}))
+        responses.delete(runID)
       }
       setState({
         ...(runID !== state.runID
@@ -238,9 +262,13 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
       })
       drafts.delete(runID)
     })
-    if (visible) queueMicrotask(focusInspector)
+    if (visible) {
+      queueMicrotask(focusInspector)
+      if (composer) restorePosition(composer)
+    }
   }
   const back = () => {
+    rememberPosition()
     setState("inspecting", false)
     queueMicrotask(() => {
       if (!openElement?.isConnected) return
@@ -295,7 +323,10 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
           >
             <header class={inspector.toolbar({ class: "flex-wrap" })}>
               <h3 class="min-w-0 flex-1 text-body font-medium">
-                <Show when={detail.data} fallback={language.t("harness.inspector")}>
+                <Show
+                  when={detail.data?.run.id === state.runID && detail.data}
+                  fallback={language.t("harness.inspector")}
+                >
                   {(result) => (
                     <>
                       {language.t(`harness.driver.${result().run.driver}`)} ·{" "}
@@ -336,7 +367,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                 {language.t("agents.loading")}
               </p>
             </Show>
-            <Show when={detail.data}>
+            <Show when={detail.data?.run.id === state.runID && detail.data}>
               {(result) => (
                 <div
                   class={inspector.body({
@@ -359,7 +390,9 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                               <p class="text-ink-muted">Parent · {task().parentTaskID}</p>
                             </Show>
                             <pre class="max-h-60 overflow-auto whitespace-pre-wrap break-words">{task().output}</pre>
-                            <Show when={task().truncated}><p>Showing the most recent output.</p></Show>
+                            <Show when={task().truncated}>
+                              <p>Showing the most recent output.</p>
+                            </Show>
                           </details>
                         )}
                       </Key>
@@ -552,10 +585,15 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                           id: promptID,
                           text: state.prompt,
                           ...(state.images.length ? { images: state.images } : {}),
-                          delivery: result().run.capabilities.steer && result().run.state === "running" ? state.delivery : "queue",
+                          delivery:
+                            result().run.capabilities.steer && result().run.state === "running"
+                              ? state.delivery
+                              : "queue",
                         })
                         if (!lifetime.active) return
                         if (drafts.get(runID)?.promptID === promptID) drafts.delete(runID)
+                        if (!drafts.has(runID) && (state.runID !== runID || state.promptID === promptID))
+                          positions.delete(runID)
                         if (state.runID === runID && state.promptID === promptID)
                           setState({ prompt: "", images: [], promptID: uuid() })
                       })
@@ -565,6 +603,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                     <label>
                       {language.t("harness.instruction")}
                       <textarea
+                        ref={restorePosition}
                         required={!state.images.length}
                         class={textarea({ class: "mt-1 w-full" })}
                         value={state.prompt}
@@ -642,8 +681,11 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                         {language.t("harness.attachImages")}
                       </Button>
                       <label class="flex items-center gap-2">
-                        <input type="checkbox" checked={state.originalImages}
-                          onChange={(event) => setState("originalImages", event.currentTarget.checked)} />
+                        <input
+                          type="checkbox"
+                          checked={state.originalImages}
+                          onChange={(event) => setState("originalImages", event.currentTarget.checked)}
+                        />
                         Keep original resolution for new images (5 MiB encoded limit)
                       </label>
                     </Show>
@@ -652,7 +694,9 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                       <select
                         aria-label={language.t("harness.delivery")}
                         class={input({ size: "sm" })}
-                        value={result().run.capabilities.steer && result().run.state === "running" ? state.delivery : "queue"}
+                        value={
+                          result().run.capabilities.steer && result().run.state === "running" ? state.delivery : "queue"
+                        }
                         onChange={(event) =>
                           setState({
                             delivery: event.currentTarget.value === "steer" ? "steer" : "queue",
@@ -771,59 +815,9 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                     <summary class="cursor-pointer py-[var(--reddb-spatial-gap-sm)] text-body">
                       {language.t("harness.output")}
                     </summary>
-                    <div
-                      ref={(element) => {
-                        outputElement = element
-                        followOutput = true
-                      }}
-                      role="log"
-                      tabIndex={0}
-                      aria-label={language.t("harness.output")}
-                      class="max-h-96 overflow-auto rounded border border-v2-border-base p-3"
-                      onScroll={(event) => {
-                        const element = event.currentTarget
-                        followOutput = element.scrollHeight - element.scrollTop - element.clientHeight < 24
-                      }}
-                    >
-                      <Key
-                        // A subagent's calls show inside the call that launched it.
-                        each={result().events.filter(
-                          (event) =>
-                            !event.tool?.parent ||
-                            !result().events.some((other) => other.tool?.id === event.tool?.parent),
-                        )}
-                        by="cursor"
-                      >
-                        {(event) => (
-                          <Show
-                            when={event().tool}
-                            fallback={
-                              <span
-                                ref={revealOutput}
-                                class={
-                                  event().kind === "input"
-                                    ? "my-2 block whitespace-pre-wrap break-words border-l-2 border-v2-border-base pl-2 font-medium first:mt-0"
-                                    : event().kind === "text"
-                                      ? "whitespace-pre-wrap break-words"
-                                      : event().kind === "reasoning"
-                                        ? "block whitespace-pre-wrap break-words italic text-ink-muted"
-                                        : "block text-ink-muted"
-                                }
-                              >
-                                {event().kind === "input"
-                                  ? event()
-                                      .text.split("\n")
-                                      .map((line) => (line === "[image]" ? language.t("harness.imageMarker") : line))
-                                      .join("\n")
-                                  : event().text}
-                              </span>
-                            }
-                          >
-                            <ToolCall event={event()} events={result().events} reveal={revealOutput} />
-                          </Show>
-                        )}
-                      </Key>
-                    </div>
+                    <Show when={result().run.id} keyed>
+                      {(id) => <HarnessOutput id={id} events={result().events} positions={outputPositions} />}
+                    </Show>
                   </details>
                 </div>
               )}
@@ -854,7 +848,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
               <p class="text-body text-ink-muted">{language.t("executors.description")}</p>
               <article class={appearance.root()}>
                 <div class={appearance.body({ class: "flex flex-col gap-3 space-y-0" })}>
-                  <h3 class="text-13-medium">{language.t("executors.externalSessions")}</h3>
+                  <h3 class="text-13-medium">Agent Command Center</h3>
                   <Show
                     when={query.data?.runs.length}
                     fallback={
@@ -865,17 +859,35 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                       </Show>
                     }
                   >
-                    <SearchSelect
-                      label={language.t("executors.externalSessions")}
-                      value={state.runID}
-                      options={(query.data?.runs ?? []).map((run) => ({
-                        value: run.id,
-                        label: `${language.t(`harness.driver.${run.driver}`)} · ${run.directory}`,
-                        description: language.t(`harness.state.${run.state}`),
-                        keywords: [run.id, run.nativeID ?? ""],
-                      }))}
-                      onChange={inspect}
-                    />
+                    <Show
+                      when={query.data?.activity?.length}
+                      fallback={
+                        <SearchSelect
+                          label={language.t("executors.externalSessions")}
+                          value={state.runID}
+                          options={(query.data?.runs ?? []).map((run) => ({
+                            value: run.id,
+                            label: `${language.t(`harness.driver.${run.driver}`)} · ${run.directory}`,
+                            description: language.t(`harness.state.${run.state}`),
+                            keywords: [run.id, run.nativeID ?? ""],
+                          }))}
+                          onChange={inspect}
+                        />
+                      }
+                    >
+                      <CommandCenter
+                        snapshot={query.data!}
+                        current={state.inspecting ? state.runID : ""}
+                        inspect={inspect}
+                        queue={(runID, id, text) => api().prompt({ runID, id, text, delivery: "queue" })}
+                        stale={query.isError || !connected()}
+                        refresh={() => {
+                          if (!lifetime.active) return
+                          void query.refetch()
+                          if (state.inspecting) void detail.refetch()
+                        }}
+                      />
+                    </Show>
                   </Show>
                   <Show when={state.runID}>
                     <Button ref={openElement} variant="outline" onClick={() => inspect(state.runID)}>
@@ -974,10 +986,8 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                         options={[
                           { value: "", label: language.t("harness.model.default") },
                           ...(
-                            query.data?.providers.find(
-                              (provider) =>
-                                providerID(provider) === selectedProviderID(),
-                            )?.models ?? []
+                            query.data?.providers.find((provider) => providerID(provider) === selectedProviderID())
+                              ?.models ?? []
                           ).map((model) => ({
                             value: model.id,
                             label: model.label,
@@ -1078,10 +1088,9 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                         {language.t("harness.computerUse")}
                       </label>
                       <p class="mt-1 text-ink-muted">
-                        {language.t(
-                          computerUseReady() ? "harness.computerUseNote" : "harness.computerUseUnavailable",
-                          { host: tools.data?.host.name ?? language.t("common.unknown") },
-                        )}
+                        {language.t(computerUseReady() ? "harness.computerUseNote" : "harness.computerUseUnavailable", {
+                          host: tools.data?.host.name ?? language.t("common.unknown"),
+                        })}
                       </p>
                     </div>
                   </Show>
@@ -1099,13 +1108,22 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                   </label>
                   <Show when={acp() && directory().trim()}>
                     <div class="flex flex-col gap-2 @md/harness-workspace:col-span-2">
-                      <Button type="button" variant="outline" disabled={servers.isFetching || !connected()}
-                        onClick={() => void servers.refetch()}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={servers.isFetching || !connected()}
+                        onClick={() => void servers.refetch()}
+                      >
                         {servers.isFetching ? "Loading workspace tools…" : "Choose workspace MCP servers"}
                       </Button>
-                      <Show when={servers.isError}><p role="alert">Could not load workspace MCP servers.</p></Show>
+                      <Show when={servers.isError}>
+                        <p role="alert">Could not load workspace MCP servers.</p>
+                      </Show>
                       <Show when={servers.data}>
-                        <p class="text-ink-muted">The agent can start selected tools in this workspace. Private connections stay in the agent profile.</p>
+                        <p class="text-ink-muted">
+                          The agent can start selected tools in this workspace. Private connections stay in the agent
+                          profile.
+                        </p>
                         <SearchSelect
                           label="Add an MCP server"
                           class="w-full"
@@ -1113,8 +1131,16 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                           options={[
                             { value: "", label: "Select a connected server" },
                             ...(servers.data?.data ?? [])
-                              .filter((entry) => ["connected", "pending"].includes(entry.status.status) && !selectedMcp().includes(entry.name))
-                              .map((entry) => ({ value: entry.name, label: entry.name, description: entry.status.status })),
+                              .filter(
+                                (entry) =>
+                                  ["connected", "pending"].includes(entry.status.status) &&
+                                  !selectedMcp().includes(entry.name),
+                              )
+                              .map((entry) => ({
+                                value: entry.name,
+                                label: entry.name,
+                                description: entry.status.status,
+                              })),
                           ]}
                           onChange={(name) => {
                             if (name && !selectedMcp().includes(name))
@@ -1122,11 +1148,22 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                           }}
                         />
                       </Show>
-                      <For each={selectedMcp()}>{(name) => (
-                        <Button type="button" variant="outline" onClick={() => setState("mcpServers", selectedMcp().filter((s) => s !== name))}>
-                          Remove {name}
-                        </Button>
-                      )}</For>
+                      <For each={selectedMcp()}>
+                        {(name) => (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() =>
+                              setState(
+                                "mcpServers",
+                                selectedMcp().filter((s) => s !== name),
+                              )
+                            }
+                          >
+                            Remove {name}
+                          </Button>
+                        )}
+                      </For>
                     </div>
                   </Show>
                   <Button type="submit" disabled={state.busy || !connected() || !directory().trim()}>
@@ -1242,9 +1279,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                         step="1"
                         class={input({ size: "sm", class: "mt-1 w-full" })}
                         value={state.newInstance.idleTimeoutSeconds}
-                        onInput={(event) =>
-                          setState("newInstance", "idleTimeoutSeconds", event.currentTarget.value)
-                        }
+                        onInput={(event) => setState("newInstance", "idleTimeoutSeconds", event.currentTarget.value)}
                       />
                       <span class="mt-1 block text-caption text-ink-muted">
                         {language.t("harness.instance.idleTimeoutNote")}
@@ -1265,39 +1300,39 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                 </form>
               </details>
               <div class="grid gap-4 @2xl/harness-workspace:grid-cols-2">
-                <For each={query.data?.providers}>
+                <Key each={query.data?.providers} by={(item) => providerID(item)}>
                   {(provider) => (
-                    <article class={appearance.root()} aria-label={language.t(`harness.executor.${provider.driver}`)}>
+                    <article class={appearance.root()} aria-label={language.t(`harness.executor.${provider().driver}`)}>
                       <div class={appearance.body({ class: "flex flex-col gap-3 space-y-0" })}>
                         <h3 class="text-13-medium">
-                          {language.t(`harness.executor.${provider.driver}`)} · {provider.label ?? "Default"}
+                          {language.t(`harness.executor.${provider().driver}`)} · {provider().label ?? "Default"}
                         </h3>
                         <Show
-                          when={!managedChatGPT(provider)}
+                          when={!managedChatGPT(provider())}
                           fallback={<p class="text-caption text-ink-muted">{language.t("harness.chatgpt.managed")}</p>}
                         >
                           <p class="text-caption text-ink-muted">
-                            {providerID(provider)}
-                            <Show when={provider.credentialRevision !== undefined}>
+                            {providerID(provider())}
+                            <Show when={provider().credentialRevision !== undefined}>
                               {" · "}
                               {language.t("harness.instance.credentialRevision", {
-                                revision: provider.credentialRevision ?? 0,
+                                revision: provider().credentialRevision ?? 0,
                               })}
                             </Show>
                           </p>
                         </Show>
                         <div class="flex flex-wrap items-center gap-2">
-                          <span class={badge({ tone: provider.installed ? "success" : "warning", variant: "tinted" })}>
-                            {language.t(provider.installed ? "harness.installed" : "harness.notInstalled")}
+                          <span class={badge({ tone: provider().installed ? "success" : "warning", variant: "tinted" })}>
+                            {language.t(provider().installed ? "harness.installed" : "harness.notInstalled")}
                           </span>
                           <span class="text-caption text-ink-muted">
-                            {provider.version || language.t("harness.notChecked")}
+                            {provider().version || language.t("harness.notChecked")}
                           </span>
                         </div>
-                        <Show when={provider.authenticated !== undefined}>
-                          <p>{language.t(provider.authenticated ? "harness.signedIn" : "harness.signedOut")}</p>
+                        <Show when={provider().authenticated !== undefined}>
+                          <p>{language.t(provider().authenticated ? "harness.signedIn" : "harness.signedOut")}</p>
                         </Show>
-                        <Show when={!managedChatGPT(provider) && provider.account}>
+                        <Show when={!managedChatGPT(provider()) && provider().account}>
                           {(account) => (
                             <p class="text-ink-muted">
                               {account().method === "api_key"
@@ -1310,51 +1345,52 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                             </p>
                           )}
                         </Show>
-                        <For each={provider.limits ?? []}>
+                        <Key each={provider().limits ?? []} by={(item) => JSON.stringify([item.window, item.model])}>
                           {(limit) => (
-                            <p class="text-ink-muted">
-                              {language.t(`harness.limit.${limit.window}`, {
-                                model: limit.model ?? "",
-                                used: Math.round(limit.used).toLocaleString(language.intl()),
-                                time: new Date(limit.resetsAt).toLocaleString(language.intl(), {
-                                  dateStyle: "medium",
-                                  timeStyle: "short",
-                                }),
-                              })}
-                            </p>
+                            <Button
+                              variant="ghost"
+                              class="!h-auto w-full min-w-0 !justify-between gap-2 !whitespace-normal py-2 text-start"
+                              onClick={() => props.openLimit(limitTarget(provider(), limit()))}
+                            >
+                              <span class="flex min-w-0 flex-col items-start">
+                                <span>{limitName(limit())} · {Math.round(Math.max(0, Math.min(limit().used, 100)))}% used</span>
+                                <span class="text-caption text-ink-muted">{limitReset(limit().resetsAt)}</span>
+                              </span>
+                              <Icon name="chevron-right" />
+                            </Button>
                           )}
-                        </For>
-                        <Show when={provider.driver === "claude" && provider.installed}>
-                          <Show when={!provider.authenticated}>
+                        </Key>
+                        <Show when={provider().driver === "claude" && provider().installed}>
+                          <Show when={!provider().authenticated}>
                             <p>
                               {language.t("harness.claudeSignIn", {
-                                command: `${provider.executable} auth login`,
+                                command: `${provider().executable} auth login`,
                               })}
                             </p>
                           </Show>
-                          <Show when={provider.home}>
+                          <Show when={provider().home}>
                             {(home) => (
                               <p class="text-ink-muted">{language.t("harness.claudeConfigDir", { path: home() })}</p>
                             )}
                           </Show>
                         </Show>
-                        <Show when={provider.detail}>
+                        <Show when={provider().detail}>
                           <p role="status" class="text-ink-muted">
-                            {provider.detail}
+                            {provider().detail}
                           </p>
                         </Show>
-                        <Show when={!managedChatGPT(provider)}>
+                        <Show when={!managedChatGPT(provider())}>
                           <label>
                             {language.t("harness.executable")}
                             <input
                               class={input({ size: "sm", class: "mt-1 w-full" })}
-                              value={state.executable[providerID(provider)] || provider.executable}
+                              value={state.executable[providerID(provider())] || provider().executable}
                               onInput={(event) =>
-                                setState("executable", providerID(provider), event.currentTarget.value)
+                                setState("executable", providerID(provider()), event.currentTarget.value)
                               }
                             />
                           </label>
-                          <Show when={provider.driver === "codex"}>
+                          <Show when={provider().driver === "codex"}>
                             <label>
                               {language.t("harness.instance.idleTimeout")}
                               <input
@@ -1363,11 +1399,11 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                                 step="1"
                                 class={input({ size: "sm", class: "mt-1 w-full" })}
                                 value={
-                                  state.idleTimeoutSeconds[providerID(provider)] ??
-                                  String((provider.idleTimeoutMs ?? 60_000) / 1000)
+                                  state.idleTimeoutSeconds[providerID(provider())] ??
+                                  String((provider().idleTimeoutMs ?? 60_000) / 1000)
                                 }
                                 onInput={(event) =>
-                                  setState("idleTimeoutSeconds", providerID(provider), event.currentTarget.value)
+                                  setState("idleTimeoutSeconds", providerID(provider()), event.currentTarget.value)
                                 }
                               />
                               <span class="mt-1 block text-caption text-ink-muted">
@@ -1379,9 +1415,9 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                             {language.t("harness.instanceHome")}
                             <input
                               class={input({ size: "sm", class: "mt-1 w-full" })}
-                              value={state.home[providerID(provider)] ?? provider.home ?? ""}
+                              value={state.home[providerID(provider())] ?? provider().home ?? ""}
                               placeholder={language.t("harness.instanceHomeDefault")}
-                              onInput={(event) => setState("home", providerID(provider), event.currentTarget.value)}
+                              onInput={(event) => setState("home", providerID(provider()), event.currentTarget.value)}
                             />
                           </label>
                           <label>
@@ -1391,9 +1427,9 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                               rows={3}
                               spellcheck={false}
                               placeholder="NAME=value"
-                              value={state.environment[providerID(provider)] ?? environmentText(provider.environment)}
+                              value={state.environment[providerID(provider())] ?? environmentText(provider().environment)}
                               onInput={(event) =>
-                                setState("environment", providerID(provider), event.currentTarget.value)
+                                setState("environment", providerID(provider()), event.currentTarget.value)
                               }
                             />
                             <span class="mt-1 block text-caption text-ink-muted">
@@ -1406,9 +1442,9 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                               class={textarea({ class: "mt-1 w-full font-mono" })}
                               rows={2}
                               spellcheck={false}
-                              value={state.arguments[providerID(provider)] ?? (provider.arguments ?? []).join("\n")}
+                              value={state.arguments[providerID(provider())] ?? (provider().arguments ?? []).join("\n")}
                               onInput={(event) =>
-                                setState("arguments", providerID(provider), event.currentTarget.value)
+                                setState("arguments", providerID(provider()), event.currentTarget.value)
                               }
                             />
                             <span class="mt-1 block text-caption text-ink-muted">
@@ -1417,30 +1453,30 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                           </label>
                         </Show>
                         <div class="flex flex-wrap gap-2">
-                          <Show when={!managedChatGPT(provider)}>
+                          <Show when={!managedChatGPT(provider())}>
                             <Button
                               variant="outline"
                               disabled={state.busy}
                               onClick={() =>
                                 void action(() =>
                                   api().configure({
-                                    id: provider.id,
-                                    driver: provider.driver,
-                                    label: provider.label,
-                                    executable: state.executable[providerID(provider)] || provider.executable,
-                                    ...((state.home[providerID(provider)] ?? provider.home)?.trim()
-                                      ? { home: (state.home[providerID(provider)] ?? provider.home)!.trim() }
+                                    id: provider().id,
+                                    driver: provider().driver,
+                                    label: provider().label,
+                                    executable: state.executable[providerID(provider())] || provider().executable,
+                                    ...((state.home[providerID(provider())] ?? provider().home)?.trim()
+                                      ? { home: (state.home[providerID(provider())] ?? provider().home)!.trim() }
                                       : {}),
                                     idleTimeoutMs:
                                       Number(
-                                        state.idleTimeoutSeconds[providerID(provider)] ??
-                                          (provider.idleTimeoutMs ?? 60_000) / 1000,
+                                        state.idleTimeoutSeconds[providerID(provider())] ??
+                                          (provider().idleTimeoutMs ?? 60_000) / 1000,
                                       ) * 1000,
                                     environment: parseEnvironment(
-                                      state.environment[providerID(provider)] ?? environmentText(provider.environment),
+                                      state.environment[providerID(provider())] ?? environmentText(provider().environment),
                                     ),
                                     arguments: lines(
-                                      state.arguments[providerID(provider)] ?? (provider.arguments ?? []).join("\n"),
+                                      state.arguments[providerID(provider())] ?? (provider().arguments ?? []).join("\n"),
                                     ),
                                   }),
                                 )
@@ -1452,30 +1488,34 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                           <Button
                             variant="outline"
                             disabled={state.busy}
-                            onClick={() => void action(() => api().probe({ providerInstanceID: providerID(provider) }))}
+                            onClick={() => void action(() => api().probe({ providerInstanceID: providerID(provider()) }))}
                           >
                             {language.t("harness.check")}
                           </Button>
-                          <Show when={!provider.installed && provider.driver !== "acp"}>
+                          <Show when={!provider().installed && provider().driver !== "acp"}>
                             <Button
                               variant="outline"
                               disabled={state.busy}
-                              onClick={() => void action(() => api().install({ driver: provider.driver }))}
+                              onClick={() => void action(() => api().install({ driver: provider().driver }))}
                             >
-                              {provider.driver === "antigravity"
+                              {provider().driver === "antigravity"
                                 ? language.t("harness.install.antigravity")
                                 : language.t("harness.install")}
                             </Button>
                           </Show>
-                          <Show when={provider.driver !== "claude" && provider.driver !== "acp" && !managedChatGPT(provider)}>
+                          <Show
+                            when={
+                              provider().driver !== "claude" && provider().driver !== "acp" && !managedChatGPT(provider())
+                            }
+                          >
                             <Button
                               variant="outline"
-                              disabled={state.busy || !provider.installed}
+                              disabled={state.busy || !provider().installed}
                               onClick={() =>
                                 void action(async () => {
-                                  await api().login({ providerInstanceID: providerID(provider) })
+                                  await api().login({ providerInstanceID: providerID(provider()) })
                                   if (lifetime.active) {
-                                    setState("login", providerID(provider))
+                                    setState("login", providerID(provider()))
                                     void login.refetch()
                                   }
                                 })
@@ -1488,7 +1528,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                       </div>
                     </article>
                   )}
-                </For>
+                </Key>
               </div>
               <details class="text-body text-ink-muted">
                 <summary class="cursor-pointer py-2">{language.t("harness.setupDetails")}</summary>
@@ -1520,8 +1560,7 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
                           onClick={() =>
                             void action(async () => {
                               await api().cancelLogin({
-                                providerInstanceID:
-                                  result().providerInstanceID || `${result().driver}-default`,
+                                providerInstanceID: result().providerInstanceID || `${result().driver}-default`,
                               })
                               if (lifetime.active) void login.refetch()
                             })
@@ -1542,13 +1581,93 @@ export default function AgentHarnesses(props: { server: ServerConnection.Any }) 
   )
 }
 
-// A tool call with its status and result, and the calls of a subagent it launched.
-function ToolCall(props: { event: Harness.Event; events: readonly Harness.Event[]; reveal: () => void }) {
+// A saved offset means the reader scrolled up. Otherwise keep following the end of the log.
+function HarnessOutput(props: { events: readonly Harness.Event[]; positions: Map<string, number>; id: string }) {
+  const language = useLanguage()
+  let log!: HTMLDivElement
+  let content!: HTMLDivElement
+  const tree = createMemo(() => {
+    // Build the tool ancestry once per update. Missing parents remain visible as roots.
+    const ids = new Set(props.events.map((event) => event.tool?.id))
+    const children = new Map<string, Harness.Event[]>()
+    const roots: Harness.Event[] = []
+    for (const event of props.events) {
+      const parent = event.tool?.parent
+      if (!parent || !ids.has(parent)) {
+        roots.push(event)
+        continue
+      }
+      const items = children.get(parent)
+      if (items) items.push(event)
+      else children.set(parent, [event])
+    }
+    return { roots, children }
+  })
+  onMount(() => {
+    const restore = () => {
+      if (!log.clientHeight) return
+      log.scrollTop = props.positions.get(props.id) ?? log.scrollHeight
+    }
+    const resize = new ResizeObserver(restore)
+    resize.observe(content)
+    resize.observe(log)
+    restore()
+    onCleanup(() => resize.disconnect())
+  })
+  return (
+    <div
+      ref={log}
+      role="log"
+      tabIndex={0}
+      aria-label={language.t("harness.output")}
+      class="max-h-96 overflow-auto rounded border border-v2-border-base p-3"
+      onScroll={() => {
+        if (!log.clientHeight) return
+        if (log.scrollHeight - log.scrollTop - log.clientHeight < 24) props.positions.delete(props.id)
+        else props.positions.set(props.id, log.scrollTop)
+      }}
+    >
+      <div ref={content}>
+        <Key each={tree().roots} by="cursor">
+          {(event) => (
+            <Show
+              when={event().tool}
+              fallback={
+                <span
+                  class={
+                    event().kind === "input"
+                      ? "my-2 block whitespace-pre-wrap break-words border-l-2 border-v2-border-base pl-2 font-medium first:mt-0"
+                      : event().kind === "text"
+                        ? "whitespace-pre-wrap break-words"
+                        : event().kind === "reasoning"
+                          ? "block whitespace-pre-wrap break-words italic text-ink-muted"
+                          : "block text-ink-muted"
+                  }
+                >
+                  {event().kind === "input"
+                    ? event()
+                        .text.split("\n")
+                        .map((line) => (line === "[image]" ? language.t("harness.imageMarker") : line))
+                        .join("\n")
+                    : event().text}
+                </span>
+              }
+            >
+              <ToolCall event={event()} childrenByID={tree().children} />
+            </Show>
+          )}
+        </Key>
+      </div>
+    </div>
+  )
+}
+
+function ToolCall(props: { event: Harness.Event; childrenByID: Map<string, Harness.Event[]> }) {
   const language = useLanguage()
   const status = () => props.event.tool?.status ?? "running"
-  const calls = () => props.events.filter((event) => event.tool?.parent && event.tool.parent === props.event.tool?.id)
+  const calls = () => props.childrenByID.get(props.event.tool?.id ?? "") ?? []
   return (
-    <details ref={props.reveal} class="my-1 block">
+    <details class="my-1 block">
       <summary class="flex cursor-pointer items-center gap-2 text-ink-muted">
         <span
           class={badge({
@@ -1570,7 +1689,7 @@ function ToolCall(props: { event: Harness.Event; events: readonly Harness.Event[
       <Show when={calls().length}>
         <div class="ml-2 border-l border-v2-border-base pl-3">
           <Key each={calls()} by="cursor">
-            {(call) => <ToolCall event={call()} events={props.events} reveal={props.reveal} />}
+            {(call) => <ToolCall event={call()} childrenByID={props.childrenByID} />}
           </Key>
         </div>
       </Show>

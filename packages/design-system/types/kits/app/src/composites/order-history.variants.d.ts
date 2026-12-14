@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /** Caller-owned order facts rendered with native table relationships. */
 export interface OrderHistoryEntry {
     id: string;

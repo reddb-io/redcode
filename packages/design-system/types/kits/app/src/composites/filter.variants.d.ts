@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /** One application filter offered by the single-active Filter surface. */
 export interface FilterOption {
     /** Stable submitted value. */
@@ -12,15 +12,15 @@ export interface FilterOption {
 export declare const filter: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {
     [x: string]: {
         [x: string]: import("tailwind-variants").ClassValue | {
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {
@@ -29,8 +29,8 @@ export declare const filter: import("tailwind-variants").TVReturnType<{
 }, undefined, {
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {

@@ -485,6 +485,9 @@ pub struct TodoSummary {
 /// the whole conversation on every streamed token delta.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SseEffects {
+    pub unavailable_session: Option<String>,
+    /// A streamed delta only changes the selected thread's message content.
+    pub transcript_only: bool,
     /// Background titles can share a redraw. Interactive state stays immediate.
     pub background_title: bool,
     /// Outer None means no update. A null goal explicitly clears the current goal.
@@ -931,6 +934,7 @@ pub fn apply_sse_event(
                     });
                 }
                 fx.scroll_to_bottom = true;
+                fx.transcript_only = true;
                 fx.changed = true;
             }
         }
@@ -981,6 +985,7 @@ pub fn apply_sse_event(
                         text: delta.to_owned(),
                     });
                 }
+                fx.transcript_only = true;
                 fx.changed = true;
             }
         }
@@ -1147,6 +1152,7 @@ pub fn apply_sse_event(
         "session.archived" => {
             if let Some(sid) = event_sid {
                 if data.get("archived").and_then(Value::as_bool) == Some(true) {
+                    fx.unavailable_session = Some(sid.to_owned());
                     sessions.retain(|s| s.id != sid);
                     active_sessions.remove(sid);
                     attention_sessions.remove(sid);
@@ -1158,6 +1164,7 @@ pub fn apply_sse_event(
         }
         "session.deleted" => {
             if let Some(sid) = event_sid {
+                fx.unavailable_session = Some(sid.to_owned());
                 sessions.retain(|s| s.id != sid);
                 active_sessions.remove(sid);
                 attention_sessions.remove(sid);
@@ -1570,7 +1577,7 @@ mod tests {
             &mut active,
             &mut attention,
         );
-        assert!(!fx1.reload_messages);
+        assert!(!fx1.reload_messages && !fx1.transcript_only);
         assert!(active.contains("ses_1"));
 
         let fx2 = apply_sse_event(
@@ -1592,6 +1599,7 @@ mod tests {
             &mut attention,
         );
         assert!(!fx2.reload_messages && !fx3.reload_messages && fx3.scroll_to_bottom);
+        assert!(fx2.transcript_only && fx3.transcript_only);
         match &messages[0] {
             SessionMessage::Assistant { content, .. } => {
                 assert_eq!(
@@ -1628,6 +1636,25 @@ mod tests {
             &mut attention,
         );
         assert_eq!(compute_context_percent(&sessions[0], &[]), Some(26));
+    }
+
+    #[test]
+    fn reasoning_deltas_notify_only_the_selected_transcript() {
+        let mut messages = Vec::new();
+        for selected in ["ses_other", "ses_1"] {
+            let effects = apply_sse_event(
+                r#"{"type":"session.reasoning.delta","data":{"sessionID":"ses_1","assistantMessageID":"msg_1","delta":"Plan"}}"#,
+                Some(selected),
+                false,
+                &mut Vec::new(),
+                &mut messages,
+                &mut BTreeSet::new(),
+                &mut BTreeSet::new(),
+            );
+            assert_eq!(effects.changed, selected == "ses_1");
+            assert_eq!(effects.transcript_only, selected == "ses_1");
+            assert_eq!(messages.len(), usize::from(selected == "ses_1"));
+        }
     }
 
     #[test]

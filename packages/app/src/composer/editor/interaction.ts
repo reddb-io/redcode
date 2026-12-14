@@ -5,6 +5,7 @@ import { useFilteredList } from "@opencode/ui/hooks"
 import { createComposerAttachments, type ComposerAttachmentConfig } from "../attachments/attachments"
 import type { Upload } from "../attachments/uploads"
 import { createComposerEditorActions, type ComposerStateStoreInput } from "./actions"
+import { carrySelection, restoreSelection } from "./dom"
 import type {
   ComposerAttachment,
   ComposerComment,
@@ -98,11 +99,22 @@ export function createComposerEditor(input: {
   const attachments = input.attachments
     ? createComposerAttachments({
         ...input.attachments,
-        capture: () => ({
-          current: () => draft.state.prompt,
-          cursor: () => draft.state.cursor,
-          set: (prompt, cursor) => draft.setPrompt(prompt, cursor),
-        }),
+        capture: () => {
+          const owner = createComposerEditorActions(typeof input.store === "function" ? input.store() : input.store)
+          return {
+            current: () => owner.state.prompt,
+            cursor: () => owner.state.cursor,
+            set(prompt, cursor) {
+              const before = owner.state.prompt
+              owner.setPrompt(prompt, cursor)
+              const next = owner.state.prompt
+              carrySelection(before, next)
+              if (editor && document.activeElement === editor && draft.state.prompt === next) {
+                restoreSelection(editor, next, cursor ?? promptLength(next))
+              }
+            },
+          }
+        },
         editor: () => editor,
         focusEditor: () => editor?.focus(),
         addPart,
@@ -120,7 +132,9 @@ export function createComposerEditor(input: {
     // The add menu leaves focus on its trigger, so return it to the editor once files are picked.
     attachments.pick(
       () => fileInput?.click(),
-      () => restoreFocus(),
+      () => {
+        if (editor?.isConnected && editor.checkVisibility()) restoreFocus()
+      },
     )
   }
 
@@ -347,12 +361,17 @@ export function createComposerEditor(input: {
   })
 
   const restoreFocus = (cursor = draft.state.cursor ?? promptLength(draft.state.prompt)) => {
+    if (editor && document.activeElement === editor) {
+      focus.cursor = undefined
+      restoreSelection(editor, draft.state.prompt, cursor)
+      return
+    }
     // A native frame can request focus before its service-owned editor mounts.
     focus.cursor = cursor
     requestAnimationFrame(() => {
-      if (!editor?.isConnected || focus.cursor === undefined) return
+      if (!editor?.isConnected || !editor.checkVisibility() || focus.cursor === undefined) return
       editor.focus()
-      setEditorCursor(editor, focus.cursor)
+      restoreSelection(editor, draft.state.prompt, focus.cursor)
       focus.cursor = undefined
     })
   }
@@ -637,29 +656,4 @@ function editorCursor(editor: HTMLElement) {
   range.setEnd(selection.anchorNode!, selection.anchorOffset)
 
   return range.toString().length
-}
-
-function setEditorCursor(editor: HTMLElement | undefined, cursor: number) {
-  if (!editor) return
-  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT)
-  let remaining = cursor
-  let node = walker.nextNode()
-
-  while (node) {
-    const length = node.textContent?.length ?? 0
-
-    if (remaining <= length) {
-      const range = document.createRange()
-      range.setStart(node, remaining)
-      range.collapse(true)
-      const selection = window.getSelection()
-      selection?.removeAllRanges()
-      selection?.addRange(range)
-
-      return
-    }
-
-    remaining -= length
-    node = walker.nextNode()
-  }
 }

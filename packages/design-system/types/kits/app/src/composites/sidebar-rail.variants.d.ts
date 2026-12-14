@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /** Token-only rail appearance; SidebarRail.svelte owns focus and selection emission. */
 export declare const sidebarRail: import("tailwind-variants").TVReturnType<{
     labelled: {

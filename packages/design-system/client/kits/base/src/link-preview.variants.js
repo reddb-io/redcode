@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { popover } from "./popover.variants.js";
 const linkPreview = tv({
   extend: popover,

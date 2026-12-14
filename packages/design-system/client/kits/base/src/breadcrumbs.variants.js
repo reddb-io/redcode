@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { rowOverflow } from "./overflow.variants.js";
 import { typeRoleMerge } from "./type-roles.js";
 const collapsing = rowOverflow({ policy: "collapse" });

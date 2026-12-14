@@ -21,20 +21,25 @@ export function useAttachmentDestination(controls: Accessor<ComposerControls>) {
   const sdk = useServerSDK()
   const location = useWorkspaceLocation()
 
-  return (): AttachmentDestination => ({
-    input: controls().model.selection.current()?.capabilities.input ?? { image: false, pdf: false },
-    local: server.isLocal,
-    upload: async (file, report, signal) => {
-      const info = await sdk.api.server.info({ signal })
-      // One directory per upload keeps the original filename without collisions; the server
-      // normalizes the separators and returns the resolved path.
-      const url = new URL("/api/experimental/fs/write", server.conn.http.url)
-      url.searchParams.set("location[directory]", location().directory)
-      url.searchParams.set("path", `${info.paths.tmp}/uploads/${uuid()}/${file.name}`)
+  return (): AttachmentDestination => {
+    const { url: base, password } = server.conn.http
+    const directory = location().directory
+    const api = sdk.api.server
+    return {
+      input: controls().model.selection.current()?.capabilities.input ?? { image: false, pdf: false },
+      local: server.isLocal,
+      upload: async (file, report, signal) => {
+        const info = await api.info({ signal })
+        // One directory per upload keeps the original filename without collisions; the server
+        // normalizes the separators and returns the resolved path.
+        const url = new URL("/api/experimental/fs/write", base)
+        url.searchParams.set("location[directory]", directory)
+        url.searchParams.set("path", `${info.paths.tmp}/uploads/${uuid()}/${file.name}`)
 
-      return write(url, file, server.conn.http.password, report, signal)
-    },
-  })
+        return write(url, file, password, report, signal)
+      },
+    }
+  }
 }
 
 // fetch cannot report upload progress and Chromium only streams request bodies over HTTP/2, so

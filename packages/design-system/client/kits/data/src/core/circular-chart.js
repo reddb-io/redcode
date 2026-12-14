@@ -1,3 +1,4 @@
+import { setVizCategory } from "./viz-sync.js";
 import { arc } from "d3-shape";
 import { ringThickness } from "@reddb-io/design-system/base/recipes";
 import { automaticChartPalette, chartColor } from "./chart-color.js";
@@ -25,6 +26,11 @@ function circularModel(data, thickness, selected, palette) {
   const reading = { total, selected: active, value: active?.value ?? total, percent: total ? (active ? active.value / total : 1) * 100 : 0 };
   return { slices, reading };
 }
+function chooseSlice(store, selected, id) {
+  const next = selected === id ? null : id;
+  if (store) setVizCategory(store, next);
+  return next;
+}
 function circularFocus(event) {
   const target = event.target;
   const root = target?.closest("[data-circular-plot]");
@@ -39,6 +45,7 @@ function circularFocus(event) {
   }
 }
 export {
+  chooseSlice,
   circularFocus,
   circularModel
 };

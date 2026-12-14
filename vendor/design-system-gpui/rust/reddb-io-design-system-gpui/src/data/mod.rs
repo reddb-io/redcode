@@ -32,6 +32,11 @@ pub use breakdown_bar::{BreakdownBar, BreakdownItem};
 mod dashboard_filters;
 pub use dashboard_filters::DashboardFilters;
 
+mod dashboard_summary;
+pub use dashboard_summary::{
+    DashboardGroup, DashboardSummary, DashboardValue, dashboard_leader, summarize_dashboard,
+};
+
 mod dashboard_period;
 pub use dashboard_period::{DashboardPeriod, DashboardPeriodFilter, HourCycle, PeriodPreset, PERIOD_PRESETS};
 
@@ -60,7 +65,7 @@ pub use viz_frame::{
     solve_label_collisions, viz_motion_policy,
 };
 pub use viz_sync::{
-    VizComparisonDelta, VizPinnedPoint, VizSyncGroup, VizSyncState, compute_comparison_delta,
+    VizComparisonDelta, VizPinnedPoint, VizSyncAction, VizSyncGroup, VizSyncSnapshot, VizSyncState, VizSyncStore, compute_comparison_delta,
     viz_density_profile,
 };
 

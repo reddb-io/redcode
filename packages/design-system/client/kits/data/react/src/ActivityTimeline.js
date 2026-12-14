@@ -35,7 +35,7 @@ function ActivityTimeline({
             row.context
           ] })
         ] }),
-        row.value && /* @__PURE__ */ jsx("span", { className: "text-body tabular-nums", children: row.value })
+        row.value && /* @__PURE__ */ jsx("span", { className: "text-body numeric", children: row.value })
       ] }),
       /* @__PURE__ */ jsxs("div", { className: styles.header(), children: [
         /* @__PURE__ */ jsx("p", { className: styles.meta(), children: row.summary ?? "" }),

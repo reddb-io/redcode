@@ -26,4 +26,4 @@ export interface NumberFieldProps extends Omit<ComponentPropsWithRef<"input">, "
     /** Accessible increment action name; defaults to Increase followed by label. */
     incrementLabel?: string;
 }
-export declare function NumberField({ label, value, defaultValue, onValueChange, min, max, step, help, error, size: fieldSize, decrementLabel, incrementLabel, id, required, disabled, readOnly, className, ref, ...rest }: NumberFieldProps): import("react").JSX.Element;
+export declare function NumberField({ label, value, defaultValue, onValueChange, min, max, step, help, error, size: ownSize, decrementLabel, incrementLabel, id, required, disabled, readOnly, className, ref, ...rest }: NumberFieldProps): import("react").JSX.Element;

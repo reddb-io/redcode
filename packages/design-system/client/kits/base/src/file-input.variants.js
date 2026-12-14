@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 import { field } from "./field.variants.js";
 import { input } from "./input.variants.js";

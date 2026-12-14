@@ -1,10 +1,10 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 export declare const button: import("tailwind-variants").TVReturnType<{
     variant: {
         /** The affirmative action of a view — at most one per view. */
         readonly primary: "reddb-sheen bg-primary text-on-primary";
         /** Everything else that is still an action: outlined, not filled. */
-        readonly secondary: "border-control-edge bg-transparent text-foreground hover:border-foreground";
+        readonly secondary: "reddb-sheen border-control-edge bg-transparent text-foreground hover:border-foreground hover:bg-state-hover";
         /**
          * An action that should not compete for attention. It is the quiet-control
          * contract (quiet-control.variants.ts, wave 6A): transparent at rest, the
@@ -20,9 +20,9 @@ export declare const button: import("tailwind-variants").TVReturnType<{
         readonly danger: "";
     };
     size: {
-        readonly sm: "min-h-[var(--reddb-spatial-control-height-sm)] px-[var(--reddb-spatial-inset-sm)] text-label";
-        readonly md: "min-h-[var(--reddb-spatial-control-height-md)] px-[var(--reddb-spatial-inset-md)] text-label";
-        readonly lg: "min-h-[var(--reddb-spatial-control-height-lg)] px-[var(--reddb-spatial-inset-lg)] text-base";
+        readonly sm: "min-h-[var(--reddb-spatial-control-height-sm)] px-[var(--reddb-spatial-inset-sm)] text-caption font-medium leading-tight [--reddb-glyph-size:var(--reddb-type-caption-glyph-size)] [--reddb-glyph-gap:var(--reddb-type-caption-glyph-gap)]";
+        readonly md: "min-h-[var(--reddb-spatial-control-height-md)] px-[var(--reddb-spatial-inset-md)] text-label leading-tight";
+        readonly lg: "min-h-[var(--reddb-spatial-control-height-lg)] px-[var(--reddb-spatial-inset-lg)] text-label leading-tight";
     };
     block: {
         /** Fills its column — a form's submit, a drawer's confirm, a mobile action. */
@@ -35,7 +35,7 @@ export declare const button: import("tailwind-variants").TVReturnType<{
         /** The affirmative action of a view — at most one per view. */
         readonly primary: "reddb-sheen bg-primary text-on-primary";
         /** Everything else that is still an action: outlined, not filled. */
-        readonly secondary: "border-control-edge bg-transparent text-foreground hover:border-foreground";
+        readonly secondary: "reddb-sheen border-control-edge bg-transparent text-foreground hover:border-foreground hover:bg-state-hover";
         /**
          * An action that should not compete for attention. It is the quiet-control
          * contract (quiet-control.variants.ts, wave 6A): transparent at rest, the
@@ -51,9 +51,9 @@ export declare const button: import("tailwind-variants").TVReturnType<{
         readonly danger: "";
     };
     size: {
-        readonly sm: "min-h-[var(--reddb-spatial-control-height-sm)] px-[var(--reddb-spatial-inset-sm)] text-label";
-        readonly md: "min-h-[var(--reddb-spatial-control-height-md)] px-[var(--reddb-spatial-inset-md)] text-label";
-        readonly lg: "min-h-[var(--reddb-spatial-control-height-lg)] px-[var(--reddb-spatial-inset-lg)] text-base";
+        readonly sm: "min-h-[var(--reddb-spatial-control-height-sm)] px-[var(--reddb-spatial-inset-sm)] text-caption font-medium leading-tight [--reddb-glyph-size:var(--reddb-type-caption-glyph-size)] [--reddb-glyph-gap:var(--reddb-type-caption-glyph-gap)]";
+        readonly md: "min-h-[var(--reddb-spatial-control-height-md)] px-[var(--reddb-spatial-inset-md)] text-label leading-tight";
+        readonly lg: "min-h-[var(--reddb-spatial-control-height-lg)] px-[var(--reddb-spatial-inset-lg)] text-label leading-tight";
     };
     block: {
         /** Fills its column — a form's submit, a drawer's confirm, a mobile action. */
@@ -66,7 +66,7 @@ export declare const button: import("tailwind-variants").TVReturnType<{
         /** The affirmative action of a view — at most one per view. */
         readonly primary: "reddb-sheen bg-primary text-on-primary";
         /** Everything else that is still an action: outlined, not filled. */
-        readonly secondary: "border-control-edge bg-transparent text-foreground hover:border-foreground";
+        readonly secondary: "reddb-sheen border-control-edge bg-transparent text-foreground hover:border-foreground hover:bg-state-hover";
         /**
          * An action that should not compete for attention. It is the quiet-control
          * contract (quiet-control.variants.ts, wave 6A): transparent at rest, the
@@ -82,9 +82,9 @@ export declare const button: import("tailwind-variants").TVReturnType<{
         readonly danger: "";
     };
     size: {
-        readonly sm: "min-h-[var(--reddb-spatial-control-height-sm)] px-[var(--reddb-spatial-inset-sm)] text-label";
-        readonly md: "min-h-[var(--reddb-spatial-control-height-md)] px-[var(--reddb-spatial-inset-md)] text-label";
-        readonly lg: "min-h-[var(--reddb-spatial-control-height-lg)] px-[var(--reddb-spatial-inset-lg)] text-base";
+        readonly sm: "min-h-[var(--reddb-spatial-control-height-sm)] px-[var(--reddb-spatial-inset-sm)] text-caption font-medium leading-tight [--reddb-glyph-size:var(--reddb-type-caption-glyph-size)] [--reddb-glyph-gap:var(--reddb-type-caption-glyph-gap)]";
+        readonly md: "min-h-[var(--reddb-spatial-control-height-md)] px-[var(--reddb-spatial-inset-md)] text-label leading-tight";
+        readonly lg: "min-h-[var(--reddb-spatial-control-height-lg)] px-[var(--reddb-spatial-inset-lg)] text-label leading-tight";
     };
     block: {
         /** Fills its column — a form's submit, a drawer's confirm, a mobile action. */

@@ -7,7 +7,7 @@ import { appearanceStorageKey } from "../../src/appearance-switch.behavior.js";
 import { appearancePersistence, appearanceValue, commitAppearance, readAppearance } from "../../src/core/appearance-switch.js";
 import { afterFormReset } from "../../src/core/native-controls.js";
 function AppearanceSwitch({ label, axis, options, value, defaultValue, root, storage, persistKey, className, onValueChange, ref, size: htmlSize, ...rest }) {
-  const [local, setLocal] = useState(() => appearanceValue(options, defaultValue));
+  const [local, setLocal] = useState(() => appearanceValue(options, defaultValue) ?? defaultValue);
   const initial = useRef(local), controlled = useRef(value);
   controlled.current = value;
   const selected = appearanceValue(options, value ?? local);
@@ -16,6 +16,10 @@ function AppearanceSwitch({ label, axis, options, value, defaultValue, root, sto
   const element = useRef(null);
   useImperativeHandle(ref, () => element.current, []);
   useEffect(() => {
+    if (selected === void 0) {
+      scope.current = null;
+      return;
+    }
     const persistence = appearancePersistence(storage), previous = scope.current;
     const changed = !previous || previous.axis !== axis || previous.key !== key || previous.storage !== storage;
     scope.current = { axis, key, storage };
@@ -35,6 +39,7 @@ function AppearanceSwitch({ label, axis, options, value, defaultValue, root, sto
       ref: element,
       options,
       value: selected ?? "",
+      disabled: rest.disabled || selected === void 0,
       className,
       "data-appearance-switch": true,
       "data-appearance-axis": axis,

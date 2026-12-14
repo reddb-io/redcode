@@ -54,8 +54,8 @@ impl Notification {
 }
 
 impl RenderOnce for Notification {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let a = &self.appearance;
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let a = &self.appearance.for_app(cx);
         let s = a.spatial();
         let c = feedback::colors(a, self.tone);
         let bg = if matches!(self.tone, Tone::Neutral) {
@@ -125,7 +125,7 @@ impl RenderOnce for Notification {
 pub struct Toaster {
     appearance: Appearance,
     position: SnackbarPosition,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl Toaster {
@@ -133,7 +133,7 @@ impl Toaster {
         Self {
             appearance: appearance.clone(),
             position: SnackbarPosition::BottomEnd,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 

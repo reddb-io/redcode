@@ -41,6 +41,15 @@ fn default_conversation_width() -> String {
     "comfortable".into()
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedTabs {
+    pub open: Vec<String>,
+    pub selected: Option<String>,
+    pub pins: Vec<String>,
+    pub drafts: BTreeMap<String, String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DesktopPrefs {
@@ -83,6 +92,8 @@ pub struct DesktopPrefs {
     pub window_height: Option<f32>,
     #[serde(default)]
     pub session_drafts: BTreeMap<String, String>,
+    pub tab_scope: Option<String>,
+    pub parked_tabs: BTreeMap<String, SavedTabs>,
     #[serde(default = "default_conversation_width")]
     pub conversation_width: String,
     #[serde(default = "default_true")]
@@ -128,6 +139,8 @@ impl Default for DesktopPrefs {
             window_width: None,
             window_height: None,
             session_drafts: BTreeMap::new(),
+            tab_scope: None,
+            parked_tabs: BTreeMap::new(),
             conversation_width: default_conversation_width(),
             notify_agent: true,
             notify_permissions: true,

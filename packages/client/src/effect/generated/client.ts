@@ -362,6 +362,14 @@ import type {
   FileListOutput,
   FileFindInput,
   FileFindOutput,
+  FileEditorSearchInput,
+  FileEditorSearchOutput,
+  FileEditorNavigateInput,
+  FileEditorNavigateOutput,
+  FileEditorCheckInput,
+  FileEditorCheckOutput,
+  FileSaveReviewInput,
+  FileSaveReviewOutput,
   CommandListInput,
   CommandListOutput,
   SkillListInput,
@@ -2566,7 +2574,53 @@ const EndpointFileFind = (raw: RawClient["server.fs"]) => (input: FileFindInput)
     }).pipe(Effect.mapError(mapClientError)),
   )
 
-const adaptGroupFile = (raw: RawClient["server.fs"]) => ({ list: EndpointFileList(raw), find: EndpointFileFind(raw) })
+const EndpointFileEditorSearch = (raw: RawClient["server.fs"]) => (input: FileEditorSearchInput) =>
+  preserveEffect<FileEditorSearchOutput>()(
+    raw["fs.editorSearch"]({
+      query: { location: input["location"] },
+      payload: { kind: input["kind"], query: input["query"], path: input["path"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointFileEditorNavigate = (raw: RawClient["server.fs"]) => (input: FileEditorNavigateInput) =>
+  preserveEffect<FileEditorNavigateOutput>()(
+    raw["fs.editorNavigate"]({
+      query: { location: input["location"] },
+      payload: {
+        path: input["path"],
+        text: input["text"],
+        line: input["line"],
+        character: input["character"],
+        operation: input["operation"],
+        name: input["name"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointFileEditorCheck = (raw: RawClient["server.fs"]) => (input: FileEditorCheckInput) =>
+  preserveEffect<FileEditorCheckOutput>()(
+    raw["fs.editorCheck"]({
+      query: { location: input["location"] },
+      payload: { path: input["path"], text: input["text"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointFileSaveReview = (raw: RawClient["server.fs"]) => (input: FileSaveReviewInput) =>
+  preserveEffect<FileSaveReviewOutput>()(
+    raw["fs.saveReview"]({
+      query: { location: input["location"] },
+      payload: { path: input["path"], original: input["original"], text: input["text"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupFile = (raw: RawClient["server.fs"]) => ({
+  list: EndpointFileList(raw),
+  find: EndpointFileFind(raw),
+  editorSearch: EndpointFileEditorSearch(raw),
+  editorNavigate: EndpointFileEditorNavigate(raw),
+  editorCheck: EndpointFileEditorCheck(raw),
+  saveReview: EndpointFileSaveReview(raw),
+})
 
 const EndpointCommandList = (raw: RawClient["server.command"]) => (input?: CommandListInput) =>
   preserveEffect<CommandListOutput>()(

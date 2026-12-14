@@ -254,7 +254,7 @@ impl Dialog {
             controlled: self.open.is_some(),
             change: self.on_open_change,
         };
-        let appearance = &self.appearance;
+        let appearance = &self.appearance.for_app(cx);
         let trigger = self.trigger.map(|label| {
             appearance
                 .button(

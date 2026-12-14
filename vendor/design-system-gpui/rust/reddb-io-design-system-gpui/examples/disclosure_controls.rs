@@ -144,7 +144,7 @@ fn main() -> std::process::ExitCode {
 mod tests {
     use super::*;
     use reddb_design_system_gpui::gpui::{
-        self, BorderStyle, Bounds, HeadlessAppContext, component::ActiveTheme as _, point,
+        self, BorderStyle, Bounds, HeadlessAppContext, point,
         test::TestWindowExt as _,
     };
     use std::sync::Arc;
@@ -154,7 +154,9 @@ mod tests {
         let text = gpui::platform::current_platform(true).text_system();
         let mut app = HeadlessAppContext::with_asset_source(text, Arc::new(reddb_design_system_gpui::Assets));
         let (handle, view) = app.update(|cx| {
-            let appearance = Appearance::initialize(cx, Scheme::Light);
+            // Measure the settled layout and colours, independent of the entry animation.
+            let appearance = Appearance::initialize(cx, Scheme::Light)
+                .with_motion(reddb_design_system_gpui::MotionLevel::Calm);
             open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -171,7 +173,13 @@ mod tests {
             .unwrap()
         });
         app.update_window(handle, |_, window, cx| {
+            let tokens: serde_json::Value =
+                serde_json::from_str(include_str!("../assets/tokens.json")).unwrap();
             for scheme in Scheme::ALL {
+                let muted: reddb_design_system_gpui::Color = serde_json::from_value(
+                    tokens["measure_colors"][scheme.key()]["muted_surface"].clone(),
+                )
+                .unwrap();
                 for density in Density::ALL {
                     view.update(cx, |view, cx| {
                         view.appearance.set_scheme(scheme, cx);
@@ -199,7 +207,7 @@ mod tests {
                     let state = window.find("empty-results").bounds();
                     let action = window.find("retry").bounds();
                     assert!(state.contains(&action.center()));
-                    let border = cx.theme().muted;
+                    let border = muted.gpui();
                     assert!(window.painted_quads().iter().any(|quad| {
                         quad.border_style == BorderStyle::Dashed
                             && quad.border_color == border

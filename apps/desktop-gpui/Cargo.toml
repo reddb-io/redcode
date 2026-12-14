@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+jiff = "1.0"
+lsp-types = "0.97"
 redcode-app = { path = "../../crates/redcode-app" }
 redcode-client = { path = "../../crates/redcode-client" }
 reddb-io-design-system-gpui = { path = "../../vendor/design-system-gpui/rust/reddb-io-design-system-gpui", features = ["gpui-fast"] }

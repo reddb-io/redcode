@@ -7,6 +7,7 @@ import {
   expectPath,
   holdRoute,
   project,
+  provider,
   seed,
   session,
   sessionHref,
@@ -23,6 +24,125 @@ const b = { id: "ses_tab_b", title: "Tab B session" }
 const c = { id: "ses_tab_c", title: "Tab C session" }
 
 test.use({ serviceWorkers: "block" })
+
+test("switching tabs keeps each draft's selection and typing replaces only the selected text", async ({ page }) => {
+  await mockWorkspace(page, { name: "Drafts", sessions: [a, b], seed: { tabs: [a.id, b.id] } })
+  await page.goto(sessionHref(a.id))
+  const editor = page.locator('[data-component="composer-editor"]:visible')
+  const open = async (item: typeof a) => {
+    await page.locator(`[data-titlebar-tab-link][href="${sessionHref(item.id)}"]`).click()
+    await expectSessionTitle(page, item.title)
+    await expect(editor).toBeEditable()
+  }
+  await expectSessionTitle(page, a.title)
+  await editor.fill("🚀 check old tests")
+  await editor.press("End")
+  for (let i = 0; i < 6; i++) await editor.press("ArrowLeft")
+  for (let i = 0; i < 3; i++) await editor.press("Shift+ArrowLeft")
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("old")
+  await open(b)
+  await editor.fill("other draft")
+  await editor.press("Home")
+  await editor.press("ArrowRight")
+  await open(a)
+  await expect(editor).toHaveText("🚀 check old tests")
+  await page.keyboard.type("new")
+  await expect(editor).toHaveText("🚀 check new tests")
+  await open(b)
+  await expect(editor).toHaveText("other draft")
+  await page.keyboard.type("X")
+  await expect(editor).toHaveText("oXther draft")
+})
+
+test("a drop completed in another tab stays with its original selection and draft", async ({ page }) => {
+  const writes: string[] = []
+  const prompts: unknown[] = []
+  const workspace = await mockWorkspace(page, {
+    name: "DropTabs",
+    sessions: [{ ...a, agent: "build", model: { id: "test", providerID: "opencode" } }, b],
+    agents: ["build", "plan"].map((id) => ({
+      id,
+      name: id,
+      mode: "primary",
+      hidden: false,
+      request: { settings: {}, headers: {}, body: {} },
+      permissions: [],
+    })),
+    provider: provider({ id: "test", name: "Test" }, { id: "other", name: "Alternate" }),
+    onPrompt: ({ sessionID, body }) => prompts.push({ sessionID, body }),
+    seed: { tabs: [a.id, b.id] },
+    onFileWrite: (write) => void writes.push(write.directory),
+  })
+  await page.goto(sessionHref(a.id))
+  await expectSessionTitle(page, a.title)
+  const editor = page.locator('[data-component="composer-editor"]:visible')
+  const attachment = page.locator('[data-component="composer-attachments"]:visible')
+  const open = async (item: typeof a) => {
+    await page.locator(`[data-titlebar-tab-link][href="${sessionHref(item.id)}"]`).click()
+    await expectSessionTitle(page, item.title)
+    await expect(editor).toBeEditable()
+  }
+  await editor.fill("check old")
+  await editor.press("End")
+  for (let i = 0; i < 3; i++) await editor.press("Shift+ArrowLeft")
+  const held = await holdRoute(page, /\/api\/experimental\/fs\/write\?/, { method: "POST" })
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(["pending"], "review.txt", { type: "text/plain" }))
+    return data
+  })
+  try {
+    await editor.dispatchEvent("drop", { dataTransfer: transfer })
+    await held.arrived
+    const event = { created: 1700000003000, location: { directory: workspace.directory } }
+    // The other client's commit is visible both on the live stream and on a subsequent session read.
+    Object.assign(workspace.sessions[0]!, { agent: "plan", model: { id: "other", providerID: "opencode" } })
+    await workspace.push([
+      {
+        ...event,
+        id: "evt_remote_agent",
+        type: "session.agent.selected",
+        durable: { aggregateID: a.id, seq: 0, version: 1 },
+        data: { sessionID: a.id, agent: "plan" },
+      },
+      {
+        ...event,
+        id: "evt_remote_model",
+        type: "session.model.selected",
+        durable: { aggregateID: a.id, seq: 1, version: 1 },
+        data: { sessionID: a.id, model: { id: "other", providerID: "opencode" } },
+      },
+    ])
+    await expect(page.getByRole("button", { name: "Choose agent", exact: true })).toHaveText("plan")
+    await expect(page.getByText("Alternate", { exact: true }).first()).toBeVisible()
+    await open(b)
+    await editor.fill("different task")
+  } finally {
+    held.release()
+  }
+  await expect.poll(() => writes).toEqual(["C:/OpenCode/DropTabs"])
+  await expect(page.locator('[data-component="upload-progress"]')).toHaveCount(0)
+  await expect(attachment).toHaveCount(0)
+  await open(a)
+  await expect(attachment).toContainText("review.txt")
+  await expect(page.getByRole("button", { name: "Choose agent", exact: true })).toHaveText("plan")
+  await expect(page.getByText("Alternate", { exact: true }).first()).toBeVisible()
+  await page.keyboard.type("new")
+  await expect(editor).toHaveText("check new")
+  await editor.press("Enter")
+  await expect.poll(() => prompts).toMatchObject([
+    {
+      sessionID: a.id,
+      body: {
+        text: expect.stringMatching(/^check new\nAttached file: .*\/review\.txt`$/),
+        metadata: { agent: "plan", model: { providerID: "opencode", modelID: "other" } },
+      },
+    },
+  ])
+  await open(b)
+  await expect(editor).toHaveText("different task")
+  await expect(attachment).toHaveCount(0)
+})
 
 test("tab strip keeps draft tabs as wide as session tabs and navigates on mouse down", async ({ page }) => {
   const workspace = await mockWorkspace(page, {
@@ -283,6 +403,7 @@ test("inactive tabs load attention and inbox, but read the transcript only on se
   })
   const state = { text: "Original fixture answer" }
   await mockStressTimeline(page, {
+    emptyTerminalList: true,
     pageMessages: (id) => ({
       items: [
         { id: `msg_${id}_user`, type: "user", text: "Review the renderer change", time: { created: 1 } },
@@ -340,6 +461,56 @@ test("inactive tabs load attention and inbox, but read the transcript only on se
   expect(reads.filter((path) => path === `/api/session/${fixture.childID}/message`)).toEqual([])
   expect(mutations).toEqual([])
   expect(errors).toEqual([])
+})
+
+test("returning to a tab reuses its tail and retrieves discarded rows only when scrolling up", async ({ page }) => {
+  const rows = Array.from(
+    { length: 10 },
+    (_, i) =>
+      [
+        { id: "msg_user_" + i, type: "user", text: "Prompt " + i, time: { created: 2 * i + 1 } },
+        {
+          id: "msg_reply_" + i,
+          type: "assistant",
+          agent: "build",
+          model: { id: "claude-opus-4-6", providerID: "opencode" },
+          content: [{ type: "text", text: "Reply " + i }],
+          time: { created: 2 * i + 2, completed: 2 * i + 3 },
+        },
+      ] satisfies SessionMessageInfo[],
+  ).flat()
+  const reads: number[] = []
+  await mockStressTimeline(page, {
+    pageMessages: (id, limit) => {
+      if (id !== fixture.sourceID) return { items: rows.slice(0, 2) }
+      reads.push(limit)
+      return { items: rows.slice(-limit) }
+    },
+  })
+  await seed(page, {
+    projects: { local: [{ worktree: fixture.directory, expanded: true }] },
+    tabs: [fixture.sourceID, fixture.targetID],
+  })
+  const tab = (id: string) => page.locator(`[data-titlebar-tab-link][href="${sessionHref(id)}"]`)
+  const reply = (i: number) => page.locator(`[data-timeline-part-id="msg_reply_${i}:text:0"]`)
+  await page.goto(sessionHref(fixture.sourceID))
+  await expect(reply(9)).toBeInViewport()
+  await tab(fixture.targetID).click()
+  await expectSessionTitle(page, fixture.expected.targetTitle)
+  await expect(reply(0)).toBeInViewport()
+  await tab(fixture.sourceID).click()
+  await expect(reply(9)).toBeInViewport()
+  expect(reads).toHaveLength(1)
+  const scroller = page.locator(".scroll-view__viewport:has([data-timeline-row])")
+  await scroller.hover()
+  await page.mouse.wheel(0, -100_000)
+  await expect.poll(() => reads.length).toBe(2)
+  // The virtualizer keeps the reader at the boundary while it prepends the older page.
+  await expect(reply(4)).toBeAttached()
+  await expect(reply(5)).toBeInViewport()
+  await page.mouse.wheel(0, -100_000)
+  await expect(reply(0)).toBeInViewport()
+  expect(reads).toHaveLength(2)
 })
 
 test("five loaded workspace tabs stay rendered and reactive through repeated switches", async ({ page }) => {

@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { dialog } from "./dialog.variants.js";
 const DRAWER_SIDES = ["top", "right", "bottom", "left"];
 const SIDE = {

@@ -138,6 +138,25 @@ bun run bench:tabs
 
 Use `--dist` to select a frozen production bundle when comparing revisions. An explicit `PLAYWRIGHT_BASE_URL` means the benchmark does not rebuild or start another preview. The fixture gives hashed assets immutable cache headers; it serves the deterministic read workload, not the live OpenCode service. Each test still gets a fresh browser context, and source-session setup still occurs before the measured switch. API responses use `no-store`, service workers remain blocked, and no destination Markdown is rendered before a cold switch. Records identify the transport as `http` or `playwright-route`; keep these series separate. Unset `OPENCODE_PERFORMANCE_HTTP_FIXTURE` when returning to the default routed harness.
 
+## Multi-session Electron workload on Windows
+
+Run from `packages/app` with the desktop package dependencies installed. Leave
+`PLAYWRIGHT_BASE_URL` unset to use the dedicated loopback server and production build.
+
+```powershell
+$env:REDCODE_MULTITAB = "1"
+$env:PLAYWRIGHT_BUILD = "1"
+$env:PLAYWRIGHT_PORT = "3462"
+bun x playwright test --config e2e/performance/multi-session/playwright.config.ts --workers=1 --retries=0 --reporter=line
+```
+
+The two cases open 8 and 200 tabs in fresh Electron profiles, exercise the first
+switch and three return visits, then sample idle and streaming work. Each test
+writes `multi-session.json` under its output directory. Set `REDCODE_PREBUILT=1`
+only to reuse a production bundle you have just built from the same source.
+See the [workload and GPUI companion](../../../../docs/evaluations/multi-session-2026-12-14.md)
+for interpretation and comparison limits.
+
 ## Retained renderer memory
 
 Run the catalog workload against the production app bundle:

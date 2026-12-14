@@ -45,6 +45,21 @@ function timeSeriesDateTicks(samples, capacity) {
   const count = Math.min(samples.length, Math.max(2, Math.min(12, Math.floor(capacity))));
   return Array.from({ length: count }, (_, index) => +samples[Math.round(index * (samples.length - 1) / Math.max(1, count - 1))]);
 }
+function timeSeriesAxisTicks(samples, domain, width, formatX) {
+  const ticks = timeSeriesDateTicks(samples, 12);
+  if (!ticks || ticks.length < 2) return ticks;
+  const span = domain[1] - domain[0];
+  if (!(span > 0 && width > 0)) return [];
+  for (let count = ticks.length; count >= 2; count--) {
+    const candidates = count === ticks.length ? ticks : timeSeriesDateTicks(samples, count);
+    const labels = candidates.map((value) => formatX ? formatX(new Date(value)) : formatTimeTick(value, candidates));
+    const gap = axisLabelWidth(labels) + VALUE_TICK_GAP_PX;
+    if (candidates.every((value, i) => i === 0 || (value - candidates[i - 1]) * width / span >= gap)) {
+      return candidates;
+    }
+  }
+  return ticks.slice(-1);
+}
 function formatTimeTick(value, samples) {
   const stamp = (/* @__PURE__ */ new Date(+value)).toISOString();
   const span = +(samples.at(-1) ?? value) - +(samples[0] ?? value);
@@ -98,6 +113,8 @@ function timeSeriesAreas(datasets, timestamps) {
     })
   }));
 }
+const TIME_TICK_CENTER_PX = CATEGORY_AXIS_GUTTER_PX - 9;
+const VALUE_TICK_GAP_PX = 6;
 function timeSeriesPadding(samples, domain, valueLabels, formatX, inset, minimal) {
   if (minimal) return { top: inset, right: inset, bottom: 0, left: 0 };
   const dateAxis = samples.some((sample) => sample instanceof Date);
@@ -105,13 +122,16 @@ function timeSeriesPadding(samples, domain, valueLabels, formatX, inset, minimal
   const candidates = formatX ? [boundary(domain[0]), ...samples, boundary(domain[1])] : [boundary(domain[0]), boundary(domain[1])];
   const labels = candidates.map((value) => formatX ? formatX(value) : dateAxis ? formatTimeTick(value, samples) : String(Number((+value).toPrecision(6))));
   const edge = Math.ceil(axisLabelWidth(labels) / 2) + 6;
-  return { top: Math.max(inset, CATEGORY_AXIS_GUTTER_PX / 2), right: Math.max(inset, edge), bottom: CATEGORY_AXIS_GUTTER_PX, left: Math.max(valueAxisGutter(valueLabels) + 6, edge) };
+  return { top: Math.max(inset, CATEGORY_AXIS_GUTTER_PX / 2), right: Math.max(inset, edge), bottom: CATEGORY_AXIS_GUTTER_PX, left: Math.max(valueAxisGutter(valueLabels) + VALUE_TICK_GAP_PX, edge) };
 }
 export {
+  TIME_TICK_CENTER_PX,
+  VALUE_TICK_GAP_PX,
   formatTimeSample,
   formatTimeTick,
   nearestTimeIndex,
   timeSeriesAreas,
+  timeSeriesAxisTicks,
   timeSeriesBars,
   timeSeriesDatasets,
   timeSeriesDateTicks,

@@ -50,6 +50,147 @@ These are candidates with acceptance checks. They have separate delivery status 
 5. **Add selection without losing context.** Trial OpenCode [range selection and bulk actions](https://github.com/anomalyco/opencode/pull/69476) and its [searchable subagent picker](https://github.com/anomalyco/opencode/pull/69960). Preserve the parent and pending approvals in both clients. Report partial failures by session and require an explicit action before changing multiple sessions.
 6. **Route actions to the intended surface.** T3 fixed [file drops with a menu open](https://github.com/pingdotgg/t3code/issues/51221) in [PR 51218](https://github.com/pingdotgg/t3code/pull/51218) and [usage limit row navigation](https://github.com/pingdotgg/t3code/issues/40976) in [PR 54608](https://github.com/pingdotgg/t3code/pull/54608). Exercise drag targets with an overlay open and verify that clicking a quota row lands on the correct panel in both shells.
 
+### Follow-up on December 13
+
+The [Agent Command Center](../agent-features.md#agent-command-center) now covers switching
+between external runs, multi-field requests, filtered parent context and selected-run delivery
+on both desktops. Unchanged retries target failed runs with the same admission ID. An interrupted
+managed Codex thread can take a fresh instruction after cancelling queued work. This addresses
+a local failure found while investigating [T3's stalled delivery fix](https://github.com/pingdotgg/t3code/pull/54923).
+
+[Antigravity activity](https://github.com/pingdotgg/t3code/pull/54813) is tracked through
+owned ACP sessions, explicit tool call status and outstanding prompt replies. The tests
+cover an intermediate agent message, a stale tool update, a foreign session, a tool finishing
+before a prompt and a prompt finishing before a tool. Detached processes without a lifecycle
+event remain outside this signal. No credentials or live inference were required for these tests.
+
+The browser regression uses a simulated host. An isolated Electron 44 renderer also exercised
+the same flows. GPUI tests use a headless window and a loopback HTTP server. The test host
+rejects one of two destinations once. Only that destination receives a second submission.
+
+Run `bun script/bench-harness-overview.ts` in `packages/server` for the isolated SQLite
+comparison. Each sample includes 500 runs, 5,000 instructions, 500 native tasks and 400
+delegation edges in memory. Medians across 15 iterations after three warm-ups on Windows were
+124.281 ms for the original per-run queue counts, 0.344 ms for those counts with the partial
+index and 0.662 ms for the new batched counts plus active tasks and the ordered tree.
+The index accounts for most of the gain. This excludes provider probes, rendering, startup
+and network traffic. The native process results below predate this change.
+
+### Returning to a conversation on December 13
+
+The desktop tests hold a file upload open while the server switches the session to another
+agent and model. They then switch tabs, type in the second draft and finish the first upload.
+Returning to the first tab and typing replaces the selected text. A single prompt contains
+the updated text, the file reference and the server's current selection. The second draft
+stays intact. The browser and the isolated Electron 44.4.5 renderer use a simulated server
+that exposes both durable reads and events. The headless GPUI test applies the corresponding
+events, verifies the session model, restores the UTF-8 selection, checks undo and redo, and
+sends the files and text to a loopback listener without overriding the server's selection.
+These checks do not require a provider account.
+
+GPUI restores the visible message by its identity and pixel offset after history is prepended.
+The sidebar keeps the first visible row in place when rows above it move and avoids repeated
+pins. The Electron separator now receives pointer events inside the panel border. The shared
+navigation clocks pause when the panel or document is hidden. The GPUI clock invalidates the
+active thread header and skips the message list and background sessions.
+
+The [multi-session workload](multi-session-2026-12-14.md) covers 200 Electron tabs
+and 24 native tabs with four scripted agents. Packaged builds with live sessions
+and drag targets with an overlay open still need a cross-client check.
+The synthetic switch timings below measure a different workload.
+
+### Provider limits on December 13
+
+Following [T3 Code's usage navigation fix](https://github.com/pingdotgg/t3code/pull/54608),
+the provider cards now open **Limits** in both desktops. The target includes the driver,
+provider instance, window and model, scoped to the server. A change in report order or
+reset time does not change the target. A missing account leaves the other readings
+visible without selecting another one.
+
+The overview keeps its reporting period. Electron also retains project and chart
+visibility settings per server within the Agents workspace. Both clients reuse the
+existing harness snapshot and can refresh it independently of daily statistics.
+Tests used two simulated Claude accounts with overlapping windows. They covered a
+missing account, an empty report, HTTP 503 with a cached reading, and a native endpoint
+change. No provider credentials were used.
+
+The three Chromium regressions for setup, limits and daily charts passed. The limits
+case also passed in an isolated Electron 44.4.5 renderer. A refreshed reading moved
+from 94% to 92% while its button had focus. Pressing Enter opened the updated 92%
+reading. The earlier renderer trace recorded seven detached-element retries. The
+repeat with stable provider and window keys recorded none.
+
+Rust passed 8 client tests and 114 GPUI tests plus the Windows memory checkpoint.
+The headless native test used a loopback server to verify the request path, stale
+readings on failure and clearing the target on endpoint changes. These tests do not
+cover a signed-in provider, a packaged installer or native pointer interaction.
+
+### Sidebar selection and subagent search on December 13
+
+The [session workspace](../agent-features.md#session-workspace) now supports range
+selection, pinning, unpinning and confirmed archive in Electron and GPUI. The range
+follows visible rows. Actions use distinct top-level session IDs. Changing the filter
+clears the selection. Failed and blocked items remain selected for retry.
+
+Each confirmed archive checks the server's attention snapshot. A pending request can
+belong to a grandchild whose parent has left the recent list. The clients look up missing
+links on demand, with a budget of 32 lookups per batch. An unresolved chain or a cycle
+blocks the affected directory. A failed snapshot blocks the batch. These checks precede
+the individual writes and cannot prevent a new request arriving during a write.
+
+Opening Subagents requests up to 500 recent sessions and merges local and pending
+sessions. Search covers the merged set. Electron shows 50 matches at a time and GPUI
+uses a virtualized list. A matching descendant keeps its top-level conversation in the
+results when the catalog contains it.
+
+The seven Chromium navigation tests passed. The range, nested search and missing
+ancestor cases also passed in an isolated Electron 44.4.5 renderer with mock sessions.
+The narrow sidebar was inspected in Chromium. The native run passed 8 client tests
+and 112 GPUI tests, followed by the Windows memory checkpoint. A loopback server recorded
+archive requests for A, B and then only B on retry. It resolved a missing ancestor on
+the first check and returned HTTP 404 on the second. Neither pass archived the protected root.
+The headless test process reported 39.61 MiB working set and 9.05 MiB private memory
+on the first empty render, then 50.58 MiB and 14.90 MiB with a review diff.
+
+For this sidebar change, the production tab-switch check ran once per scenario on
+each build. Time to the first correct message changed from 493.7 to 346.0 ms on a
+cold switch with review closed, from 131.3 to 92.3 ms on a warm switch with review
+closed, and from 195.7 to 235.3 ms with review resized. Both builds had four blank
+samples on the cold switch and no wrong-destination samples. The mixed timings and
+single observation per build do not establish a performance trend.
+
+### Tab switching on December 13
+
+The production Chromium 147 benchmark used 400 messages per session, a 1440 × 900 viewport,
+mock requests and one worker. Each value is the median of three runs in milliseconds.
+The first sequential comparison showed slower times to the first correct message in all
+three scenarios. In table order, the initial control measured 286.2, 80.2 and 170.7 ms.
+The changed build measured 416.8, 113.0 and 233.7 ms, then 428.4, 106.7 and 191.2 ms on repeat.
+
+To check for changes in machine load, a second control used the same working tree with the
+eight changed composer and shell source files supplied from `50a4557d6` at build time.
+The two production bundles ran in the order control, changed, changed, control, control,
+changed. Every start exercised all three scenarios in
+`packages/app/e2e/performance/timeline/session-tab-switch-benchmark.spec.ts`.
+
+| Scenario | First correct, control | First correct, changed | Stable, control | Stable, changed |
+| --- | ---: | ---: | ---: | ---: |
+| Cold, review closed | 561.4 | 413.2 | 651.2 | 484.3 |
+| Warm, review closed | 142.6 | 121.5 | 200.3 | 168.9 |
+| Warm, review resized | 221.1 | 182.2 | 289.1 | 289.8 |
+
+All 18 alternating runs passed with zero wrong-destination samples. Both warm scenarios had
+zero blank or previous-thread samples. Cold loads still showed the source thread and blank
+frames. The two sets of timings disagree on the direction of the change. The small sample
+and the variability of the control preclude a general speed claim or a CPU or memory estimate.
+
+The 23 selected Chromium regressions passed. The extended delayed-upload case also passed
+in the isolated Electron renderer. Rust ran 8 client tests and 110 GPUI tests, plus the
+normally ignored Windows memory checkpoint. The headless test process reported 39.13 MiB
+working set and 8.89 MiB private memory on its first empty render, then 50.02 MiB and
+14.93 MiB respectively with a review diff. This uses a test executable and synthetic data.
+The packaged Windows application still needs its own process measurements.
+
 ## Verification
 
 - The Electron production build completed for main, preload and renderer. Vite reported chunks over 500 kB. This is a build of the application bundles. No signed installer or update was published.

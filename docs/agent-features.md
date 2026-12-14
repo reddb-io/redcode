@@ -4,10 +4,41 @@ This guide describes coding-session features. Slash commands are entered in the 
 
 ## Session workspace
 
+Switching tabs keeps each conversation's draft, cursor selection and attachments together.
+An upload that finishes in the background returns to its original conversation. Wait for
+the upload or cancel it before sending. Agent and model changes made by another client
+update the session without replacing unsent text.
+
+The native desktop remembers the visible message and its offset when you switch tabs.
+It stores saved draft text, open tabs and pins separately for each server. Existing
+single-server preferences belong to the first endpoint used after the upgrade. Selection,
+undo history and attachment state stay in memory. Switching servers cancels pending
+uploads. If another client removes the conversation, use **Copy draft** to recover
+unsent text before choosing **Close Tab**.
+
 **Desktop / web app.** The sidemenu defaults to **By attention**, separating sessions that need
 your input, sessions working or queued, and recent inactive sessions. Requests and running
 subagents surface on their parent session. **By project** keeps the project tree, pins and recent
 sessions available; the selected grouping survives reload. Search filters both views.
+
+Choose **Select** to work with several conversations without leaving your draft. Click
+individual rows or hold **Shift** and click the end of a range. **Select all** selects the
+visible conversations, counting each session once even if it also appears in Recents.
+Changing the filter clears your selection.
+**Pin** pins every selected session. Once all are pinned the action changes to **Unpin**.
+Choose **Done** to exit selection mode.
+
+Choose **Archive**, then **Confirm archive** to archive the selected conversations.
+Redcode checks for running work and pending requests, including requests raised by
+subagents. A failed check or a failed archive leaves the affected conversations selected.
+Read the reason, resolve any pending requests, then confirm the remaining selection
+again. The batch never approves requests or forces an archive.
+
+Choose **Subagents** to browse recent delegations on the current server. Search by title,
+agent name or folder. When the top-level conversation is available, it stays visible even
+when only a nested session matches. **Needs input** marks a pending request. Opening a
+result uses the normal session tab. The picker loads up to 500 recent session records
+plus locally known conversations and sessions with pending requests.
 
 Open **Delivery** from the session header or **Open delivery overview** in the command palette.
 The side panel follows the current session's root objective and task graph. **Session lineage**
@@ -191,6 +222,16 @@ Changing sections keeps the selected host. **Browse** opens the sidemenu to chan
   shows reported or estimated records as a share of all accounting records; unknown and legacy
   records remain explicit. Missing or empty coverage has no percentage ring. Period and project
   filters apply to the same recorded totals, linked daily charts and exact daily table.
+  Choose **Limits** for the usage windows reported by the server's CLI providers.
+  In the Electron app, open **Executors** and choose **Agent setup** to find a provider.
+  In the native app, use the provider cards in the Agents workspace. Activate a limit
+  to open **Limits** with that account and window first. The percentage shows usage,
+  and the reset time is in UTC. Model-specific limits appear separately.
+  **Refresh limits** updates the readings. A failed refresh labels the last available
+  values. If a selected limit disappears, no other account takes its place.
+  Choose **Overview** to return to the same reporting period. The Electron dashboard
+  also keeps the project filter and hidden chart series for each server while the
+  Agents workspace is open.
 - **Servers & workers** shows the client-to-server-to-worker topology and brings server connections,
   project opening, device pairing, HTTPS and worker invitations together. Its setup flow guides connection, server access verification, project access verification and the
   choice to open a session or register a worker checkout. Going back retains the draft; a changed
@@ -217,7 +258,7 @@ recovery and collecting changes.
 
 **Harnesses**, **Servers & workers** and **Worktrees** extend this workspace with external Claude Code/Codex
 sessions, guided remote registration and a create/review/integrate/archive/restore workflow.
-The harness's **Native sessions** tab contains session selection and creation; **Agent setup**
+The harness's **Sessions** tab contains session selection and creation. **Agent setup**
 contains installation, executable configuration and sign-in. Changing tabs retains unsaved fields.
 On wide screens, selected session details sit beside this workspace; mobile opens those details on their own.
 See [external coding agents and worktrees](external-harnesses.md) for capabilities and host ownership.
@@ -225,6 +266,37 @@ See [external coding agents and worktrees](external-harnesses.md) for capabiliti
 **Project environments** stores reusable preparation and validation recipes. Run a Docker Compose
 stack or existing project scripts on the selected host, with separate execution state per worktree.
 See [project environments](project-environments.md) for setup, ports, Vault bindings and recovery.
+
+### Agent Command Center
+
+Open **Agents → Harnesses** and choose a host. Electron shows the command center under
+**Sessions**. The Rust desktop opens the same controls directly. The list groups recorded
+delegations. **Needs input** brings up approvals and questions. **Working**, **Queued** and
+**Problems** can overlap. A ready parent can still have active children. Search by project,
+agent, model or ID. A parent retained solely to show a match's ancestry is labeled **Parent**.
+Older hosts still provide a flat list.
+
+Choose **Inspect** for a run's output, native tasks, pending requests and follow-up field.
+Scroll up to pause automatic following. Switching between runs on the same host keeps the
+text, caret, partial answers and reading position in memory. These drafts are local to the
+open view. A provider must explicitly offer session-wide approval for that choice to appear.
+
+Select individual runs or choose **Select visible matches**. The latter adds eligible loaded
+matches and skips contextual parents. Filtering keeps the selection. Check the listed paths
+and run IDs, enter a **Shared instruction**, then press **Queue for N runs**. A ready agent
+can start immediately. Busy agents receive a follow-up. Every approval remains a separate
+decision. Acceptance means admission to the host queue. If only some requests succeed, the
+remaining selection contains the failures. Retrying unchanged text reuses each failed request's
+identity. **Clear selection** discards the shared draft and its retry identities.
+
+The overview fetches counts and relationships without fetching every transcript. On Windows,
+active work can keep the machine awake after leaving the view. A pending approval alone does
+not hold a power request. A second window can continue working when the first closes.
+
+For Antigravity, the inspector tracks explicit `invoke_subagent` calls from the connected
+ACP session. An interim chat message cannot finish a call. A terminal tool update settles
+that invocation. A detached descendant with no reported lifecycle is outside this view.
+Redcode does not scan the provider's private session files.
 
 ## TUI orchestration
 

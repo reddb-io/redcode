@@ -1,18 +1,19 @@
 import { TONES, typeRoleMerge } from "@reddb-io/design-system/base/recipes";
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const kpiCard = tv({
   slots: {
     root: [
       "grid w-full min-w-0 gap-[var(--reddb-spatial-gap-md)] rounded-lg border",
-      "p-[var(--reddb-spatial-inset-md)]"
+      "p-[var(--reddb-spatial-inset-md)]",
+      "transition-[transform,translate,box-shadow] duration-[var(--reddb-motion-slide-duration)] ease-[var(--reddb-easing-spring)] hover:translate-y-[var(--reddb-motion-hover-lift)]"
     ].join(" "),
     reading: "flex min-w-0 flex-col justify-between",
     details: "col-span-full grid content-start gap-[var(--reddb-spatial-gap-md)]",
     label: "m-0 wrap-break-word text-caption",
     // The figure reads in the Theme's title role (ADR 0025): its size, weight,
     // tracking and line height follow the Theme, never a raw step.
-    value: "m-0 wrap-break-word text-title tabular-nums",
-    delta: "m-0 inline-flex items-center gap-[var(--reddb-spatial-gap-sm)] text-label tabular-nums",
+    value: "m-0 wrap-break-word text-title numeric",
+    delta: "m-0 inline-flex items-center gap-[var(--reddb-spatial-gap-sm)] text-label numeric",
     context: "col-span-full flex min-w-0 flex-wrap items-baseline justify-between gap-x-[var(--reddb-spatial-gap-md)] gap-y-[var(--reddb-spatial-gap-sm)]",
     description: "m-0 text-caption",
     action: "col-span-full self-end",
@@ -21,13 +22,22 @@ const kpiCard = tv({
     sparkline: "min-w-0 [--reddb-composition-inset:0px]"
   },
   variants: {
-    // A requested trend shares the value's band instead of adding another
-    // card-sized row. Its fluid figure sizes itself to this own column.
-    trend: {
-      true: {
-        root: "grid-cols-[minmax(0,2fr)_minmax(0,1fr)]",
-        sparkline: "col-start-2 row-start-1 self-center"
+    layout: {
+      default: {},
+      compact: {
+        root: "relative overflow-hidden gap-[var(--reddb-spatial-gap-sm)] p-[var(--reddb-spatial-inset-sm)] rounded-lg",
+        value: "whitespace-nowrap text-heading font-bold leading-tight numeric",
+        label: "min-w-0 truncate text-caption uppercase tracking-wide",
+        delta: "shrink-0 text-caption font-code font-medium numeric",
+        details: "gap-[var(--reddb-spatial-gap-sm)]",
+        sparkline: "min-w-0 w-full overflow-hidden [--reddb-composition-inset:0px]"
       }
+    },
+    // A requested trend shares the value's band instead of adding another
+    // card-sized row. Placement is split by `layout` in compoundVariants so
+    // `compact` never inherits `default`'s unconditional `col-start-2`.
+    trend: {
+      true: {}
     },
     tone: {
       neutral: {
@@ -59,6 +69,26 @@ const kpiCard = tv({
   },
   compoundVariants: [
     {
+      layout: "default",
+      trend: true,
+      class: {
+        root: "grid-cols-[minmax(0,2fr)_minmax(0,1fr)]",
+        sparkline: "col-start-2 row-start-1 self-center"
+      }
+    },
+    {
+      layout: "compact",
+      trend: true,
+      class: {
+        // Always stack value above full-width sparkline in compact wallboard
+        // mode so digits and curve never collide at any container width and
+        // the sparkline keeps full horizontal resolution.
+        root: "grid-cols-1",
+        reading: "col-span-full",
+        sparkline: "col-span-full w-full"
+      }
+    },
+    {
       tone: "neutral",
       sentiment: "improvement",
       class: {
@@ -78,7 +108,7 @@ const kpiCard = tv({
       class: { delta: "text-ink-muted" }
     }
   ],
-  defaultVariants: { tone: "neutral" }
+  defaultVariants: { tone: "neutral", layout: "default" }
 }, typeRoleMerge);
 const KPI_CARD_TONES = TONES;
 export {

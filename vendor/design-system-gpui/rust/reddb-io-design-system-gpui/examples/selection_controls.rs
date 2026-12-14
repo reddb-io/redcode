@@ -146,7 +146,7 @@ mod tests {
                     });
                     window.render_frame(cx);
                     let appearance = view.read(cx).appearance.region(Some(density));
-                    let height = appearance.spacing().row();
+                    let height = appearance.control_height(None);
                     assert_eq!(cx.theme().background, appearance.palette().canvas.gpui());
                     assert_eq!(cx.theme().list_active, appearance.palette().selected.gpui());
                     for id in ["environment", "region"] {
@@ -216,5 +216,34 @@ mod tests {
                 .unwrap();
             }
         }
+        app.update_window(handle, |_, window, cx| {
+            let options = || [
+                SelectOption::new("local", "Local"),
+                SelectOption::new("staging", "Homologação").disabled(true),
+            ];
+            let single = view.read(cx).environment.selection().clone();
+            single.set_value(Some("staging"), window, cx);
+            assert!(single.value(cx).is_none());
+
+            let combo = view.read(cx).region.selection().clone();
+            combo.set_options(options(), window, cx);
+            combo.set_value(Some("local"), window, cx);
+            combo.set_options(options(), window, cx);
+            assert_eq!(combo.value(cx).map(AsRef::as_ref), Some("local"));
+            combo.set_options([SelectOption::new("local", "Local").disabled(true)], window, cx);
+            assert!(combo.value(cx).is_none());
+
+            let appearance = view.read(cx).appearance.clone();
+            let multi = reddb_design_system_gpui::base::SearchSelect::new(
+                &appearance, options(), window, cx,
+            );
+            multi.set_values(
+                &["staging".into(), "local".into(), "missing".into(), "local".into()],
+                window,
+                cx,
+            );
+            assert_eq!(multi.values(cx), vec![SharedString::from("local")]);
+        })
+        .unwrap();
     }
 }

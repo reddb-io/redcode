@@ -123,12 +123,66 @@ function applyChanges(rows, changes, rowKey) {
     return copy;
   });
 }
+function filterByFacets(rows, facets, selection) {
+  if (!facets?.length || !selection) return rows;
+  const active = facets.map((facet) => ({ facet, values: selection[facet.key] ?? [] })).filter(({ values }) => values.length > 0);
+  if (active.length === 0) return rows;
+  return rows.filter(
+    (row) => active.every(({ facet, values }) => {
+      if (facet.match) return facet.match(row, values);
+      return values.includes(String(row[facet.key] ?? ""));
+    })
+  );
+}
+function groupTableRows(rows, groupBy) {
+  if (!groupBy) return [];
+  const buckets = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const raw = row[groupBy];
+    const key = raw == null || String(raw).trim() === "" ? "Other" : String(raw);
+    const list = buckets.get(key);
+    if (list) list.push(row);
+    else buckets.set(key, [row]);
+  }
+  return [...buckets.entries()].map(([key, bucketRows]) => ({
+    key,
+    label: key,
+    rows: bucketRows
+  }));
+}
+function rowsToCsv(rows, columns) {
+  const escape = (raw) => /[",\r\n]/.test(raw) ? `"${raw.replaceAll('"', '""')}"` : raw;
+  const header = columns.map((c) => escape(c.header)).join(",");
+  const body = rows.map(
+    (row) => columns.map((col) => {
+      const val = row[col.key];
+      return escape(col.format ? col.format(val, row) : String(val ?? ""));
+    }).join(",")
+  );
+  return [header, ...body].join("\n");
+}
+function rowsToMarkdown(rows, columns) {
+  const cell = (raw) => raw.replaceAll("|", "\\|").replaceAll("\n", " ");
+  const header = `| ${columns.map((c) => cell(c.header)).join(" | ")} |`;
+  const sep = `| ${columns.map((c) => c.align === "end" ? "---:" : "---").join(" | ")} |`;
+  const body = rows.map(
+    (row) => `| ${columns.map((col) => {
+      const val = row[col.key];
+      return cell(col.format ? col.format(val, row) : String(val ?? ""));
+    }).join(" | ")} |`
+  );
+  return [header, sep, ...body].join("\n");
+}
 export {
   applyChanges,
   configureTableColumns,
+  filterByFacets,
   filterRows,
+  groupTableRows,
   initialTableSort,
   paginateRows,
+  rowsToCsv,
+  rowsToMarkdown,
   sortRows,
   stageChange,
   tableQueryField,

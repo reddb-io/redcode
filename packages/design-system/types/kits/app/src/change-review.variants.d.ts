@@ -3,11 +3,11 @@ export declare const changeReview: import("tailwind-variants").TVReturnType<{
         [key: string]: import("tailwind-variants").ClassValue | {
             title?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             name?: import("tailwind-variants").ClassValue;
-            value?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
             term?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
+            value?: import("tailwind-variants").ClassValue;
             error?: import("tailwind-variants").ClassValue;
             comparison?: import("tailwind-variants").ClassValue;
             context?: import("tailwind-variants").ClassValue;
@@ -21,11 +21,11 @@ export declare const changeReview: import("tailwind-variants").TVReturnType<{
         [x: string]: import("tailwind-variants").ClassValue | {
             title?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             name?: import("tailwind-variants").ClassValue;
-            value?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
             term?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
+            value?: import("tailwind-variants").ClassValue;
             error?: import("tailwind-variants").ClassValue;
             comparison?: import("tailwind-variants").ClassValue;
             context?: import("tailwind-variants").ClassValue;
@@ -53,11 +53,11 @@ export declare const changeReview: import("tailwind-variants").TVReturnType<{
         [key: string]: import("tailwind-variants").ClassValue | {
             title?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             name?: import("tailwind-variants").ClassValue;
-            value?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
             term?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
+            value?: import("tailwind-variants").ClassValue;
             error?: import("tailwind-variants").ClassValue;
             comparison?: import("tailwind-variants").ClassValue;
             context?: import("tailwind-variants").ClassValue;

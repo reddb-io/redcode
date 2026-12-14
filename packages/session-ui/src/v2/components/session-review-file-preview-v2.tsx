@@ -46,6 +46,11 @@ export type SessionReviewFilePreviewV2Props = {
   onFocusedCommentChange?: (focus: SessionReviewFocus | null) => void
   externalAnnotations?: SessionReviewExternalAnnotation[]
   headerAction?: JSX.Element
+  /** File actions can use the current selection and return to the existing comment editor. */
+  selectionAction?: (
+    selection: () => SelectedLineRange | null,
+    comment: (range: SelectedLineRange) => void,
+  ) => JSX.Element
   pluginCommentActions?: (comment: SessionReviewComment) => readonly SessionReviewPluginCommentAction[]
 }
 
@@ -123,7 +128,9 @@ function ReviewCommentMenu(props: {
           <Menu.Content>
             <Menu.Item onSelect={props.onEdit}>{props.labels.editLabel}</Menu.Item>
             <Menu.Item onSelect={props.onDelete}>{props.labels.deleteLabel}</Menu.Item>
-            <For each={props.pluginActions}>{(action) => <Menu.Item onSelect={action.run}>{action.title}</Menu.Item>}</For>
+            <For each={props.pluginActions}>
+              {(action) => <Menu.Item onSelect={action.run}>{action.title}</Menu.Item>}
+            </For>
           </Menu.Content>
         </Menu.Portal>
       </Menu>
@@ -350,6 +357,13 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
         <div data-slot="session-review-v2-file-diff">
           <DiffChanges changes={view()} />
           {props.headerAction}
+          {props.selectionAction?.(
+            () => store.commenting ?? store.selection,
+            (range) => {
+              commentsUi.onLineSelected(range)
+              commentsUi.onLineSelectionEnd(range)
+            },
+          )}
         </div>
       </div>
       <div

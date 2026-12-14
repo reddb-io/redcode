@@ -28,6 +28,6 @@ export interface ToggleGroupContract {
     /** Extra classes merged onto each option's ToggleButton. */
     optionClass?: string;
 }
-export declare function toggleGroupValue(options: readonly ToggleGroupOption[], value?: string): string;
+export { enabledChoiceValue as toggleGroupValue } from "./choices";
 /** Roving selection skips disabled options, wraps, and respects inline direction. */
 export declare function toggleGroupTarget(options: readonly ToggleGroupOption[], current: number, key: string, rtl?: boolean): number | undefined;

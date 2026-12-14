@@ -426,7 +426,7 @@ function Graph(props) {
     }
     let active = true, engine;
     setEngineState("loading");
-    void import("../../src/graph-engine.js").then(({ mountGraphEngine }) => {
+    void import("../../src/graph-engine.js").then(({ loadGraphEngine }) => loadGraphEngine()).then((mountGraphEngine) => {
       if (!active || !engineHost.current) return;
       const snapshot = latest.current;
       engine = mountGraphEngine(

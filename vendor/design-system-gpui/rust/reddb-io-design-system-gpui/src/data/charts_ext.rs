@@ -1,5 +1,6 @@
 use crate::base::{Badge, Card, Text, Tone, feedback};
-use crate::{Appearance, TextRole};
+use crate::{Appearance, ButtonStyle, TextRole};
+use std::rc::Rc;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
@@ -94,7 +95,7 @@ pub struct CompositeChart {
     appearance: Appearance,
     title: Option<SharedString>,
     series: Vec<(SharedString, Tone)>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl CompositeChart {
@@ -103,7 +104,7 @@ impl CompositeChart {
             appearance: appearance.clone(),
             title: None,
             series: Vec::new(),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -158,6 +159,13 @@ pub struct ChartSlice {
     pub tone: Tone,
 }
 
+struct SliceSelection {
+    id: ElementId,
+    category: Box<dyn Fn(&ChartSlice) -> SharedString>,
+    selected: Option<String>,
+    change: Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>,
+}
+
 /// Proportional donut chart summary displaying total readout, proportional track, and slice legend.
 #[derive(IntoElement)]
 pub struct DonutChart {
@@ -165,6 +173,7 @@ pub struct DonutChart {
     title: Option<SharedString>,
     center_label: Option<SharedString>,
     slices: Vec<ChartSlice>,
+    selection: Option<SliceSelection>,
 }
 
 impl DonutChart {
@@ -174,7 +183,26 @@ impl DonutChart {
             title: None,
             center_label: None,
             slices,
+            selection: None,
         }
+    }
+
+    /// Link the track and keyboard-accessible legend using stable slice keys.
+    /// The owner applies the absolute selection with VizSyncState::set_category.
+    pub fn linked(
+        mut self,
+        id: impl Into<ElementId>,
+        state: &super::VizSyncState,
+        category: impl Fn(&ChartSlice) -> SharedString + 'static,
+        change: impl Fn(Option<SharedString>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.selection = Some(SliceSelection {
+            id: id.into(),
+            category: Box::new(category),
+            selected: state.selected_category.clone(),
+            change: Rc::new(change),
+        });
+        self
     }
 
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
@@ -203,10 +231,36 @@ impl RenderOnce for DonutChart {
             .flex()
             .flex_row();
         let mut legend = div().w_full().flex().flex_col().gap(px(4.));
-        for sl in self.slices {
+        for (i, sl) in self.slices.into_iter().enumerate() {
             let frac = (sl.value.max(0.0) / total) as f32;
             let c = feedback::colors(a, sl.tone);
-            bar = bar.child(div().h_full().w(relative(frac)).bg(c.foreground.gpui()));
+            let segment = div().h_full().w(relative(frac)).bg(c.foreground.gpui());
+            if let Some(link) = &self.selection {
+                let key = (link.category)(&sl);
+                let active = link.selected.as_deref() == Some(key.as_ref());
+                let next = (!active).then_some(key);
+                let change = link.change.clone();
+                let target = next.clone();
+                bar = bar.child(
+                    segment
+                        .id(("slice", i))
+                        .cursor_pointer()
+                        .on_click(move |_, w, cx| change(target.clone(), w, cx)),
+                );
+                let change = link.change.clone();
+                legend = legend.child(
+                    a.button(
+                        ("slice-legend", i),
+                        format!("{} · {:.1}%", sl.label, frac * 100.0),
+                        ButtonStyle::Segment { selected: active },
+                        None,
+                    )
+                    .toggled(active)
+                    .on_click(move |_, w, cx| change(next.clone(), w, cx)),
+                );
+                continue;
+            }
+            bar = bar.child(segment);
             legend = legend.child(
                 div()
                     .w_full()
@@ -238,40 +292,50 @@ impl RenderOnce for DonutChart {
         if let Some(center) = self.center_label {
             col = col.child(Text::new(a, center).role(TextRole::Title).medium(true));
         }
-        Card::new(a).child(col.child(bar).child(legend))
+        let content = col.child(bar).child(legend);
+        if let Some(link) = self.selection {
+            Card::new(a).child(content.id(link.id).test_support().role(Role::Group))
+        } else {
+            Card::new(a).child(content)
+        }
     }
 }
 
 /// Proportional pie chart breakdown matching `DonutChart` data model without inner total readout.
 #[derive(IntoElement)]
 pub struct PieChart {
-    appearance: Appearance,
-    title: Option<SharedString>,
-    slices: Vec<ChartSlice>,
+    inner: DonutChart,
 }
 
 impl PieChart {
     pub fn new(appearance: &Appearance, slices: Vec<ChartSlice>) -> Self {
         Self {
-            appearance: appearance.clone(),
-            title: None,
-            slices,
+            inner: DonutChart::new(appearance, slices),
         }
     }
 
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
-        self.title = Some(title.into());
+        self.inner = self.inner.title(title);
+        self
+    }
+
+    /// Link the track and keyboard-accessible legend using stable slice keys.
+    /// The owner applies the absolute selection with VizSyncState::set_category.
+    pub fn linked(
+        mut self,
+        id: impl Into<ElementId>,
+        state: &super::VizSyncState,
+        category: impl Fn(&ChartSlice) -> SharedString + 'static,
+        change: impl Fn(Option<SharedString>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.inner = self.inner.linked(id, state, category, change);
         self
     }
 }
 
 impl RenderOnce for PieChart {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let mut inner = DonutChart::new(&self.appearance, self.slices);
-        if let Some(t) = self.title {
-            inner = inner.title(t);
-        }
-        inner
+        self.inner
     }
 }
 

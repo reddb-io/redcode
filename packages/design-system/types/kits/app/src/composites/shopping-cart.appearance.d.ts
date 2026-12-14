@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /**
  * Token-only arrangement around canonical Base form and list contracts. The
  * Form owns the rhythm between the cart's rows (ADR 0024), so the root adds
@@ -10,13 +10,13 @@ export declare const shoppingCart: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
             details?: import("tailwind-variants").ClassValue;
-            heading?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
-            name?: import("tailwind-variants").ClassValue;
             media?: import("tailwind-variants").ClassValue;
+            name?: import("tailwind-variants").ClassValue;
+            heading?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
-            description?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             actions?: import("tailwind-variants").ClassValue;
+            description?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
             empty?: import("tailwind-variants").ClassValue;
             controls?: import("tailwind-variants").ClassValue;
@@ -31,13 +31,13 @@ export declare const shoppingCart: import("tailwind-variants").TVReturnType<{
     [x: string]: {
         [x: string]: import("tailwind-variants").ClassValue | {
             details?: import("tailwind-variants").ClassValue;
-            heading?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
-            name?: import("tailwind-variants").ClassValue;
             media?: import("tailwind-variants").ClassValue;
+            name?: import("tailwind-variants").ClassValue;
+            heading?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
-            description?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             actions?: import("tailwind-variants").ClassValue;
+            description?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
             empty?: import("tailwind-variants").ClassValue;
             controls?: import("tailwind-variants").ClassValue;
@@ -69,13 +69,13 @@ export declare const shoppingCart: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
             details?: import("tailwind-variants").ClassValue;
-            heading?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
-            name?: import("tailwind-variants").ClassValue;
             media?: import("tailwind-variants").ClassValue;
+            name?: import("tailwind-variants").ClassValue;
+            heading?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
-            description?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             actions?: import("tailwind-variants").ClassValue;
+            description?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
             empty?: import("tailwind-variants").ClassValue;
             controls?: import("tailwind-variants").ClassValue;

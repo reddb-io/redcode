@@ -276,7 +276,23 @@ export const DelegationResponse = Schema.Struct({
   next: optional(Schema.String),
 }).annotate({ identifier: "Harness.DelegationResponse" })
 export interface DelegationResponse extends Schema.Schema.Type<typeof DelegationResponse> {}
-export const Snapshot = Schema.Struct({ providers: Schema.Array(Provider), runs: Schema.Array(Run) }).annotate({
+/** Preorder of the run forest. No prompt, request body or task output belongs in the list. */
+export const RunActivity = Schema.Struct({
+  runID: Schema.String,
+  parentRunID: optional(Schema.String),
+  parentSessionID: optional(Schema.String),
+  depth: Schema.Int,
+  requests: Schema.Int,
+  activeTasks: Schema.Int,
+  activeDescendants: Schema.Int,
+  working: Schema.Boolean,
+}).annotate({ identifier: "Harness.RunActivity" })
+export interface RunActivity extends Schema.Schema.Type<typeof RunActivity> {}
+export const Snapshot = Schema.Struct({
+  providers: Schema.Array(Provider),
+  runs: Schema.Array(Run),
+  activity: optional(Schema.Array(RunActivity)),
+}).annotate({
   identifier: "Harness.Snapshot",
 })
 export interface Snapshot extends Schema.Schema.Type<typeof Snapshot> {}

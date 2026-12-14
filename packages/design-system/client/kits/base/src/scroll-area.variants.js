@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const ORIENTATION = {
   vertical: "overflow-x-hidden overflow-y-auto",
   horizontal: "overflow-x-auto overflow-y-hidden",

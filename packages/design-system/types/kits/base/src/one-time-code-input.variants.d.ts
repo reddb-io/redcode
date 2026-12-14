@@ -1,9 +1,9 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 export declare const oneTimeCodeInput: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             help?: import("tailwind-variants").ClassValue;
             error?: import("tailwind-variants").ClassValue;
             segment?: import("tailwind-variants").ClassValue;
@@ -12,8 +12,8 @@ export declare const oneTimeCodeInput: import("tailwind-variants").TVReturnType<
 } | {
     [x: string]: {
         [x: string]: import("tailwind-variants").ClassValue | {
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             help?: import("tailwind-variants").ClassValue;
             error?: import("tailwind-variants").ClassValue;
             segment?: import("tailwind-variants").ClassValue;
@@ -28,8 +28,8 @@ export declare const oneTimeCodeInput: import("tailwind-variants").TVReturnType<
 }, undefined, {
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             help?: import("tailwind-variants").ClassValue;
             error?: import("tailwind-variants").ClassValue;
             segment?: import("tailwind-variants").ClassValue;

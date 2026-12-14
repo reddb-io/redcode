@@ -3,6 +3,7 @@ import { Button } from "@opencode/ui/button"
 import { Icon } from "@opencode/ui/icon"
 import { SearchSelect } from "@/runtime/react/search-select"
 import { AgentSessionFilters } from "./agents-session-filters.react"
+import type { UsageSettings } from "./usage-limits"
 import { useQuery } from "@tanstack/solid-query"
 import { Key } from "@solid-primitives/keyed"
 import { createMemo, For, lazy, onCleanup, Show, Suspense, Switch, Match } from "solid-js"
@@ -54,6 +55,7 @@ export default function Agents() {
   const global = useGlobal()
   const navigation = useNavigation()
   const scope = useAgentsScope()
+  const [usage, setUsage] = createStore<Record<string, UsageSettings>>({})
   const command = useCommand()
   const [state, setState] = createStore({
     query: "",
@@ -206,7 +208,11 @@ export default function Agents() {
                       </Suspense>
                     </Match>
                     <Match when={scope.view() === "usage"}>
-                      <AgentUsage server={server} />
+                      <AgentUsage
+                        server={server}
+                        settings={usage[ServerConnection.key(server)] ?? {}}
+                        update={(patch) => setUsage(ServerConnection.key(server), patch)}
+                      />
                     </Match>
                     <Match when={scope.view() === "hosts"}>
                       <AgentHosts server={server} />
@@ -215,7 +221,14 @@ export default function Agents() {
                       <AgentHosts server={server} memory />
                     </Match>
                     <Match when={scope.view() === "harness"}>
-                      <AgentHarnesses server={server} />
+                      <AgentHarnesses
+                        server={server}
+                        openLimit={(target) => {
+                          const host = ServerConnection.key(server)
+                          setUsage(host, { limits: true, target })
+                          scope.select("usage", host)
+                        }}
+                      />
                     </Match>
                     <Match when={scope.view() === "environments"}>
                       <AgentEnvironments server={server} />

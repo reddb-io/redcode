@@ -180,7 +180,7 @@ function ExplodedLayers(props) {
                             x: layer.labelX,
                             y: layer.cy - 2,
                             fill: mutedInk,
-                            className: "font-mono text-caption",
+                            className: "font-code text-caption",
                             children: String(layer.index + 1).padStart(2, "0")
                           }
                         ),

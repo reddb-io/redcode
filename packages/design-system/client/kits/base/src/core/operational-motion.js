@@ -1,3 +1,4 @@
+import { calmScope, REDUCED_MOTION_QUERY, watchMotion } from "./motion-preference.js";
 function observeActivity(element, change) {
   const doc = element.ownerDocument, win = doc.defaultView;
   if (!win) {
@@ -5,22 +6,24 @@ function observeActivity(element, change) {
     return () => {
     };
   }
-  const media = win.matchMedia?.("(prefers-reduced-motion: reduce)");
+  let reduced = false;
   const bounds = element.getBoundingClientRect();
   let inView = typeof win.IntersectionObserver !== "function" || bounds.width > 0 && bounds.height > 0 && bounds.bottom >= 0 && bounds.right >= 0 && bounds.top <= win.innerHeight && bounds.left <= win.innerWidth;
-  const update = () => change(inView && !doc.hidden && !media?.matches);
+  const update = () => change(inView && !doc.hidden && !reduced);
   const observer = typeof win.IntersectionObserver === "function" ? new win.IntersectionObserver((entries) => {
     inView = entries.some((e) => e.isIntersecting);
     update();
   }) : void 0;
   observer?.observe(element);
   doc.addEventListener("visibilitychange", update);
-  media?.addEventListener("change", update);
-  update();
+  const stopMotion = watchMotion(element, (next) => {
+    reduced = next;
+    update();
+  });
   return () => {
     observer?.disconnect();
     doc.removeEventListener("visibilitychange", update);
-    media?.removeEventListener("change", update);
+    stopMotion();
   };
 }
 function valuePresentation(element) {
@@ -49,7 +52,7 @@ function valuePresentation(element) {
 }
 function transferPresentation(host, fromId, toId, duration) {
   const doc = host.ownerDocument, from = doc.getElementById(fromId), to = doc.getElementById(toId), win = doc.defaultView;
-  if (!from || !to || from === to || doc.hidden || win?.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+  if (!from || !to || from === to || doc.hidden || calmScope(host) || calmScope(from) || calmScope(to) || win?.matchMedia?.(REDUCED_MOTION_QUERY).matches)
     return () => {
     };
   const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();

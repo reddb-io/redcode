@@ -6,6 +6,7 @@ mod calendar;
 mod card;
 mod celebration;
 mod choice;
+mod collection_state;
 mod content;
 mod date_picker;
 mod description_list;
@@ -51,11 +52,11 @@ pub use crate::{
 pub use accordion::{Accordion, AccordionItem};
 pub use avatar::{Avatar, AvatarSize};
 pub use breadcrumbs::{BreadcrumbItem, BreadcrumbOverflow, Breadcrumbs};
-pub use button::{Button, ButtonVariant};
+pub use button::{Button, ButtonVariant, IconButton};
 pub use calendar::{
     Calendar, CalendarLabels, CalendarOptions, Date, DateRange, RangeCalendar, Weekday,
 };
-pub use card::{Card, CardPadding, CardVariant};
+pub use card::{Card, CardActionsAlign, CardPadding, CardVariant};
 pub use celebration::{Celebration, CelebrationIntensity, SparkParticle, compute_sparks};
 pub use choice::{Checkbox, CheckboxState, RadioGroup, RadioOption, Switch};
 pub use date_picker::{DatePicker, DateRangePicker};
@@ -99,6 +100,7 @@ pub use control_group::ControlGroup;
 
 pub(crate) mod menu;
 pub use menu::{DropdownMenu, MenuAction};
+pub use collection_state::{CollectionFeedback, CollectionState, CollectionView};
 pub use content::{
     CodeBlock, ContentMask, ContentState, ContentStateKind, Icon, IconSize, Image, Indicator, Logo,
     MathExpression, RadialContent, StateIllustration, Statistic, StatusIndicator, Table, Timeline,

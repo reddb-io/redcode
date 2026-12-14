@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /** What each reachability reading means, as a tone (ADR 0026). */
 export declare const NODE_STATUS_TONES: {
     /** Reachable, and keeping up. */

@@ -53,13 +53,7 @@ pub(crate) fn fingerprint_diffs(diffs: &[redcode_client::FileDiffInfo]) -> u64 {
         d.status.hash(&mut h);
         d.additions.hash(&mut h);
         d.deletions.hash(&mut h);
-        d.patch.len().hash(&mut h);
-        if d.patch.len() <= 4096 {
-            d.patch.hash(&mut h);
-        } else {
-            d.patch[..2048].hash(&mut h);
-            d.patch[d.patch.len() - 2048..].hash(&mut h);
-        }
+        d.patch.hash(&mut h);
     }
     h.finish()
 }
@@ -227,7 +221,19 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.review_source = None;
+        self.review_pending_range = None;
+        if self.review_diff_mode != mode {
+            self.active_session.diffs.clear();
+        }
         self.review_diff_mode = mode;
+        self.refresh_review(window,cx);
+    }
+
+    pub(crate) fn refresh_review(&mut self, window:&mut Window,cx:&mut Context<Self>) {
+        let mode=self.review_diff_mode;
+        self.review_epoch=self.review_epoch.wrapping_add(1);
+        let epoch=self.review_epoch;
         let dir = self.active_directory(cx);
         let sid = self.selected_session_id.clone();
         let client = self.client.clone();
@@ -249,9 +255,9 @@ impl RedcodeDesktop {
         cx.spawn_in(window, async move |owner, cx| {
             if let Ok(Ok(diffs)) = task.await {
                 let _ = owner.update_in(cx, |app, _, cx| {
-                    if app.generation == generation {
+                    if app.generation == generation && app.review_epoch == epoch {
                         app.active_session.diffs = diffs;
-                        cx.notify();
+                        app.notify_workbench(cx);
                     }
                 });
             }
@@ -997,6 +1003,16 @@ impl RedcodeDesktop {
     /// background Tree-Sitter syntax + word-level inline highlighting, hunk folding, text/line-range
     /// selection (`Ctrl+C`/`Ctrl+A`), and inline line-range review annotations.
     pub fn render_review_deep(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        div().size_full().flex().flex_col().overflow_hidden()
+            .child(self.render_editor_tools(a, cx))
+            .child(div().flex_1().min_h_0().overflow_hidden().child(self.render_review_content(a, cx)))
+            .into_any_element()
+    }
+
+    fn render_review_content(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(source) = self.render_review_source(a, cx) {
+            return source;
+        }
         let p = a.palette();
         let s = a.spatial();
 
@@ -1212,6 +1228,8 @@ impl RedcodeDesktop {
             .and_then(|sel| self.active_session.diffs.iter().position(|d| d.file == sel))
             .unwrap_or(0);
         let diff_item = &self.active_session.diffs[selected_idx];
+        let source_file = diff_item.file.clone();
+        let can_open = diff_item.status != "deleted" && crate::review_source::source_path(&source_file).is_some();
         let total_files = self.active_session.diffs.len();
         let total_additions: u32 = self.active_session.diffs.iter().map(|d| d.additions).sum();
         let total_deletions: u32 = self.active_session.diffs.iter().map(|d| d.deletions).sum();
@@ -1300,6 +1318,19 @@ impl RedcodeDesktop {
                         .flex()
                         .items_center()
                         .gap(px(4.))
+                        .when(can_open, |row| {
+                            let label = if self.has_review_draft(&source_file, cx) {
+                                "Resume draft"
+                            } else {
+                                "Open source"
+                            };
+                            row.child(Button::new(a, "review-open-source", label)
+                                .variant(ButtonVariant::Secondary)
+                                .size(ControlSize::Sm)
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.open_review_source(&source_file, window, cx);
+                                })))
+                        })
                         .when(self.review_diff_had_secret.get(), |row| {
                             row.child(
                                 Badge::new(a, "rev-diff-redacted", "Secrets redacted")

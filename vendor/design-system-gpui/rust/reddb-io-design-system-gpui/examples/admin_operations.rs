@@ -1,14 +1,15 @@
 use reddb_design_system_gpui::{
     Appearance, Density, Scheme, SeriesRole, TextRole,
-    base::{ControlGroup, Field, SearchSelect, SelectOption},
+    base::{ButtonStyle, ControlGroup, Field, SearchSelect, SelectOption},
     data::{
-        ChartSize, DashboardFilters, DashboardPeriod, DashboardPeriodFilter, DataColumn, DataTable,
-        KpiCard, MetricStrip, PERIOD_PRESETS, TimeSeries, TimeSeriesDataset, TimeSeriesPoint,
+        BarCategory, BarChart, ChartSize, DashboardFilters, DashboardPeriod, DashboardPeriodFilter,
+        DataColumn, DataTable, KpiCard, MetricStrip, PERIOD_PRESETS, TimeSeries, TimeSeriesDataset,
+        TimeSeriesPoint, dashboard_leader, summarize_dashboard,
     },
     gpui::{
         AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-        Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowBounds,
-        WindowOptions, div, open_window, px, size,
+        Render, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+        Window, WindowBounds, WindowOptions, div, open_window, px, size,
     },
 };
 use serde::Deserialize;
@@ -17,6 +18,7 @@ use serde::Deserialize;
 #[serde(rename_all = "camelCase")]
 struct Report {
     as_of: String,
+    presets: Vec<String>,
     parks: Vec<String>,
     days: Vec<Day>,
     databases: Vec<Database>,
@@ -43,6 +45,25 @@ struct ParkActivity {
 struct Query {
     period: Option<DashboardPeriod>,
     parks: Vec<SharedString>,
+    day: Option<jiff::civil::Date>,
+}
+
+impl Query {
+    fn visible_period(&self) -> Option<DashboardPeriod> {
+        self.day
+            .map(|day| DashboardPeriod::Custom {
+                start: day,
+                end: day,
+            })
+            .or(self.period)
+    }
+    fn can_choose_park(&self, report: &Report) -> bool {
+        if self.parks.is_empty() {
+            report.parks.len() > 1
+        } else {
+            self.parks.len() > 1
+        }
+    }
 }
 
 impl Report {
@@ -62,6 +83,55 @@ impl Report {
             })
             .collect()
     }
+    fn daily_rows(&self, query: &Query) -> Vec<Vec<SharedString>> {
+        self.days(query)
+            .iter()
+            .map(|day| {
+                let (created, retired) = day.counts(&query.parks);
+                vec![
+                    day.date.clone().into(),
+                    created.to_string().into(),
+                    retired.to_string().into(),
+                ]
+            })
+            .collect()
+    }
+
+    fn activity_by_park<'a>(&'a self, query: &Query) -> Vec<(&'a str, u32)> {
+        let totals = summarize_dashboard(
+            self.days(query)
+                .into_iter()
+                .flat_map(|day| day.samples(&query.parks))
+                .map(|p| (p.park.as_str(), Some(p.created))),
+        );
+        self.parks
+            .iter()
+            .filter_map(|park| Some((park.as_str(), totals.group(park.as_str())?.total?)))
+            .collect()
+    }
+
+    fn largest(&self, query: &Query) -> Option<&str> {
+        if !query.can_choose_park(self) {
+            return None;
+        }
+        let counts = summarize_dashboard(
+            self.databases(&query.parks)
+                .map(|db| (db.park.as_str(), Some(1usize))),
+        );
+        dashboard_leader(&self.parks, |park| {
+            counts.group(park.as_str()).map(|g| g.count)
+        })
+        .map(String::as_str)
+    }
+
+    fn peak(&self, query: &Query) -> Option<&str> {
+        dashboard_leader(&self.days(query), |day| {
+            let created = day.counts(&query.parks).0;
+            (created > 0).then_some(created)
+        })
+        .map(|day| day.date.as_str())
+    }
+
     fn clock(&self) -> jiff::Timestamp {
         self.as_of
             .parse::<jiff::civil::Date>()
@@ -72,8 +142,15 @@ impl Report {
             .unwrap()
             .timestamp()
     }
-    fn days(&self, query: &Query) -> &[Day] {
-        let Some(period) = query.period else {
+    fn days(&self, query: &Query) -> Vec<&Day> {
+        self.period_days(query)
+            .iter()
+            .filter(|day| day.samples(&query.parks).next().is_some())
+            .collect()
+    }
+
+    fn period_days(&self, query: &Query) -> &[Day] {
+        let Some(period) = query.visible_period() else {
             return &self.days;
         };
         let (from, to) = period.resolve(self.clock(), "UTC").unwrap();
@@ -92,10 +169,14 @@ impl Report {
     }
 }
 impl Day {
-    fn counts(&self, parks: &[SharedString]) -> (u32, u32) {
+    fn samples<'a>(&'a self, parks: &'a [SharedString]) -> impl Iterator<Item = &'a ParkActivity> {
         self.parks
             .iter()
-            .filter(|p| parks.is_empty() || parks.iter().any(|name| name.as_str() == p.park))
+            .filter(move |p| parks.is_empty() || parks.iter().any(|name| name.as_str() == p.park))
+    }
+
+    fn counts(&self, parks: &[SharedString]) -> (u32, u32) {
+        self.samples(parks)
             .fold((0, 0), |(created, retired), sample| {
                 (created + sample.created, retired + sample.retired)
             })
@@ -107,6 +188,7 @@ struct Dashboard {
     filters: DashboardFilters<Query>,
     report: Report,
     table: DataTable,
+    daily: DataTable,
     period: Entity<DashboardPeriodFilter>,
     park: SearchSelect,
     _subscriptions: [gpui_kit::Subscription; 2],
@@ -129,6 +211,19 @@ impl Dashboard {
         )
         .unwrap()
         .striped(true);
+        let daily = DataTable::new(
+            "daily",
+            "Daily activity",
+            vec![
+                DataColumn::new("Day (UTC)").sortable(true),
+                DataColumn::new("Created").sortable(true).numeric(),
+                DataColumn::new("Retired").sortable(true).numeric(),
+            ],
+            report.daily_rows(&Query::default()),
+            cx,
+        )
+        .unwrap()
+        .striped(true);
         let period = cx.new(|cx| {
             DashboardPeriodFilter::new(
                 &appearance,
@@ -136,6 +231,7 @@ impl Dashboard {
                 "Period",
                 PERIOD_PRESETS
                     .iter()
+                    .filter(|(_, id, _)| report.presets.iter().any(|option| option == id))
                     .map(|(preset, _, label)| (*preset, (*label).into()))
                     .collect(),
                 Some(report.as_of.parse().unwrap()),
@@ -154,11 +250,15 @@ impl Dashboard {
             cx,
         );
         let subscriptions = [
-            cx.subscribe_in(&period, window, |view, _, _, window, cx| {
-                view.selection_changed(window, cx)
+            cx.subscribe_in(&period, window, |view, _, period, _, cx| {
+                view.filters.refine(|q| {
+                    q.period = *period;
+                    q.day = None;
+                });
+                view.refresh_activity(cx);
             }),
-            park.on_change(window, cx, |view, _, window, cx| {
-                view.selection_changed(window, cx)
+            park.on_change(window, cx, |view, parks, _, cx| {
+                view.change_parks(parks, cx)
             }),
         ];
         Self {
@@ -166,31 +266,45 @@ impl Dashboard {
             filters: DashboardFilters::new(Query::default()),
             report,
             table,
+            daily,
             period,
             park,
             _subscriptions: subscriptions,
         }
     }
-    fn selection_changed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let query = Query {
-            period: self.period.read(cx).value(),
-            parks: self.park.values(cx),
-        };
-        if query.parks != self.filters.applied().parks {
-            self.table.set_page(1);
-            self.table
-                .replace_rows(self.report.rows(&query.parks))
-                .unwrap();
-        }
-        self.filters.edit(query);
-        self.filters.apply();
+    fn refresh_activity(&mut self, cx: &mut Context<Self>) {
+        self.daily
+            .replace_rows(self.report.daily_rows(self.filters.applied()))
+            .unwrap();
         cx.notify();
+    }
+    fn change_parks(&mut self, parks: &[SharedString], cx: &mut Context<Self>) {
+        self.filters.refine(|q| q.parks = parks.to_vec());
+        self.table.replace_rows(self.report.rows(parks)).unwrap();
+        self.refresh_activity(cx);
+    }
+    fn inspect_park(&mut self, park: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let values = [park];
+        self.park.set_values(&values, window, cx);
+        self.change_parks(&values, cx);
+    }
+    fn inspect_day(
+        &mut self,
+        day: Option<jiff::civil::Date>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.filters.refine(|q| q.day = day);
+        let value = self.filters.applied().visible_period();
+        self.period
+            .update(cx, |picker, cx| picker.set_value(value, window, cx));
+        self.refresh_activity(cx);
     }
 }
 impl Render for Dashboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = &self.appearance;
-        let controls =
+        let mut controls =
             ControlGroup::new(a, "filters", "Dashboard filters")
                 .child(
                     div()
@@ -205,6 +319,17 @@ impl Render for Dashboard {
                     ),
                 );
         let query = self.filters.applied();
+        if query.day.is_some() {
+            controls = controls.child(
+                a.button(
+                    "restore-period",
+                    "Restore period",
+                    ButtonStyle::Outline,
+                    None,
+                )
+                .on_click(cx.listener(|v, _, w, cx| v.inspect_day(None, w, cx))),
+            );
+        }
         let park = match query.parks.as_slice() {
             [] => "All parks".to_owned(),
             [name] => format!("{name} park"),
@@ -216,6 +341,9 @@ impl Render for Dashboard {
         };
         let days = self.report.days(query);
         let history_scope = match (days.first(), days.last()) {
+            (Some(first), Some(last)) if first.date == last.date => {
+                format!("{park} · {} UTC", first.date)
+            }
             (Some(first), Some(last)) => format!("{park} · {} – {} UTC", first.date, last.date),
             _ => format!("{park} · No recorded days in this period"),
         };
@@ -223,39 +351,76 @@ impl Render for Dashboard {
         let mut created = Vec::new();
         let mut retired = Vec::new();
         let mut total = 0;
-        for day in days {
+        let mut retired_total = 0;
+        for day in &days {
             let timestamp = format!("{}T00:00:00Z", day.date)
                 .parse::<jiff::Timestamp>()
                 .unwrap()
                 .as_millisecond();
             let (c, r) = day.counts(&query.parks);
             total += c;
+            retired_total += r;
             created.push(TimeSeriesPoint::new(timestamp, f64::from(c)));
             retired.push(TimeSeriesPoint::new(timestamp, f64::from(r)));
         }
+        let mut created_metric = KpiCard::new(
+            a,
+            "created",
+            "Databases created",
+            if days.is_empty() {
+                "—".to_owned()
+            } else {
+                total.to_string()
+            },
+        )
+        .description(history_scope.clone());
+        if let Some(date) = self.report.peak(query) {
+            let day = date.parse().unwrap();
+            created_metric = created_metric.action(
+                a.button(
+                    "peak",
+                    format!("Peak day · {date}"),
+                    ButtonStyle::Outline,
+                    None,
+                )
+                .on_click(cx.listener(move |v, _, w, cx| v.inspect_day(Some(day), w, cx))),
+            );
+        }
+        let mut current = KpiCard::new(
+            a,
+            "current",
+            "Current databases",
+            self.report.databases(&query.parks).count().to_string(),
+        )
+        .description(snapshot_scope.clone());
+        if let Some(name) = self.report.largest(query) {
+            let park: SharedString = name.to_owned().into();
+            current = current.action(
+                a.button(
+                    "inspect-park",
+                    format!("Inspect {name}"),
+                    ButtonStyle::Outline,
+                    None,
+                )
+                .on_click(cx.listener(move |v, _, w, cx| v.inspect_park(park.clone(), w, cx))),
+            );
+        }
         let metrics = MetricStrip::new(a, "metrics", "Operational indicators")
+            .child(created_metric)
             .child(
                 KpiCard::new(
                     a,
-                    "created",
-                    "Databases created",
+                    "retired",
+                    "Databases retired",
                     if days.is_empty() {
                         "—".to_owned()
                     } else {
-                        total.to_string()
+                        retired_total.to_string()
                     },
                 )
                 .description(history_scope.clone()),
             )
-            .child(
-                KpiCard::new(
-                    a,
-                    "current",
-                    "Current databases",
-                    self.report.databases(&query.parks).count().to_string(),
-                )
-                .description(snapshot_scope.clone()),
-            )
+            .child(current)
             .child(
                 KpiCard::new(
                     a,
@@ -265,7 +430,7 @@ impl Render for Dashboard {
                 )
                 .description("Fleet-wide · independent of filters"),
             );
-        let chart = TimeSeries::new(
+        let mut chart = TimeSeries::new(
             a,
             "activity",
             "Daily creations and retirements",
@@ -275,6 +440,7 @@ impl Render for Dashboard {
             ],
         )
         .size(ChartSize::Small)
+        .interactive(true)
         .format_time(|ms| {
             jiff::Timestamp::from_millisecond(ms)
                 .unwrap()
@@ -282,15 +448,88 @@ impl Render for Dashboard {
                 .to_string()
                 .into()
         });
+        if days.len() > 1 {
+            let owner = cx.weak_entity();
+            chart = chart.on_select(move |stamp, w, cx| {
+                let _ = owner.update(cx, |v, cx| {
+                    let day = jiff::Timestamp::from_millisecond(stamp)
+                        .unwrap()
+                        .in_tz("UTC")
+                        .unwrap()
+                        .date();
+                    v.inspect_day(Some(day), w, cx);
+                });
+            });
+        }
+        let groups = self.report.activity_by_park(query);
+        let bars = BarChart::new(
+            a,
+            "by-park",
+            "Creations by park",
+            groups
+                .iter()
+                .map(|(name, count)| BarCategory::new((*name).to_owned(), f64::from(*count))),
+        )
+        .size(ChartSize::Small);
+        let choose_park = query.can_choose_park(&self.report);
+        let mut choices = ControlGroup::new(a, "park-choices", "Filter by park");
+        if choose_park {
+            for (index, (name, _)) in groups.iter().enumerate() {
+                let park: SharedString = (*name).to_owned().into();
+                choices = choices.child(
+                    a.button(
+                        ("show-park", index),
+                        format!("Show {name}"),
+                        ButtonStyle::Outline,
+                        None,
+                    )
+                    .on_click(cx.listener(move |v, _, w, cx| v.inspect_park(park.clone(), w, cx))),
+                );
+            }
+        }
+        let owner = cx.weak_entity();
+        let daily = self.daily.render(
+            a,
+            "No recorded days in this period",
+            window,
+            move |event, w, cx| {
+                let _ = owner.update(cx, |v, cx| {
+                    let row = v.daily.handle_event_with_activation(event, &v.appearance);
+                    let days = v.report.days(v.filters.applied());
+                    if days.len() > 1
+                        && let Some(i) = row
+                    {
+                        let day = days[i].date.parse().unwrap();
+                        v.inspect_day(Some(day), w, cx);
+                    } else {
+                        cx.notify();
+                    }
+                });
+            },
+        );
         let owner = cx.weak_entity();
         let table = self.table.render(
             a,
             "No databases in this park",
             window,
-            move |event, _, cx| {
+            move |event, w, cx| {
                 let _ = owner.update(cx, |v, cx| {
-                    v.table.handle_event(event, &v.appearance);
-                    cx.notify();
+                    let row = v.table.handle_event_with_activation(event, &v.appearance);
+                    let query = v.filters.applied();
+                    if query.can_choose_park(&v.report)
+                        && let Some(i) = row
+                    {
+                        let park = v
+                            .report
+                            .databases(&query.parks)
+                            .nth(i)
+                            .unwrap()
+                            .park
+                            .clone();
+                        v.inspect_park(park.into(), w, cx);
+                    } else {
+                        cx.notify();
+                    }
                 });
             },
         );
@@ -312,6 +551,15 @@ impl Render for Dashboard {
             .child(a.text(TextRole::Heading).child("Database activity"))
             .child(a.text(TextRole::Caption).child(history_scope))
             .children((!days.is_empty()).then(|| div().flex_none().child(chart)))
+            .children((!days.is_empty()).then(|| {
+                div()
+                    .flex_none()
+                    .min_w_0()
+                    .h(a.spacing().row() * (days.len().min(6) as f32 + 2.))
+                    .child(daily)
+            }))
+            .children((!groups.is_empty()).then(|| div().flex_none().child(bars)))
+            .children((choose_park && !groups.is_empty()).then(|| div().flex_none().child(choices)))
             .child(a.text(TextRole::Heading).child("Current inventory"))
             .child(a.text(TextRole::Caption).child(snapshot_scope))
             .child(
@@ -323,6 +571,7 @@ impl Render for Dashboard {
                     .h(a.spacing().row() * 7.)
                     .child(table),
             )
+            .test_support()
     }
 }
 fn main() {
@@ -338,15 +587,7 @@ fn main() {
             },
             cx,
             |window, cx| {
-                cx.new(|cx| {
-                    Dashboard::new(
-                        appearance
-                            .region(Some(Density::Tiny))
-                            .with_density_typography(),
-                        window,
-                        cx,
-                    )
-                })
+                cx.new(|cx| Dashboard::new(appearance.region(Some(Density::Tiny)), window, cx))
             },
         )
         .unwrap();
@@ -503,15 +744,396 @@ mod tests {
     }
 
     #[test]
+    fn an_absent_park_reading_is_not_a_recorded_zero() {
+        let mut report: Report =
+            serde_json::from_str(include_str!("fixtures/admin-operations.json")).unwrap();
+        let query = Query {
+            parks: vec!["East".into()],
+            ..Query::default()
+        };
+        report.days.truncate(1);
+        report.days[0].parks.retain(|p| p.park != "East");
+        assert!(report.daily_rows(&query).is_empty());
+        assert!(report.activity_by_park(&query).is_empty());
+        assert_eq!(report.rows(&query.parks).len(), 3);
+        report.days[0].parks.push(ParkActivity {
+            park: "East".into(),
+            created: 0,
+            retired: 0,
+        });
+        assert_eq!(report.daily_rows(&query).len(), 1);
+        assert_eq!(report.activity_by_park(&query), vec![("East", 0)]);
+    }
+
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        park: String,
+        period: Option<serde_json::Value>,
+        day: Option<String>,
+        created: Option<u32>,
+        retired: Option<u32>,
+        current: usize,
+        bars: Vec<u32>,
+        days: usize,
+        peak: Option<String>,
+        largest: Option<String>,
+    }
+
+    impl Case {
+        fn query(&self) -> Query {
+            let period = self.period.as_ref().map(|value| match value.as_str() {
+                Some(id) => DashboardPeriod::Preset(
+                    PERIOD_PRESETS
+                        .iter()
+                        .find(|(_, name, _)| *name == id)
+                        .unwrap()
+                        .0,
+                ),
+                None => DashboardPeriod::Custom {
+                    start: value["start"].as_str().unwrap().parse().unwrap(),
+                    end: value["end"].as_str().unwrap().parse().unwrap(),
+                },
+            });
+            Query {
+                parks: if self.park.is_empty() {
+                    vec![]
+                } else {
+                    vec![self.park.clone().into()]
+                },
+                period,
+                day: self.day.as_ref().map(|date| date.parse().unwrap()),
+            }
+        }
+    }
+
+    fn scenarios() -> Vec<Case> {
+        serde_json::from_str(include_str!("fixtures/admin-composition.json")).unwrap()
+    }
+
+    #[test]
+    fn dashboard_matches_the_shared_activity_and_inventory_scenarios() {
+        let report: Report =
+            serde_json::from_str(include_str!("fixtures/admin-operations.json")).unwrap();
+        for case in scenarios() {
+            let query = case.query();
+            let days = report.days(&query);
+            let total = (!days.is_empty())
+                .then(|| days.iter().map(|d| d.counts(&query.parks).0).sum::<u32>());
+            assert_eq!(total, case.created, "{}", case.name);
+            let retired = (!days.is_empty())
+                .then(|| days.iter().map(|d| d.counts(&query.parks).1).sum::<u32>());
+            assert_eq!(retired, case.retired, "{}", case.name);
+            assert_eq!(report.daily_rows(&query).len(), case.days);
+            assert_eq!(report.rows(&query.parks).len(), case.current);
+            assert_eq!(report.peak(&query), case.peak.as_deref());
+            assert_eq!(report.largest(&query), case.largest.as_deref());
+            let bars: Vec<_> = report
+                .activity_by_park(&query)
+                .iter()
+                .map(|(_, n)| *n)
+                .collect();
+            assert_eq!(bars, case.bars);
+            assert_eq!(bars.iter().sum::<u32>(), total.unwrap_or(0));
+        }
+    }
+
+    fn focus_series(w: &mut Window, cx: &mut gpui::App) {
+        for _ in 0..16 {
+            if w.find("time-samples").focused() == Some(true) {
+                break;
+            }
+            w.focus_next(cx);
+            w.render_frame(cx);
+        }
+        assert_eq!(w.find("time-samples").focused(), Some(true));
+    }
+
+    #[test]
+    fn follows_the_shared_browser_journey_through_the_rendered_dashboard() {
+        let mut app = HeadlessAppContext::with_asset_source(
+            gpui::platform::current_platform(true).text_system(),
+            Arc::new(reddb_design_system_gpui::Assets),
+        );
+        let (handle, view) = app.update(|cx| {
+            let a = Appearance::initialize(cx, Scheme::Light).region(Some(Density::Compact));
+            open_window(
+                WindowOptions {
+                    show: false,
+                    focus: false,
+                    window_bounds: Some(WindowBounds::centered(
+                        None,
+                        size(px(960.), px(1700.)),
+                        cx,
+                    )),
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| cx.new(|cx| Dashboard::new(a, window, cx)),
+            )
+            .unwrap()
+        });
+        let cases = scenarios();
+        let mut step = |name: &str, action: fn(&mut Window, &mut gpui::App)| {
+            let case = cases.iter().find(|c| c.name == name).unwrap();
+            app.update_window(handle, |_, w, cx| {
+                w.render_frame(cx);
+                action(w, cx);
+            })
+            .unwrap();
+            app.run_until_parked();
+            app.update_window(handle, |_, w, cx| {
+                w.render_frame(cx);
+                let dashboard = view.read(cx);
+                let applied = dashboard.filters.applied();
+                let query = case.query();
+                assert_eq!(applied.period, query.period, "{name}");
+                assert_eq!(applied.day, query.day, "{name}");
+                assert_eq!(applied.parks, query.parks, "{name}");
+                assert_eq!(
+                    dashboard.period.read(cx).value(),
+                    query.visible_period(),
+                    "{name}"
+                );
+                assert_eq!(w.try_find("restore-period").is_some(), query.day.is_some());
+                assert_eq!(dashboard.table.visible_rows().len(), case.current, "{name}");
+                assert_eq!(dashboard.daily.visible_rows().len(), case.days, "{name}");
+                let count = |n: Option<u32>| n.map_or_else(|| "—".to_owned(), |n| n.to_string());
+                for (id, label, value) in [
+                    ("created", "Databases created", count(case.created)),
+                    ("retired", "Databases retired", count(case.retired)),
+                    ("current", "Current databases", case.current.to_string()),
+                    ("parks", "Registered parks", "2".to_owned()),
+                ] {
+                    assert_eq!(
+                        w.find(id).label(),
+                        Some(format!("{label}, {value}").as_str()),
+                        "{name}"
+                    );
+                }
+                if case.days == 0 {
+                    for id in ["activity", "daily", "time-samples", "by-park", "peak"] {
+                        assert!(w.try_find(id).is_none(), "{name}: stale {id}");
+                    }
+                    return;
+                }
+                let names = if query.parks.is_empty() {
+                    &dashboard.report.parks[..]
+                } else {
+                    std::slice::from_ref(&case.park)
+                };
+                assert_eq!(names.len(), case.bars.len());
+                for (i, (park, total)) in names.iter().zip(&case.bars).enumerate() {
+                    assert_eq!(
+                        w.within("by-park").find(("category", i)).label(),
+                        Some(format!("{park}, {total}").as_str()),
+                        "{name}"
+                    );
+                }
+                assert!(
+                    w.within("by-park")
+                        .try_find(("category", case.bars.len()))
+                        .is_none()
+                );
+                assert_eq!(
+                    w.find("time-samples").label(),
+                    Some("Explore Daily creations and retirements")
+                );
+            })
+            .unwrap();
+        };
+        step("all", |_, _| {});
+        step("recent", |w, cx| {
+            w.within("period").click("input", cx);
+            w.render_frame(cx);
+            w.click((gpui::ElementId::from("last_3d"), "trigger"), cx);
+        });
+        step("recent", |w, cx| {
+            focus_series(w, cx);
+            w.press("home", cx);
+            w.press("right", cx);
+            w.render_frame(cx);
+            assert_eq!(
+                w.find("time-samples").value(),
+                Some("Nov 29, Created: 8, Retired: 1")
+            );
+            w.press("left", cx);
+        });
+        step("first day", |w, cx| {
+            assert_eq!(
+                w.find("time-samples").value(),
+                Some("Nov 28, Created: 6, Retired: 1")
+            );
+            w.press("enter", cx);
+        });
+        step("eastern park in one day", |w, cx| {
+            assert_eq!(w.find("time-samples").focused(), Some(true));
+            w.press("space", cx);
+            w.render_frame(cx);
+            w.click(("show-park", 0usize), cx);
+        });
+        step("restored period", |w, cx| w.click("restore-period", cx));
+        step("eastern peak", |w, cx| w.click("peak", cx));
+        step("peak across parks", |w, cx| {
+            w.within("park").within("choices").click("East", cx)
+        });
+        step("other park on peak day", |w, cx| {
+            let mut inventory = w.within("inventory");
+            let mut events = inventory.within(("result", 1usize));
+            assert_eq!(events.find(("cell", 0usize)).label(), Some("events"));
+            events.click(("cell", 0usize), cx);
+        });
+        step("western park", |w, cx| w.click("restore-period", cx));
+        step("latest western day", |w, cx| {
+            for _ in 0..2 {
+                w.within("daily")
+                    .within("column-headings")
+                    .click(("cell", 0usize), cx);
+                w.render_frame(cx);
+            }
+            w.press("down", cx);
+            w.press("enter", cx);
+        });
+        step("western history", |w, cx| {
+            w.within("period").click("clean", cx)
+        });
+        step("all", |w, cx| {
+            w.within("park").within("choices").click("West", cx)
+        });
+        step("eastern history", |w, cx| w.click("inspect-park", cx));
+        step("only inventory", |w, cx| {
+            let grid: gpui::ElementId = (gpui::ElementId::from("period"), "calendar").into();
+            w.within("period").click("input", cx);
+            w.render_frame(cx);
+            w.click((grid.clone(), "next"), cx);
+            w.render_frame(cx);
+            w.click((grid.clone(), "2026-12-01"), cx);
+            w.render_frame(cx);
+            w.click((grid, "2026-12-04"), cx);
+        });
+        step("eastern history", |w, cx| {
+            w.within("period").click("clean", cx)
+        });
+    }
+
+    #[test]
+    fn chart_tables_and_metrics_refine_only_their_dimension() {
+        let mut app = HeadlessAppContext::with_asset_source(
+            gpui::platform::current_platform(true).text_system(),
+            Arc::new(reddb_design_system_gpui::Assets),
+        );
+        let (handle, view) = app.update(|cx| {
+            let a = Appearance::initialize(cx, Scheme::Dark).region(Some(Density::Tiny));
+            open_window(
+                WindowOptions {
+                    show: false,
+                    focus: false,
+                    window_bounds: Some(WindowBounds::centered(
+                        None,
+                        size(px(920.), px(1450.)),
+                        cx,
+                    )),
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| cx.new(|cx| Dashboard::new(a, window, cx)),
+            )
+            .unwrap()
+        });
+        app.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.within("period").click("input", cx);
+            w.render_frame(cx);
+            w.click((gpui::ElementId::from("last_3d"), "trigger"), cx);
+        })
+        .unwrap();
+        app.run_until_parked();
+        app.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            assert_eq!(view.read(cx).daily.visible_rows().len(), 3);
+            let sample = w.find("time-samples").bounds();
+            let header = w
+                .within("daily")
+                .within("column-headings")
+                .find(("cell", 0usize))
+                .bounds();
+            assert!(
+                sample.bottom() <= header.top(),
+                "the chart must not intercept table events"
+            );
+            w.click("time-samples", cx);
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx).filters.applied().day,
+                Some("2026-11-29".parse().unwrap())
+            );
+            w.click(("show-park", 0usize), cx);
+            w.render_frame(cx);
+            assert_eq!(w.find("created").label(), Some("Databases created, 7"));
+            assert_eq!(w.find("retired").label(), Some("Databases retired, 0"));
+            assert_eq!(view.read(cx).table.visible_rows().len(), 3);
+            w.click("restore-period", cx);
+            w.render_frame(cx);
+            assert_eq!(w.find("created").label(), Some("Databases created, 12"));
+            assert_eq!(view.read(cx).daily.visible_rows().len(), 3);
+            focus_series(w, cx);
+            w.press("home", cx);
+            w.render_frame(cx);
+            assert!(view.read(cx).filters.applied().day.is_none());
+            w.press("enter", cx);
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx).filters.applied().day,
+                Some("2026-11-28".parse().unwrap())
+            );
+            w.click("restore-period", cx);
+            w.render_frame(cx);
+            w.click("peak", cx);
+            w.render_frame(cx);
+            assert_eq!(view.read(cx).daily.visible_rows().len(), 1);
+            w.click("restore-period", cx);
+            w.render_frame(cx);
+            w.within("daily")
+                .within("column-headings")
+                .click(("cell", 0usize), cx);
+            w.render_frame(cx);
+            w.within("daily")
+                .within("column-headings")
+                .click(("cell", 0usize), cx);
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx).daily.visible_rows(),
+                &[2, 1, 0],
+                "descending day column"
+            );
+            w.press("down", cx);
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx).daily.active_cell(),
+                Some((2, 0)),
+                "focus tracks the sorted day"
+            );
+            w.press("enter", cx);
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx).filters.applied().day,
+                Some("2026-11-30".parse().unwrap())
+            );
+            assert_eq!(w.find("created").label(), Some("Databases created, 3"));
+            assert_eq!(view.read(cx).table.visible_rows().len(), 3);
+            assert_eq!(w.find("parks").label(), Some("Registered parks, 2"));
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn choosing_and_clearing_update_only_the_supported_reports() {
         let mut app = HeadlessAppContext::with_asset_source(
             gpui::platform::current_platform(true).text_system(),
             Arc::new(reddb_design_system_gpui::Assets),
         );
         let (handle, view) = app.update(|cx| {
-            let a = Appearance::initialize(cx, Scheme::Dark)
-                .region(Some(Density::Tiny))
-                .with_density_typography();
+            let a = Appearance::initialize(cx, Scheme::Dark).region(Some(Density::Tiny));
             open_window(
                 WindowOptions {
                     show: false,
@@ -689,7 +1311,13 @@ mod tests {
             let label = window
                 .find((gpui::ElementId::from("Last"), "label"))
                 .bounds();
-            for id in ["last_15min", "last_30d"] {
+            // Daily aggregates cannot support sub-day time windows.
+            assert!(
+                window
+                    .try_find((gpui::ElementId::from("last_15min"), "trigger"))
+                    .is_none()
+            );
+            for id in ["last_24h", "last_30d"] {
                 let button = window.find((gpui::ElementId::from(id), "trigger")).bounds();
                 assert_eq!(label.origin.y, button.origin.y);
                 assert_eq!(label.size.height, button.size.height);

@@ -1,34 +1,34 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 /** Key-cap size follows its surrounding typography, not page Density. */
 export declare const kbd: import("tailwind-variants").TVReturnType<{
     size: {
-        readonly sm: "h-4 min-w-4 px-1 text-xs";
-        readonly md: "h-5 min-w-5 px-1.5 text-xs";
+        readonly sm: "h-4 min-w-4 px-1 text-caption leading-tight";
+        readonly md: "h-5 min-w-5 px-1.5 text-caption leading-tight";
     };
-}, undefined, "inline-flex items-center justify-center rounded-sm border border-muted bg-transparent font-mono leading-tight text-foreground whitespace-nowrap", {
+}, undefined, "inline-flex items-center justify-center rounded-sm border border-muted bg-transparent font-code text-foreground whitespace-nowrap", {
     size: {
-        readonly sm: "h-4 min-w-4 px-1 text-xs";
-        readonly md: "h-5 min-w-5 px-1.5 text-xs";
+        readonly sm: "h-4 min-w-4 px-1 text-caption leading-tight";
+        readonly md: "h-5 min-w-5 px-1.5 text-caption leading-tight";
     };
 }, undefined, import("tailwind-variants").TVReturnType<{
     size: {
-        readonly sm: "h-4 min-w-4 px-1 text-xs";
-        readonly md: "h-5 min-w-5 px-1.5 text-xs";
+        readonly sm: "h-4 min-w-4 px-1 text-caption leading-tight";
+        readonly md: "h-5 min-w-5 px-1.5 text-caption leading-tight";
     };
-}, undefined, "inline-flex items-center justify-center rounded-sm border border-muted bg-transparent font-mono leading-tight text-foreground whitespace-nowrap", unknown, unknown, undefined>>;
+}, undefined, "inline-flex items-center justify-center rounded-sm border border-muted bg-transparent font-code text-foreground whitespace-nowrap", unknown, unknown, undefined>>;
 /** A multi-key chord; only the inter-cap gap routes through Density. */
 export declare const kbdChord: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
-            root?: import("tailwind-variants").ClassValue;
             separator?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {
     [x: string]: {
         [x: string]: import("tailwind-variants").ClassValue | {
-            root?: import("tailwind-variants").ClassValue;
             separator?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {
@@ -37,8 +37,8 @@ export declare const kbdChord: import("tailwind-variants").TVReturnType<{
 }, undefined, {
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
-            root?: import("tailwind-variants").ClassValue;
             separator?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {

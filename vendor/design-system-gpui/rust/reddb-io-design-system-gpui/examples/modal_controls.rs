@@ -193,7 +193,9 @@ mod tests {
         let text = gpui::platform::current_platform(true).text_system();
         let mut app = HeadlessAppContext::with_asset_source(text, Arc::new(reddb_design_system_gpui::Assets));
         let (handle, view) = app.update(|cx| {
-            let appearance = Appearance::initialize(cx, Scheme::Light);
+            // Measure the settled layout and colours, independent of the entry animation.
+            let appearance = Appearance::initialize(cx, Scheme::Light)
+                .with_motion(reddb_design_system_gpui::MotionLevel::Calm);
             open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {

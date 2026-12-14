@@ -148,7 +148,7 @@ export function Shell(props: {
               <SharedSlot mount={props.slots.agents} />
             </>
           ) : (
-            <NavigationSidemenu view={view} navigation={navigation}>{sessionActions}</NavigationSidemenu>
+            <NavigationSidemenu key={view.serverKey} view={view} navigation={navigation}>{sessionActions}</NavigationSidemenu>
           )}
           {!view.mobile && view.opened && (
             <PanelResize width={view.width} navigation={navigation} label={label} onResizing={setResizing} />
@@ -211,7 +211,8 @@ function PanelResize(props: {
       data-component="resize-handle"
       data-direction="horizontal"
       data-edge="end"
-      className="-end-1"
+      // The panel clips overflow. Keep the entire hit target inside its trailing edge.
+      style={{ insetInlineEnd: 0, transform: "none", touchAction: "none" }}
       role="separator"
       tabIndex={0}
       aria-label={props.label}
@@ -250,11 +251,13 @@ function PanelResize(props: {
       }}
       onPointerUp={(event) => {
         if (!drag.current) return
-        const collapsed = drag.current.current < NAVIGATION_MIN_WIDTH - 60
+        const width = drag.current.width + (event.clientX - drag.current.x) * (drag.current.rtl ? -1 : 1)
+        const collapsed = width < NAVIGATION_MIN_WIDTH - 60
         drag.current = null
         event.currentTarget.releasePointerCapture(event.pointerId)
         props.onResizing(false)
         if (collapsed) props.navigation.panel.close()
+        else resize(width)
       }}
       onLostPointerCapture={() => {
         drag.current = null

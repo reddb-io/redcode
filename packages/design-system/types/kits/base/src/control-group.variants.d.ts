@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 export declare const CONTROL_GROUP_ORIENTATIONS: readonly ["horizontal", "vertical"];
 export type ControlGroupOrientation = (typeof CONTROL_GROUP_ORIENTATIONS)[number];
 export declare const controlGroup: import("tailwind-variants").TVReturnType<{

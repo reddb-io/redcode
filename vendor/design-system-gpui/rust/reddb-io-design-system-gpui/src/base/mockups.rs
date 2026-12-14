@@ -11,14 +11,14 @@ use std::rc::Rc;
 #[derive(IntoElement)]
 pub struct Reveal {
     visible: bool,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl Reveal {
     pub fn new(visible: bool) -> Self {
         Self {
             visible,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }
@@ -45,7 +45,7 @@ pub struct Carousel {
     appearance: Appearance,
     id: ElementId,
     index: usize,
-    items: Vec<AnyElement>,
+    items: crate::Children,
     on_change: Option<Rc<dyn Fn(usize, &mut Window, &mut App)>>,
 }
 
@@ -54,7 +54,7 @@ impl Carousel {
         appearance: &Appearance,
         id: impl Into<ElementId>,
         index: usize,
-        items: Vec<AnyElement>,
+        items: crate::Children,
     ) -> Self {
         Self {
             appearance: appearance.clone(),
@@ -198,7 +198,7 @@ impl RenderOnce for Countdown {
 pub struct BrowserMockup {
     appearance: Appearance,
     url: SharedString,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl BrowserMockup {
@@ -206,7 +206,7 @@ impl BrowserMockup {
         Self {
             appearance: appearance.clone(),
             url: url.into(),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }
@@ -253,14 +253,14 @@ impl RenderOnce for BrowserMockup {
 #[derive(IntoElement)]
 pub struct PhoneMockup {
     appearance: Appearance,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl PhoneMockup {
     pub fn new(appearance: &Appearance) -> Self {
         Self {
             appearance: appearance.clone(),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }
@@ -306,7 +306,7 @@ impl RenderOnce for PhoneMockup {
 pub struct WindowMockup {
     appearance: Appearance,
     title: SharedString,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl WindowMockup {
@@ -314,7 +314,7 @@ impl WindowMockup {
         Self {
             appearance: appearance.clone(),
             title: title.into(),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }

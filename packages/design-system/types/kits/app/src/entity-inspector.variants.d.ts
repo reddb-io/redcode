@@ -3,10 +3,10 @@ export declare const entityInspector: import("tailwind-variants").TVReturnType<{
         [key: string]: import("tailwind-variants").ClassValue | {
             title?: import("tailwind-variants").ClassValue;
             body?: import("tailwind-variants").ClassValue;
-            position?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             navigation?: import("tailwind-variants").ClassValue;
             toolbar?: import("tailwind-variants").ClassValue;
+            position?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             context?: import("tailwind-variants").ClassValue;
             actions?: import("tailwind-variants").ClassValue;
         };
@@ -16,10 +16,10 @@ export declare const entityInspector: import("tailwind-variants").TVReturnType<{
         [x: string]: import("tailwind-variants").ClassValue | {
             title?: import("tailwind-variants").ClassValue;
             body?: import("tailwind-variants").ClassValue;
-            position?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             navigation?: import("tailwind-variants").ClassValue;
             toolbar?: import("tailwind-variants").ClassValue;
+            position?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             context?: import("tailwind-variants").ClassValue;
             actions?: import("tailwind-variants").ClassValue;
         };
@@ -38,10 +38,10 @@ export declare const entityInspector: import("tailwind-variants").TVReturnType<{
         [key: string]: import("tailwind-variants").ClassValue | {
             title?: import("tailwind-variants").ClassValue;
             body?: import("tailwind-variants").ClassValue;
-            position?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             navigation?: import("tailwind-variants").ClassValue;
             toolbar?: import("tailwind-variants").ClassValue;
+            position?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             context?: import("tailwind-variants").ClassValue;
             actions?: import("tailwind-variants").ClassValue;
         };

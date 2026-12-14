@@ -78,12 +78,17 @@ required-features = ["agent-automation"]
 name = "field_layout"
 required-features = ["agent-automation"]
 
+[[example]]
+name = "perf_budget"
+required-features = ["test-support"]
+
 [dependencies]
 getrandom = { version = "0.4", optional = true }
 gpui-kit = "=0.11.0"
 jiff = "1.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+smallvec = "1"
 subtle = { version = "2", optional = true }
 tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "sync", "time"], optional = true }
 unicode-normalization = "0.1"

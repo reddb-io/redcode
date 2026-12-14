@@ -27,7 +27,7 @@ export function useAgentsScope() {
         : ""
   return {
     view,
-    select: (view: AgentView) => setParams({ view, host: host() || undefined, setup: undefined }),
+    select: (view: AgentView, server = host()) => setParams({ view, host: server || undefined, setup: undefined }),
     host,
     selectHost: (host: string) => setParams({ host: host || undefined }),
     servers: () => servers.visible.filter((server) => !host() || ServerConnection.key(server) === host()),

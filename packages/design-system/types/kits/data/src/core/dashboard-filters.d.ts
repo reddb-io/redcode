@@ -13,6 +13,12 @@ export declare function createDashboardFilters<T>(initial: T): {
     edit: (draft: T) => void;
     /** Commit the draft, or an explicit query for an immediate dashboard action. */
     apply: (query?: T) => void;
+    /**
+     * Change one dimension immediately without committing or losing other draft edits.
+     * Use a pure immutable update. A pending draft and the applied query are updated
+     * independently, then published together. Return the input for a no-op.
+     */
+    refine(update: (query: T) => T): void;
     /** Restore this provider's initial query. */
     clear: () => void;
 };

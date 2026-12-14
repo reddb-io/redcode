@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 const QUIET_HOVER = "hover:bg-state-hover";
 const QUIET_PRESSED = "active:bg-state-pressed";
@@ -24,19 +24,23 @@ const SELECTED = {
   true: "bg-state-selected hover:bg-state-selected font-medium text-foreground hover:text-foreground",
   false: ""
 };
-const quietControl = tv({
-  base: [
-    // No colour transition: a state lands at full contrast the moment it
-    // starts. Easing colours faded the focus ring in from the text colour, and
-    // made a Color Scheme switch repaint every control through intermediate
-    // colours that fail AA for 150ms.
-    "bg-transparent",
-    "motion-safe:transition-transform motion-safe:duration-[var(--reddb-motion-press-duration)] motion-safe:ease-[var(--reddb-easing-spring)] motion-safe:active:scale-[var(--reddb-motion-press-scale)] motion-reduce:transition-none",
-    QUIET_HOVER,
-    QUIET_PRESSED,
-    QUIET_OPEN,
-    QUIET_DISABLED
-  ].join(" "),
+const quietBase = [
+  // No colour transition: a state lands at full contrast the moment it
+  // starts. Easing colours faded the focus ring in from the text colour, and
+  // made a Color Scheme switch repaint every control through intermediate
+  // colours that fail AA for 150ms.
+  "bg-transparent",
+  "transition-[transform,scale] duration-[var(--reddb-motion-press-duration)] ease-[var(--reddb-easing-spring)] active:scale-[var(--reddb-motion-press-scale)]",
+  QUIET_HOVER,
+  QUIET_PRESSED,
+  QUIET_OPEN,
+  QUIET_DISABLED
+].join(" ");
+function quietControlPreset(ink = "muted") {
+  return [quietBase, INK[ink], FOCUS.offset].filter(Boolean).join(" ");
+}
+const quietControl = /* @__PURE__ */ tv({
+  base: quietBase,
   variants: { ink: INK, focus: FOCUS, selected: SELECTED },
   defaultVariants: { ink: "muted", focus: "offset", selected: false }
 }, typeRoleMerge);
@@ -50,5 +54,6 @@ export {
   QUIET_HOVER,
   QUIET_OPEN,
   QUIET_PRESSED,
-  quietControl
+  quietControl,
+  quietControlPreset
 };

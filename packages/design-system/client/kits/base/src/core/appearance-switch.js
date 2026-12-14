@@ -1,8 +1,5 @@
 import { applyAppearance } from "../appearance-switch.behavior.js";
-function appearanceValue(options, ...candidates) {
-  for (const value of candidates) if (options.some((option) => !option.disabled && option.value === value)) return value;
-  return options.find((option) => !option.disabled)?.value;
-}
+import { enabledChoiceValue } from "./choices.js";
 function appearancePersistence(storage) {
   if (storage) return storage;
   try {
@@ -28,7 +25,7 @@ function commitAppearance(root, axis, value, storage, key) {
 }
 export {
   appearancePersistence,
-  appearanceValue,
+  enabledChoiceValue as appearanceValue,
   commitAppearance,
   readAppearance
 };

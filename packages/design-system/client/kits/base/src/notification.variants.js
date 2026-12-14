@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const notification = tv({
   slots: {
     root: "flex w-full max-w-sm items-start gap-[var(--reddb-spatial-gap-sm)]",

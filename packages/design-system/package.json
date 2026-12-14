@@ -26,6 +26,10 @@
       "types": "./types/kits/app/react/src/ApplicationWorkspace.d.ts",
       "default": "./client/kits/app/react/src/ApplicationWorkspace.js"
     },
+    "./app/ApprovalPrompt": {
+      "types": "./types/kits/app/react/src/ApprovalPrompt.d.ts",
+      "default": "./client/kits/app/react/src/ApprovalPrompt.js"
+    },
     "./app/BottomNavigation": {
       "types": "./types/kits/app/react/src/BottomNavigation.d.ts",
       "default": "./client/kits/app/react/src/BottomNavigation.js"
@@ -57,6 +61,10 @@
     "./app/CommandPalette": {
       "types": "./types/kits/app/react/src/CommandPalette.d.ts",
       "default": "./client/kits/app/react/src/CommandPalette.js"
+    },
+    "./app/ConfigPicker": {
+      "types": "./types/kits/app/react/src/ConfigPicker.d.ts",
+      "default": "./client/kits/app/react/src/ConfigPicker.js"
     },
     "./app/ContextMenu": {
       "types": "./types/kits/app/react/src/ContextMenu.d.ts",
@@ -118,6 +126,10 @@
       "types": "./types/kits/app/react/src/OutcomeScreen.d.ts",
       "default": "./client/kits/app/react/src/OutcomeScreen.js"
     },
+    "./app/PageFrame": {
+      "types": "./types/kits/app/react/src/PageFrame.d.ts",
+      "default": "./client/kits/app/react/src/PageFrame.js"
+    },
     "./app/PageHeading": {
       "types": "./types/kits/app/react/src/PageHeading.d.ts",
       "default": "./client/kits/app/react/src/PageHeading.js"
@@ -149,6 +161,10 @@
     "./app/ProductQuickview": {
       "types": "./types/kits/app/react/src/ProductQuickview.d.ts",
       "default": "./client/kits/app/react/src/ProductQuickview.js"
+    },
+    "./app/PromptComposer": {
+      "types": "./types/kits/app/react/src/PromptComposer.d.ts",
+      "default": "./client/kits/app/react/src/PromptComposer.js"
     },
     "./app/PropertyPanel": {
       "types": "./types/kits/app/react/src/PropertyPanel.d.ts",
@@ -210,9 +226,17 @@
       "types": "./types/kits/app/react/src/TelemetryRow.d.ts",
       "default": "./client/kits/app/react/src/TelemetryRow.js"
     },
+    "./app/ToolActivity": {
+      "types": "./types/kits/app/react/src/ToolActivity.d.ts",
+      "default": "./client/kits/app/react/src/ToolActivity.js"
+    },
     "./app/Toolbar": {
       "types": "./types/kits/app/react/src/Toolbar.d.ts",
       "default": "./client/kits/app/react/src/Toolbar.js"
+    },
+    "./app/UsageMeter": {
+      "types": "./types/kits/app/react/src/UsageMeter.d.ts",
+      "default": "./client/kits/app/react/src/UsageMeter.js"
     },
     "./app/WorkspaceTabs": {
       "types": "./types/kits/app/react/src/WorkspaceTabs.d.ts",
@@ -309,6 +333,10 @@
     "./base/Carousel": {
       "types": "./types/kits/base/react/src/Carousel.d.ts",
       "default": "./client/kits/base/react/src/Carousel.js"
+    },
+    "./base/Celebration": {
+      "types": "./types/kits/base/react/src/Celebration.d.ts",
+      "default": "./client/kits/base/react/src/Celebration.js"
     },
     "./base/Checkbox": {
       "types": "./types/kits/base/react/src/Checkbox.d.ts",
@@ -666,6 +694,10 @@
       "types": "./types/kits/base/react/src/TitleSlide.d.ts",
       "default": "./client/kits/base/react/src/TitleSlide.js"
     },
+    "./base/Toaster": {
+      "types": "./types/kits/base/react/src/Toaster.d.ts",
+      "default": "./client/kits/base/react/src/Toaster.js"
+    },
     "./base/ToggleButton": {
       "types": "./types/kits/base/react/src/ToggleButton.d.ts",
       "default": "./client/kits/base/react/src/ToggleButton.js"
@@ -719,6 +751,10 @@
       "types": "./types/kits/data/react/src/BreakdownBar.d.ts",
       "default": "./client/kits/data/react/src/BreakdownBar.js"
     },
+    "./data/BulletChart": {
+      "types": "./types/kits/data/react/src/BulletChart.d.ts",
+      "default": "./client/kits/data/react/src/BulletChart.js"
+    },
     "./data/Candlestick": {
       "types": "./types/kits/data/react/src/Candlestick.d.ts",
       "default": "./client/kits/data/react/src/Candlestick.js"
@@ -731,9 +767,17 @@
       "types": "./types/kits/data/react/src/CompositeChart.d.ts",
       "default": "./client/kits/data/react/src/CompositeChart.js"
     },
+    "./data/DashboardGrid": {
+      "types": "./types/kits/data/react/src/DashboardGrid.d.ts",
+      "default": "./client/kits/data/react/src/DashboardGrid.js"
+    },
     "./data/DashboardPeriodFilter": {
       "types": "./types/kits/data/react/src/DashboardPeriodFilter.d.ts",
       "default": "./client/kits/data/react/src/DashboardPeriodFilter.js"
+    },
+    "./data/DashboardToolbar": {
+      "types": "./types/kits/data/react/src/DashboardToolbar.d.ts",
+      "default": "./client/kits/data/react/src/DashboardToolbar.js"
     },
     "./data/DataTable": {
       "types": "./types/kits/data/react/src/DataTable.d.ts",
@@ -763,6 +807,10 @@
       "types": "./types/kits/data/react/src/DonutChart.d.ts",
       "default": "./client/kits/data/react/src/DonutChart.js"
     },
+    "./data/DumbbellChart": {
+      "types": "./types/kits/data/react/src/DumbbellChart.d.ts",
+      "default": "./client/kits/data/react/src/DumbbellChart.js"
+    },
     "./data/EntityRelationship": {
       "types": "./types/kits/data/react/src/EntityRelationship.d.ts",
       "default": "./client/kits/data/react/src/EntityRelationship.js"
@@ -779,9 +827,21 @@
       "types": "./types/kits/data/react/src/ExplodedLayers.d.ts",
       "default": "./client/kits/data/react/src/ExplodedLayers.js"
     },
+    "./data/FlameGraph": {
+      "types": "./types/kits/data/react/src/FlameGraph.d.ts",
+      "default": "./client/kits/data/react/src/FlameGraph.js"
+    },
+    "./data/FunnelChart": {
+      "types": "./types/kits/data/react/src/FunnelChart.d.ts",
+      "default": "./client/kits/data/react/src/FunnelChart.js"
+    },
     "./data/Gantt": {
       "types": "./types/kits/data/react/src/Gantt.d.ts",
       "default": "./client/kits/data/react/src/Gantt.js"
+    },
+    "./data/GaugeChart": {
+      "types": "./types/kits/data/react/src/GaugeChart.d.ts",
+      "default": "./client/kits/data/react/src/GaugeChart.js"
     },
     "./data/GeoMap": {
       "types": "./types/kits/data/react/src/GeoMap.d.ts",
@@ -806,6 +866,10 @@
     "./data/Histogram": {
       "types": "./types/kits/data/react/src/Histogram.d.ts",
       "default": "./client/kits/data/react/src/Histogram.js"
+    },
+    "./data/HorizonChart": {
+      "types": "./types/kits/data/react/src/HorizonChart.d.ts",
+      "default": "./client/kits/data/react/src/HorizonChart.js"
     },
     "./data/IsometricBlock": {
       "types": "./types/kits/data/react/src/IsometricBlock.d.ts",
@@ -846,6 +910,10 @@
     "./data/PanZoomViewport": {
       "types": "./types/kits/data/react/src/PanZoomViewport.d.ts",
       "default": "./client/kits/data/react/src/PanZoomViewport.js"
+    },
+    "./data/PercentileFan": {
+      "types": "./types/kits/data/react/src/PercentileFan.d.ts",
+      "default": "./client/kits/data/react/src/PercentileFan.js"
     },
     "./data/PieChart": {
       "types": "./types/kits/data/react/src/PieChart.d.ts",
@@ -895,6 +963,10 @@
       "types": "./types/kits/data/react/src/SequenceDiagram.d.ts",
       "default": "./client/kits/data/react/src/SequenceDiagram.js"
     },
+    "./data/SmallMultiples": {
+      "types": "./types/kits/data/react/src/SmallMultiples.d.ts",
+      "default": "./client/kits/data/react/src/SmallMultiples.js"
+    },
     "./data/Sparkline": {
       "types": "./types/kits/data/react/src/Sparkline.d.ts",
       "default": "./client/kits/data/react/src/Sparkline.js"
@@ -902,6 +974,10 @@
     "./data/StateGrid": {
       "types": "./types/kits/data/react/src/StateGrid.d.ts",
       "default": "./client/kits/data/react/src/StateGrid.js"
+    },
+    "./data/StateTimeline": {
+      "types": "./types/kits/data/react/src/StateTimeline.d.ts",
+      "default": "./client/kits/data/react/src/StateTimeline.js"
     },
     "./data/StatsExplorer": {
       "types": "./types/kits/data/react/src/StatsExplorer.d.ts",
@@ -943,6 +1019,14 @@
       "types": "./types/kits/data/react/src/VirtualList.d.ts",
       "default": "./client/kits/data/react/src/VirtualList.js"
     },
+    "./data/VizFrame": {
+      "types": "./types/kits/data/react/src/VizFrame.d.ts",
+      "default": "./client/kits/data/react/src/VizFrame.js"
+    },
+    "./data/VizSyncGroup": {
+      "types": "./types/kits/data/react/src/VizSyncGroup.d.ts",
+      "default": "./client/kits/data/react/src/VizSyncGroup.js"
+    },
     "./data/Waterfall": {
       "types": "./types/kits/data/react/src/Waterfall.d.ts",
       "default": "./client/kits/data/react/src/Waterfall.js"
@@ -954,6 +1038,10 @@
     "./data/XmlTree": {
       "types": "./types/kits/data/react/src/XmlTree.d.ts",
       "default": "./client/kits/data/react/src/XmlTree.js"
+    },
+    "./data/core": {
+      "types": "./types/kits/data/src/data-core.d.ts",
+      "default": "./client/kits/data/src/data-core.js"
     },
     "./data/dashboard-filters": {
       "types": "./types/kits/data/react/src/dashboard-filters.d.ts",
@@ -1010,6 +1098,14 @@
     "./data/vector-explorer": {
       "types": "./types/kits/data/src/vector-explorer.d.ts",
       "default": "./client/kits/data/src/vector-explorer.js"
+    },
+    "./data/viz-core": {
+      "types": "./types/kits/data/src/viz-core.d.ts",
+      "default": "./client/kits/data/src/viz-core.js"
+    },
+    "./data/viz-sync": {
+      "types": "./types/kits/data/react/src/viz-sync-context.d.ts",
+      "default": "./client/kits/data/react/src/viz-sync-context.js"
     },
     "./styles.css": "./styles/all.css",
     "./styles/all.css": "./styles/all.css",
@@ -1119,6 +1215,10 @@
       "types": "./types/kits/app/src/composites/command-palette.variants.d.ts",
       "default": "./client/kits/app/src/composites/command-palette.variants.js"
     },
+    "./contracts/config-picker": {
+      "types": "./types/kits/app/src/composites/config-picker.variants.d.ts",
+      "default": "./client/kits/app/src/composites/config-picker.variants.js"
+    },
     "./contracts/context-menu": {
       "types": "./types/kits/app/src/composites/context-menu.variants.d.ts",
       "default": "./client/kits/app/src/composites/context-menu.variants.js"
@@ -1150,6 +1250,10 @@
     "./contracts/order-summary": {
       "types": "./types/kits/app/src/composites/order-summary.variants.d.ts",
       "default": "./client/kits/app/src/composites/order-summary.variants.js"
+    },
+    "./contracts/page-frame": {
+      "types": "./types/kits/app/src/composites/page-frame.variants.d.ts",
+      "default": "./client/kits/app/src/composites/page-frame.variants.js"
     },
     "./contracts/page-heading": {
       "types": "./types/kits/app/src/composites/page-heading.variants.d.ts",

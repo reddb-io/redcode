@@ -45,6 +45,7 @@ export function navigationView(
       ["pinned", "projects", "recents", "attention", "working", "other"].map((id) => [id, navigation.section.open(id)]),
     ),
     tree,
+    delegates: navigation.delegates(),
     projects: Object.fromEntries(
       tree.projects.map((item) => [
         item.key,

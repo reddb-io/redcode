@@ -107,7 +107,7 @@ impl Accordion {
 
 impl RenderOnce for Accordion {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let appearance = &self.appearance;
+        let appearance = &self.appearance.for_app(cx);
         let palette = appearance.palette();
         let rule = appearance
             .system

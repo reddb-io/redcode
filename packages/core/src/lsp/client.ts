@@ -33,6 +33,12 @@ const TEXT_DOCUMENT_SYNC_INCREMENTAL = 2
 export type Info = NonNullable<Awaited<ReturnType<typeof create>>>
 
 export type Diagnostic = VSCodeDiagnostic
+export interface SymbolQuery {
+  operation: "definition" | "references" | "hover" | "rename"
+  line: number
+  character: number
+  name?: string
+}
 
 export class InitializeError extends Schema.TaggedError<InitializeError>()("LSPInitializeError", {
   serverID: Schema.String,
@@ -132,6 +138,7 @@ function shouldSeedDiagnosticsOnFirstPush(serverID: string) {
 
 export async function create(input: {
   serverID: string
+  draftOnly?: boolean
   server: Handle
   root: string
   directory: string
@@ -147,6 +154,9 @@ export async function create(input: {
   )
   // --- Connection state ---
 
+  let snapshot: { path: string; version: number } | undefined
+  let revision = 0
+  let queue = Promise.resolve()
   const pushDiagnostics = new Map<string, Diagnostic[]>()
   const pullDiagnostics = new Map<string, Diagnostic[]>()
   const published = new Map<string, { at: number; version?: number }>()
@@ -171,11 +181,13 @@ export async function create(input: {
   connection.onNotification("textDocument/publishDiagnostics", (params) => {
     const filePath = getFilePath(params.uri)
     if (!filePath) return
+    // A late push can arrive after didClose, including for the same path.
+    if (input.draftOnly && (!snapshot || filePath !== snapshot.path || params.version !== snapshot.version)) return
     published.set(filePath, {
       at: Date.now(),
       version: typeof params.version === "number" ? params.version : undefined,
     })
-    if (shouldSeedDiagnosticsOnFirstPush(input.serverID) && !pushDiagnostics.has(filePath)) {
+    if (!input.draftOnly && shouldSeedDiagnosticsOnFirstPush(input.serverID) && !pushDiagnostics.has(filePath)) {
       pushDiagnostics.set(filePath, params.diagnostics)
       return
     }
@@ -257,7 +269,7 @@ export async function create(input: {
               relatedDocumentSupport: true,
             },
             publishDiagnostics: {
-              versionSupport: false,
+              versionSupport: input.draftOnly === true,
             },
           },
         },
@@ -597,7 +609,96 @@ export async function create(input: {
 
   // --- Public API ---
 
+  // Serialize snapshots on a dedicated connection. An agent must never see
+  // this buffer in its diagnostics, symbols or open documents.
+  async function withSnapshot<T>(
+    file: string,
+    text: string,
+    signal: AbortSignal,
+    read: (uri: string, version: number, after: number) => Promise<T>,
+  ) {
+    if (!input.draftOnly || signal.aborted) return
+    const uri = pathToFileURL(file).href
+    const initial = ++revision
+    // Incremental servers such as tsgo can cache a previous pull across
+    // close/open. Apply the buffer as an edit before asking for a new report.
+    const incremental = syncKind === TEXT_DOCUMENT_SYNC_INCREMENTAL
+    const version = incremental ? ++revision : initial
+    snapshot = { path: file, version }
+    const after = Date.now()
+    try {
+      await connection.sendNotification("textDocument/didOpen", {
+        textDocument: {
+          uri,
+          languageId: LANGUAGE_EXTENSIONS[path.extname(file)] ?? "plaintext",
+          version: initial,
+          text: incremental ? "" : text,
+        },
+      })
+      if (incremental) {
+        const start = { line: 0, character: 0 }
+        await connection.sendNotification("textDocument/didChange", {
+          textDocument: { uri, version },
+          contentChanges: [{ range: { start, end: start }, text }],
+        })
+      }
+      if (!signal.aborted) return await read(uri, version, after)
+    } finally {
+      snapshot = undefined
+      forget(file)
+      await connection.sendNotification("textDocument/didClose", { textDocument: { uri } })
+    }
+  }
+
+  function enqueue<T>(work: () => Promise<T>) {
+    const pending = queue.then(work)
+    queue = pending.then(
+      () => undefined,
+      () => undefined,
+    )
+    return pending
+  }
+
   const result = {
+    navigateDraft(file: string, text: string, query: SymbolQuery, signal: AbortSignal) {
+      return enqueue(() =>
+        withSnapshot(file, text, signal, async (uri, version) => {
+          const params = {
+            textDocument: { uri },
+            position: { line: query.line, character: query.character },
+            ...(query.operation === "references" ? { context: { includeDeclaration: true } } : {}),
+            ...(query.operation === "rename" ? { newName: query.name } : {}),
+          }
+          const value = await withTimeout(
+            connection.sendRequest<unknown>("textDocument/" + query.operation, params),
+            8000,
+          )
+          return { value, version }
+        }),
+      )
+    },
+    checkDraft(file: string, text: string, signal: AbortSignal) {
+      return enqueue(() =>
+        withSnapshot(file, text, signal, async (_, version, after) => {
+          const pull = documentPullState()
+          if (pull.supported) {
+            const reports = await Promise.all(
+              [undefined, ...pull.documentIdentifiers].map((id) => requestDiagnosticReport(file, id)),
+            )
+            if (reports.some((report) => report.matched))
+              return dedupeDiagnostics(reports.flatMap((report) => report.byFile.get(file) ?? []))
+          }
+          if (signal.aborted) return
+          const ready = await waitForFreshPush({
+            path: file,
+            version,
+            after,
+            timeout: DIAGNOSTICS_DOCUMENT_WAIT_TIMEOUT_MS,
+          })
+          if (ready && !signal.aborted) return pushDiagnostics.get(file)
+        }),
+      )
+    },
     root: input.root,
     get stderr() {
       return stderr.trim()

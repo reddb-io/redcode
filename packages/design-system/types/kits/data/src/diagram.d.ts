@@ -52,5 +52,5 @@ export declare function diagramConnection(a: {
     arrow: string;
     labelX: number;
     labelY: number;
-    labelAnchor: "end" | "start" | "middle";
+    labelAnchor: "end" | "middle" | "start";
 };

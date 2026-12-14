@@ -11,7 +11,7 @@ pub struct MetricStrip {
     label: SharedString,
     gap: Pixels,
     basis: Pixels,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 impl MetricStrip {
     pub fn new(a: &Appearance, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
@@ -20,7 +20,7 @@ impl MetricStrip {
             label: label.into(),
             gap: a.spacing().gap(),
             basis: a.spacing().row() * 7.,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
     /// Preferred minimum cell width before wrapping. A single cell fits a narrower viewport.

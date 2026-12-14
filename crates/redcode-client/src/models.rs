@@ -468,6 +468,10 @@ pub struct HarnessRun {
     pub directory: String,
     pub state: String,
     #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub effective_model: Option<String>,
+    #[serde(default)]
     pub model: Option<String>,
     #[serde(default, rename = "nativeID")]
     pub native_id: Option<String>,
@@ -476,9 +480,27 @@ pub struct HarnessRun {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessRunActivity {
+    #[serde(rename = "runID")]
+    pub run_id: String,
+    #[serde(default, rename = "parentRunID")]
+    pub parent_run_id: Option<String>,
+    #[serde(default, rename = "parentSessionID")]
+    pub parent_session_id: Option<String>,
+    pub depth: usize,
+    pub requests: usize,
+    pub active_tasks: usize,
+    pub active_descendants: usize,
+    pub working: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HarnessSnapshot {
     pub providers: Vec<HarnessProvider>,
     pub runs: Vec<HarnessRun>,
+    #[serde(default)]
+    pub activity: Vec<HarnessRunActivity>,
 }
 
 /// Worker registration union supporting local slots, outbound K8s/NAT reverse tunnels, and direct HTTP workers.

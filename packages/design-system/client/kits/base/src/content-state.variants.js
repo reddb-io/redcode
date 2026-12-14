@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const contentState = tv({
   slots: {
     root: "grid min-w-0",

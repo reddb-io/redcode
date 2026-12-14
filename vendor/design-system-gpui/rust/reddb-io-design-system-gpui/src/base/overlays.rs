@@ -131,7 +131,7 @@ impl Popover {
 
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let appearance = &self.appearance;
+        let appearance = &self.appearance.for_app(cx);
         let state = window.use_keyed_state((self.id.clone(), "popover-state"), cx, |_, cx| {
             PopoverState::new(false, cx)
         });
@@ -394,7 +394,7 @@ fn hint_state(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<HintS
 
 impl RenderOnce for Tooltip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let appearance = &self.appearance;
+        let appearance = &self.appearance.for_app(cx);
         let state = hint_state(&self.id, window, cx);
         let hint = state.read(cx);
         let active = !self.disabled && !window.last_input_was_touch() && hint.active(window);

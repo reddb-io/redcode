@@ -169,8 +169,9 @@ impl Checkbox {
 }
 
 impl RenderOnce for Checkbox {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let style = ChoiceStyle::new(&self.appearance);
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let appearance = self.appearance.for_app(cx);
+        let style = ChoiceStyle::new(&appearance);
         let indicator = style
             .indicator(self.state != CheckboxState::Unchecked, self.disabled)
             .rounded(style.radius)
@@ -189,7 +190,7 @@ impl RenderOnce for Checkbox {
                     .when_some(self.on_change, |control, change| {
                         control.on_change(move |state, _, window, cx| change(&state, window, cx))
                     }),
-                &self.appearance,
+                &appearance,
                 self.disabled,
             )
             .child(indicator)
@@ -240,12 +241,13 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let style = ChoiceStyle::new(&self.appearance);
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let appearance = self.appearance.for_app(cx);
+        let style = ChoiceStyle::new(&appearance);
         let pad = ((style.track - style.thumb) / 2. - px(1.)).max(px(0.));
         let track_width = style.track * 1.75;
         let travel = (track_width - style.thumb - pad * 2. - px(2.)).max(px(0.));
-        let press_ms = self.appearance.motion_spec().press_duration_ms;
+        let press_ms = appearance.motion_spec().press_duration_ms;
         let checked = self.checked;
         let thumb_base = div().size(style.thumb).rounded_full().bg(if checked {
             style.on_primary
@@ -306,7 +308,7 @@ impl RenderOnce for Switch {
                         control
                             .on_change(move |checked, _, window, cx| change(&checked, window, cx))
                     }),
-                &self.appearance,
+                &appearance,
                 self.disabled,
             )
             .child(track)
@@ -398,7 +400,8 @@ impl RadioGroup {
 
 impl RenderOnce for RadioGroup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let style = ChoiceStyle::new(&self.appearance);
+        let appearance = self.appearance.for_app(cx);
+        let style = ChoiceStyle::new(&appearance);
         let selected = self.selected;
         let enabled = self
             .options
@@ -436,7 +439,7 @@ impl RenderOnce for RadioGroup {
                         row.on_change(move |_, _, window, cx| change(&id, window, cx))
                     });
                 style
-                    .row(radio, &self.appearance, disabled)
+                    .row(radio, &appearance, disabled)
                     .child(style.indicator(checked, disabled).rounded_full().when(
                         checked,
                         |indicator| {

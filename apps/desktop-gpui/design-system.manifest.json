@@ -1,6 +1,6 @@
 {
   "consumer": "redcode",
-  "version": "v2026.12.30",
+  "version": "v2026.12.34",
   "source": "reddb-io/design-system",
   "dest": "vendor/design-system-gpui",
   "kits": ["data"],

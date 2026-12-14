@@ -7,7 +7,7 @@ import { searchSelect } from "@reddb-io/design-system/base/recipes";
 import { draftPeriodActions, minutePeriodError, periodTimes, periodBoundsHeading, periodCalendarRange, periodBoundLabel, periodShortcuts, periodPairMedia, periodTimeBounds, periodForDate, periodPresets, periodSummary } from "../../src/dashboard-period.js";
 import { dashboardPeriodPicker } from "../../src/dashboard-period.variants.js";
 function DashboardPeriodFilter(props) {
-  const { label, value, precision = "day", presets = periodPresets, labels, placeholder = "Entire period", customLabel = "Choose dates\u2026", referenceDate, reportClock, onValueChange } = props;
+  const { label, value, precision = "day", hourCycle = 24, presets = periodPresets, labels, placeholder = "Entire period", customLabel = "Choose dates\u2026", referenceDate, reportClock, onValueChange } = props;
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState();
   const [range, setRange] = useState({ start: void 0, end: void 0 });
@@ -24,7 +24,7 @@ function DashboardPeriodFilter(props) {
   }, []);
   const [more, setMore] = useState(false);
   const [preferred, setPreferred] = useState();
-  const displayCycle = preferred ?? props.hourCycle ?? 24;
+  const displayCycle = preferred ?? hourCycle;
   const paired = wide;
   const styles = dashboardPeriodPicker({ paired });
   const shortcuts = periodShortcuts(presets, labels);
@@ -100,7 +100,7 @@ function DashboardPeriodFilter(props) {
                   publishDates(dates, next);
                 } })
               ] })
-            ] }, bound.key)) }) : /* @__PURE__ */ jsx("div", { role: "status", "aria-atomic": "true", className: "text-heading tabular-nums", children: heading ?? customLabel }),
+            ] }, bound.key)) }) : /* @__PURE__ */ jsx("div", { role: "status", "aria-atomic": "true", className: "text-heading numeric", children: heading ?? customLabel }),
             error && /* @__PURE__ */ jsx("span", { role: "status", className: "text-caption text-feedback-danger-foreground", children: error }),
             /* @__PURE__ */ jsx(
               RangeCalendar,

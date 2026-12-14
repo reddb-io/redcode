@@ -5,13 +5,16 @@ import { Fieldset } from "./Fieldset.js";
 import { ToggleButton } from "./ToggleButton.js";
 import { toggleGroup } from "../../src/toggle-group.variants.js";
 import { toggleGroupTarget, toggleGroupValue } from "../../src/core/toggle-group.js";
+import { resolveControlSize } from "../../src/core/control-size.js";
 import { afterFormReset, associatedForm } from "../../src/core/native-controls.js";
-function ToggleGroup({ legend, options, value, defaultValue, name, disabled = false, help, error, size = "md", className, overflow = "scroll", listClass, optionClass, onValueChange, ref, ...rest }) {
+import { useControlSizeContext } from "./control-size-context.js";
+function ToggleGroup({ legend, options, value, defaultValue, name, disabled = false, help, error, size: ownSize, className, overflow = "scroll", listClass, optionClass, onValueChange, ref, ...rest }) {
+  const resolvedSize = resolveControlSize(ownSize, useControlSizeContext());
   const [local, setLocal] = useState(defaultValue);
   const initial = useRef(defaultValue);
   const currentValue = useRef(value);
   currentValue.current = value;
-  const selected = toggleGroupValue(options, value ?? local), styles = toggleGroup({ invalid: Boolean(error), size, overflow });
+  const selected = toggleGroupValue(options, value ?? local), styles = toggleGroup({ invalid: Boolean(error), size: resolvedSize, overflow });
   const element = useRef(null), list = useRef(null);
   useImperativeHandle(ref, () => element.current, []);
   useEffect(() => afterFormReset(associatedForm(element.current, rest.form), () => {
@@ -47,7 +50,7 @@ function ToggleGroup({ legend, options, value, defaultValue, name, disabled = fa
       },
       option.value
     )) }),
-    name && /* @__PURE__ */ jsx("input", { type: "hidden", name, value: selected, disabled, form: rest.form })
+    name && selected !== void 0 && /* @__PURE__ */ jsx("input", { type: "hidden", name, value: selected, disabled, form: rest.form })
   ] }) });
 }
 export {

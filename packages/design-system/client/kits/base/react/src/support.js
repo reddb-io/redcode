@@ -7,7 +7,7 @@ import { list } from "../../src/list.variants.js";
 import { gridList } from "../../src/grid-list.variants.js";
 import { mediaObject } from "../../src/media-object.variants.js";
 import { formatPercent, normalizeRange } from "../../src/progress.behavior.js";
-import { quietControl } from "../../src/quiet-control.variants.js";
+import { quietControl, quietControlPreset } from "../../src/quiet-control.variants.js";
 import { dropdownMenu } from "../../src/dropdown-menu.variants.js";
 import { dropdownMenuGroups, dropdownMenuItems } from "../../src/core/dropdown-menu.js";
 import { popover } from "../../src/popover.variants.js";
@@ -34,6 +34,7 @@ export {
   normalizeRange,
   popover,
   quietControl,
+  quietControlPreset,
   serializeJsonLd,
   typeRoleMerge,
   useValue as useControllableValue,

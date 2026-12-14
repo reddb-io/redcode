@@ -1,13 +1,13 @@
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { chartWindowPoints } from "../../src/core/chart-time.js";
-import { timeSeriesSamples } from "../../src/time-series.js";
+import { TIME_TICK_CENTER_PX, VALUE_TICK_GAP_PX, timeSeriesSamples } from "../../src/time-series.js";
 import { useId } from "react";
 import { area, line, curveLinear, curveMonotoneX } from "d3-shape";
 import { scaleLinear } from "d3-scale";
 import {
   timeSeriesAreas,
   timeSeriesBars,
-  timeSeriesDateTicks,
+  timeSeriesAxisTicks,
   formatTimeTick
 } from "../../src/time-series.js";
 function TimeSeriesPlot({
@@ -30,6 +30,8 @@ function TimeSeriesPlot({
   padding
 }) {
   const id = useId().replaceAll(":", ""), w = Math.max(1, width - padding.left - padding.right), h = Math.max(1, height - padding.top - padding.bottom), x = scaleLinear().domain(domain).range([0, w]);
+  const sampleRadius = strokeWidth * 1.75;
+  const overhang = samples.length === 1 && (variant === "line" || variant === "area") ? sampleRadius : 0;
   let low = baseline ?? Infinity, high = baseline ?? -Infinity;
   for (const point of data) {
     if (!Number.isFinite(point.y)) continue;
@@ -43,9 +45,9 @@ function TimeSeriesPlot({
   const bounds = valueDomain ?? (variant === "bar" || variant === "stacked-area" ? barDomain : [low, high]), y = scaleLinear().domain(bounds).range([h, 0]);
   if (valueDomain === void 0) y.nice();
   const plotDatasets = datasets.map((dataset) => ({ ...dataset, data: chartWindowPoints(dataset.data, domain, (point) => +point.x) })), plotSamples = timeSeriesSamples(plotDatasets);
-  const interpolation = curve === "smooth" ? curveMonotoneX : curveLinear, bars = timeSeriesBars(plotDatasets, plotSamples), areas = timeSeriesAreas(plotDatasets, plotSamples), dateTicks = timeSeriesDateTicks(samples, w / Math.max(padding.left, 1));
+  const interpolation = curve === "smooth" ? curveMonotoneX : curveLinear, bars = timeSeriesBars(plotDatasets, plotSamples), areas = timeSeriesAreas(plotDatasets, plotSamples), dateTicks = timeSeriesAxisTicks(samples, domain, w, formatX);
   const yTicks = y.ticks(Math.max(2, Math.floor(h / 50))), xTicks = dateTicks ?? x.ticks(Math.max(2, Math.floor(w / 80))), dateAxis = samples.some((sample) => sample instanceof Date);
-  const tickLabel = (value) => formatX ? formatX(dateAxis ? new Date(value) : value) : dateTicks ? formatTimeTick(value, dateTicks) : String(Number(value.toPrecision(6)));
+  const tickLabel = (value) => formatX ? formatX(dateAxis ? new Date(value) : value) : dateTicks ? formatTimeTick(value, dateTicks.length > 1 ? dateTicks : samples) : String(Number(value.toPrecision(6)));
   return /* @__PURE__ */ jsxs(
     "svg",
     {
@@ -55,7 +57,7 @@ function TimeSeriesPlot({
       viewBox: `0 0 ${width} ${height}`,
       "aria-hidden": "true",
       children: [
-        /* @__PURE__ */ jsx("defs", { children: /* @__PURE__ */ jsx("clipPath", { id, children: /* @__PURE__ */ jsx("rect", { width: w, height: h }) }) }),
+        /* @__PURE__ */ jsx("defs", { children: /* @__PURE__ */ jsx("clipPath", { id, children: /* @__PURE__ */ jsx("rect", { y: -overhang, width: w, height: h + 2 * overhang }) }) }),
         /* @__PURE__ */ jsxs("g", { transform: `translate(${padding.left} ${padding.top})`, children: [
           presentation === "full" && yTicks.map((tick) => /* @__PURE__ */ jsx(
             "line",
@@ -70,6 +72,7 @@ function TimeSeriesPlot({
           )),
           /* @__PURE__ */ jsxs("g", { clipPath: `url(#${id})`, children: [
             plotDatasets.map((dataset) => {
+              const sample = dataset.data.length === 1 ? dataset.data[0] : void 0;
               const path = line().defined((point) => Number.isFinite(point.y)).x((point) => x(+point.x)).y((point) => y(point.y)).curve(interpolation)(dataset.data);
               const fill = variant === "area" ? area().defined((point) => Number.isFinite(point.y)).x((point) => x(+point.x)).y0(y(0)).y1((point) => y(point.y)).curve(interpolation)(dataset.data) : null;
               const band = areas.find((series) => series.id === dataset.id)?.data ?? [];
@@ -107,7 +110,16 @@ function TimeSeriesPlot({
                 )
               ] }) : /* @__PURE__ */ jsxs(Fragment, { children: [
                 fill && /* @__PURE__ */ jsx("path", { d: fill, fill: dataset.paint, fillOpacity: 0.3 }),
-                path && /* @__PURE__ */ jsx(
+                sample && Number.isFinite(sample.y) ? /* @__PURE__ */ jsx(
+                  "circle",
+                  {
+                    "data-chart-sample": true,
+                    cx: x(+sample.x),
+                    cy: y(sample.y),
+                    r: sampleRadius,
+                    fill: dataset.paint
+                  }
+                ) : path && /* @__PURE__ */ jsx(
                   "path",
                   {
                     d: path,
@@ -135,7 +147,7 @@ function TimeSeriesPlot({
             /* @__PURE__ */ jsx("g", { children: yTicks.map((tick) => /* @__PURE__ */ jsx(
               "text",
               {
-                x: -6,
+                x: -VALUE_TICK_GAP_PX,
                 y: y(tick),
                 dy: "0.32em",
                 textAnchor: "end",
@@ -150,7 +162,8 @@ function TimeSeriesPlot({
               "text",
               {
                 x: x(tick),
-                y: h + 18,
+                y: h + TIME_TICK_CENTER_PX,
+                dy: "0.32em",
                 textAnchor: "middle",
                 fill: "var(--reddb-color-ink-muted)",
                 "data-chart-axis-label": true,

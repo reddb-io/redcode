@@ -16,9 +16,14 @@ function chartTimeIndex(samples, active, timestamp) {
   }
   return low > 0 && Math.abs(timestamp(samples[low - 1]) - +active) <= Math.abs(timestamp(samples[low]) - +active) ? low - 1 : low;
 }
+function inTimeRange(timestamp, range) {
+  if (timestamp == null) return false;
+  const x = +timestamp;
+  return Number.isFinite(x) && (range == null || x >= range[0] && x <= range[1]);
+}
 function chartCursor(active, domain) {
   const value = active == null ? NaN : +active;
-  return Number.isFinite(value) && value >= domain[0] && value <= domain[1] ? value : void 0;
+  return inTimeRange(value, domain) ? value : void 0;
 }
 function chartWindowPoints(points, domain, timestamp) {
   function bound(value, upper) {
@@ -33,9 +38,20 @@ function chartWindowPoints(points, domain, timestamp) {
   const first = Math.max(0, bound(domain[0], false) - 2), last = Math.min(points.length, bound(domain[1], true) + 2);
   return first === 0 && last === points.length ? points : points.slice(first, last);
 }
+function normalizedBrush(range) {
+  const a = Math.min(...range), b = Math.max(...range);
+  return b > a && Number.isFinite(b - a) ? Object.freeze([a, b]) : null;
+}
+function timeBrushResult(drag, endPx, endX) {
+  if (Math.abs(endPx - drag.startPx) < 14) return "click";
+  return normalizedBrush([drag.startX, endX]);
+}
 export {
   chartCursor,
   chartTimeIndex,
   chartTimeRange,
-  chartWindowPoints
+  chartWindowPoints,
+  inTimeRange,
+  normalizedBrush,
+  timeBrushResult
 };

@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 export declare const skeleton: import("tailwind-variants").TVReturnType<{
     shape: {
         readonly text: "h-4 w-full rounded-md";

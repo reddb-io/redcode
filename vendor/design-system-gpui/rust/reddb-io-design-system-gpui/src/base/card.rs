@@ -1,8 +1,9 @@
-use super::{Tone, feedback};
-use crate::{Appearance, Surface, TextRole};
+use super::{LoadingIndicator, LoadingIndicatorSize, Tone, feedback};
+use crate::{Appearance, ControlSize, Surface, TextRole, specs::card as spec};
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, Styled, TestSupportExt, Window, div, px, transparent_black,
+    AnyElement, App, BoxShadow, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, RenderOnce, SharedString, Styled, TestSupportExt, Window, div, px,
+    transparent_black,
 };
 
 /// Edge treatment of a Card, matching Web `CardVariant`.
@@ -22,6 +23,16 @@ pub enum CardPadding {
     Md,
 }
 
+/// Alignment of footer actions inside a Card, matching Web `CardActionsAlign`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CardActionsAlign {
+    Start,
+    Center,
+    #[default]
+    End,
+    Between,
+}
+
 /// A universal bounded surface whose section spacing follows local Density (ADR 0029, ADR 0061).
 /// Mirrors Web `kits/base/src/Card.svelte` and `kits/base/react/src/Card.tsx`.
 #[derive(IntoElement)]
@@ -31,29 +42,75 @@ pub struct Card {
     variant: CardVariant,
     tone: Tone,
     padding: CardPadding,
+    actions_align: CardActionsAlign,
+    raised: bool,
+    busy: bool,
+    busy_label: SharedString,
+    busy_label_hidden: bool,
     title: Option<SharedString>,
     description: Option<SharedString>,
     header: Option<AnyElement>,
     header_actions: Option<AnyElement>,
     footer: Option<AnyElement>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl Card {
     pub fn new(appearance: &Appearance) -> Self {
         Self {
-            appearance: appearance.with_surface(Surface::Raised),
+            appearance: appearance
+                .with_surface(Surface::Raised)
+                .with_control_size(ControlSize::Sm),
             id: None,
             variant: CardVariant::Outline,
             tone: Tone::Neutral,
             padding: CardPadding::Md,
+            actions_align: CardActionsAlign::End,
+            raised: false,
+            busy: false,
+            busy_label: "Loading card content".into(),
+            busy_label_hidden: false,
             title: None,
             description: None,
             header: None,
             header_actions: None,
             footer: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
+    }
+
+    /// Returns the Card's chrome-scoped `Appearance` (`Surface::Raised` + `ControlSize::Sm`),
+    /// matching Web `CONTROL_SIZE_CONTEXT = "sm"` inside `<Card>`.
+    pub fn chrome_appearance(&self) -> Appearance {
+        self.appearance.clone()
+    }
+
+    pub fn actions_align(mut self, align: CardActionsAlign) -> Self {
+        self.actions_align = align;
+        self
+    }
+
+    pub fn raised(mut self, raised: bool) -> Self {
+        self.raised = raised;
+        self
+    }
+
+    /// Marks the Card as busy while an async save/refresh is in flight.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self
+    }
+
+    /// Names the work announced while keeping the card content available.
+    pub fn busy_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.busy_label = label.into();
+        self
+    }
+
+    /// Hides the visible text but retains the status label for accessibility.
+    pub fn busy_label_hidden(mut self, hidden: bool) -> Self {
+        self.busy_label_hidden = hidden;
+        self
     }
 
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
@@ -96,18 +153,29 @@ impl Card {
         self
     }
 
+    /// Builds header actions with the Card's compact `ControlSize::Sm` chrome appearance.
+    pub fn header_actions_with<E: IntoElement>(
+        mut self,
+        build: impl FnOnce(&Appearance) -> E,
+    ) -> Self {
+        let chrome = self.appearance.clone();
+        self.header_actions = Some(build(&chrome).into_any_element());
+        self
+    }
+
     pub fn footer(mut self, footer: impl IntoElement) -> Self {
         self.footer = Some(footer.into_any_element());
         self
     }
 
-    fn resolve_padding(&self) -> Pixels {
-        let s = self.appearance.spatial();
-        match self.padding {
-            CardPadding::None => px(0.),
-            CardPadding::Sm => s.inset_sm(),
-            CardPadding::Md => s.inset_md(),
-        }
+    /// Builds footer actions with the Card's compact `ControlSize::Sm` chrome appearance.
+    pub fn footer_with<E: IntoElement>(
+        mut self,
+        build: impl FnOnce(&Appearance) -> E,
+    ) -> Self {
+        let chrome = self.appearance.clone();
+        self.footer = Some(build(&chrome).into_any_element());
+        self
     }
 }
 
@@ -118,11 +186,21 @@ impl ParentElement for Card {
 }
 
 impl RenderOnce for Card {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let a = &self.appearance;
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let a = &self.appearance.for_app(cx);
         let s = a.spatial();
-        let pad = self.resolve_padding();
         let palette = a.palette();
+        let slots = spec::resolve(spec::Props {
+            padding: match self.padding {
+                CardPadding::None => spec::Padding::None,
+                CardPadding::Sm => spec::Padding::Sm,
+                CardPadding::Md => spec::Padding::Md,
+            },
+            variant: match self.variant {
+                CardVariant::Outline => spec::Variant::Outline,
+                CardVariant::Plain => spec::Variant::Plain,
+            },
+        });
         let (bg, fg, desc_fg, border) = match self.tone {
             Tone::Neutral => (
                 palette.raised.gpui(),
@@ -146,19 +224,21 @@ impl RenderOnce for Card {
         };
 
         let mut root = super::motion::with_hover_lift(
-            div()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .rounded(a.panel_radius())
-                .border_1()
+            slots
+                .root
+                .apply(div(), a)
                 .border_color(divider)
                 .bg(bg)
                 .text_color(fg),
             a,
-            false,
+            !self.raised,
         );
+        if self.raised {
+            let shadow_color = palette.scrim.unwrap_or(palette.ink).gpui().opacity(0.14);
+            root = root.shadow(vec![
+                BoxShadow::new(px(0.), px(2.), shadow_color).blur_radius(px(8.)),
+            ]);
+        }
 
         let chrome_bg = match (self.variant, self.tone) {
             (CardVariant::Outline, Tone::Neutral) => palette.sunken.gpui(),
@@ -170,11 +250,9 @@ impl RenderOnce for Card {
             || self.title.is_some()
             || self.description.is_some()
         {
-            let mut header_box = div()
-                .flex()
-                .flex_col()
-                .gap(s.gap_sm())
-                .p(pad)
+            let mut header_box = slots
+                .header
+                .apply(div(), a)
                 .bg(chrome_bg)
                 .border_b_1()
                 .border_color(divider);
@@ -227,30 +305,33 @@ impl RenderOnce for Card {
             root = root.child(header_box);
         }
 
-        let body = div()
-            .min_w_0()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .gap(s.layout_gap_sm())
-            .p(pad)
-            .children(self.children);
-        root = root.child(body);
+        let mut body = slots.body.apply(div(), a).flex_1();
+        if self.busy {
+            let id = self.id.clone().unwrap_or_else(|| "card".into());
+            body = body.child(
+                div().mb(a.spatial().gap_sm()).child(
+                    LoadingIndicator::new(a, (id, "busy"), self.busy_label)
+                        .size(LoadingIndicatorSize::Small)
+                        .label_hidden(self.busy_label_hidden),
+                ),
+            );
+        }
+        root = root.child(body.children(self.children));
 
         if let Some(footer) = self.footer {
-            root = root.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_end()
-                    .gap(s.gap_md())
-                    .p(pad)
-                    .bg(chrome_bg)
-                    .border_t_1()
-                    .border_color(divider)
-                    .child(footer),
-            );
+            let mut footer_box = slots
+                .footer
+                .apply(div(), a)
+                .bg(chrome_bg)
+                .border_t_1()
+                .border_color(divider);
+            footer_box = match self.actions_align {
+                CardActionsAlign::Start => footer_box.justify_start(),
+                CardActionsAlign::Center => footer_box.justify_center(),
+                CardActionsAlign::End => footer_box.justify_end(),
+                CardActionsAlign::Between => footer_box.justify_between(),
+            };
+            root = root.child(footer_box.child(footer));
         }
 
         if let Some(id) = self.id {

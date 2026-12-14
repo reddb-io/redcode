@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 const dropdownMenu = tv({
   slots: {
@@ -8,6 +8,8 @@ const dropdownMenu = tv({
     separator: "my-1 h-px bg-muted",
     item: [
       "flex w-full select-none items-center rounded-md text-start text-foreground outline-hidden",
+      "text-label font-regular leading-tight [--reddb-glyph-size:var(--reddb-type-label-glyph-size)] [--reddb-glyph-gap:var(--reddb-type-label-glyph-gap)]",
+      "transition-[transform,scale] duration-[var(--reddb-motion-press-duration)] ease-[var(--reddb-easing-spring)] active:scale-[var(--reddb-motion-press-scale)]",
       "data-[highlighted]:bg-state-selected data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
     ].join(" "),
     // A row's glyph follows its label (ADR 0054): the row's type role sets the
@@ -19,13 +21,13 @@ const dropdownMenu = tv({
   variants: {
     size: {
       sm: {
-        item: "h-[var(--reddb-spatial-control-height-sm)] px-[var(--reddb-spatial-inset-sm)] text-label font-regular [--reddb-glyph-size:var(--reddb-type-label-glyph-size)] [--reddb-glyph-gap:var(--reddb-type-label-glyph-gap)]"
+        item: "h-[var(--reddb-spatial-control-height-sm)] px-[var(--reddb-spatial-inset-sm)]"
       },
       md: {
-        item: "h-[var(--reddb-spatial-control-height-md)] px-[var(--reddb-spatial-inset-md)] text-label font-regular [--reddb-glyph-size:var(--reddb-type-label-glyph-size)] [--reddb-glyph-gap:var(--reddb-type-label-glyph-gap)]"
+        item: "h-[var(--reddb-spatial-control-height-md)] px-[var(--reddb-spatial-inset-md)]"
       },
       lg: {
-        item: "h-[var(--reddb-spatial-control-height-lg)] px-[var(--reddb-spatial-inset-lg)] text-base [--reddb-glyph-size:var(--reddb-type-body-glyph-size)] [--reddb-glyph-gap:var(--reddb-type-body-glyph-gap)]"
+        item: "h-[var(--reddb-spatial-control-height-lg)] px-[var(--reddb-spatial-inset-lg)]"
       }
     }
   },

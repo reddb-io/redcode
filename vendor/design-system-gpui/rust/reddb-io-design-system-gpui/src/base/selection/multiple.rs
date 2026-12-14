@@ -144,7 +144,7 @@ impl SearchSelect {
         self.native.read(cx).selected_values()
     }
 
-    /// Restores known IDs in caller order without publishing a user change. Unknown IDs are
+    /// Restores enabled IDs in caller order without publishing a user change. Other IDs are
     /// ignored. Remote choices must be initially supplied, currently loaded or already selected.
     pub fn set_values(&self, values: &[SharedString], window: &mut Window, cx: &mut App) {
         let mut seen = std::collections::HashSet::new();
@@ -182,7 +182,7 @@ impl SearchSelect {
     ) -> AnyElement {
         *self.appearance.borrow_mut() = field.appearance.clone();
         let a = field.appearance.clone();
-        let row = a.spacing().row();
+        let height = a.control_height(None);
         let id = field.id.clone();
         let owner = self.native.downgrade();
         let status = self.status.clone();
@@ -192,14 +192,14 @@ impl SearchSelect {
         let control = NativeCombo::new(&self.native)
             .placeholder(placeholder)
             .menu_width(menu_width)
-            .menu_max_h(row * 8.)
+            .menu_max_h(a.spacing().row() * 8.)
             .with_size(match a.density() {
                 Density::Tiny => Size::Small,
                 Density::Spacious => Size::Large,
                 _ => Size::Medium,
             })
-            .h(row)
-            .px(a.control_inset())
+            .h(height)
+            .px(a.inset_for(None))
             .py_0()
             .rounded(a.radius())
             .border_color(field.border_color().gpui())
@@ -231,7 +231,7 @@ impl SearchSelect {
                             None,
                         )
                         .accessibility_label(format!("Remove {}", item.label))
-                        .h(row - a.small_gap())
+                        .h(height - a.small_gap())
                         .px(a.small_gap())
                         .flex_none()
                         .on_click(move |_, window, cx| {
@@ -265,7 +265,7 @@ impl SearchSelect {
             });
         field.control(
             self.native.focus_handle(cx),
-            div().id(id).h(row).test_support().child(control),
+            div().id(id).h(height).test_support().child(control),
         )
     }
 }

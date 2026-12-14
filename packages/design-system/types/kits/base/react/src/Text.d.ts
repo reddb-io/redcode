@@ -11,7 +11,7 @@ interface TextAppearance<Element extends TextElement> {
     as?: Element;
 }
 export type TextProps<Element extends TextElement = "p"> = TextAppearance<Element> & Omit<ComponentPropsWithRef<Element>, keyof TextAppearance<Element>>;
-export declare function Text<Element extends TextElement = "p">({ role, ink, as, className, ...rest }: TextProps<Element>): import("react").DetailedReactHTMLElement<Omit<TextProps<Element>, "ink" | "className" | "role" | "as"> & {
+export declare function Text<Element extends TextElement = "p">({ role, ink, as, className, ...rest }: TextProps<Element>): import("react").DetailedReactHTMLElement<Omit<TextProps<Element>, "className" | "role" | "ink" | "as"> & {
     "data-text": boolean;
     "data-type-role": TextRole;
     className: string;

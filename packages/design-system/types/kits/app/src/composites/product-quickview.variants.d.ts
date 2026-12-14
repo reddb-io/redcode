@@ -1,12 +1,12 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 export declare const productQuickview: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
             body?: import("tailwind-variants").ClassValue;
             dialog?: import("tailwind-variants").ClassValue;
+            media?: import("tailwind-variants").ClassValue;
             content?: import("tailwind-variants").ClassValue;
             root?: import("tailwind-variants").ClassValue;
-            media?: import("tailwind-variants").ClassValue;
         };
     };
 } | {
@@ -14,9 +14,9 @@ export declare const productQuickview: import("tailwind-variants").TVReturnType<
         [x: string]: import("tailwind-variants").ClassValue | {
             body?: import("tailwind-variants").ClassValue;
             dialog?: import("tailwind-variants").ClassValue;
+            media?: import("tailwind-variants").ClassValue;
             content?: import("tailwind-variants").ClassValue;
             root?: import("tailwind-variants").ClassValue;
-            media?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {
@@ -30,9 +30,9 @@ export declare const productQuickview: import("tailwind-variants").TVReturnType<
         [key: string]: import("tailwind-variants").ClassValue | {
             body?: import("tailwind-variants").ClassValue;
             dialog?: import("tailwind-variants").ClassValue;
+            media?: import("tailwind-variants").ClassValue;
             content?: import("tailwind-variants").ClassValue;
             root?: import("tailwind-variants").ClassValue;
-            media?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {

@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /**
  * The figure every LayerChart-powered chart renders (ADR 0013): it bridges each
  * LayerChart variable onto a role the Color Schemes reassign, so a chart

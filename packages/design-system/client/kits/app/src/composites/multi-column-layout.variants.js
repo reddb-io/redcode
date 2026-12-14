@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const COLUMNS = {
   two: {
     start: "@3xl/multi-column-layout:grow-[1] @3xl/multi-column-layout:basis-0",

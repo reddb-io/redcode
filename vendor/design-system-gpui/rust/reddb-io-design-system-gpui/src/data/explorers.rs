@@ -12,7 +12,7 @@ pub struct DeveloperPanel {
     appearance: Appearance,
     id: ElementId,
     title: SharedString,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl DeveloperPanel {
@@ -25,7 +25,7 @@ impl DeveloperPanel {
             appearance: appearance.clone(),
             id: id.into(),
             title: title.into(),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }
@@ -287,7 +287,7 @@ pub struct GraphExplorer {
     title: SharedString,
     node_count: usize,
     edge_count: usize,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl GraphExplorer {
@@ -304,7 +304,7 @@ impl GraphExplorer {
             title: title.into(),
             node_count,
             edge_count,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }

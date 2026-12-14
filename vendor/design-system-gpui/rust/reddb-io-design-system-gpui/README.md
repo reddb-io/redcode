@@ -28,7 +28,8 @@ O GPUI executa layout, hit-testing e pintura na **thread principal de UI** (assi
 5. **Virtualize listas acima de ~40 itens:** use `uniform_list` ou `list`. Dentro de `SidebarPanel`, habilite `.virtualized(true)` para que o painel limite a viewport com `overflow_hidden()` em vez de aninhar `overflow_y_scroll()`.
 6. **Zero clones de coleções em `render()`:** leia timelines, mensagens e tabelas a partir de `Arc<[T]>` em vez de clonar `Vec<T>` a cada frame.
 7. **Cores e hover pelo tema do DS:** nunca escreva `rgb(0x...)`/`rgba(0x...)` nem encadeie `.hover(...)` diretamente em `gpui_kit::component::button::Button` (`KitButton::render` já registra `.hover(...)` e entra em pânico em debug builds). Use `base::Button` e `appearance.palette()`.
-8. **Valide automaticamente:** execute `npx ds-lint src` no diretório Rust do consumidor e mantenha o benchmark headless em `--release` abaixo de **4 ms/frame** (e **< 1 ms/frame** ao digitar/passar o mouse).
+8. **Use `mimalloc` como `#[global_allocator]` no binário Windows:** GPUI aloca e libera milhares de nós de layout por frame; substituir o `HeapAlloc` padrão do Windows por `mimalloc` (`#[global_allocator] static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;`) reduz contenção e latência de alocação/liberação sem alterar código de UI.
+9. **Valide automaticamente e meça o frame budget:** execute `npx ds-lint src` no diretório Rust do consumidor e rode o benchmark reproduzível da crate (`cargo run --release --features "gpui-fast,test-support" --example perf_budget`) mantendo telas complexas abaixo de **4 ms/frame** (e **< 1 ms/frame** ao digitar/passar o mouse).
 
 Para uma aplicação Cargo nova, use o [exemplo Base](examples/quickstart.rs) como `src/main.rs` e execute `cargo run` na raiz da aplicação. Assim, o `Cargo.lock` e os artefatos de compilação ficam na aplicação, e o diretório vendorizado continua pronto para o próximo Sync.
 
@@ -63,6 +64,16 @@ Para usar uma configuração própria de aplicação GPUI, chame `Appearance::in
 - O Kit Data fornece `DataTable`, `TableExplorer`, `TreeView` e `JsonTree`, além da tabela de células personalizadas. O aplicativo fornece dados, estado de domínio e eventos.
 
 A entrega do Kit Data inclui uma galeria nativa e testes de composição. A crate é compilada a partir do diretório sincronizado, onde o produtor escreve os tokens e os módulos selecionados. A política de reprodução da Brand e os avisos de fontes e ícones acompanham os arquivos.
+
+### Movimento por região
+
+A aparência guarda o nível escolhido com `with_motion`. Se a aplicação
+sinalizar redução de movimento em `cx.reduce_motion()`, `motion()` e
+`motion_spec()` usam `MotionLevel::Calm`, inclusive nas regiões filhas.
+Ao reutilizar uma aparência em uma view própria, derive
+`let current = appearance.for_app(cx);` em cada renderização e passe
+`&current` aos helpers que recebem apenas uma aparência. Isso permite
+retomar o nível escolhido quando a preferência mudar.
 
 ### Densidade por região
 
@@ -99,9 +110,14 @@ execute `cargo run --example dashboard`.
 
 - `TimeSeries` desenha linhas ou áreas para séries nomeadas em eixos comuns. Passe
   os timestamps Unix em milissegundos e atribua um `SeriesRole` para manter as
-  cores quando a ordem das séries mudar.
+  cores quando a ordem das séries mudar. Com `.interactive(true)`, as setas,
+  Home e End percorrem os pontos e a legenda mostra a data e as leituras.
+  A opção `.on_select(...)` já ativa essa navegação. Ao reduzir a série
+  a um ponto, mantenha `.interactive(true)` e omita a ação para que a pessoa
+  possa consultar o dia escolhido sem reaplicar o filtro.
 - `BarChart` compara categorias com barras verticais e linha de base em zero.
-  Valores negativos ficam abaixo de zero. `ChartSize` usa três, seis ou dez
+  Valores negativos ficam abaixo de zero. As categorias permanecem identificadas
+  mesmo quando todas as medições estão ausentes. `ChartSize` usa três, seis ou dez
   linhas da densidade. `height` sobrescreve essa altura em pixels lógicos.
 - `Sparkline` desenha uma tendência compacta em linha, área ou barras. A
   largura acompanha o espaço disponível. `None` e valores não finitos
@@ -129,15 +145,15 @@ decide como oferecer uma leitura detalhada, por exemplo com `DataTable`.
 e áreas. A curva passa pelas amostras e preserva as lacunas. Use
 `.curve(ChartCurve::Linear)` para ligar os pontos com segmentos retos.
 
-Em `TimeSeries`, `BarChart`, `Sparkline` e `KpiCard`, fontes e alturas de
-linha usam os papéis do Theme e mudam proporcionalmente em todas as densidades.
-Comfortable é a referência para o tamanho da fonte. No Tiny, a fonte usa
-81,25% desse tamanho e os recuos e espaçamentos diminuem juntos. Um controle
-com alvo mínimo de 24 px conserva essa área de interação. Legendas e eixos
-usam os tokens da mesma região. `Sparkline` usa
-uma altura de controle por padrão. Em Tiny, `TimeSeries` coloca título e
-legenda na mesma linha quando couberem. Use `Appearance::with_density_typography()`
-para aplicar a mesma escala aos demais textos de uma região personalizada.
+O Theme define o tamanho das fontes e a altura das linhas. A densidade altera
+as alturas dos controles, os recuos e os espaçamentos. Ao trocar a densidade
+de uma região, passe a mesma configuração aos gráficos e indicadores.
+Os controles preservam a área mínima de interação definida pelos tokens.
+O método `Appearance::with_density_typography()` permanece disponível
+por compatibilidade e conserva a tipografia do Theme.
+
+Por padrão, `Sparkline` usa a altura de um controle. Em Tiny, `TimeSeries`
+coloca título e legenda na mesma linha quando couberem.
 `TimeSeries` e `BarChart` podem usar `.fill_height()` em um painel com
 altura delimitada. O gráfico ocupa o espaço disponível e usa a altura de
 `size` ou `height` como mínimo para a área de plotagem. O demo permite
@@ -304,6 +320,70 @@ e Data em uma janela Rust. Na crate vendorizada com o Kit Data, execute
   do workspace e trate `OpenCommandPalette` no ancestral dos controles. O
   exemplo mostra Ctrl+K, Ctrl+P, Escape e a restauração do foco.
 
-O exemplo `worktree_table` usa `data::DashboardFilters<Query>` na view do dashboard. Os controles editam o rascunho com `edit`. Depois de `apply` ou `clear`, a view usa `applied()` para atualizar indicadores, barras e linhas na mesma janela.
+Use `data::summarize_dashboard` sobre as linhas filtradas antes da paginação. A função recebe pares de chave e leitura opcional. O relatório e seus grupos expõem `count`, `missing` e `total`. Leitura zero participa da soma. Valores ausentes ou não finitos contam como pendentes. Sem leituras válidas, o total é `None`. Escolha um tipo numérico que comporte a soma em unidades brutas.
+
+```rust
+use reddb_design_system_gpui::data::{dashboard_leader, summarize_dashboard};
+
+let report = summarize_dashboard([("East", Some(0)), ("West", None)]);
+assert_eq!(report.total, Some(0));
+assert_eq!(report.group("West").unwrap().missing, 1);
+let target = dashboard_leader(report.groups(), |group| group.total);
+assert_eq!(target.unwrap().key, "East");
+```
+
+Use a mesma chave para a seleção da tabela, as ações do gráfico e o atalho do indicador. `dashboard_leader` conserva o primeiro empate na ordem das opções e omite o atalho quando há uma única opção. A função de pontuação pode devolver `None` para excluir um grupo.
+
+O exemplo `worktree_table` usa `data::DashboardFilters<Query>` na view do dashboard. Os controles editam o rascunho com `edit`. A tabela, as barras e os indicadores usam `applied()` antes de ordenar e paginar as linhas. Com `refine(|query| query.focus(project))`, escolher um projeto na tabela, nos controles do gráfico ou nos indicadores preserva o período em edição. A ação **All projects** remove apenas o projeto. `apply()` confirma o rascunho e `clear()` restaura os filtros iniciais.
+
+O exemplo `admin_operations` combina a série diária, a tabela de atividade, as barras por parque e o inventário. A opção `TimeSeries::on_select` recebe o instante em milissegundos Unix por clique ou toque. Com o gráfico em foco, as setas, Home e End percorrem os instantes. Enter e espaço confirmam. A escolha do dia afeta apenas a atividade. **Restore period** recupera o período mantendo os parques atuais. O inventário acompanha os parques e o indicador de parques registrados continua global.
+
+### Séries sincronizadas
+
+Execute `cargo run --example linked_series` no pacote de código-fonte do Kit Data.
+A legenda filtra as requisições e os erros da mesma região. Passe o cursor
+sobre uma série para ler o mesmo instante na outra. Arraste para ampliar
+o intervalo nas duas séries ou clique para fixar o instante. A barra permite
+remover cada seleção separadamente. **Reset all** também restaura a escala
+configurada quando o grupo foi criado.
+
+A tabela e os três indicadores acompanham a região e o intervalo. A legenda
+mantém as regiões disponíveis dentro do intervalo. Os dois limites entram
+no cálculo com `VizSyncState::includes_time`. A taxa divide o total de erros
+pelo total de requisições. O traço indica ausência de leitura.
+
+Passe o cursor por uma linha ou use as setas para ler os dois gráficos.
+Clique, Enter ou espaço alternam a marca no instante da linha. A linha
+marcada acompanha o horário mesmo depois de ordenar a tabela ou mudar o
+zoom. A marca reaparece quando o instante volta para o intervalo.
+
+Crie uma entidade `VizSyncStore` por domínio de tempo e observe as mudanças
+na view que monta o painel. Passe a entidade a `VizSyncGroup::linked` e
+`TimeSeries::linked` e use um identificador diferente para cada série temporal.
+Os gráficos usam milissegundos Unix. O filtro de categoria fica na consulta
+da aplicação e pode ser alterado com `VizSyncAction::Category`. O método
+`VizSyncGroup::state` continua disponível para exibir um resumo sem ações.
+
+### Ativação de linhas
+
+Em uma tabela de consulta, `handle_event_with_activation` devolve o índice da linha de origem ativada por clique, Enter ou espaço. Mover o cursor, ordenar e trocar de página mantêm os filtros atuais.
+
+Use `DataTable::on_row_hover` para receber o índice de origem e a entrada
+ou saída do ponteiro. Use `set_inspected_row` para realçar a leitura de
+outro componente sem alterar a seleção de `set_selected_row` ou o foco
+do teclado. Reaplique ambos por identidade estável após `replace_rows`.
 
 O [dashboard administrativo do Showcase](../../apps/showcase/src/routes/examples/admin-operations) usa a mesma amostra de operações que `cargo run --example admin_operations` no crate GPUI sincronizado com o Data Kit. No GPUI, escolha um ou mais parques para filtrar a atividade e o inventário imediatamente. Remova cada parque pelo × dentro do campo. Uma seleção vazia inclui todos os parques. O indicador de parques cadastrados continua mostrando o total da frota. Compare o histórico de criações e retiradas, o inventário atual e o total de parques cadastrados.
+
+## Restaurar um painel da web
+
+O Kit Data exporta `VizSyncSnapshot` e `VizSyncStore`. Para abrir um painel salvo
+na web, desserialize o JSON do grupo e use
+`VizSyncStore::from_snapshot(escala_inicial, snapshot)`. O painel mantém o
+intervalo, a seleção, a série, o ponto de comparação e a escala. A posição
+transitória do ponteiro é descartada ao abrir a nova janela. A ação de limpar
+o painel volta à escala inicial definida pela aplicação.
+
+O núcleo de visualização grava campos em camelCase e aceita também as chaves
+anteriores em snake_case. Atualize leitores externos que dependem do formato
+antigo antes de gravar os novos dados.

@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /**
  * Token-only arrangement around canonical Base form contracts. Form and
  * Fieldset own the rhythm between their own children (ADR 0024): rows sit

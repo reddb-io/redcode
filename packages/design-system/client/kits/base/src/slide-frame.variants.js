@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 const SLIDE_CANVAS_WIDTH_REM = 60;
 const PINNED_RHYTHM = [
@@ -27,7 +27,7 @@ const slideFrame = tv(
       // The safe title area: everything a layout places stays inside it.
       safeArea: "relative flex min-h-0 min-w-0 flex-1 flex-col",
       // The slide number sits in the bottom margin, outside the safe area.
-      number: "absolute inset-x-0 bottom-0 flex h-[var(--reddb-spatial-section-inset)] items-center justify-end px-[var(--reddb-spatial-section-inset)] text-caption tabular-nums text-ink-muted"
+      number: "absolute inset-x-0 bottom-0 flex h-[var(--reddb-spatial-section-inset)] items-center justify-end px-[var(--reddb-spatial-section-inset)] text-caption numeric text-ink-muted"
     },
     variants: { surface: SURFACE },
     defaultVariants: { surface: "background" }

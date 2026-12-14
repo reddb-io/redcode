@@ -4,10 +4,10 @@ export declare const phoneInput: import("tailwind-variants").TVReturnType<{
             number?: import("tailwind-variants").ClassValue;
             input?: import("tailwind-variants").ClassValue;
             label?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
-            value?: import("tailwind-variants").ClassValue;
             row?: import("tailwind-variants").ClassValue;
             popup?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
+            value?: import("tailwind-variants").ClassValue;
             country?: import("tailwind-variants").ClassValue;
             help?: import("tailwind-variants").ClassValue;
             error?: import("tailwind-variants").ClassValue;
@@ -21,10 +21,10 @@ export declare const phoneInput: import("tailwind-variants").TVReturnType<{
             number?: import("tailwind-variants").ClassValue;
             input?: import("tailwind-variants").ClassValue;
             label?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
-            value?: import("tailwind-variants").ClassValue;
             row?: import("tailwind-variants").ClassValue;
             popup?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
+            value?: import("tailwind-variants").ClassValue;
             country?: import("tailwind-variants").ClassValue;
             help?: import("tailwind-variants").ClassValue;
             error?: import("tailwind-variants").ClassValue;
@@ -51,10 +51,10 @@ export declare const phoneInput: import("tailwind-variants").TVReturnType<{
             number?: import("tailwind-variants").ClassValue;
             input?: import("tailwind-variants").ClassValue;
             label?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
-            value?: import("tailwind-variants").ClassValue;
             row?: import("tailwind-variants").ClassValue;
             popup?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
+            value?: import("tailwind-variants").ClassValue;
             country?: import("tailwind-variants").ClassValue;
             help?: import("tailwind-variants").ClassValue;
             error?: import("tailwind-variants").ClassValue;

@@ -4,6 +4,20 @@ import { Schema } from "effect"
 import { z } from "zod"
 import type { Frame } from "./harness-wire"
 
+const AntigravityCall = z.object({
+  method: z.literal("session/update"),
+  params: z.object({
+    sessionId: z.string().min(1),
+    update: z.object({
+      sessionUpdate: z.enum(["tool_call", "tool_call_update"]),
+      toolCallId: z.string().min(1),
+      name: z.string().optional(),
+      title: z.string().optional(),
+      status: z.enum(["pending", "in_progress", "completed", "failed"]).optional(),
+    }),
+  }),
+})
+
 const ClaudeTask = z.object({
   type: z.literal("system"),
   subtype: z.enum(["task_started", "task_progress", "task_notification"]),
@@ -147,6 +161,31 @@ export function createHarnessTasks(db: Database) {
       })
     },
     observe(run: Harness.Run, frame: Frame) {
+      if (run.driver === "antigravity") {
+        // Track the ACP invocation only. An interim chat message is not a lifecycle event.
+        if (frame.method !== "session/update" || run.state === "closed") return
+        const call = AntigravityCall.safeParse(frame)
+        if (!call.success || call.data.params.sessionId !== run.nativeID) return
+        const update = call.data.params.update
+        const id = update.toolCallId
+        const previous = read(run.id, id)
+        if (!previous && (update.sessionUpdate !== "tool_call" || update.name !== "invoke_subagent")) return
+        if (previous && (previous.status !== "running" || previous.nativeType !== "invoke_subagent")) return
+        const status = update.status === "completed" ? "succeeded" : update.status === "failed" ? "failed" : "running"
+        if (previous?.status === status) return
+        write(run.id, {
+          id,
+          kind: "agent",
+          toolUseID: id,
+          nativeType: "invoke_subagent",
+          status,
+          title: previous?.title ?? `Subagent call · ${update.title?.trim().slice(0, 240) || id}`,
+          output: "",
+          truncated: false,
+          updatedAt: Date.now(),
+        })
+        return
+      }
       if (run.driver === "claude") {
         const tools = ClaudeTools.safeParse(frame)
         if (tools.success && (!tools.data.session_id || !run.nativeID || tools.data.session_id === run.nativeID)) {

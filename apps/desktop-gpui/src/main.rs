@@ -33,6 +33,7 @@ mod views_sub;
 mod voice;
 mod vt100;
 mod workbench;
+mod review_source;
 mod workbench_deep;
 
 use anyhow::Result;

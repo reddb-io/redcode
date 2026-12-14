@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 import { TONES } from "./tone.js";
 const VARIANT = {
@@ -116,16 +116,19 @@ const MEDIA_SPAN = {
 };
 const card = tv({
   slots: {
-    root: "@container/card w-full overflow-hidden rounded-lg border motion-safe:transition-[transform,box-shadow] motion-safe:duration-[var(--reddb-motion-slide-duration)] motion-safe:ease-[var(--reddb-easing-spring)] motion-reduce:transition-none",
+    root: "@container/card w-full overflow-hidden rounded-lg border motion-safe:transition-[transform,translate,box-shadow] duration-[var(--reddb-motion-slide-duration)] ease-[var(--reddb-easing-spring)]",
     layout: "",
     media: "relative shrink-0 overflow-hidden [&>*]:block [&>*]:w-full",
     content: "",
     header: "flex flex-col gap-[var(--reddb-spatial-gap-sm)] border-b",
+    headerRow: "flex flex-wrap items-start justify-between gap-[var(--reddb-spatial-gap-md)]",
+    headerMeta: "flex min-w-0 flex-1 flex-col gap-[var(--reddb-spatial-gap-sm)]",
+    headerActions: "flex shrink-0 flex-wrap items-center gap-[var(--reddb-spatial-gap-sm)]",
     // The title's glyph follows the title (ADR 0054).
     titleRow: "flex items-center gap-[var(--reddb-glyph-gap)] [--reddb-glyph-size:var(--reddb-type-body-glyph-size)] [--reddb-glyph-gap:var(--reddb-type-body-glyph-gap)]",
     icon: "shrink-0",
     title: "text-heading leading-tight",
-    description: "max-w-prose text-body",
+    description: "max-w-prose text-caption",
     // Keep native inline flow (text + emphasis is still one sentence) while
     // spacing direct body blocks. A flex column would split inline content.
     body: "flow-root flex-1 space-y-[var(--reddb-spatial-layout-gap-sm)]",
@@ -147,7 +150,11 @@ const card = tv({
     {
       variant: "outline",
       tone: "neutral",
-      class: { root: "border-muted", header: "border-muted", footer: "border-muted" }
+      class: {
+        root: "border-muted",
+        header: "border-muted bg-elevation-sunken-surface/65",
+        footer: "border-muted bg-elevation-sunken-surface/80"
+      }
     },
     {
       variant: "outline",
@@ -217,7 +224,7 @@ const card = tv({
     raised: false,
     tone: "neutral",
     padding: "md",
-    actionsAlign: "start",
+    actionsAlign: "end",
     orientation: "vertical",
     fit: "cover",
     position: "center",

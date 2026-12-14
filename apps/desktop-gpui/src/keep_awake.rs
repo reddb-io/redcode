@@ -36,6 +36,11 @@ mod imp {
     pub fn apply(_active: bool) {}
 }
 
+// Windows holds execution state per thread. All GPUI windows share the UI thread.
+thread_local! {
+    static ACTIVE_WINDOWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl KeepAwakeGuard {
     pub fn new() -> Self {
         Self { active: false }
@@ -47,7 +52,18 @@ impl KeepAwakeGuard {
             return;
         }
         self.active = active;
-        imp::apply(active);
+        ACTIVE_WINDOWS.with(|count| {
+            let before = count.get();
+            let after = if active {
+                before + 1
+            } else {
+                before.saturating_sub(1)
+            };
+            count.set(after);
+            if (before == 0) != (after == 0) {
+                imp::apply(after > 0);
+            }
+        });
     }
 
     #[cfg(test)]
@@ -58,16 +74,25 @@ impl KeepAwakeGuard {
 
 impl Drop for KeepAwakeGuard {
     fn drop(&mut self) {
-        if self.active {
-            self.active = false;
-            imp::apply(false);
-        }
+        self.set_active(false);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::KeepAwakeGuard;
+
+    #[test]
+    fn dismissing_a_window_keeps_other_jobs_awake() {
+        let mut one = KeepAwakeGuard::new();
+        let mut two = KeepAwakeGuard::new();
+        one.set_active(true);
+        two.set_active(true);
+        drop(one);
+        assert_eq!(super::ACTIVE_WINDOWS.get(), 1);
+        two.set_active(false);
+        assert_eq!(super::ACTIVE_WINDOWS.get(), 0);
+    }
 
     #[test]
     fn toggles_idempotently_and_resets_on_idle() {

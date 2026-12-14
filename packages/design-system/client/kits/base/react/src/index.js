@@ -44,6 +44,15 @@ import { Card } from "./Card.js";
 import { Celebration } from "./Celebration.js";
 import { CELEBRATION_INTENSITIES, MOTION_LEVELS, computeSparks } from "../../src/core/celebration.js";
 import { Link } from "./Link.js";
+import { safeRel } from "../../src/core/link.js";
+import {
+  SCHEMA_ORG,
+  absoluteUrl,
+  breadcrumbList,
+  isAbsoluteUrl,
+  jsonLdScript,
+  serializeJsonLd
+} from "../../src/structured-data.js";
 import { Alert } from "./Alert.js";
 import { Snackbar } from "./Snackbar.js";
 import { Notification } from "./Notification.js";
@@ -63,7 +72,7 @@ import { Pagination } from "./Pagination.js";
 import { ScrollArea } from "./ScrollArea.js";
 import { Countdown } from "./Countdown.js";
 import { Table } from "./Table.js";
-import { paginationSteps, paginationWindow, validatePagination } from "../../src/core/pagination.js";
+import { paginationPageRel, paginationStepHrefs, paginationSteps, paginationWindow, validatePagination } from "../../src/core/pagination.js";
 import { ToggleButton } from "./ToggleButton.js";
 import { Rating } from "./Rating.js";
 import { FileInput } from "./FileInput.js";
@@ -151,6 +160,8 @@ import { CONTENT_STATES } from "../../src/core/contracts/contentstate.js";
 import { SKELETON_SHAPES } from "../../src/skeleton.variants.js";
 import { AudioMeter } from "./AudioMeter.js";
 import { VoiceInput } from "./VoiceInput.js";
+import { ControlSizeReactContext, useControlSizeContext } from "./control-size-context.js";
+import { CONTROL_SIZES, CONTROL_SIZE_CONTEXT, resolveControlSize } from "../../src/core/control-size.js";
 export {
   APPEARANCE_AXES,
   Accordion,
@@ -168,6 +179,8 @@ export {
   CELEBRATION_INTENSITIES,
   COLLECTION_STATES,
   CONTENT_STATES,
+  CONTROL_SIZES,
+  CONTROL_SIZE_CONTEXT,
   Calendar,
   Card,
   Carousel,
@@ -179,6 +192,7 @@ export {
   ContentMask,
   ContentState,
   ControlGroup,
+  ControlSizeReactContext,
   Countdown,
   DateField,
   DatePicker,
@@ -239,6 +253,7 @@ export {
   RangeCalendar,
   Rating,
   Reveal,
+  SCHEMA_ORG,
   SKELETON_SHAPES,
   ScrollArea,
   SearchSelect,
@@ -275,20 +290,30 @@ export {
   TwoColumnSlide,
   VoiceInput,
   WindowMockup,
+  absoluteUrl,
   appearanceAttribute,
   appearanceStorageKey,
   applyAppearance,
+  breadcrumbList,
   collectionView,
   computeSparks,
   createNavigationDisclosures,
   createToastQueue,
+  isAbsoluteUrl,
   jsonCodeGrammar,
+  jsonLdScript,
   observeActivity,
+  paginationPageRel,
+  paginationStepHrefs,
   paginationSteps,
   paginationWindow,
+  resolveControlSize,
   ringThickness,
+  safeRel,
+  serializeJsonLd,
   toastRole,
   tokenColor,
+  useControlSizeContext,
   useNavigationDisclosure,
   useReducedMotion,
   validatePagination

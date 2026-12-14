@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const tabs = tv({
   slots: {
     root: "min-w-0",
@@ -12,12 +12,14 @@ const tabs = tv({
     // selecting a tab moves nothing.
     trigger: [
       "-mb-px shrink-0 rounded-b-none border-0 border-b-2 border-transparent",
+      "transition-[transform,scale] duration-[var(--reddb-motion-press-duration)] ease-[var(--reddb-easing-spring)] active:scale-[var(--reddb-motion-press-scale)]",
       "data-[state=active]:border-foreground data-[state=active]:bg-state-selected",
       "data-[state=active]:font-medium data-[state=active]:text-foreground",
       "data-[state=inactive]:text-ink-muted"
     ].join(" "),
     content: [
       "py-[var(--reddb-spatial-inset-md)] text-foreground",
+      "transition-[opacity,translate] duration-[var(--reddb-motion-press-duration)] ease-[var(--reddb-easing-emphasized)] starting:opacity-0 starting:translate-y-1",
       "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
     ].join(" ")
   },

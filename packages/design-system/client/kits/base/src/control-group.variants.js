@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const CONTROL_GROUP_ORIENTATIONS = ["horizontal", "vertical"];
 const controlGroup = tv({
   base: "flex gap-[var(--reddb-spatial-gap-sm)]",

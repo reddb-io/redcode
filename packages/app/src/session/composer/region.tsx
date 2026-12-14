@@ -8,7 +8,7 @@ import { createEffect, createMemo, on, onMount, Show, type Accessor } from "soli
 import { Composer } from "@/composer/composer"
 import { useComposerState } from "@/composer/persistence"
 import { createComposerControls } from "@/composer/selection"
-import { setCursorPosition } from "@/composer/editor/dom"
+import { restoreSelection } from "@/composer/editor/dom"
 import { promptLength } from "@/composer/prompt-parts"
 import { useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
@@ -116,7 +116,9 @@ export function createActiveSessionRegion(input: {
   }
 
   const focus = () => {
-    if (!input.session.data.isChild()) promptRef?.focus()
+    if (input.session.data.isChild() || !promptRef) return
+    promptRef.focus()
+    restoreSelection(promptRef, prompt.current(), prompt.cursor() ?? promptLength(prompt.current()))
   }
 
   const openParent = () => {
@@ -185,8 +187,7 @@ export function createActiveSessionRegion(input: {
     if (event.key.length !== 1 || event.key === "Unidentified" || event.ctrlKey || event.metaKey) return
 
     if (state.blocked() || input.session.data.isChild() || !promptRef) return
-    promptRef.focus()
-    setCursorPosition(promptRef, prompt.cursor() ?? promptLength(prompt.current()))
+    focus()
   }
 
   onMount(() => makeEventListener(document, "keydown", handleKeyDown))

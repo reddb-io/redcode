@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 import { type Tone } from "./tone";
 /**
  * What a measurement means (ADR 0026): ink by default — a measurement is not

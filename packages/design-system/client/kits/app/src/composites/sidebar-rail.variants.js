@@ -1,25 +1,25 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 import { typeRoleMerge } from "@reddb-io/design-system/base/recipes";
 const sidebarRail = tv({
   slots: {
     root: [
       "flex h-full min-h-0 w-[calc(var(--reddb-spatial-control-height-md)+2*var(--reddb-spatial-inset-sm))] min-w-[calc(var(--reddb-spatial-control-height-md)+2*var(--reddb-spatial-inset-sm)+1px)] shrink-0 flex-col items-center",
       "gap-[var(--reddb-spatial-gap-sm)] border-e border-elevation-sunken-border bg-elevation-sunken-surface shadow-elevation-sunken",
-      "p-[var(--reddb-spatial-inset-sm)] text-foreground"
+      "px-[var(--reddb-spatial-gap-sm)] py-[var(--reddb-spatial-inset-sm)] text-foreground"
     ].join(" "),
     region: "flex w-full shrink-0 flex-col items-center gap-[var(--reddb-spatial-gap-md)]",
     // A classic scrollbar must not consume the icon's whole column and create
     // a second horizontal scrollbar. Wheel, touch and roving focus still
     // scroll this compact rail; ordinary content panels retain their scrollbar.
-    middle: "min-h-0 w-[calc(100%+2*var(--reddb-spatial-gap-sm))] flex-1 -mx-[var(--reddb-spatial-gap-sm)] px-[var(--reddb-spatial-gap-sm)] py-[var(--reddb-spatial-gap-sm)] overflow-x-hidden overflow-y-auto [scrollbar-width:none]",
-    badgeAnchor: "size-full items-center justify-center [--reddb-composition-indicator-x:var(--reddb-spatial-gap-sm)] [--reddb-composition-indicator-y:var(--reddb-spatial-gap-sm)]",
+    middle: "min-h-0 w-[calc(100%+2*var(--reddb-spatial-gap-md))] flex-1 -mx-[var(--reddb-spatial-gap-md)] px-[var(--reddb-spatial-gap-md)] py-[var(--reddb-spatial-gap-sm)] overflow-x-hidden overflow-y-auto [scrollbar-width:none]",
+    badgeAnchor: "static [--reddb-composition-indicator-top:0px] [--reddb-composition-indicator-end:0px] [--reddb-composition-indicator-x:22%] [--reddb-composition-indicator-y:22%]",
     statusAnchor: "size-full items-center justify-center [--reddb-composition-indicator-x:0px] [--reddb-composition-indicator-y:0px]",
-    badge: "h-[var(--reddb-spatial-icon-size-md)] min-w-[var(--reddb-spatial-icon-size-md)] justify-center rounded-full p-0 tabular-nums",
+    badge: "h-auto min-h-[var(--reddb-spatial-icon-size-md)] min-w-[var(--reddb-spatial-icon-size-md)] justify-center rounded-full px-[var(--reddb-spatial-gap-sm)] py-0 text-caption leading-tight numeric",
     face: "inline-flex size-full shrink-0 items-center justify-center",
     // A label longer than the rail hyphenates (in the document's language)
     // and stops at two lines; the item's accessible name and tooltip carry
     // it in full (ADR 0053).
-    label: "order-last line-clamp-2 max-w-full whitespace-normal hyphens-auto wrap-break-word text-center text-caption",
+    label: "order-last line-clamp-2 max-w-full whitespace-normal hyphens-auto wrap-break-word text-center text-caption leading-tight",
     divider: "mb-[var(--reddb-spatial-gap-md)]",
     list: "m-0 flex w-full list-none flex-col items-center gap-[var(--reddb-spatial-gap-md)] p-0",
     // The selected destination wears the shared selection language: neutral
@@ -27,7 +27,8 @@ const sidebarRail = tv({
     // outline. Every item carries the transparent edge so selection moves
     // nothing (DESIGN.md, "Interactive states").
     item: [
-      "relative size-[var(--reddb-spatial-control-height-md)] shrink-0 overflow-visible rounded-md border-0 border-s-2 border-e-2 border-transparent p-0",
+      "relative aspect-square min-h-[var(--reddb-spatial-control-height-lg)] w-full shrink-0 overflow-visible rounded-md border-0 border-s-2 border-e-2 border-transparent p-0",
+      "transition-[transform,scale] duration-[var(--reddb-motion-press-duration)] ease-[var(--reddb-easing-spring)] active:scale-[var(--reddb-motion-press-scale)]",
       "text-label text-ink-muted hover:bg-state-hover hover:text-foreground",
       "aria-pressed:border-s-foreground aria-pressed:bg-state-selected aria-pressed:text-foreground aria-[current]:border-s-foreground aria-[current]:bg-state-selected aria-[current]:text-foreground",
       "aria-pressed:hover:bg-state-selected aria-[current]:hover:bg-state-selected",
@@ -43,20 +44,23 @@ const sidebarRail = tv({
     labelled: {
       false: {},
       true: {
-        // A typographic measure, independent of the fallback face's zero glyph.
-        // ch changes during font loading and can wrap labels, moving the whole page.
+        // Uniform rectangular tiles driven by Density tokens and `--rail-tile-aspect`
+        // (default `4/3`, configurable via `itemAspect`). Computing one height on
+        // the rail keeps 1-line and 2-line destinations the exact same height.
+        // Under `data-density="tiny"`, the Theme layer collapses labelled rails
+        // to square icon-only tiles sized by the available column width.
         root: [
-          "w-[calc(max(8em,var(--reddb-spatial-control-height-md)*2)+2*var(--reddb-spatial-gap-sm))] px-[var(--reddb-spatial-gap-sm)] text-caption",
-          "[--rail-caption-line:calc(var(--reddb-type-caption-font-size)*var(--reddb-type-caption-line-height))]",
-          "[--rail-content-height:calc(max(var(--rail-caption-line),var(--reddb-spatial-icon-size-md))+var(--reddb-spatial-gap-sm)+2*var(--rail-caption-line)+2*var(--reddb-spatial-gap-md))]",
-          "min-w-[calc(var(--rail-content-height)*10/9+2*var(--reddb-spatial-gap-sm)+1px)]"
+          "[--rail-width:calc(var(--reddb-spatial-control-height-md)*2+2*var(--reddb-spatial-inset-md))]",
+          "[--rail-tile-aspect:1.3333]",
+          "[--rail-tile-width:calc(var(--rail-width)-2*var(--reddb-spatial-gap-sm))]",
+          "[--reddb-composition-rail-tile-height:calc(var(--rail-tile-width)/var(--rail-tile-aspect))]",
+          "w-[var(--rail-width)] min-w-[calc(var(--rail-width)+1px)] px-[var(--reddb-spatial-gap-sm)] text-caption"
         ].join(" "),
-        item: "aspect-[10/9] h-auto w-full flex-col justify-center gap-[var(--reddb-spatial-gap-sm)] px-[var(--reddb-spatial-gap-sm)] py-[var(--reddb-spatial-gap-md)]",
-        face: "h-auto min-h-[var(--reddb-spatial-icon-size-md)] w-[var(--reddb-spatial-control-height-md)]",
-        // Let the whole item establish the badge's containing block. Presence
-        // stays relative to the face through its own Indicator.
-        // The inline inset is measured inside the item's 2px selection border.
-        badgeAnchor: "static [--reddb-composition-indicator-end:calc(var(--reddb-spatial-gap-sm)/2_-_2px)] [--reddb-composition-indicator-top:calc(var(--reddb-spatial-gap-sm)/2)] [--reddb-composition-indicator-x:0px] [--reddb-composition-indicator-y:0px]",
+        item: "aspect-auto h-[var(--reddb-composition-rail-tile-height,var(--reddb-spatial-control-height-md))] min-h-[var(--reddb-spatial-control-height-md)] w-full flex-col justify-center gap-[var(--reddb-spatial-gap-sm)] px-[var(--reddb-spatial-gap-sm)] py-[var(--reddb-spatial-gap-sm)]",
+        face: "h-auto min-h-[var(--reddb-spatial-icon-size-lg)] w-full",
+        // The button's inline borders already inset the badge by 2px.
+        // Match that inset on top and let logical end follow LTR or RTL.
+        badgeAnchor: "static [--reddb-composition-indicator-end:0px] [--reddb-composition-indicator-top:2px] [--reddb-composition-indicator-x:0px] [--reddb-composition-indicator-y:0px]",
         region: "gap-[var(--reddb-spatial-gap-lg)]",
         list: "gap-[var(--reddb-spatial-gap-lg)] [--reddb-composition-tooltip-width:100%]"
       }

@@ -1,0 +1,155 @@
+[
+  {
+    "name": "Two changes with duplicate text and CRLF",
+    "reverted": "// 🚀\nold\nmiddle\nsame\nsame\nalpha\n",
+    "text": "// 🚀\r\nalpha\r\nbeta\r\nmiddle\r\nsame\r\nsame\r\nalpha\r\n",
+    "patch": "@@ -1,3 +1,4 @@\n // 🚀\n-old\n+alpha\n+beta\n middle\n@@ -6 +7 @@\n-old\n+alpha\n",
+    "ranges": [
+      [2, 3],
+      [7, 7]
+    ],
+    "index": 0
+  },
+  {
+    "name": "Pick the second occurrence",
+    "reverted": "// 🚀\nalpha\nbeta\nmiddle\nsame\nsame\nold\n",
+    "text": "// 🚀\r\nalpha\r\nbeta\r\nmiddle\r\nsame\r\nsame\r\nalpha\r\n",
+    "patch": "@@ -1,3 +1,4 @@\n // 🚀\n-old\n+alpha\n+beta\n middle\n@@ -6 +7 @@\n-old\n+alpha\n",
+    "ranges": [
+      [2, 3],
+      [7, 7]
+    ],
+    "index": 1,
+    "selection": [7, 7]
+  },
+  {
+    "name": "Reverse the line selection",
+    "text": "// 🚀\r\nalpha\r\nbeta\r\nmiddle\r\nsame\r\nsame\r\nalpha\r\n",
+    "patch": "@@ -1,3 +1,4 @@\n // 🚀\n-old\n+alpha\n+beta\n middle\n@@ -6 +7 @@\n-old\n+alpha\n",
+    "ranges": [
+      [2, 3],
+      [7, 7]
+    ],
+    "index": 0,
+    "selection": [3, 2]
+  },
+  {
+    "name": "Selected context line",
+    "reverted": "// 🚀\nalpha\nbeta\nmiddle\nsame\nsame\nalpha\n",
+    "text": "// 🚀\r\nalpha\r\nbeta\r\nmiddle\r\nsame\r\nsame\r\nalpha\r\n",
+    "patch": "@@ -1,3 +1,4 @@\n // 🚀\n-old\n+alpha\n+beta\n middle\n@@ -6 +7 @@\n-old\n+alpha\n",
+    "ranges": [
+      [1, 1],
+      [2, 3],
+      [7, 7]
+    ],
+    "index": 0,
+    "selection": [1, 1]
+  },
+  {
+    "name": "Across the gap",
+    "text": "// 🚀\r\nalpha\r\nbeta\r\nmiddle\r\nsame\r\nsame\r\nalpha\r\n",
+    "patch": "@@ -1,3 +1,4 @@\n // 🚀\n-old\n+alpha\n+beta\n middle\n@@ -6 +7 @@\n-old\n+alpha\n",
+    "ranges": [],
+    "index": 0,
+    "selection": [3, 7]
+  },
+  {
+    "name": "Stale context",
+    "text": "// 🚀\r\nalpha\r\nbeta\r\nchanged\r\nsame\r\nsame\r\nalpha\r\n",
+    "patch": "@@ -1,3 +1,4 @@\n // 🚀\n-old\n+alpha\n+beta\n middle\n@@ -6 +7 @@\n-old\n+alpha\n",
+    "ranges": [],
+    "index": 0
+  },
+  {
+    "name": "Late stale hunk",
+    "text": "// 🚀\r\nalpha\r\nbeta\r\nmiddle\r\nsame\r\nsame\r\nalpha\r\n",
+    "patch": "@@ -1,3 +1,4 @@\n // 🚀\n-old\n+alpha\n+beta\n middle\n@@ -6 +7 @@\n-old\n+other\n",
+    "ranges": [],
+    "index": 0
+  },
+  {
+    "name": "Incomplete hunk",
+    "text": "// 🚀\r\nalpha\r\nbeta\r\nmiddle\r\nsame\r\nsame\r\nalpha\r\n",
+    "patch": "@@ -1,3 +1,6 @@\n // 🚀\n-old\n+alpha\n+beta\n middle\n@@ -6 +7 @@\n-old\n+alpha\n",
+    "ranges": [],
+    "index": 0
+  },
+  {
+    "name": "Headerless preview",
+    "text": "alpha\n",
+    "patch": "+alpha\n",
+    "ranges": [],
+    "index": 0
+  },
+  {
+    "name": "Deletion only",
+    "text": "ok\n",
+    "patch": "@@ -1,2 +1 @@\n-bye\n ok\n",
+    "ranges": [],
+    "index": 0
+  },
+  {
+    "name": "Full added file with BOM and blank line",
+    "reverted": "",
+    "text": "﻿a\n\nz",
+    "patch": "@@ -0,0 +1,3 @@\n+a\n+\n+z\n\\ No newline at end of file\n",
+    "ranges": [[1, 3]],
+    "index": 0
+  },
+  {
+    "name": "Remove an insertion between unchanged lines",
+    "text": "head\none\ntwo\ntail\n",
+    "patch": "@@ -1,2 +1,4 @@\n head\n+one\n+two\n tail\n",
+    "ranges": [[2, 3]],
+    "index": 0,
+    "reverted": "head\ntail\n"
+  },
+  {
+    "name": "Partial selection cannot revert a whole replacement",
+    "text": "head\none\ntwo\ntail\n",
+    "patch": "@@ -1,3 +1,4 @@\n head\n-before\n+one\n+two\n tail\n",
+    "selection": [2, 2],
+    "ranges": [
+      [2, 2],
+      [2, 3]
+    ],
+    "index": 0,
+    "reverted": "head\none\ntwo\ntail\n"
+  },
+  {
+    "name": "Out of bounds",
+    "text": "a",
+    "patch": "@@ -1 +3 @@\n-old\n+a",
+    "ranges": [],
+    "index": 0
+  },
+  {
+    "name": "Zero row rejected",
+    "text": "a",
+    "patch": "@@ -1 +0 @@\n-old\n+a",
+    "ranges": [],
+    "index": 0
+  },
+  {
+    "name": "Number overflow",
+    "text": "a",
+    "patch": "@@ -1 +999999999999999999999999 @@\n-old\n+a",
+    "ranges": [],
+    "index": 0
+  },
+  {
+    "name": "Same path in stale file",
+    "text": "same\nsame\n",
+    "patch": "@@ -2 +2 @@\n-before\n+same",
+    "ranges": [[2, 2]],
+    "index": 0
+  },
+  {
+    "name": "Header-like text",
+    "text": "+++ hello\n",
+    "patch": "@@ -0,0 +1 @@\n++++ hello\n",
+    "ranges": [[1, 1]],
+    "index": 0
+  }
+]

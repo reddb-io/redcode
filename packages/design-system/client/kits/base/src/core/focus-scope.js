@@ -23,7 +23,30 @@ function focusMovedOutside(anchor, popupSelector) {
   const active = document2?.activeElement;
   return !!active && active !== document2?.body && active !== document2?.documentElement && !anchor?.contains(active) && !active.closest(popupSelector);
 }
+function watchInlineEditExit(editor, leave) {
+  const document2 = editor.ownerDocument;
+  let pending;
+  function inside(target) {
+    if (!(target instanceof Element)) return false;
+    if (editor.contains(target)) return true;
+    const owner = target.closest("[data-search-select-surface]")?.dataset.searchSelectOwner;
+    return Boolean(owner && owner === editor.querySelector("[data-search-select]")?.dataset.searchSelectOwner);
+  }
+  function onFocusOut(event) {
+    if (!inside(event.target) || inside(event.relatedTarget)) return;
+    clearTimeout(pending);
+    pending = setTimeout(() => {
+      if (editor.isConnected && !inside(document2.activeElement)) leave();
+    }, 0);
+  }
+  document2.addEventListener("focusout", onFocusOut, true);
+  return () => {
+    clearTimeout(pending);
+    document2.removeEventListener("focusout", onFocusOut, true);
+  };
+}
 export {
   focusMovedOutside,
-  trapScopeTab
+  trapScopeTab,
+  watchInlineEditExit
 };

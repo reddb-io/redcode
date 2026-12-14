@@ -1,5 +1,5 @@
 use crate::base::{Badge, Button, ButtonVariant, Card, Text};
-use crate::{Appearance, ControlSize, IconName, TextRole};
+use crate::{Appearance, ControlSize, IconName, TextRole, specs::page_frame as page_frame_spec};
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement,
     Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -14,7 +14,7 @@ pub struct ApplicationShell {
     header: Option<AnyElement>,
     sidebar: Option<AnyElement>,
     inspector: Option<AnyElement>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl ApplicationShell {
@@ -24,7 +24,7 @@ impl ApplicationShell {
             header: None,
             sidebar: None,
             inspector: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -103,7 +103,7 @@ pub struct SidebarLayout {
     appearance: Appearance,
     sidebar_width: Pixels,
     sidebar: Option<AnyElement>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl SidebarLayout {
@@ -112,7 +112,7 @@ impl SidebarLayout {
             appearance: appearance.clone(),
             sidebar_width: px(240.),
             sidebar: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -269,7 +269,7 @@ pub struct SidebarNavigation {
     appearance: Appearance,
     id: ElementId,
     title: Option<SharedString>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl SidebarNavigation {
@@ -278,7 +278,7 @@ impl SidebarNavigation {
             appearance: appearance.clone(),
             id: id.into(),
             title: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -393,7 +393,7 @@ impl RenderOnce for MultiColumnLayout {
 pub struct Menubar {
     appearance: Appearance,
     id: ElementId,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl Menubar {
@@ -401,7 +401,7 @@ impl Menubar {
         Self {
             appearance: appearance.clone(),
             id: id.into(),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }
@@ -440,7 +440,7 @@ impl RenderOnce for Menubar {
 pub struct BottomNavigation {
     appearance: Appearance,
     id: ElementId,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl BottomNavigation {
@@ -448,7 +448,7 @@ impl BottomNavigation {
         Self {
             appearance: appearance.clone(),
             id: id.into(),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }
@@ -489,7 +489,7 @@ pub struct SpeedDial {
     id: ElementId,
     label: SharedString,
     open: bool,
-    actions: Vec<AnyElement>,
+    actions: crate::Children,
     on_toggle: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
 }
 
@@ -504,7 +504,7 @@ impl SpeedDial {
             id: id.into(),
             label: label.into(),
             open: false,
-            actions: Vec::new(),
+            actions: crate::Children::new(),
             on_toggle: None,
         }
     }
@@ -723,7 +723,7 @@ pub struct PageFrame {
     context: Option<AnyElement>,
     actions: Option<AnyElement>,
     aside: Option<AnyElement>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl PageFrame {
@@ -736,7 +736,7 @@ impl PageFrame {
             context: None,
             actions: None,
             aside: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -777,13 +777,22 @@ impl RenderOnce for PageFrame {
         let a = &self.appearance;
         let p = a.palette();
         let s = a.spatial();
-
-        let (pad_x, pad_y, section_gap, max_w) = match self.layout {
-            PageFrameLayout::Settings => (s.inset_md(), s.inset_lg(), s.layout_gap_md(), Some(px(896.0))),
-            PageFrameLayout::List | PageFrameLayout::Detail => {
-                (s.inset_md(), s.inset_lg(), s.layout_gap_md(), Some(px(1152.0)))
-            }
-            PageFrameLayout::Dashboard => (s.inset_sm(), s.inset_md(), s.layout_gap_sm(), None),
+        let slots = page_frame_spec::resolve(page_frame_spec::Props {
+            layout: match self.layout {
+                PageFrameLayout::Settings => page_frame_spec::Layout::Settings,
+                PageFrameLayout::List => page_frame_spec::Layout::List,
+                PageFrameLayout::Dashboard => page_frame_spec::Layout::Dashboard,
+                PageFrameLayout::Detail => page_frame_spec::Layout::Detail,
+            },
+        });
+        let section_gap = slots
+            .inner
+            .resolve_gap(a)
+            .unwrap_or_else(|| s.layout_gap_md());
+        let max_w = match self.layout {
+            PageFrameLayout::Settings => Some(px(896.0)),
+            PageFrameLayout::List | PageFrameLayout::Detail => Some(px(1152.0)),
+            PageFrameLayout::Dashboard => None,
         };
 
         let mut heading_col = div().flex_1().min_w_0().flex().flex_col().gap(s.gap_sm());
@@ -795,19 +804,24 @@ impl RenderOnce for PageFrame {
             heading_col = heading_col.child(Text::new(a, desc).role(TextRole::Body).muted(true));
         }
 
-        let mut header_row = div()
+        let mut header_row = slots
+            .header
+            .apply(div(), a)
             .w_full()
             .pb(s.inset_md())
             .border_b_1()
             .border_color(p.border.gpui())
-            .flex()
-            .flex_row()
-            .items_start()
-            .justify_between()
-            .gap(s.gap_md())
             .child(heading_col);
         if let Some(actions) = self.actions {
-            header_row = header_row.child(div().flex_none().flex().flex_row().items_center().gap(s.gap_sm()).child(actions));
+            header_row = header_row.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(s.gap_sm())
+                    .child(actions),
+            );
         }
 
         let body = if let Some(aside) = self.aside {
@@ -818,52 +832,22 @@ impl RenderOnce for PageFrame {
                 .flex_row()
                 .items_start()
                 .gap(section_gap)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(section_gap)
-                        .children(self.children),
-                )
-                .child(
-                    div()
-                        .w(px(320.0))
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .gap(section_gap)
-                        .child(aside),
-                )
+                .child(slots.body.apply(div(), a).flex_1().children(self.children))
+                .child(slots.aside.apply(div(), a).w(px(320.0)).flex_none().child(aside))
         } else {
-            div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(section_gap)
-                .children(self.children)
+            slots.body.apply(div(), a).w_full().children(self.children)
         };
 
-        let mut inner = div()
-            .w_full()
-            .min_w_0()
+        let mut inner = slots
+            .inner
+            .apply(div(), a)
             .mx_auto()
-            .flex()
-            .flex_col()
-            .gap(section_gap)
             .child(header_row)
             .child(body);
         if let Some(w) = max_w {
             inner = inner.max_w(w);
         }
 
-        div()
-            .w_full()
-            .min_w_0()
-            .px(pad_x)
-            .py(pad_y)
-            .child(inner)
+        slots.root.apply(div(), a).child(inner)
     }
 }

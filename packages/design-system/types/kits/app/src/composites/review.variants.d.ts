@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /** Density-responsive review rhythm around canonical Base contracts. */
 export declare const review: import("tailwind-variants").TVReturnType<{
     [key: string]: {

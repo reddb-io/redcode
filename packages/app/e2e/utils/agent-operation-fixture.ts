@@ -166,9 +166,13 @@ export async function mockHarnessOperations(
   input: {
     output?: string
     runs?: Harness.Run[]
+    activity?: Harness.RunActivity[]
+    acceptPrompt?: (run: string, prompt: Harness.Prompt) => boolean
     tasks?: Record<string, Harness.Task[]>
     unavailable?: () => boolean
     models?: Harness.Provider["models"]
+    providers?: () => Harness.Provider[]
+    limitsUnavailable?: () => boolean
   } = {},
 ) {
   await mockAgentTools(page)
@@ -180,10 +184,11 @@ export async function mockHarnessOperations(
     const request = route.request()
     const pathname = new URL(request.url()).pathname
     const run = state.runs.find((item) => pathname.includes(item.id))
+    if (pathname === "/api/harness" && input.limitsUnavailable?.()) return route.fulfill({ status: 503 })
     if (pathname === "/api/harness")
       return route.fulfill({
         json: {
-          providers: ["codex", "claude"].map((driver) => ({
+          providers: input.providers?.() ?? ["codex", "claude"].map((driver) => ({
             id: `${driver}-default`,
             driver,
             executable: driver,
@@ -193,6 +198,7 @@ export async function mockHarnessOperations(
             models: driver === "codex" ? input.models : undefined,
           })),
           runs: state.runs,
+          activity: input.activity,
         },
       })
     if (pathname === "/api/harness/runs" && request.method() === "POST") {
@@ -210,7 +216,11 @@ export async function mockHarnessOperations(
       return route.fulfill({ json: run })
     }
     if (pathname.endsWith("/prompt") && run) {
-      Schema.decodeUnknownSync(Harness.Prompt)(request.postDataJSON())
+      const prompt = Schema.decodeUnknownSync(Harness.Prompt)(request.postDataJSON())
+      if (input.acceptPrompt)
+        return input.acceptPrompt(run.id, prompt)
+          ? route.fulfill({ status: 200 })
+          : route.fulfill({ status: 409, json: { message: "Run unavailable" } })
       state.runs = state.runs.map((item) => ({ ...item, state: "waiting" }))
       state.requests = [
         {

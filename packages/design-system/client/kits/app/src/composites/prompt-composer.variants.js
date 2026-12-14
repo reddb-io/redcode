@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const promptComposer = tv({
   slots: {
     root: "grid min-w-0 gap-[var(--reddb-spatial-gap-sm)] rounded-lg border border-control-edge bg-background p-[var(--reddb-spatial-inset-sm)]",

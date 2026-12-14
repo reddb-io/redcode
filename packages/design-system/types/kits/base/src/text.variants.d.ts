@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 export declare const text: import("tailwind-variants").TVReturnType<{
     role: {
         readonly body: "text-body";

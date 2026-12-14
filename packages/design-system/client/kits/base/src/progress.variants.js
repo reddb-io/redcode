@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 import { MEASURE_TONE_FILL } from "./meter.variants.js";
 const progress = tv({
@@ -8,7 +8,7 @@ const progress = tv({
     label: "text-label font-regular text-foreground",
     value: "text-label text-foreground",
     track: "h-[var(--reddb-spatial-gap-md)] w-full overflow-hidden rounded-full bg-muted",
-    indicator: "h-full rounded-full transition-[width] motion-reduce:transition-none"
+    indicator: "h-full rounded-full transition-[width] duration-[var(--reddb-motion-slide-duration)] motion-reduce:transition-none"
   },
   variants: {
     // What the work's progress means (ADR 0026): ink unless a tone is given.
@@ -20,7 +20,7 @@ const progress = tv({
       danger: { indicator: MEASURE_TONE_FILL.danger }
     },
     indeterminate: {
-      true: { indicator: "w-1/3 motion-safe:animate-pulse" },
+      true: { indicator: "w-1/3 motion-safe:animate-pulse reddb-motion-loop" },
       false: { indicator: "" }
     }
   },

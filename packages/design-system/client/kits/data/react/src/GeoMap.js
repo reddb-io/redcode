@@ -92,7 +92,7 @@ function GeoMap(props) {
           "span",
           {
             ref: glyphProbe,
-            className: "pointer-events-none invisible absolute font-mono text-caption",
+            className: "pointer-events-none invisible absolute font-code text-caption",
             "aria-hidden": "true",
             children: "M"
           }
@@ -205,7 +205,7 @@ function GeoMap(props) {
                                 y: point.position[1] - 10 / scale,
                                 textAnchor: point.position[0] > 800 ? "end" : "start",
                                 fill: selected === point.id ? ink : mutedInk,
-                                className: "font-mono",
+                                className: "font-code",
                                 style: {
                                   fontSize: `calc(var(--reddb-type-caption-font-size) / ${scale})`
                                 },

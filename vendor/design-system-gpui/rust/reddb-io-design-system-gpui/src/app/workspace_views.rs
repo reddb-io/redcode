@@ -1,6 +1,7 @@
 use super::primitives::Pill;
 use crate::base::{
-    Avatar, Badge, Button, ButtonVariant, Card, EmptyState, StatusIndicator, Text, Tone, feedback,
+    Avatar, Badge, Button, ButtonVariant, Card, CollectionFeedback,
+    StatusIndicator, Text, Tone, feedback,
 };
 use crate::{Appearance, ControlSize, TextRole};
 use gpui_kit::{
@@ -23,6 +24,7 @@ pub struct ActivityItem {
 #[derive(IntoElement)]
 pub struct ActivityFeed {
     appearance: Appearance,
+    feedback: CollectionFeedback,
     items: Vec<ActivityItem>,
 }
 
@@ -30,8 +32,15 @@ impl ActivityFeed {
     pub fn new(appearance: &Appearance, items: Vec<ActivityItem>) -> Self {
         Self {
             appearance: appearance.clone(),
+            feedback: CollectionFeedback::ready(),
             items,
         }
+    }
+
+    /// Binds the collection request state without affecting surrounding controls.
+    pub fn collection(mut self, feedback: CollectionFeedback) -> Self {
+        self.feedback = feedback;
+        self
     }
 }
 
@@ -39,10 +48,7 @@ impl RenderOnce for ActivityFeed {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let a = &self.appearance;
         let s = a.spatial();
-        if self.items.is_empty() {
-            return EmptyState::new(a, "activity-feed-empty", "No recent activity")
-                .into_any_element();
-        }
+        let count = self.items.len();
         let mut list = div().w_full().flex().flex_col().gap(s.gap_sm());
         for item in self.items {
             list = list.child(
@@ -71,7 +77,7 @@ impl RenderOnce for ActivityFeed {
                     .child(Text::new(a, item.timestamp).role(TextRole::Caption).muted(true)),
             );
         }
-        list.into_any_element()
+        self.feedback.body(a, count, "No activity", list)
     }
 }
 
@@ -260,7 +266,7 @@ pub struct EntityInspector {
     id: ElementId,
     name: SharedString,
     kind: Option<SharedString>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl EntityInspector {
@@ -274,7 +280,7 @@ impl EntityInspector {
             id: id.into(),
             name: name.into(),
             kind: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -449,21 +455,29 @@ impl RenderOnce for TaskCard {
 #[derive(IntoElement)]
 pub struct TaskList {
     appearance: Appearance,
+    feedback: CollectionFeedback,
     title: Option<SharedString>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl TaskList {
     pub fn new(appearance: &Appearance) -> Self {
         Self {
             appearance: appearance.clone(),
+            feedback: CollectionFeedback::ready(),
             title: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Binds the collection request state without affecting surrounding controls.
+    pub fn collection(mut self, feedback: CollectionFeedback) -> Self {
+        self.feedback = feedback;
         self
     }
 }
@@ -482,12 +496,14 @@ impl RenderOnce for TaskList {
         if let Some(title) = self.title {
             col = col.child(Text::new(a, title).role(TextRole::Heading).medium(true));
         }
-        if self.children.is_empty() {
-            col = col.child(EmptyState::new(a, "task-list-empty", "No tasks"));
-        } else {
-            col = col.children(self.children);
-        }
-        col
+        let count = self.children.len();
+        let list = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(s.gap_sm())
+            .children(self.children);
+        col.child(self.feedback.body(a, count, "No tasks", list))
     }
 }
 

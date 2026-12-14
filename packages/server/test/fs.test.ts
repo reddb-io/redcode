@@ -1,10 +1,291 @@
 import fs from "node:fs/promises"
+import { createRequire } from "node:module"
 import path from "node:path"
-import { expect } from "bun:test"
-import { Effect, Schedule } from "effect"
+import { pathToFileURL } from "node:url"
+import { expect, test } from "bun:test"
+import { EditorNavigate } from "@opencode/schema/filesystem"
+import { renamePreview } from "../src/handlers/editor-navigate"
+import { editorTargets } from "../src/handlers/editor-search"
+import { Effect, Schedule, Schema } from "effect"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { startServer } from "./fixture/server"
+
+it.live(
+  "live checks invalidate cached TypeScript diagnostics between successive unsaved edits",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      // Launch the workspace's pinned TypeScript binary directly so the fixture
+      // owns the language server process on Windows as well as on Unix.
+      const native = createRequire(import.meta.resolve("@typescript/native-preview/package.json"))
+      const pkg = native.resolve(`@typescript/native-preview-${process.platform}-${process.arch}/package.json`)
+      const executable = path.join(path.dirname(pkg), "lib", process.platform === "win32" ? "tsgo.exe" : "tsgo")
+      const lsp = {
+        typescript: { disabled: true },
+        oxlint: { disabled: true },
+        eslint: { disabled: true },
+        biome: { disabled: true },
+        native: { command: [executable, "--lsp", "--stdio"], extensions: [".ts"] },
+      }
+      const config = path.join(tmp.path, "config")
+      yield* Effect.promise(() => Bun.write(path.join(config, "opencode.json"), JSON.stringify({ lsp })))
+      const server = yield* startServer(config)
+      yield* Effect.promise(async () => {
+        const directory = path.join(tmp.path, "workspace")
+        await fs.mkdir(directory)
+        const file = path.join(directory, "main.ts")
+        const text = "export const price: number = 5\n"
+        await fs.writeFile(file, text)
+        const other = path.join(directory, "use.ts")
+        const original = "import { price } from './main'\r\nexport const total = price * 2\r\n"
+        await fs.writeFile(other, original)
+        await fs.writeFile(path.join(directory, "tsconfig.json"), "{}")
+        const url = new URL("/api/experimental/fs/editor-check", server.base)
+        url.searchParams.set("location[directory]", directory)
+        const check = async (value: string) => {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { ...server.headers, "content-type": "application/json" },
+            body: JSON.stringify({ path: "main.ts", text: `// 🚀\nexport const price: number = ${value}\n` }),
+          })
+          expect(res.status).toBe(200)
+          return (await res.json()).data
+        }
+        const bad = await check("'wrong'")
+        expect(bad.status).toBe("ready")
+        expect(bad.items[0].line).toBe(2)
+        expect(bad.items[0].severity).toBe("error")
+        expect(await check("42")).toEqual({ status: "ready", items: [], truncated: false })
+        expect((await check("false")).items[0].message).not.toBe(bad.items[0].message)
+        expect(await check("0")).toEqual({ status: "ready", items: [], truncated: false })
+        const snapshot = "import { price } from './main'\n/* 🚀 */ export const total = price * 3\n"
+        url.pathname = "/api/experimental/fs/editor-navigate"
+        const navigate = async (operation: string, name?: string, declaration = false) => {
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { ...server.headers, "content-type": "application/json" },
+            body: JSON.stringify(
+              declaration
+                ? { path: "main.ts", text, line: 1, character: 14, operation, name }
+                : {
+                    path: "use.ts",
+                    text: snapshot,
+                    line: 2,
+                    character: snapshot.split("\n")[1].indexOf("price") + 1,
+                    operation,
+                    name,
+                  },
+            ),
+          })
+          expect(response.status).toBe(200)
+          return (await response.json()).data
+        }
+        const definition = await navigate("definition")
+        expect(definition.items[0]).toMatchObject({ path: "main.ts", line: 1, character: 13 })
+        expect((await navigate("references")).items).toHaveLength(3)
+        expect((await navigate("hover")).hover).toContain("price")
+        const alias = await navigate("rename", "unitCost")
+        expect(alias.edits[0].text).toContain("unitCost * 3")
+        const rename = await navigate("rename", "unitCost", true)
+        expect(rename.status).toBe("ready")
+        expect(rename.edits).toHaveLength(2)
+        expect(rename.edits).toContainEqual({
+          path: "use.ts",
+          original,
+          text: original.replaceAll("price", "unitCost").replaceAll("\r\n", "\n"),
+          count: 2,
+        })
+        expect(rename.edits).toContainEqual({
+          path: "main.ts",
+          original: text,
+          text: text.replace("price", "unitCost"),
+          count: 1,
+        })
+        expect((await navigate("rename", "not a name")).status).toBe("unsupported")
+        expect(await fs.readFile(other, "utf8")).toBe(original)
+        expect(await fs.readFile(file, "utf8")).toBe(text)
+      })
+    }),
+  90_000,
+)
+
+test("rename blocks the whole edit when a range, version or target is unsafe", async () => {
+  const root = path.resolve("project")
+  const uri = pathToFileURL(path.join(root, "a.ts")).href
+  const input = Schema.decodeUnknownSync(EditorNavigate)({
+    path: "a.ts",
+    text: "🚀 foo",
+    line: 1,
+    character: 3,
+    operation: "rename",
+    name: "bar",
+  })
+  const edit = (character: number) => ({
+    range: { start: { line: 0, character }, end: { line: 0, character: 6 } },
+    newText: "bar",
+  })
+  const change = { textDocument: { uri, version: 2 }, edits: [edit(3)] }
+  const valid = await renamePreview(root, input, { documentChanges: [change] }, 2)
+  expect(valid.edits).toEqual([{ path: "a.ts", original: "🚀 foo", text: "🚀 bar", count: 1 }])
+  for (const value of [
+    { documentChanges: [change, { kind: "delete", uri }] },
+    { documentChanges: [{ ...change, textDocument: { uri, version: 1 } }] },
+    { changes: { [uri]: [edit(1)] } },
+    { changes: { [uri]: [edit(3), edit(4)] } },
+    { changes: { [uri]: [edit(3)], [pathToFileURL(path.resolve("other.ts")).href]: [edit(3)] } },
+  ]) {
+    const result = await renamePreview(root, input, value, 2)
+    expect(result.status).toBe("unsupported")
+    expect(result.edits).toEqual([])
+  }
+})
+
+test("editor targets normalize nested and workspace symbols without leaking unrelated paths", () => {
+  const root = path.resolve("project")
+  const file = path.join(root, "src/a #%.ts")
+  const targets = editorTargets(root)
+  const range = { start: { line: 1, character: 0 } }
+  targets.symbols(
+    [{ name: "Outer", range, children: [{ name: "Inner", selectionRange: { start: { line: 3 } } }] }],
+    file,
+  )
+  targets.symbols([
+    { name: "Workspace", location: { uri: pathToFileURL(file).href, range } },
+    { name: "Outside", location: { uri: pathToFileURL(path.resolve("other.ts")).href, range } },
+    { name: "Remote", location: { uri: "https://example.org/file.ts", range } },
+    { name: "No position", location: { uri: pathToFileURL(file).href } },
+    { name: "Invalid", range: { start: { line: -1 } } },
+  ])
+  expect(targets.result().items).toEqual([
+    { path: "src/a #%.ts", line: 2, label: "Outer" },
+    { path: "src/a #%.ts", line: 4, label: "Inner" },
+    { path: "src/a #%.ts", line: 2, label: "Workspace" },
+  ])
+  for (let i = 0; i < 120; i++) targets.add(file, i + 1, "line")
+  expect(targets.result().items).toHaveLength(100)
+  expect(targets.result().truncated).toBe(true)
+})
+
+it.live(
+  "editor search finds saved workspace content and rejects unrelated LSP targets",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const command = [process.execPath, path.resolve(import.meta.dir, "../../core/test/fixture/editor-lsp.ts")]
+      yield* Effect.promise(() =>
+        Bun.write(
+          path.join(tmp.path, "config", "opencode.json"),
+          JSON.stringify({ lsp: { reviewFixture: { command, extensions: [".rctest"] } } }),
+        ),
+      )
+      const server = yield* startServer(path.join(tmp.path, "config"))
+      yield* Effect.promise(async () => {
+        const directory = path.join(tmp.path, "workspace")
+        await fs.mkdir(directory)
+        await fs.writeFile(path.join(directory, "search-me.ts"), "header\nlet v = 'a[Z]'\nlet w = 'az'\n")
+        const url = new URL("/api/experimental/fs/editor-search", server.base)
+        url.searchParams.set("location[directory]", directory)
+        const search = async (kind: string, query: string, file?: string) => {
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { ...server.headers, "content-type": "application/json" },
+            body: JSON.stringify({ kind, query, path: file }),
+          })
+          expect(response.status).toBe(200)
+          return (await response.json()).data
+        }
+        const matches = await search("text", "a[z]")
+        expect(matches.status).toBe("ready")
+        expect(matches.items).toEqual([{ path: "search-me.ts", line: 2, label: "let v = 'a[Z]'" }])
+        expect((await search("files", "search-me")).items[0]?.path).toBe("search-me.ts")
+        expect((await search("text", "")).items).toEqual([])
+        expect((await search("outline", "", "../other.ts")).status).toBe("unavailable")
+        expect((await search("problems", "", "missing.ts")).status).toBe("unavailable")
+        const file = "editor #1.rctest"
+        await fs.writeFile(path.join(directory, file), "// 🚀\nfn entry() {}\n")
+        const check = async (text: string, target = file) => {
+          const endpoint = new URL(url)
+          endpoint.pathname = "/api/experimental/fs/editor-check"
+          const response = await fetch(endpoint, {
+            method: "POST",
+            headers: { ...server.headers, "content-type": "application/json" },
+            body: JSON.stringify({ path: target, text }),
+          })
+          expect(response.status).toBe(200)
+          return (await response.json()).data
+        }
+        const broken = "// 🚀\nfn broken() {}\n"
+        const clean = "// 🚀\nfn fixed() {}\n"
+        const [a, b] = await Promise.all([check(broken), check(clean)])
+        expect(a).toEqual({
+          status: "ready",
+          items: [{ line: 2, message: "Unknown binding", severity: "error" }],
+          truncated: false,
+        })
+        expect(b).toEqual({ status: "ready", items: [], truncated: false })
+        expect((await check(clean, "../other.rctest")).status).toBe("unavailable")
+        expect((await check("\0")).status).toBe("unavailable")
+        expect((await check("x".repeat(524289))).status).toBe("unavailable")
+        expect(await fs.readFile(path.join(directory, file), "utf8")).toBe("// 🚀\nfn entry() {}\n")
+        const expected = [{ path: file, line: 2, label: "entry" }]
+        expect((await search("outline", "", file)).items).toEqual(expected)
+        expect((await search("symbols", "ent")).items).toEqual(expected)
+        expect((await search("problems", "", file)).items).toEqual([
+          { path: file, line: 2, label: "Warning · Unused entry" },
+        ])
+      })
+    }),
+  90_000,
+)
+
+it.live(
+  "review saves compare exact bytes, preserve BOM and CRLF and serialize concurrent writers",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const server = yield* startServer(path.join(tmp.path, "config"))
+      yield* Effect.promise(async () => {
+        const directory = path.join(tmp.path, "workspace")
+        const name = "review #100%.ts"
+        const file = path.join(directory, name)
+        const original = "\uFEFFfirst\r\nsecond\r\n"
+        await fs.mkdir(directory)
+        await fs.writeFile(file, original)
+        const url = new URL("/api/experimental/fs/review-save", server.base)
+        url.searchParams.set("location[directory]", directory)
+        const save = async (text: string, base = original, target = name) => {
+          const result = await fetch(url, {
+            method: "POST",
+            headers: { ...server.headers, "content-type": "application/json" },
+            body: JSON.stringify({ path: target, original: base, text }),
+          })
+          expect(result.status).toBe(200)
+          return (await result.json()).data.status
+        }
+
+        expect(await save("draft", original.slice(1))).toBe("conflict")
+        expect(await save("draft", original, "../outside.ts")).toBe("unavailable")
+        expect(await save("draft", original, file)).toBe("unavailable")
+        expect(await save("draft", original, "missing.ts")).toBe("unavailable")
+        expect(await save("draft\0")).toBe("unavailable")
+        expect(await save("draft", "a\r\nb\n")).toBe("unavailable")
+        expect(await fs.readFile(file, "utf8")).toBe(original)
+        const results = await Promise.all([save("left\n🚀\n"), save("right\n🚀\n")])
+        expect(results.toSorted()).toEqual(["conflict", "saved"])
+        const winner = results[0] === "saved" ? "left" : "right"
+        const saved = "\uFEFF" + winner + "\r\n🚀\r\n"
+        expect(await fs.readFile(file, "utf8")).toBe(saved)
+        expect(await save(winner + "\n🚀\n")).toBe("saved")
+        const external = saved.replace("🚀", "🧪")
+        await fs.writeFile(file, external)
+        expect(await save("replace", saved)).toBe("conflict")
+        expect(await fs.readFile(file, "utf8")).toBe(external)
+        expect(await fs.readdir(directory)).toEqual([name])
+      })
+    }),
+  60_000,
+)
 
 it.live(
   "browsing parents and siblings reuses the current Location and its MCP process",

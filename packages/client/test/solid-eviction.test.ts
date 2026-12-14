@@ -53,6 +53,91 @@ test("evicts a whole family while preserving metadata and attention", async () =
   }
 })
 
+test("a suspended tab retains ten delivered messages plus its inbox and rebuilds the discarded page on demand", async () => {
+  const requests: URL[] = []
+  const rows = Array.from({ length: 45 }, (_, i) => ({
+    id: "msg_" + i,
+    type: "user",
+    text: "Row " + i,
+    time: { created: i },
+  }))
+  const setup = fixture(async (url) => {
+    if (!url.pathname.endsWith("/message")) return
+    requests.push(url)
+    const end = Number(url.searchParams.get("cursor") ?? rows.length)
+    const start = Math.max(0, end - Number(url.searchParams.get("limit")))
+    return Response.json({ data: rows.slice(start, end).reverse(), cursor: start ? { next: String(start) } : {} })
+  })
+  const id = "ses_child"
+  const message = setup.data.session.message
+  const ids = () => message.list(id).map((item) => item.id)
+  try {
+    await message.sync(id)
+    await message.loadMore(id)
+    await setup.data.session.pending.sync(id)
+    expect(ids()).toHaveLength(41)
+    message.suspend(id)
+    expect(ids()).toEqual([...rows.slice(-10).map((row) => row.id), "msg_pending"])
+    expect(message.get(id, "msg_34")).toBeUndefined()
+    expect(message.get(id, "msg_35")?.id).toBe("msg_35")
+    expect(message.trimmed(id)).toBe(true)
+    message.resume(id)
+    await message.sync(id)
+    expect(requests).toHaveLength(2)
+    await message.loadMore(id)
+    expect(requests[2]?.searchParams.has("cursor")).toBe(false)
+    expect(requests[2]?.searchParams.get("order")).toBe("desc")
+    expect(message.trimmed(id)).toBe(false)
+    await message.loadMore(id)
+    expect(ids()).toEqual([...rows.map((row) => row.id), "msg_pending"])
+    expect(message.more(id)).toBe(false)
+    message.suspend(id)
+    setup.emit(enqueued(id, "msg_new"))
+    expect(ids().slice(-2)).toEqual(["msg_pending", "msg_new"])
+    expect(ids()).toHaveLength(12)
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("a page finishing after a quick switch cannot refill the suspended transcript", async () => {
+  const requested = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const setup = fixture(async (url) => {
+    if (url.searchParams.has("cursor")) {
+      requested.resolve()
+      await release.promise
+    }
+    const start = url.searchParams.has("cursor") ? 0 : 20
+    return Response.json({
+      data: Array.from({ length: 20 }, (_, i) => ({
+        id: "msg_" + (start + 19 - i),
+        type: "user",
+        text: "Row",
+        time: { created: start + 19 - i },
+      })),
+      cursor: start ? { next: "old" } : {},
+    })
+  })
+  const id = "ses_child"
+  const message = setup.data.session.message
+  try {
+    await message.sync(id)
+    const pending = message.loadMore(id)
+    await requested.promise
+    message.suspend(id)
+    message.resume(id)
+    release.resolve()
+    await pending
+    expect(message.list(id)).toHaveLength(10)
+    expect(message.loading(id)).toBe(false)
+    expect(message.trimmed(id)).toBe(true)
+  } finally {
+    release.resolve()
+    setup.dispose()
+  }
+})
+
 test("evicting history preserves queued work and reloads the transcript", async () => {
   const setup = fixture()
   try {

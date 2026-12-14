@@ -6,8 +6,30 @@ export declare const inlineEdit: import("tailwind-variants").TVReturnType<{
         input: {
             value: string;
         };
+        field: {
+            label: string;
+            value: string;
+        };
+    };
+    layout: {
+        stacked: {};
+        row: {
+            root: string;
+            meta: string;
+        };
+    };
+    empty: {
+        true: {
+            readText: string;
+        };
+        false: {};
     };
     withIcon: {
+        true: {
+            input: string;
+        };
+    };
+    withSuffix: {
         true: {
             input: string;
         };
@@ -15,15 +37,22 @@ export declare const inlineEdit: import("tailwind-variants").TVReturnType<{
     editVisibility: {
         always: {
             edit: string;
+            pencil: string;
         };
         hover: {
             edit: string;
+            pencil: string;
         };
     };
 }, {
     root: string;
+    meta: string;
     label: string;
+    description: string;
+    controlColumn: string;
     row: string;
+    rowMultiline: string;
+    multilineActions: string;
     value: string;
     field: string;
     input: string;
@@ -33,6 +62,18 @@ export declare const inlineEdit: import("tailwind-variants").TVReturnType<{
     status: string;
     edit: string;
     error: string;
+    fieldTrigger: string;
+    fieldStatic: string;
+    fieldValue: string;
+    fieldTrailing: string;
+    suffix: string;
+    inputSuffix: string;
+    savedBadge: string;
+    pencil: string;
+    iconActions: string;
+    iconActionBtn: string;
+    iconActionClear: string;
+    actionIcon: string;
 }, undefined, {
     presentation: {
         text: {
@@ -41,8 +82,30 @@ export declare const inlineEdit: import("tailwind-variants").TVReturnType<{
         input: {
             value: string;
         };
+        field: {
+            label: string;
+            value: string;
+        };
+    };
+    layout: {
+        stacked: {};
+        row: {
+            root: string;
+            meta: string;
+        };
+    };
+    empty: {
+        true: {
+            readText: string;
+        };
+        false: {};
     };
     withIcon: {
+        true: {
+            input: string;
+        };
+    };
+    withSuffix: {
         true: {
             input: string;
         };
@@ -50,15 +113,22 @@ export declare const inlineEdit: import("tailwind-variants").TVReturnType<{
     editVisibility: {
         always: {
             edit: string;
+            pencil: string;
         };
         hover: {
             edit: string;
+            pencil: string;
         };
     };
 }, {
     root: string;
+    meta: string;
     label: string;
+    description: string;
+    controlColumn: string;
     row: string;
+    rowMultiline: string;
+    multilineActions: string;
     value: string;
     field: string;
     input: string;
@@ -68,6 +138,18 @@ export declare const inlineEdit: import("tailwind-variants").TVReturnType<{
     status: string;
     edit: string;
     error: string;
+    fieldTrigger: string;
+    fieldStatic: string;
+    fieldValue: string;
+    fieldTrailing: string;
+    suffix: string;
+    inputSuffix: string;
+    savedBadge: string;
+    pencil: string;
+    iconActions: string;
+    iconActionBtn: string;
+    iconActionClear: string;
+    actionIcon: string;
 }, import("tailwind-variants").TVReturnType<{
     presentation: {
         text: {
@@ -76,8 +158,30 @@ export declare const inlineEdit: import("tailwind-variants").TVReturnType<{
         input: {
             value: string;
         };
+        field: {
+            label: string;
+            value: string;
+        };
+    };
+    layout: {
+        stacked: {};
+        row: {
+            root: string;
+            meta: string;
+        };
+    };
+    empty: {
+        true: {
+            readText: string;
+        };
+        false: {};
     };
     withIcon: {
+        true: {
+            input: string;
+        };
+    };
+    withSuffix: {
         true: {
             input: string;
         };
@@ -85,15 +189,22 @@ export declare const inlineEdit: import("tailwind-variants").TVReturnType<{
     editVisibility: {
         always: {
             edit: string;
+            pencil: string;
         };
         hover: {
             edit: string;
+            pencil: string;
         };
     };
 }, {
     root: string;
+    meta: string;
     label: string;
+    description: string;
+    controlColumn: string;
     row: string;
+    rowMultiline: string;
+    multilineActions: string;
     value: string;
     field: string;
     input: string;
@@ -103,4 +214,16 @@ export declare const inlineEdit: import("tailwind-variants").TVReturnType<{
     status: string;
     edit: string;
     error: string;
+    fieldTrigger: string;
+    fieldStatic: string;
+    fieldValue: string;
+    fieldTrailing: string;
+    suffix: string;
+    inputSuffix: string;
+    savedBadge: string;
+    pencil: string;
+    iconActions: string;
+    iconActionBtn: string;
+    iconActionClear: string;
+    actionIcon: string;
 }, undefined, unknown, unknown, undefined>>;

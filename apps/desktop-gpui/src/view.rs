@@ -236,6 +236,8 @@ impl Render for RedcodeDesktop {
                 } else if app.goal_dialog_open {
                     app.goal_dialog_open = false;
                     cx.notify();
+                } else if app.sidebar_open && (app.selection.picking || app.selection.delegates) {
+                    app.close_session_selection(window, cx);
                 } else if app.thread_search_open {
                     app.thread_search_open = false;
                     app.thread_search_match_index = 0;
@@ -1076,7 +1078,40 @@ impl RedcodeDesktop {
                 frame.content(content)
             }
             Page::Threads => {
-                let content = if self.selected_session_id.is_some() {
+                let content = if let Some(id) = self.unavailable_thread().map(str::to_owned) {
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(12.))
+                        .child(EmptyState::new(a, "missing-session", "This session cannot be found"))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .when(!self.composer_input.read(cx).value().is_empty(), |row| {
+                                    row.child(
+                                        KitButton::new("copy-missing-draft")
+                                            .ghost()
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                let text = app.composer_input.read(cx).value().to_string();
+                                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                            }))
+                                            .child("Copy draft"),
+                                    )
+                                })
+                                .child(
+                                    KitButton::new("close-missing-tab")
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.close_tab(&id, window, cx);
+                                        }))
+                                        .child("Close Tab"),
+                                ),
+                        )
+                        .into_any_element()
+                } else if self.selected_session_id.is_some() {
                     self.render_thread_with_inspector(a, window, cx)
                 } else {
                     let empty_state = if let ConnectionState::Disconnected(ref reason) = self.connection {
@@ -1209,7 +1244,7 @@ impl RedcodeDesktop {
             .child(div().flex_1().min_w_0().child(a.field(
                 "sidebar-filter-sessions",
                 &self.session_filter_input,
-                "Filter sessions",
+                if self.selection.delegates { "Find subagents" } else { "Filter sessions" },
             )))
             .child(icon_button(
                 a,
@@ -1241,15 +1276,19 @@ impl RedcodeDesktop {
                 }),
             ));
 
+        if self.selection.delegates || (self.selection.picking && self.sessions.is_empty()) {
+            return self.render_session_choices(a, header, Vec::new(), &filter, cx);
+        }
         let att_active = self.sidebar_mode == SidebarMode::Attention;
         let proj_active = self.sidebar_mode == SidebarMode::ByProject;
         let controls = div()
             .px(s.inset_sm())
             .border_b_1()
             .border_color(p.border.gpui())
-            .flex()
+            .grid()
+            .grid_cols(2)
             .items_center()
-            .gap(px(12.))
+            .gap(px(4.))
             .child(
                 KitButton::new("mode-attention")
                     .ghost()
@@ -1303,6 +1342,17 @@ impl RedcodeDesktop {
                             .medium(proj_active)
                             .muted(!proj_active),
                     ),
+            )
+            .child(
+                KitButton::new("mode-subagents").ghost().compact().with_size(Size::XSmall)
+                    .on_click(cx.listener(|app, _, window, cx| app.open_session_selection(true, window, cx)))
+                    .child("Subagents"),
+            )
+            .child(
+                KitButton::new("mode-select").ghost().compact().with_size(Size::XSmall)
+                    .accessibility_label("Select sessions")
+                    .on_click(cx.listener(|app, _, window, cx| app.open_session_selection(false, window, cx)))
+                    .child("Select"),
             );
 
         #[derive(Clone)]
@@ -1392,7 +1442,7 @@ impl RedcodeDesktop {
                 }
             }
             let is_by_project = self.sidebar_mode == SidebarMode::ByProject;
-            if is_by_project {
+            if is_by_project && !groups.is_empty() {
                 rows.push(SidebarRow::ProjectsHeader);
                 let primary_count = groups
                     .iter()
@@ -1454,12 +1504,15 @@ impl RedcodeDesktop {
                         }
                     }
                 }
-            } else {
+            } else if !is_by_project {
                 let needle = filter.trim().to_lowercase();
                 let mut prioritized: Vec<&redcode_client::SessionInfo> = self
                     .sessions
                     .iter()
                     .filter(|session| {
+                        if self.pinned_sessions.contains(&session.id) {
+                            return false;
+                        }
                         if needle.is_empty() {
                             return true;
                         }
@@ -1493,7 +1546,25 @@ impl RedcodeDesktop {
                 }
             }
 
+            if self.selection.picking {
+                let ids = rows.into_iter().filter_map(|row| match row {
+                    SidebarRow::SessionRow { id, .. } | SidebarRow::AttentionRow { id, .. }
+                        | SidebarRow::RecentRow { id, .. } => Some(id),
+                    _ => None,
+                }).collect();
+                return self.render_session_choices(a, header, ids, &filter, cx);
+            }
             let row_count = rows.len();
+            self.track_sidebar_rows(is_by_project, &filter, rows.iter().map(|row| match row {
+                SidebarRow::PinnedHeader => (0, ""),
+                SidebarRow::ProjectsHeader => (1, ""),
+                SidebarRow::ProjectHeader { directory, .. } => (2, directory.as_str()),
+                SidebarRow::SessionRow { id, pinned, .. } => (if *pinned { 3 } else { 4 }, id.as_str()),
+                SidebarRow::ShowMore { directory, .. } => (5, directory.as_str()),
+                SidebarRow::RecentsHeader => (6, ""),
+                SidebarRow::RecentRow { id, .. } => (7, id.as_str()),
+                SidebarRow::AttentionRow { id, .. } => (8, id.as_str()),
+            }));
             let rows_arc = Arc::new(rows);
             let list_entity = cx.entity().clone();
             let list_a = a.clone();
@@ -2962,6 +3033,7 @@ impl RedcodeDesktop {
 
         let has_turn_changes = !self.active_session.diffs.is_empty() && !is_running;
         let total_slots = 1 + entry_count + usize::from(has_turn_changes);
+        let prepended = self.take_history_prepend();
         {
             let mut prev_key = self.timeline_list_key.borrow_mut();
             let next_key = (session.id.clone(), total_slots, search_needle.clone());
@@ -2980,8 +3052,10 @@ impl RedcodeDesktop {
                         && total_slots > *prev_slots =>
                 {
                     let prev_count = *prev_slots;
+                    // Slot zero is the header. Insert history above the reader's anchor.
+                    let insertion = if prepended { 1 } else { prev_count };
                     self.timeline_list_state
-                        .splice(prev_count..prev_count, total_slots - prev_count);
+                        .splice(insertion..insertion, total_slots - prev_count);
                     *prev_key = Some(next_key);
                 }
                 _ => {
@@ -2996,6 +3070,9 @@ impl RedcodeDesktop {
             }
         }
 
+        if search_needle.is_empty() && entry_count > 0 {
+            self.restore_thread_position(&session.id, &projected);
+        }
         let list_entity = desktop.clone();
         let list_weak = desktop.downgrade();
         let list_appearance = a.clone();
@@ -3030,6 +3107,17 @@ impl RedcodeDesktop {
                     .child(app.render_outputs_summary_card(a, &list_weak))
                     .child(app.render_subagent_timeline_strip(a, &list_weak));
 
+                if let Some(label) = app.older_messages_label() {
+                    let desktop = list_weak.clone();
+                    top_col = top_col.child(
+                        Button::new(a, "thread-load-earlier", label)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Sm)
+                            .on_click(move |_, window, cx| {
+                                let _ = desktop.update(cx, |app, cx| app.load_older_messages(window, cx));
+                            }),
+                    );
+                }
                 if list_hidden_notices > 0 {
                     let w = list_weak.clone();
                     top_col = top_col.child(

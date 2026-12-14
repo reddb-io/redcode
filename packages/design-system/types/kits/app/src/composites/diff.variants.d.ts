@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 export declare const DIFF_MODES: readonly ["inline", "side-by-side"];
 export type DiffMode = (typeof DIFF_MODES)[number];
 export type DiffChangeKind = "context" | "addition" | "removal" | "empty";

@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 import type { Tone } from "./tone";
 /** How strongly a Badge's tone is drawn — its emphasis axis. */
 export declare const BADGE_VARIANTS: readonly ["tinted", "filled", "outline"];

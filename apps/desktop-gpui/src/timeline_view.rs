@@ -143,7 +143,7 @@ fn compaction_status_badge(status: &str) -> (&'static str, Tone) {
     }
 }
 
-fn canonical_entry_key(entry: &CanonicalTimelineEntry) -> String {
+pub(crate) fn canonical_entry_key(entry: &CanonicalTimelineEntry) -> String {
     match entry {
         CanonicalTimelineEntry::User { id, .. } => format!("user-{id}"),
         CanonicalTimelineEntry::Shell { id, .. } => format!("shell-{id}"),

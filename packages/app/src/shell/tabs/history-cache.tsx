@@ -1,19 +1,28 @@
 import { createEffect, untrack } from "solid-js"
 import { useGlobal } from "@/runtime/server/runtime"
-import { useCurrentRoute } from "@/shell/state/layout"
+import { useCurrentRoute, type LayoutRoute } from "@/shell/state/layout"
 import { tabKey, useTabs, type SessionTab } from "./tabs"
 
-/** Release transcripts after their last tab closes, even when the session screen unmounts. */
+/** Keep a small transcript while away and release it after the last tab closes. */
 export function SessionHistoryCache() {
   const tabs = useTabs()
   const global = useGlobal()
   const route = useCurrentRoute()
   let previous = new Map<string, SessionTab>()
   const closed = new Map<string, SessionTab>()
+  let active: Extract<LayoutRoute, { type: "session" }> | undefined
 
   createEffect(() => {
     if (!tabs.ready()) return
     const current = route()
+    const next = current.type === "session" ? current : undefined
+    if (active && (active.sessionId !== next?.sessionId || active.server !== next.server)) {
+      const { server, sessionId } = active
+      const data = global.serverCtx(server)?.data
+      untrack(() => data?.session.message.suspend(sessionId))
+    }
+    active = next
+    if (next) global.serverCtx(next.server)?.data.session.message.resume(next.sessionId)
     const open = new Map(tabs.store.flatMap((tab) => (tab.type === "session" ? [[tabKey(tab), tab] as const] : [])))
 
     for (const [key, tab] of previous) {

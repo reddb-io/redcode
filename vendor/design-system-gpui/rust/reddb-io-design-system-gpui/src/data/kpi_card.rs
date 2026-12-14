@@ -106,8 +106,8 @@ impl KpiCard {
 }
 
 impl RenderOnce for KpiCard {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let a = &self.appearance.with_density_typography();
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let a = &self.appearance.for_app(cx).with_density_typography();
         let palette = a.palette();
         let spacing = a.spacing();
         let gap = a.small_gap();

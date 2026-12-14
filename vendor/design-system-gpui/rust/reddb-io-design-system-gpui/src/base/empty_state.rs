@@ -1,7 +1,7 @@
 use super::label_size;
 use crate::{Appearance, IconName, TextRole};
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::empty::{
         Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle,
@@ -28,7 +28,7 @@ pub struct EmptyState {
     description: Option<SharedString>,
     hint: Option<SharedString>,
     icon: Option<IconName>,
-    actions: Vec<AnyElement>,
+    actions: crate::Children,
     size: EmptyStateSize,
     bordered: bool,
 }
@@ -47,7 +47,7 @@ impl EmptyState {
             description: None,
             hint: None,
             icon: None,
-            actions: Vec::new(),
+            actions: crate::Children::new(),
             size: EmptyStateSize::default(),
             bordered: true,
         }

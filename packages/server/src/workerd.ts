@@ -116,6 +116,7 @@ const fileSystemLayer = Layer.succeed(
   FileSystem.Service,
   FileSystem.Service.of({
     read: () => unavailable("FileSystem.read"),
+    saveReview: () => Effect.succeed({ status: "unavailable" as const }),
     list: () => unavailable("FileSystem.list"),
     find: () => unavailable("FileSystem.find"),
     write: () => unavailable("FileSystem.write"),

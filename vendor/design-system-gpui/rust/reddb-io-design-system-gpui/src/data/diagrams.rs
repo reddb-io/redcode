@@ -12,7 +12,7 @@ pub struct Diagram {
     appearance: Appearance,
     id: ElementId,
     title: Option<SharedString>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl Diagram {
@@ -21,7 +21,7 @@ impl Diagram {
             appearance: appearance.clone(),
             id: id.into(),
             title: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -234,14 +234,14 @@ impl RenderOnce for IsometricBlock {
 #[derive(IntoElement)]
 pub struct IsometricScene {
     appearance: Appearance,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl IsometricScene {
     pub fn new(appearance: &Appearance) -> Self {
         Self {
             appearance: appearance.clone(),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }
@@ -315,7 +315,7 @@ pub struct PanZoomViewport {
     appearance: Appearance,
     id: ElementId,
     zoom_pct: u32,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl PanZoomViewport {
@@ -324,7 +324,7 @@ impl PanZoomViewport {
             appearance: appearance.clone(),
             id: id.into(),
             zoom_pct: 100,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -384,7 +384,7 @@ impl RenderOnce for PanZoomViewport {
 pub struct SceneViewport {
     appearance: Appearance,
     label: Option<SharedString>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl SceneViewport {
@@ -392,7 +392,7 @@ impl SceneViewport {
         Self {
             appearance: appearance.clone(),
             label: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 

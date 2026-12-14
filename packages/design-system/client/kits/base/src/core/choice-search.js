@@ -33,6 +33,13 @@ function searchChoices(items, query) {
   });
   return ranked.sort((a, b) => a.edits - b.edits).map(({ item }) => item);
 }
+function comboboxValue(options, value, text) {
+  const option = options.find((item) => item.value === value);
+  return option && !option.disabled && option.label === text ? value : "";
+}
+function validateCombobox(input, value) {
+  input.setCustomValidity(input.required && !input.disabled && input.value && !value ? "Choose an option." : "");
+}
 function mergeChoices(...sources) {
   return [...new Map(sources.flat().map((option) => [option.value, option])).values()];
 }
@@ -64,7 +71,9 @@ function collectionSearchParams(query, options = {}) {
 }
 export {
   collectionSearchParams,
+  comboboxValue,
   mergeChoices,
   requestChoices,
-  searchChoices
+  searchChoices,
+  validateCombobox
 };

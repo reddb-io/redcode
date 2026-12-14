@@ -1,18 +1,18 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 export declare const numberField: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
             input?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             step?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {
     [x: string]: {
         [x: string]: import("tailwind-variants").ClassValue | {
             input?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             step?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {
@@ -23,8 +23,8 @@ export declare const numberField: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
             input?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             step?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {

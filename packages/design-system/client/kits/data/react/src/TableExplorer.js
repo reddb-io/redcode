@@ -245,7 +245,7 @@ function TableExplorer({
           DataTable,
           {
             caption: label,
-            className: "font-mono",
+            className: "font-code",
             containerClass: chrome.grid,
             captionHidden: true,
             columns: gridColumns,

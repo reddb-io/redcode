@@ -9,8 +9,8 @@ host's density when one is set; otherwise it uses tiny on narrow viewports and
 compact on wider ones. Editable text and toolbar controls retain the DS touch
 floor on devices with a coarse pointer.
 
-The current delivery pins `v2026.12.16`, selects React and uses the official
-compiled distribution. Settings and the migrated shell surfaces consume native
+Both desktop deliveries pin `v2026.12.34`. Electron uses the official compiled
+React distribution and GPUI uses the source kit. Settings and the migrated shell surfaces consume native
 React controls through canonical Base, App and Data imports. Shared service adapters
 retain the existing router, persistence, server subscriptions and extension owners.
 See [React GUI migration](react-gui-migration.md) for the current boundary and
@@ -40,6 +40,9 @@ include that adaptation and the platform icons.
 
 On Windows the wrapper and the upstream compiler use directory junctions for
 build dependencies. The compiler runs under Node with its pinned TypeScript loader.
+
+The sync wrapper requires matching Electron and GPUI release tags. The current
+release builds both deliveries with the unmodified producer.
 
 Run `bun run check` and the affected application regression tests after updating.
 Do not edit vendored components or generated theme files by hand.

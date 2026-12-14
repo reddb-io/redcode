@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 import { type Tone } from "./tone";
 export declare const card: import("tailwind-variants").TVReturnType<{
     variant: {
@@ -156,6 +156,9 @@ export declare const card: import("tailwind-variants").TVReturnType<{
     media: string;
     content: string;
     header: string;
+    headerRow: string;
+    headerMeta: string;
+    headerActions: string;
     titleRow: string;
     icon: string;
     title: string;
@@ -318,6 +321,9 @@ export declare const card: import("tailwind-variants").TVReturnType<{
     media: string;
     content: string;
     header: string;
+    headerRow: string;
+    headerMeta: string;
+    headerActions: string;
     titleRow: string;
     icon: string;
     title: string;
@@ -480,6 +486,9 @@ export declare const card: import("tailwind-variants").TVReturnType<{
     media: string;
     content: string;
     header: string;
+    headerRow: string;
+    headerMeta: string;
+    headerActions: string;
     titleRow: string;
     icon: string;
     title: string;

@@ -7,6 +7,8 @@ export * from "./badge.variants.js";
 export * from "./breadcrumbs.variants.js";
 export * from "./browser-mockup.variants.js";
 export * from "./button.variants.js";
+export * from "./core/icon.js";
+export * from "./core/builtin-glyphs.js";
 export * from "./calendar.variants.js";
 export * from "./card.variants.js";
 export * from "./carousel.variants.js";
@@ -97,6 +99,7 @@ export * from "./window-mockup.variants.js";
 export * from "./tone.js";
 import { fieldAssociation } from "./core/field.js";
 import { typeRoleMerge, TYPE_ROLE_UTILITIES } from "./type-roles.js";
+import { tv } from "./tv.js";
 export * from "./phone-input.variants.js";
 export * from "./secret-value.variants.js";
 import { tokenColor } from "./core/color-token.js";
@@ -120,5 +123,6 @@ export {
   fieldAssociation,
   ringThickness,
   tokenColor,
+  tv,
   typeRoleMerge
 };

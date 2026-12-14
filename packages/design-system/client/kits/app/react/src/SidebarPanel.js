@@ -1,10 +1,10 @@
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-import { Badge, Button, ScrollArea, StatusIndicator } from "@reddb-io/design-system/base";
+import { Badge, Button, ControlSizeReactContext, ScrollArea, StatusIndicator } from "@reddb-io/design-system/base";
 import { navigationBadge, navigationMarkerLabel } from "../../src/composites/navigation.behavior.js";
 import { sidebarPanel } from "../../src/composites/sidebar-panel.variants.js";
 function SidebarPanel({ title, badge, badgeLabel, badgeTone = "neutral", status, headingLevel = 2, backHref, backLabel = "Back", onDismiss, toolbar, actions, controls, children, footer, className, ...rest }) {
   const styles = sidebarPanel(), Tag = `h${headingLevel}`;
-  return /* @__PURE__ */ jsxs("section", { ...rest, "data-sidebar-panel": true, "aria-label": navigationMarkerLabel({ badge, badgeLabel, status }, title), className: styles.root({ class: className }), children: [
+  return /* @__PURE__ */ jsx(ControlSizeReactContext.Provider, { value: "sm", children: /* @__PURE__ */ jsxs("section", { ...rest, "data-sidebar-panel": true, "aria-label": navigationMarkerLabel({ badge, badgeLabel, status }, title), className: styles.root({ class: className }), children: [
     (toolbar || backHref || onDismiss) && /* @__PURE__ */ jsx("div", { "data-sidebar-panel-toolbar": true, className: styles.toolbar(), children: toolbar ?? /* @__PURE__ */ jsxs(Fragment, { children: [
       backHref ? /* @__PURE__ */ jsx(Button, { href: backHref, variant: "ghost", size: "sm", children: backLabel }) : /* @__PURE__ */ jsx("span", {}),
       onDismiss && /* @__PURE__ */ jsx(Button, { variant: "ghost", size: "sm", "aria-label": `Close ${title}`, onClick: onDismiss, children: "Close" })
@@ -20,7 +20,7 @@ function SidebarPanel({ title, badge, badgeLabel, badgeTone = "neutral", status,
     controls && /* @__PURE__ */ jsx("div", { "data-sidebar-panel-controls": true, className: styles.controls(), children: controls }),
     /* @__PURE__ */ jsx(ScrollArea, { label: `${title} items`, variant: "plain", className: styles.body(), children }),
     footer != null && footer !== false && /* @__PURE__ */ jsx("div", { "data-sidebar-panel-footer": true, className: styles.footer(), children: footer })
-  ] });
+  ] }) });
 }
 export {
   SidebarPanel

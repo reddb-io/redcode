@@ -141,7 +141,7 @@ impl RenderOnce for NavigationMenu {
 pub struct NavigationScope {
     id: ElementId,
     label: SharedString,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl NavigationScope {
@@ -149,7 +149,7 @@ impl NavigationScope {
         Self {
             id: id.into(),
             label: label.into(),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }

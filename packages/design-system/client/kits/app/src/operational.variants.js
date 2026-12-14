@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 import { typeRoleMerge } from "@reddb-io/design-system/base/recipes";
 const operational = tv({
   slots: {
@@ -11,7 +11,7 @@ const operational = tv({
     header: "flex min-w-0 flex-wrap items-center justify-between gap-[var(--reddb-spatial-gap-sm)]",
     title: "m-0 min-w-0 wrap-break-word text-body font-medium",
     description: "m-0 wrap-break-word text-caption text-ink-muted",
-    reading: "text-body tabular-nums",
+    reading: "text-body numeric",
     row: "flex min-w-0 flex-wrap items-baseline justify-between gap-[var(--reddb-spatial-gap-md)]",
     list: "m-0 grid list-none gap-[var(--reddb-spatial-gap-md)] p-0",
     actions: "flex flex-wrap items-center gap-[var(--reddb-spatial-gap-sm)]"

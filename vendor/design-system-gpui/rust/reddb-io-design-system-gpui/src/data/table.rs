@@ -1,5 +1,8 @@
 use crate::base::Pagination;
-use crate::table::{GridGesture, GridNavigation, GridPosition, NUMBER_WIDTH, TableDividers, min_cell_width};
+use crate::table::{
+    GridGesture, GridNavigation, GridPosition, NUMBER_WIDTH, RowHoverListener, TableDividers,
+    min_cell_width,
+};
 use crate::{Appearance, Table, TableCell, TableError, TextRole};
 use gpui_kit::{
     App, Div, ElementId, FocusHandle, InteractiveElement, ParentElement, ScrollHandle,
@@ -183,7 +186,10 @@ pub struct DataTable {
     search: String,
     column_order: Vec<usize>,
     visible_columns: Vec<usize>,
-    visible_rows: Vec<usize>,
+    // Event handlers share a projection until the next sort, filter or page change.
+    visible_rows: Rc<Vec<usize>>,
+    row_hover: Option<RowHoverListener>,
+    inspected_row: Option<usize>,
     sort: Option<(usize, SortDirection)>,
     group_by: Option<usize>,
     cursor: Option<GridPosition>,
@@ -233,7 +239,9 @@ impl DataTable {
             visible_columns: (0..columns.len()).collect(),
             columns,
             rows,
-            visible_rows: Vec::new(),
+            visible_rows: Rc::default(),
+            row_hover: None,
+            inspected_row: None,
             sort: None,
             group_by: None,
             cursor: None,
@@ -505,6 +513,7 @@ impl DataTable {
         if self.server_total.is_some() {
             self.rows.clear();
             self.selected_row = None;
+            self.inspected_row = None;
         }
         self.rebuild();
         self.vertical.scroll_to_item_strict(0, ScrollStrategy::Top);
@@ -593,6 +602,22 @@ impl DataTable {
         ))
     }
 
+    /// Report pointer entry and exit by source row, regardless of visual order or page.
+    /// This does not activate a row, select it or change the keyboard cursor.
+    pub fn on_row_hover(
+        mut self,
+        listener: impl Fn(usize, bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.row_hover = Some(Rc::new(listener));
+        self
+    }
+
+    /// Mirror a transient reading from another view, separately from persistent selection.
+    /// Reapply by stable record identity after replacing the rows.
+    pub fn set_inspected_row(&mut self, row: Option<usize>) {
+        self.inspected_row = row.filter(|&index| index < self.rows.len());
+    }
+
     /// Highlights a source row, preserving its selection through local sorting and paging.
     /// Applications with stable record IDs can reapply selection after replacing rows.
     pub fn set_selected_row(&mut self, row: Option<usize>) {
@@ -608,6 +633,7 @@ impl DataTable {
     pub fn replace_rows(&mut self, rows: Vec<Vec<SharedString>>) -> Result<(), TableError> {
         validate_rows(&self.columns, &rows)?;
         self.selected_row = None;
+        self.inspected_row = None;
         self.rows = rows;
         self.cursor = None;
         self.rebuild();
@@ -705,6 +731,18 @@ impl DataTable {
             a,
             empty.into(),
             Some(GridNavigation {
+                inspected_row: self
+                    .inspected_row
+                    .and_then(|source| self.visible_rows.iter().position(|&row| row == source)),
+                on_row_hover: self.row_hover.as_ref().map(|listener| {
+                    let listener = listener.clone();
+                    let rows = self.visible_rows.clone();
+                    Rc::new(
+                        move |index: usize, over: bool, window: &mut Window, cx: &mut App| {
+                            listener(rows[index], over, window, cx);
+                        },
+                    ) as RowHoverListener
+                }),
                 focus: self.focus.clone(),
                 scroll: self.horizontal.clone(),
                 cursor: Some(self.cursor.unwrap_or(GridPosition {
@@ -755,6 +793,26 @@ impl DataTable {
         self.handle_event(event, a);
         let (row, column) = self.active_cell()?;
         (edit && self.columns[column].editable).then_some(DataTableEdit { row, column })
+    }
+
+    /// Handles navigation and returns the activated source row for a read-only
+    /// table. Paging, sorting and cursor movement alone never activate a row.
+    pub fn handle_event_with_activation(
+        &mut self,
+        event: DataTableEvent,
+        a: &Appearance,
+    ) -> Option<usize> {
+        let activate = match &event.0 {
+            GridGesture::Click(position, 1) => position.row.is_some(),
+            GridGesture::Key(key, _) => matches!(key.as_str(), "enter" | "space"),
+            _ => false,
+        };
+        self.handle_event(event, a);
+        if activate {
+            self.active_cell().map(|(row, _)| row)
+        } else {
+            None
+        }
     }
 
     /// Updates the local view and reveals the newly active cell.
@@ -888,7 +946,7 @@ impl DataTable {
             .cursor
             .and_then(|position| position.row)
             .and_then(|row| self.visible_rows.get(row).copied());
-        self.visible_rows = self
+        let mut visible_rows: Vec<usize> = self
             .rows
             .iter()
             .enumerate()
@@ -912,7 +970,7 @@ impl DataTable {
             && let Some(group_col) = self.group_by
         {
             let rows = &self.rows;
-            self.visible_rows
+            visible_rows
                 .sort_by(|&left, &right| rows[left][group_col].cmp(&rows[right][group_col]));
         }
         if self.server_total.is_none()
@@ -920,7 +978,7 @@ impl DataTable {
         {
             let rows = &self.rows;
             let numeric = self.columns[column].numeric;
-            self.visible_rows.sort_by(|&left, &right| {
+            visible_rows.sort_by(|&left, &right| {
                 let lhs = rows[left][column].as_str();
                 let rhs = rows[right][column].as_str();
                 let order = if numeric {
@@ -935,14 +993,15 @@ impl DataTable {
                 }
             });
         }
-        self.total = self.server_total.unwrap_or(self.visible_rows.len());
+        self.total = self.server_total.unwrap_or(visible_rows.len());
         self.page = self.page.min(self.page_count());
         let offset = (self.page - 1) * self.page_size.unwrap_or(0);
         if self.server_total.is_none()
             && let Some(size) = self.page_size
         {
-            self.visible_rows = self.visible_rows.drain(offset..).take(size).collect();
+            visible_rows = visible_rows.drain(offset..).take(size).collect();
         }
+        self.visible_rows = Rc::new(visible_rows);
         if let Some(cursor) = &mut self.cursor {
             cursor.column = cursor
                 .column

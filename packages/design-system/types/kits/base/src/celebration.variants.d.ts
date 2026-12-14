@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 export declare const celebration: import("tailwind-variants").TVReturnType<{
     tone: {
         neutral: {

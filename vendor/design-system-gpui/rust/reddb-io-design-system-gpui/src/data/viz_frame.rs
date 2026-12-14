@@ -51,7 +51,7 @@ pub struct VizFrame {
     toolbar: Option<AnyElement>,
     legend: Option<AnyElement>,
     footer: Option<AnyElement>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl VizFrame {
@@ -78,7 +78,7 @@ impl VizFrame {
             toolbar: None,
             legend: None,
             footer: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -152,8 +152,8 @@ impl ParentElement for VizFrame {
 }
 
 impl RenderOnce for VizFrame {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let a = &self.appearance;
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let a = &self.appearance.for_app(cx);
         let slots = viz_frame::resolve(SpecProps {
             surface: self.surface,
         });
@@ -414,8 +414,8 @@ impl VizTooltip {
 }
 
 impl RenderOnce for VizTooltip {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let a = &self.appearance;
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let a = &self.appearance.for_app(cx);
         let s = a.spatial();
         let p = a.palette();
         let bg = p.raised.gpui().opacity(0.88);

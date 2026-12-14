@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const mathExpression = tv({
   base: "min-w-0 text-foreground",
   variants: {

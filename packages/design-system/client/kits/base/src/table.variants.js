@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 const table = tv({
   slots: {
@@ -9,16 +9,17 @@ const table = tv({
       "min-w-0 max-w-full overflow-x-auto rounded-md [contain:inline-size]",
       "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
     ].join(" "),
-    table: "w-full min-w-max text-left text-body text-foreground",
+    table: "w-full text-left text-body text-foreground",
     caption: [
       "caption-top px-[var(--reddb-spatial-inset-md)]",
       "pb-[var(--reddb-spatial-inset-sm)] text-left font-medium text-foreground"
     ].join(" "),
-    header: "sticky top-0 z-[var(--reddb-layer-raised)] border-b border-elevation-sunken-border bg-elevation-sunken-surface shadow-elevation-sunken",
-    row: "border-b border-muted",
+    header: "sticky top-0 z-[var(--reddb-layer-raised)] border-b border-elevation-sunken-border bg-elevation-sunken-surface/80 backdrop-blur-sm",
+    row: "transition-none",
+    bodyRow: "transition-none hover:bg-state-hover",
     head: [
       "px-[var(--reddb-spatial-inset-md)] py-[var(--reddb-spatial-inset-sm)]",
-      "align-middle font-medium text-foreground"
+      "align-middle text-caption font-medium uppercase tracking-wide text-ink-muted"
     ].join(" "),
     cell: [
       "px-[var(--reddb-spatial-inset-md)] py-[var(--reddb-spatial-inset-sm)]",
@@ -26,11 +27,32 @@ const table = tv({
     ].join(" ")
   },
   variants: {
+    dividers: {
+      none: {
+        header: "border-b border-muted/40 bg-transparent shadow-none",
+        row: "border-0",
+        bodyRow: "border-0",
+        cell: "first:rounded-s-md last:rounded-e-md",
+        table: "border-separate border-spacing-y-0.5"
+      },
+      horizontal: {
+        row: "border-b border-muted/60 last:border-b-0",
+        bodyRow: "border-b border-muted/60 last:border-b-0",
+        table: "border-collapse"
+      },
+      grid: {
+        row: "border-b border-muted/70 last:border-b-0",
+        bodyRow: "border-b border-muted/70 last:border-b-0",
+        head: "border-e border-muted/60 last:border-e-0",
+        cell: "border-e border-muted/60 last:border-e-0",
+        table: "border-collapse"
+      }
+    },
     striped: {
-      true: { table: "[&>tbody>tr:where(:nth-child(even))]:bg-muted/50 [&>tbody>tr:hover]:bg-state-hover" }
+      true: { bodyRow: "even:bg-state-subtle" }
     }
   },
-  defaultVariants: { striped: false }
+  defaultVariants: { dividers: "horizontal", striped: false }
 }, typeRoleMerge);
 export {
   table

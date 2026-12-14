@@ -42,6 +42,91 @@ export class FindInput extends Schema.Class<FindInput>("FileSystem.FindInput")({
   limit: PositiveInt.pipe(optional),
 }) {}
 
+export const EditorSearch = Schema.Struct({
+  kind: Schema.Literals(["files", "text", "symbols", "outline", "problems"]),
+  query: Schema.String,
+  path: Schema.optional(RelativePath),
+}).annotate({ identifier: "FileSystem.EditorSearch" })
+export type EditorSearch = typeof EditorSearch.Type
+
+export const EditorResults = Schema.Struct({
+  status: Schema.Literals(["ready", "unavailable", "no-server"]),
+  items: Schema.Array(
+    Schema.Struct({
+      path: RelativePath,
+      line: PositiveInt,
+      label: Schema.String,
+    }),
+  ),
+  truncated: Schema.Boolean,
+}).annotate({ identifier: "FileSystem.EditorResults" })
+export type EditorResults = typeof EditorResults.Type
+
+export const EditorCheck = Schema.Struct({
+  path: RelativePath,
+  text: Schema.String,
+}).annotate({ identifier: "FileSystem.EditorCheck" })
+export type EditorCheck = typeof EditorCheck.Type
+
+export const EditorDiagnostics = Schema.Struct({
+  status: Schema.Literals(["ready", "unavailable", "no-server"]),
+  items: Schema.Array(
+    Schema.Struct({
+      line: PositiveInt,
+      severity: Schema.Literals(["error", "warning", "info"]),
+      message: Schema.String,
+    }),
+  ),
+  truncated: Schema.Boolean,
+}).annotate({ identifier: "FileSystem.EditorDiagnostics" })
+export type EditorDiagnostics = typeof EditorDiagnostics.Type
+
+// Editor lines are one-based. Columns are zero-based UTF-16 code units.
+export const EditorNavigate = Schema.Struct({
+  path: RelativePath,
+  text: Schema.String,
+  line: PositiveInt,
+  character: NonNegativeInt,
+  operation: Schema.Literals(["definition", "references", "hover", "rename"]),
+  name: Schema.optional(Schema.String),
+}).annotate({ identifier: "FileSystem.EditorNavigate" })
+export type EditorNavigate = typeof EditorNavigate.Type
+
+export const EditorNavigation = Schema.Struct({
+  status: Schema.Literals(["ready", "no-server", "unavailable", "unsupported"]),
+  items: Schema.Array(
+    Schema.Struct({
+      path: RelativePath,
+      line: PositiveInt,
+      character: NonNegativeInt,
+      label: Schema.String,
+    }),
+  ),
+  hover: Schema.String,
+  edits: Schema.Array(
+    Schema.Struct({
+      path: RelativePath,
+      original: Schema.String,
+      text: Schema.String,
+      count: PositiveInt,
+    }),
+  ),
+  truncated: Schema.Boolean,
+}).annotate({ identifier: "FileSystem.EditorNavigation" })
+export type EditorNavigation = typeof EditorNavigation.Type
+
+export const ReviewSave = Schema.Struct({
+  path: RelativePath,
+  original: Schema.String,
+  text: Schema.String,
+}).annotate({ identifier: "FileSystem.ReviewSave" })
+export type ReviewSave = typeof ReviewSave.Type
+
+export const ReviewResult = Schema.Struct({
+  status: Schema.Literals(["saved", "conflict", "unavailable"]),
+}).annotate({ identifier: "FileSystem.ReviewResult" })
+export type ReviewResult = typeof ReviewResult.Type
+
 export interface Write extends Schema.Schema.Type<typeof Write> {}
 export const Write = Schema.Struct({
   path: AbsolutePath,

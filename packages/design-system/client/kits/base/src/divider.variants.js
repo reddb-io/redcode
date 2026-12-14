@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const DIVIDER_ORIENTATIONS = ["horizontal", "vertical"];
 const divider = tv({
   base: "shrink-0 bg-muted",

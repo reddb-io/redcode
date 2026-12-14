@@ -30,6 +30,7 @@ pub struct Meter {
     tone: Tone,
     layout: MeterLayout,
     label_hidden: bool,
+    value_hidden: bool,
     format: Option<Box<dyn Fn(f64) -> SharedString>>,
 }
 
@@ -51,6 +52,7 @@ impl Meter {
             tone: Tone::Neutral,
             layout: MeterLayout::Stacked,
             label_hidden: false,
+            value_hidden: false,
             format: None,
         }
     }
@@ -80,6 +82,14 @@ impl Meter {
         self
     }
 
+    /// Hides the visible formatted reading while keeping `aria-valuetext` intact.
+    /// Pair with `label_hidden(true)` when a composite such as `UsageMeter` renders
+    /// its own header row above the track.
+    pub fn value_hidden(mut self, hidden: bool) -> Self {
+        self.value_hidden = hidden;
+        self
+    }
+
     /// Formats the clamped reading for display and assistive technology.
     pub fn format_value(mut self, format: impl Fn(f64) -> SharedString + 'static) -> Self {
         self.format = Some(Box::new(format));
@@ -89,7 +99,7 @@ impl Meter {
 
 impl RenderOnce for Meter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let appearance = &self.appearance;
+        let appearance = &self.appearance.for_app(cx);
         let spacing = appearance.spacing();
         let palette = appearance.palette();
         let (min, max, value, percent) = normalize(self.min, self.max, self.value);
@@ -99,7 +109,7 @@ impl RenderOnce for Meter {
         );
         let (track, fill) = measure_colors(appearance, self.tone);
         let thickness = spacing.gap();
-        let width = animated_percent(&self.id, percent as f32, window, cx) / 100.;
+        let width = animated_percent(appearance, &self.id, percent as f32, window, cx) / 100.;
         let track = ProgressTrack::new()
             .relative()
             .h(thickness)
@@ -116,28 +126,33 @@ impl RenderOnce for Meter {
                     .rounded(thickness / 2.)
                     .bg(fill),
             );
-        let summary = div()
-            .flex()
-            .items_baseline()
-            .justify_between()
-            .gap(spacing.gap())
-            .font_family(appearance.sans_family())
-            .text_size(label_size(appearance))
-            .children(
-                (!self.label_hidden).then_some(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(palette.ink.gpui())
-                        .child(self.label.clone()),
-                ),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(palette.muted.gpui())
-                    .child(text.clone()),
-            );
+        let show_summary = !self.label_hidden || !self.value_hidden;
+        let summary = show_summary.then(|| {
+            div()
+                .flex()
+                .items_baseline()
+                .justify_between()
+                .gap(spacing.gap())
+                .font_family(appearance.sans_family())
+                .text_size(label_size(appearance))
+                .children(
+                    (!self.label_hidden).then_some(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(palette.ink.gpui())
+                            .child(self.label.clone()),
+                    ),
+                )
+                .children(
+                    (!self.value_hidden).then_some(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(palette.muted.gpui())
+                            .child(text.clone()),
+                    ),
+                )
+        });
         let root = div()
             .id(self.id)
             .test_support()
@@ -158,13 +173,13 @@ impl RenderOnce for Meter {
                     .tokens
                     .choice_spacing(appearance.density())
                     .gap))
-                .child(summary)
+                .children(summary)
                 .child(track.w_full()),
             MeterLayout::Inline => root
                 .items_center()
                 .gap(spacing.gap())
                 .child(track.min_w_0().flex_1())
-                .child(summary.flex_shrink_0()),
+                .children(summary.map(|row| row.flex_shrink_0())),
         }
     }
 }

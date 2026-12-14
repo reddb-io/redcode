@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 import { typeRoleMerge } from "@reddb-io/design-system/base/recipes";
 const virtualList = tv({ slots: {
   root: "relative min-w-0 overflow-auto overscroll-contain rounded-md border border-muted bg-background text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [overflow-anchor:none]",

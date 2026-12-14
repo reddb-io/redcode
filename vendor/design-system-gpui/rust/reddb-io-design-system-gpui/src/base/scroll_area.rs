@@ -34,7 +34,7 @@ pub struct ScrollArea {
     viewport: Size<Pixels>,
     orientation: ScrollAreaOrientation,
     variant: ScrollAreaVariant,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl ScrollArea {
@@ -52,7 +52,7 @@ impl ScrollArea {
             viewport,
             orientation: ScrollAreaOrientation::default(),
             variant: ScrollAreaVariant::default(),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 

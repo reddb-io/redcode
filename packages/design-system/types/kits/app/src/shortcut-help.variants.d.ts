@@ -3,10 +3,10 @@ export declare const shortcutHelp: import("tailwind-variants").TVReturnType<{
         [key: string]: import("tailwind-variants").ClassValue | {
             title?: import("tailwind-variants").ClassValue;
             keys?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             name?: import("tailwind-variants").ClassValue;
             group?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             description?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
         };
@@ -16,10 +16,10 @@ export declare const shortcutHelp: import("tailwind-variants").TVReturnType<{
         [x: string]: import("tailwind-variants").ClassValue | {
             title?: import("tailwind-variants").ClassValue;
             keys?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             name?: import("tailwind-variants").ClassValue;
             group?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             description?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
         };
@@ -38,10 +38,10 @@ export declare const shortcutHelp: import("tailwind-variants").TVReturnType<{
         [key: string]: import("tailwind-variants").ClassValue | {
             title?: import("tailwind-variants").ClassValue;
             keys?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             name?: import("tailwind-variants").ClassValue;
             group?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             description?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
         };

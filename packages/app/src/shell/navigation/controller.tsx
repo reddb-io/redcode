@@ -1,6 +1,7 @@
 import type { SessionInfo } from "@opencode/client/promise"
 import { locationKey } from "@opencode/client/solid"
 import { createMediaQuery } from "@solid-primitives/media"
+import { useQuery } from "@tanstack/solid-query"
 import { createEffect, createMemo, startTransition, untrack } from "solid-js"
 import { createSimpleContext } from "@opencode/ui/context"
 import { sharedState } from "@/runtime/react/state"
@@ -22,6 +23,7 @@ import { useLayout, type LocalProject } from "@/shell/state/layout"
 import { useTabs } from "@/shell/tabs/tabs"
 import { useDirectoryPicker } from "@/workspaces/selection/picker"
 import {
+  agentSessionTrees,
   buildNavigationTree,
   navigationProjectKey,
   navigationSessionOrder,
@@ -30,6 +32,42 @@ import {
   type SessionStatus,
   stepNavigation,
 } from "./model"
+
+// A pending grandchild may be newer than its parent's last entry in the sidebar.
+// Fetch missing links once per batch. A broken chain keeps that directory out of the batch.
+async function archiveGuard(
+  known: SessionInfo[],
+  active: string[],
+  lookup: (sessionID: string) => Promise<SessionInfo>,
+) {
+  const sessions = new Map(known.map((session) => [session.id, session]))
+  const protectedIDs = new Set<string>()
+  const unavailable = new Set<string>()
+  let remaining = 32
+  for (const id of active) {
+    const seen = new Set<string>()
+    const directory = sessions.get(id)?.location.directory
+    let cursor: string | undefined = id
+    while (cursor) {
+      protectedIDs.add(cursor)
+      if (seen.has(cursor)) {
+        if (directory) unavailable.add(directory)
+        break
+      }
+      seen.add(cursor)
+      if (!sessions.has(cursor)) {
+        const session: SessionInfo | undefined = remaining-- > 0 ? await lookup(cursor).catch(() => undefined) : undefined
+        if (!session || session.id !== cursor) {
+          if (directory) unavailable.add(directory)
+          break
+        }
+        sessions.set(cursor, session)
+      }
+      cursor = sessions.get(cursor)?.parentID
+    }
+  }
+  return { protectedIDs, unavailable }
+}
 
 /**
  * The rail and sidemenu's shared state. It lives in the shell, so the tree, the pins and the
@@ -51,6 +89,8 @@ export function createNavigationController() {
   const mobile = createMediaQuery("(max-width: 767px)")
   const store = sharedState({
     query: "",
+    delegates: false,
+    delegateQuery: "",
     showAll: {} as Record<string, boolean>,
     since: {} as Record<string, number>,
     hidden: {} as Record<string, true>,
@@ -112,6 +152,60 @@ export function createNavigationController() {
     )
   })
   const status = (sessionID: string) => statuses().get(sessionID)
+  const familyQuery = useQuery(() => {
+    const context = ctx()
+    return {
+      queryKey: ["agents-sessions", serverKey()],
+      enabled: state().delegates && context?.sdk.connection.status() === "connected",
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        if (!context) return []
+        const page = await context.sdk.api.session.list({ limit: 500, order: "desc", archived: "exclude" }, { signal })
+        return page.data
+      },
+      staleTime: 30_000,
+      retry: false,
+    }
+  })
+  const attention = useQuery(() => {
+    const context = ctx()
+    return {
+      queryKey: ["agents-attention", serverKey()],
+      enabled: state().delegates && context?.sdk.connection.status() === "connected",
+      queryFn: ({ signal }: { signal: AbortSignal }) => context!.sdk.api.server.attention({ signal }),
+      retry: false,
+    }
+  })
+  const delegates = createMemo(() => {
+    const context = ctx()
+    if (!state().delegates || !context) return
+    const sessions = context.data.session
+    const pending = attention.data?.data ?? []
+    const waitingIDs = new Set(pending.map((item) => item.session.id))
+    const known = [...(familyQuery.data ?? []), ...pending.map((item) => item.session), ...sessions.list()]
+    const families = agentSessionTrees(
+      sessions.apply([...new Map(known.map((item) => [item.id, item])).values()]).filter((s) => !s.time.archived),
+    )
+    const words = state().delegateQuery.trim().toLowerCase().split(/\s+/)
+    const rows = families.flatMap(({ root, rows }) => {
+      const matches = rows.filter(({ session }) => {
+        if (!session.parentID) return false
+        const text = [root.title, session.title, session.agent, session.location.directory].join(" ").toLowerCase()
+        return words.every((word) => text.includes(word))
+      })
+      if (!matches.length) return []
+      return root.parentID ? matches : [{ session: root, depth: 0 }, ...matches]
+    })
+    return {
+      loading: familyQuery.isPending,
+      failed: familyQuery.isError,
+      rows: rows.map((row) => {
+        const id = row.session.id
+        const waiting =
+          waitingIDs.has(id) || sessions.permission.list(id)?.length || sessions.form.list(id)?.some(isSessionForm)
+        return { ...row, status: waiting ? "Needs input" : sessions.status(id) === "running" ? "Running" : undefined }
+      }),
+    }
+  })
   // When this client first saw each session running, for the live elapsed time. The server does not
   // publish when an execution started, so one already running when the app loads counts from then.
   createEffect(() => {
@@ -303,6 +397,8 @@ export function createNavigationController() {
     serverKey,
     context: ctx,
     tree,
+    delegates,
+    toggleDelegates: () => store.update({ delegates: !state().delegates, delegateQuery: "" }),
     loading: index.loading,
     current: { session: currentSession, project: currentProject },
     background,
@@ -314,15 +410,20 @@ export function createNavigationController() {
       close: () => (mobile() ? layout.mobileSidebar.hide() : layout.navigation.setOpened(false)),
     },
     filter: {
-      value: () => state().query,
-      set: (value: string) => store.update({ query: value }),
-      clear: () => store.update({ query: "" }),
+      value: () => (state().delegates ? state().delegateQuery : state().query),
+      set: (value: string) => store.update(state().delegates ? { delegateQuery: value } : { query: value }),
+      clear: () => store.update(state().delegates ? { delegateQuery: "" } : { query: "" }),
     },
     section: {
       open: layout.navigation.sectionOpen,
       toggle: layout.navigation.toggleSection,
     },
-    grouping: { set: layout.navigation.setGrouping },
+    grouping: {
+      set: (value: "attention" | "projects") => {
+        store.update({ delegates: false, delegateQuery: "" })
+        layout.navigation.setGrouping(value)
+      },
+    },
     project: {
       expanded: (key: string) => tree().projects.find((project) => project.key === key)?.expanded ?? true,
       toggle: (key: string) => layout.navigation.setExpanded(key, !layout.navigation.expanded(key)),
@@ -374,6 +475,63 @@ export function createNavigationController() {
         const context = ctx()
         if (!context) return
         await context.data.session.archive(sessionID, true)
+      },
+      async archiveSelected(items: { id: string; title: string }[], server: ReturnType<typeof serverKey>) {
+        const context = ctx()
+        const issues: { id: string; issue: string }[] = []
+        if (!context || !server || serverKey() !== server)
+          return items.map(({ id, title }) => ({ id, issue: title + " — server changed" }))
+        // A child without an open tab may have no entry in the local family index.
+        const snapshot = await context.sdk.api.server.attention().catch(() => undefined)
+        const data = context.data.session
+        const known = [...(familyQuery.data ?? []), ...data.list(), ...(snapshot?.data.map((row) => row.session) ?? [])]
+        const { protectedIDs, unavailable } = await archiveGuard(
+          known,
+          [...(snapshot?.data.map((row) => row.session.id) ?? []), ...data.active()],
+          (sessionID) => context.sdk.api.session.get({ sessionID }),
+        )
+        for (const { id, title } of items) {
+          if (serverKey() !== server) {
+            issues.push({ id, issue: title + " — server changed" })
+            continue
+          }
+          const session = index.sessions().find((s) => s.id === id)
+          if (
+            !snapshot ||
+            !session ||
+            unavailable.has(session.location.directory) ||
+            snapshot.unavailable.some((ref) => ref.directory === session.location.directory)
+          ) {
+            issues.push({ id, issue: title + " — could not verify pending requests" })
+            continue
+          }
+          const current = status(id)
+          const waiting =
+            protectedIDs.has(id) ||
+            [id, ...data.family(id)].some(
+              (sid) =>
+                data.permission.list(sid)?.length ||
+                data.form.list(sid)?.some(isSessionForm) ||
+                data.pending.list(sid).some((item) => item.type !== "synthetic"),
+            )
+          if (
+            waiting ||
+            current === "working" ||
+            current === "queued" ||
+            current === "approval" ||
+            current === "input"
+          ) {
+            issues.push({ id, issue: title + " — busy or awaiting input" })
+            continue
+          }
+          const archived = await data.archive(id, true).then(
+            () => true,
+            () => false,
+          )
+          if (!archived) issues.push({ id, issue: title + " — archive failed" })
+          else if (layout.navigation.pinned.has(server, id)) layout.navigation.pinned.toggle({ server, session: id })
+        }
+        return issues
       },
       restore: async (sessionID: string) => {
         const context = ctx()

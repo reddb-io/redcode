@@ -138,11 +138,14 @@ impl RingStream {
 /// data exceeds current bounds, and decays smoothly downward with headroom so
 /// high-frequency charts never jitter vertically.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct YAxisHysteresis {
     current: Option<Domain>,
     /// Extra breathing room added above/below when expanding (e.g. `0.10` = 10%).
+    #[serde(alias = "headroom_ratio")]
     pub headroom_ratio: f64,
     /// Exponential shrink factor per update when data retreats (e.g. `0.08`).
+    #[serde(alias = "decay_rate")]
     pub decay_rate: f64,
     /// Optional hard floor (e.g. `Some(0.0)` for throughput / latency).
     pub floor: Option<f64>,

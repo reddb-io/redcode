@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /** Density-responsive message rhythm around canonical Base media contracts. */
 export declare const chatMessage: import("tailwind-variants").TVReturnType<{
     speaker: {

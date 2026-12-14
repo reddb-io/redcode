@@ -21,7 +21,7 @@ export interface CardProps extends Omit<ComponentPropsWithRef<"div">, "title" | 
     tone?: CardTone;
     /** Density-owned inset applied to every section. Defaults to `md`. */
     padding?: CardPadding;
-    /** Main-axis alignment for footer actions. Defaults to `start`. */
+    /** Main-axis alignment for footer actions. Defaults to `end`. */
     actionsAlign?: CardActionsAlign;
     /** Media/content arrangement. Defaults to `vertical`. */
     orientation?: CardOrientation;
@@ -39,8 +39,10 @@ export interface CardProps extends Omit<ComponentPropsWithRef<"div">, "title" | 
     icon?: IconGlyph;
     /** Supporting line under the title. */
     description?: string;
-    /** Full control over the header. Replaces `icon`, `title`, and `description`. */
+    /** Full control over the header. Replaces `icon`, `title`, `description`, and `headerActions`. */
     header?: ReactNode;
+    /** Optional action controls rendered at the trailing edge of the standard Card header. */
+    headerActions?: ReactNode;
     /** Caller-owned media rendered as a vertical band, horizontal lead, or background. */
     media?: ReactNode;
     /**
@@ -57,4 +59,4 @@ export interface CardProps extends Omit<ComponentPropsWithRef<"div">, "title" | 
     /** The Card body, rendered between the header and the footer. */
     children?: ReactNode;
 }
-export declare function Card({ variant, raised, busy, busyLabel, busyLabelHidden, tone, padding, actionsAlign, orientation, fit, position, ratio, span, title, icon, description, header, media, image, priority, footer, className, children, ...rest }: CardProps): import("react").JSX.Element;
+export declare function Card({ variant, raised, busy, busyLabel, busyLabelHidden, tone, padding, actionsAlign, orientation, fit, position, ratio, span, title, icon, description, header, headerActions, media, image, priority, footer, className, children, ...rest }: CardProps): import("react").JSX.Element;

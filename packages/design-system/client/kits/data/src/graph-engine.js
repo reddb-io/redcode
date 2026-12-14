@@ -2,8 +2,6 @@ import {
   graphOverlays,
   graphPath
 } from "./graph-overlays.js";
-import Graphology from "graphology";
-import Sigma from "sigma";
 import {
   GRAPH_EDGE_COLOR_TOKEN,
   GRAPH_ENGINE_STAGE_PADDING,
@@ -59,11 +57,18 @@ function replaceGraphData(graph, data, colors) {
     edges: data.edges
   };
 }
-function mountGraphEngine(host, initialData, interact, initialOptions = { layout: "stress" }) {
+async function loadGraphEngine() {
+  const [{ default: Graph }, { default: Sigma }] = await Promise.all([
+    import("graphology"),
+    import("sigma")
+  ]);
+  return mountGraphEngine.bind(null, Graph, Sigma);
+}
+function mountGraphEngine(Graph, Sigma, host, initialData, interact, initialOptions = { layout: "stress" }) {
   let colors = resolveColors(host);
   let options = initialOptions;
   let overlays = graphOverlays(initialData, options);
-  const graph = new Graphology({ type: "undirected", multi: true });
+  const graph = new Graph({ type: "undirected", multi: true });
   let data = initialData;
   let focusedNode = null;
   let focusedNodes = /* @__PURE__ */ new Map();
@@ -271,5 +276,5 @@ function mountGraphEngine(host, initialData, interact, initialOptions = { layout
   };
 }
 export {
-  mountGraphEngine
+  loadGraphEngine
 };

@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 import { type Tone } from "./tone";
 /** The tones a StatusIndicator accepts: the shared vocabulary (ADR 0026). */
 export declare const STATUS_INDICATOR_TONES: readonly ["neutral", "info", "success", "warning", "danger"];

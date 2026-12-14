@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { hitArea } from "./hit-area.variants.js";
 const INTERACTIVE = {
   /**

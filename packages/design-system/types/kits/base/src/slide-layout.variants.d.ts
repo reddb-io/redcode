@@ -1,12 +1,12 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 export declare const slideLayout: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
             body?: import("tailwind-variants").ClassValue;
             figure?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
-            columns?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            columns?: import("tailwind-variants").ClassValue;
             column?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
             centred?: import("tailwind-variants").ClassValue;
@@ -23,8 +23,8 @@ export declare const slideLayout: import("tailwind-variants").TVReturnType<{
             body?: import("tailwind-variants").ClassValue;
             figure?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
-            columns?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            columns?: import("tailwind-variants").ClassValue;
             column?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
             centred?: import("tailwind-variants").ClassValue;
@@ -55,8 +55,8 @@ export declare const slideLayout: import("tailwind-variants").TVReturnType<{
             body?: import("tailwind-variants").ClassValue;
             figure?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
-            columns?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            columns?: import("tailwind-variants").ClassValue;
             column?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
             centred?: import("tailwind-variants").ClassValue;

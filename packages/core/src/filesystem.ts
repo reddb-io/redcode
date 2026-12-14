@@ -7,6 +7,8 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Location } from "./location.js"
 import { AbsolutePath, PositiveInt, RelativePath } from "./schema.js"
 import { FileSystemSearch } from "./filesystem/search.js"
+import { FileMutation } from "./file-mutation.js"
+import { saveReview } from "./filesystem/review-save.js"
 import { Entry, FileSystem, FindInput, Write } from "@opencode/schema/filesystem"
 export { Entry, Match, Submatch } from "@opencode/schema/filesystem"
 
@@ -98,6 +100,7 @@ export interface File {
 }
 
 export interface Interface {
+  readonly saveReview: (input: FileSystem.ReviewSave) => Effect.Effect<FileSystem.ReviewResult>
   readonly read: (input: ReadInput) => Effect.Effect<File, NotFoundError>
   /** Fails with `NotFoundError` when the path is missing or is not a directory. */
   readonly list: (input?: ListInput) => Effect.Effect<Entry[], NotFoundError>
@@ -149,6 +152,8 @@ const baseLayer = Layer.effect(
     })
     return Service.of({
       find: search.find,
+      saveReview: (input) =>
+        location.workspaceID ? Effect.succeed({ status: "unavailable" as const }) : saveReview(root, input),
       read: Effect.fn("FileSystem.read")(function* (input) {
         const target = yield* resolve(input.path).pipe(
           Effect.catchReason(
@@ -210,7 +215,7 @@ const baseLayer = Layer.effect(
       // server tmp directory, which the model is already told to prefer and permitted to access.
       write: Effect.fn("FileSystem.write")(function* (input) {
         const target = path.resolve(location.directory, input.path)
-        yield* fs.writeWithDirs(target, input.data).pipe(Effect.orDie)
+        yield* fs.writeWithDirs(target, input.data).pipe(FileMutation.withLock([target]), Effect.orDie)
         return Write.make({ path: AbsolutePath.make(target) })
       }),
     })

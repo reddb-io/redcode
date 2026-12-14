@@ -35,6 +35,9 @@ use gpui_kit::{
 };
 use std::{borrow::Cow, cell::Cell, rc::Rc, sync::Arc};
 
+/// Inline-buffered child list avoiding heap allocation for containers with <= 4 children.
+pub(crate) type Children = smallvec::SmallVec<[AnyElement; 4]>;
+
 const BUNDLED_ICONS: &[(&str, &[u8])] = &[
     ("reddb/icons/check.svg", include_bytes!("../assets/icons/check.svg")),
     ("reddb/icons/chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),
@@ -44,8 +47,11 @@ const BUNDLED_ICONS: &[(&str, &[u8])] = &[
     ("reddb/icons/code.svg", include_bytes!("../assets/icons/code.svg")),
     ("reddb/icons/database.svg", include_bytes!("../assets/icons/database.svg")),
     ("reddb/icons/eye.svg", include_bytes!("../assets/icons/eye.svg")),
+    ("reddb/icons/pencil.svg", include_bytes!("../assets/icons/pencil.svg")),
     ("reddb/icons/play.svg", include_bytes!("../assets/icons/play.svg")),
     ("reddb/icons/plug.svg", include_bytes!("../assets/icons/plug.svg")),
+    ("reddb/icons/trash.svg", include_bytes!("../assets/icons/trash.svg")),
+    ("reddb/icons/x.svg", include_bytes!("../assets/icons/x.svg")),
 ];
 
 /// Zero-allocation static `AssetSource` serving the RedDB Design System's bundled
@@ -176,6 +182,7 @@ pub struct Appearance {
     system: Rc<DesignSystem>,
     density: Density,
     motion: MotionLevel,
+    reduced_motion: bool,
     chrome: Chrome,
     surface: Surface,
     control_size: ControlSize,
@@ -245,7 +252,7 @@ impl Appearance {
     /// Subsequent calls return the existing application appearance.
     pub fn initialize(cx: &mut App, initial_scheme: Scheme) -> Self {
         if let Some(installed) = cx.try_global::<InstalledAppearance>() {
-            return installed.0.clone();
+            return installed.0.for_app(cx);
         }
         Self::install(cx, initial_scheme, DesignSystemBundle::bundled())
             .expect("install embedded RedDB Design System")
@@ -284,6 +291,7 @@ impl Appearance {
             system,
             density: Density::Comfortable,
             motion: MotionLevel::Tactile,
+            reduced_motion: cx.reduce_motion(),
             chrome: Chrome::Default,
             surface: Surface::Base,
             control_size: ControlSize::Md,
@@ -380,29 +388,43 @@ impl Appearance {
         }
     }
 
-    pub fn motion(&self) -> MotionLevel {
-        self.motion
+    /// Refresh the platform preference when rendering a retained appearance.
+    /// Child regions preserve it while keeping their requested motion level.
+    pub fn for_app(&self, cx: &App) -> Self {
+        Self {
+            reduced_motion: cx.reduce_motion(),
+            ..self.clone()
+        }
     }
 
+    pub fn motion(&self) -> MotionLevel {
+        self.motion.resolve(self.reduced_motion)
+    }
+
+    #[inline]
     pub fn motion_spec(&self) -> MotionSpec {
-        self.system.tokens.motion_spec(self.motion)
+        self.system.tokens.motion_spec(self.motion())
     }
 
     /// Compatibility shim preserved from pre-ADR 0061 callers.
     /// Under the unified global contract (ADR 0003, ADR 0061), Density affects spatial roles only.
+    #[inline]
     pub fn with_density_typography(&self) -> Self {
         self.clone()
     }
 
+    #[inline]
     pub fn palette(&self) -> &Palette {
         self.system.tokens.palette(self.scheme())
     }
 
     /// Resolves a categorical series role against this appearance's Color Scheme.
+    #[inline]
     pub fn series_color(&self, role: SeriesRole) -> Color {
         self.system.tokens.series_color(self.scheme(), role)
     }
 
+    #[inline]
     pub fn workspace_colors(&self) -> &WorkspaceColors {
         match self.scheme() {
             Scheme::Light => &self.system.workspace.light,
@@ -410,11 +432,13 @@ impl Appearance {
         }
     }
 
+    #[inline]
     pub fn spacing(&self) -> Spacing {
         self.system.tokens.spacing(self.density)
     }
 
     /// All 20 canonical Density spatial roles, 1:1 with Web CSS (ADR 0061).
+    #[inline]
     pub fn spatial(&self) -> SpatialRoles {
         self.system.tokens.spatial_roles(self.density)
     }
@@ -561,15 +585,25 @@ impl Appearance {
     ) -> Button {
         let palette = self.palette();
         let label = label.into();
-        let size = self.text_size(TextRole::Caption);
+        let s = self.spatial();
+        let height = self.control_height(None);
+        let inset = self.control_inset();
+        let font_size = if self.control_size == ControlSize::Sm {
+            self.text_size(TextRole::Caption)
+        } else {
+            self.system.tokens.typography().label.map_or_else(
+                || self.text_size(TextRole::Body),
+                |sz| px(sz * self.density_type_scale()),
+            )
+        };
         let strong = matches!(
             variant,
             ButtonStyle::Primary | ButtonStyle::Segment { selected: true }
         );
         let motion = self.motion_spec();
         let tactile = motion.press_scale < 0.999;
-        // Supply one content row so GPUI Kit's default label and icon sizing
-        // cannot override the workspace control's typography and geometry.
+        // Supply one content row aligned 1:1 with `base::Button` so GPUI Kit's default
+        // label and icon sizing cannot drift from the Design System geometry.
         let content = div()
             .id("workspace-button-content")
             .test_support()
@@ -577,7 +611,7 @@ impl Appearance {
             .flex()
             .flex_none()
             .items_center()
-            .gap(self.spacing().gap())
+            .gap(s.gap_sm())
             .when(tactile, |row| row.active(|style| style.top(px(1.))))
             .when(matches!(variant, ButtonStyle::Primary), |row| row.w_full())
             .when_some(icon, |row, icon| {
@@ -592,7 +626,7 @@ impl Appearance {
             .child(
                 div()
                     .font_family(self.sans_family())
-                    .text_size(size)
+                    .text_size(font_size)
                     .line_height(self.text_line_height(TextRole::Caption))
                     .font_weight(if strong {
                         FontWeight::MEDIUM
@@ -601,32 +635,34 @@ impl Appearance {
                     })
                     .child(label.clone()),
             );
-        let height = self.spacing().row();
-        let inset = self.control_inset();
         let button = Button::new(id)
             .accessibility_label(label)
             .relative()
             .with_size(Size::Size(height))
             .h(height)
+            .min_w(s.target_min())
             .px(inset)
+            .rounded(self.radius())
             .child(content);
         match variant {
             ButtonStyle::Primary => button
                 .primary()
-                .mt(px(1.))
                 .border_1()
-                .border_color(palette.primary.gpui()),
+                .border_color(palette.primary.gpui())
+                .bg(palette.primary.gpui())
+                .text_color(palette.on_primary.gpui()),
             ButtonStyle::Outline => button
                 .outline()
-                .mt(px(1.))
-                .bg(palette.canvas.gpui())
-                .border_color(self.workspace_colors().edge.gpui()),
+                .border_1()
+                .bg(transparent_black())
+                .border_color(self.workspace_colors().edge.gpui())
+                .text_color(palette.ink.gpui()),
             ButtonStyle::Segment { selected } => button
                 .ghost()
                 .selected(selected)
                 .toggled(selected)
                 .rounded(ButtonRounded::None)
-                .px(inset - self.spacing().gap() / 2.)
+                .px((inset - s.gap_sm()).max(px(4.)))
                 .border_b_2()
                 .border_color(if selected {
                     palette.ink.gpui()

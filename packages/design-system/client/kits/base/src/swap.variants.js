@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const swap = tv({
   base: "inline-grid place-items-center"
 });

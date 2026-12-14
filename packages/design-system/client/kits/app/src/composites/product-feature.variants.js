@@ -1,5 +1,5 @@
 import { mediaObject } from "@reddb-io/design-system/base/recipes";
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const ROOT = mediaObject({ gap: "lg" }).root({
   class: "@container/product-feature w-full flex-wrap gap-[var(--reddb-spatial-layout-gap-md)]"
 });

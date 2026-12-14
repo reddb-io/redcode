@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const SHAPE = {
   text: "h-4 w-full rounded-md",
   rectangle: "min-h-[var(--reddb-spatial-control-height-lg)] w-full rounded-md",
@@ -25,7 +25,7 @@ const skeleton = tv({
   base: "relative min-w-0",
   variants: {
     shape: SHAPE,
-    animated: { true: "motion-safe:animate-pulse motion-reduce:opacity-75", false: "" }
+    animated: { true: "motion-safe:animate-pulse reddb-motion-loop motion-reduce:opacity-75", false: "" }
   },
   compoundVariants: [{ shape: ["text", "rectangle", "circle"], class: "bg-muted" }],
   defaultVariants: { shape: "text", animated: true }

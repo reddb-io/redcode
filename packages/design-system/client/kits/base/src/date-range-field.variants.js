@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { fieldset } from "./fieldset.variants.js";
 const dateRangeField = tv({
   slots: {

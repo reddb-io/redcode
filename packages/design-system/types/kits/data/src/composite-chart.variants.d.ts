@@ -5,8 +5,8 @@ export declare const compositeChart: import("tailwind-variants").TVReturnType<{
             dialog?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
             legend?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             toolbar?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             empty?: import("tailwind-variants").ClassValue;
             panel?: import("tailwind-variants").ClassValue;
             readout?: import("tailwind-variants").ClassValue;
@@ -22,8 +22,8 @@ export declare const compositeChart: import("tailwind-variants").TVReturnType<{
             dialog?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
             legend?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             toolbar?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             empty?: import("tailwind-variants").ClassValue;
             panel?: import("tailwind-variants").ClassValue;
             readout?: import("tailwind-variants").ClassValue;
@@ -52,8 +52,8 @@ export declare const compositeChart: import("tailwind-variants").TVReturnType<{
             dialog?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
             legend?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             toolbar?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             empty?: import("tailwind-variants").ClassValue;
             panel?: import("tailwind-variants").ClassValue;
             readout?: import("tailwind-variants").ClassValue;

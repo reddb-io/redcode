@@ -8,6 +8,7 @@ export declare function createDashboardFilterScope<T>(): {
     useFilters: () => {
         edit: (draft: T) => void;
         apply: (query?: T) => void;
+        refine: (update: (query: T) => T) => void;
         clear: () => void;
         draft: T;
         applied: T;

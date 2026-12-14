@@ -1,10 +1,14 @@
-use super::{Button, ButtonVariant, Date, DateRange, Tone, feedback, label_size, typography::Text};
+use super::{Button, ButtonVariant, Date, DateRange, ToggleGroup, ToggleOption, Tone, feedback, label_size, typography::Text};
 use crate::{Appearance, ControlSize, Density, Scheme, TextRole};
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled, TestSupportExt as _, Window,
-    component::{Sizable as _, Size, input::{Input as KitInput, InputState}},
+    component::{
+        Disableable as _, Icon, Sizable as _, Size,
+        button::{Button as ActionButton, ButtonVariants as _},
+        input::{Input as KitInput, InputState},
+    },
     div, px, relative,
 };
 use std::rc::Rc;
@@ -176,7 +180,7 @@ pub struct Form {
     on_edit: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     on_save: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     on_cancel: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl Form {
@@ -193,7 +197,7 @@ impl Form {
             on_edit: None,
             on_save: None,
             on_cancel: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -262,7 +266,7 @@ impl RenderOnce for Form {
         let border_color = a.palette().border.gpui();
         let row_pad = s.inset_md();
         let total = self.children.len();
-        let rendered_children: Vec<AnyElement> = if dividers {
+        let rendered_children: crate::Children = if dividers {
             self.children
                 .into_iter()
                 .enumerate()
@@ -390,6 +394,8 @@ pub enum InlineEditLayout {
     Row,
 }
 
+type EditHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 /// Confirmation button style while editing (`Text` Save/Cancel or compact `Icons` ✓/×/🗑).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum InlineEditActionStyle {
@@ -413,10 +419,10 @@ pub struct InlineEdit {
     action_style: InlineEditActionStyle,
     clearable: bool,
     editing: bool,
-    on_edit: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
-    on_save: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
-    on_cancel: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
-    on_clear: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_edit: Option<EditHandler>,
+    on_save: Option<EditHandler>,
+    on_cancel: Option<EditHandler>,
+    on_clear: Option<EditHandler>,
     editor: Option<AnyElement>,
 }
 
@@ -533,30 +539,37 @@ impl RenderOnce for InlineEdit {
             if let Some(editor) = self.editor {
                 row = row.child(div().flex_1().min_w_0().child(editor));
             }
-            let save_text = if self.action_style == InlineEditActionStyle::Icons { "✓" } else { "Save" };
-            let cancel_text = if self.action_style == InlineEditActionStyle::Icons { "×" } else { "Cancel" };
-            let clear_text = if self.action_style == InlineEditActionStyle::Icons { "🗑" } else { "Clear" };
-            let mut save = Button::new(a, (self.id.clone(), "save"), save_text)
-                .variant(ButtonVariant::Primary)
-                .size(ControlSize::Sm);
-            if let Some(handler) = self.on_save {
-                save = save.on_click(move |ev, win, cx| handler(ev, win, cx));
-            }
-            let mut cancel = Button::new(a, (self.id.clone(), "cancel"), cancel_text)
-                .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Sm);
-            if let Some(handler) = self.on_cancel {
-                cancel = cancel.on_click(move |ev, win, cx| handler(ev, win, cx));
-            }
-            let mut row = row.child(save).child(cancel);
-            if self.clearable {
-                let mut clear = Button::new(a, (self.id.clone(), "clear"), clear_text)
-                    .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Sm);
-                if let Some(handler) = self.on_clear {
-                    clear = clear.on_click(move |ev, win, cx| handler(ev, win, cx));
+            let action = |part: &'static str, label: &'static str, glyph: &'static str, handler: Option<EditHandler>| {
+                let primary = part == "save";
+                let extent = s.control_height_sm().max(s.target_min());
+                let mut button = ActionButton::new((self.id.clone(), part))
+                    .accessibility_label(format!("{} {}", label, self.label))
+                    .with_size(Size::Size(extent))
+                    .h(extent)
+                    .rounded(a.radius())
+                    .disabled(handler.is_none());
+                button = if primary {
+                    button.primary().bg(palette.primary.gpui()).text_color(palette.on_primary.gpui())
+                } else {
+                    button.ghost().text_color(palette.ink.gpui())
+                };
+                button = if self.action_style == InlineEditActionStyle::Icons {
+                    button.w(extent).px_0().child(
+                        Icon::default().path(glyph).with_size(s.icon_size_sm()),
+                    )
+                } else {
+                    button.px(s.inset_sm()).child(label)
+                };
+                if let Some(handler) = handler {
+                    button = button.on_click(move |ev, win, cx| handler(ev, win, cx));
                 }
-                row = row.child(clear);
+                button
+            };
+            row = row
+                .child(action("save", "Save", "reddb/icons/check.svg", self.on_save))
+                .child(action("cancel", "Cancel", "reddb/icons/x.svg", self.on_cancel));
+            if self.clearable {
+                row = row.child(action("clear", "Clear", "reddb/icons/trash.svg", self.on_clear));
             }
             row
         } else if self.presentation == InlineEditPresentation::Field {
@@ -567,8 +580,8 @@ impl RenderOnce for InlineEdit {
             } else {
                 self.value
             };
+            let accessible = format!("{}\n{}", self.label, display_text);
             let mut trigger = div()
-                .id((self.id.clone(), "trigger"))
                 .w_full()
                 .min_w_0()
                 .flex()
@@ -586,14 +599,6 @@ impl RenderOnce for InlineEdit {
                 });
             if is_empty && has_edit {
                 trigger = trigger.px(s.inset_sm());
-            }
-            if has_edit {
-                trigger = trigger
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover_bg).border_color(border_color));
-            }
-            if let Some(handler) = self.on_edit {
-                trigger = trigger.on_click(move |ev, win, cx| handler(ev, win, cx));
             }
             let mut value_row = div()
                 .flex_1()
@@ -624,13 +629,32 @@ impl RenderOnce for InlineEdit {
             trigger = trigger.child(value_row);
             if has_edit {
                 trigger = trigger.child(
-                    div()
-                        .text_size(a.text_size(TextRole::Caption))
-                        .text_color(muted_fg)
-                        .child("✎"),
+                    Icon::default()
+                        .path("reddb/icons/pencil.svg")
+                        .with_size(s.icon_size_sm())
+                        .text_color(muted_fg),
                 );
             }
-            div().w_full().min_w_0().child(trigger)
+            let content = if let Some(handler) = self.on_edit {
+                let focus = a.workspace_colors().focus.gpui();
+                gpui_kit::base::Button::new((self.id.clone(), "trigger"))
+                    .accessibility_label(accessible)
+                    .w_full()
+                    .min_w_0()
+                    .min_h(a.control_height(None))
+                    .rounded(a.radius())
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black())
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg).border_color(border_color))
+                    .focus_visible(move |style| style.border_color(focus))
+                    .on_click(move |ev, win, cx| handler(ev, win, cx))
+                    .child(trigger)
+                    .into_any_element()
+            } else {
+                trigger.into_any_element()
+            };
+            div().w_full().min_w_0().child(content)
         } else {
             let mut edit = Button::new(a, (self.id.clone(), "edit"), "Edit")
                 .variant(ButtonVariant::Ghost)
@@ -1428,35 +1452,44 @@ impl RenderOnce for AppearanceSwitch {
             .items_center()
             .gap(s.gap_sm());
 
-        for scheme in Scheme::ALL {
-            let mut btn = Button::new(a, (self.id.clone(), scheme.key()), scheme.label())
-                .size(ControlSize::Sm)
-                .variant(if scheme == active_scheme {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                });
-            if let Some(cb) = &self.on_scheme {
-                let cb = cb.clone();
-                btn = btn.on_click(move |_, win, cx| cb(scheme, win, cx));
-            }
-            row = row.child(btn);
+        let mut schemes = ToggleGroup::new(
+            a,
+            (self.id.clone(), "scheme"),
+            "Esquema de cores",
+            Scheme::ALL.map(|scheme| ToggleOption::new(scheme.key(), scheme.label())),
+        )
+        .option_parent(self.id.clone())
+        .size(ControlSize::Sm)
+        .label_hidden(true)
+        .value(active_scheme.key())
+        .disabled(self.on_scheme.is_none());
+        if let Some(change) = self.on_scheme {
+            schemes = schemes.on_change(move |key, window, cx| {
+                if let Some(scheme) = Scheme::ALL.into_iter().find(|s| s.key() == key.as_ref()) {
+                    change(scheme, window, cx);
+                }
+            });
         }
+        row = row.child(schemes);
 
-        if let Some(cb) = self.on_density {
-            for density in Density::ALL {
-                let cb = cb.clone();
-                row = row.child(
-                    Button::new(a, (self.id.clone(), density.key()), density.label())
-                        .size(ControlSize::Sm)
-                        .variant(if density == active_density {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Ghost
-                        })
-                        .on_click(move |_, win, cx| cb(density, win, cx)),
-                );
-            }
+        if let Some(change) = self.on_density {
+            row = row.child(
+                ToggleGroup::new(
+                    a,
+                    (self.id.clone(), "density"),
+                    "Densidade",
+                    Density::ALL.map(|density| ToggleOption::new(density.key(), density.label())),
+                )
+                .option_parent(self.id)
+                .size(ControlSize::Sm)
+                .label_hidden(true)
+                .value(active_density.key())
+                .on_change(move |key, window, cx| {
+                    if let Some(density) = Density::ALL.into_iter().find(|d| d.key() == key.as_ref()) {
+                        change(density, window, cx);
+                    }
+                }),
+            );
         }
         row
     }

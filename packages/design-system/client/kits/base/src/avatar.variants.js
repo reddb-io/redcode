@@ -1,14 +1,14 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 const SIZE = {
   sm: {
-    root: "size-[var(--reddb-spatial-control-height-sm)] text-xs"
+    root: "size-[var(--reddb-spatial-control-height-sm)] text-caption"
   },
   md: {
     root: "size-[var(--reddb-spatial-control-height-md)] text-label"
   },
   lg: {
-    root: "size-[var(--reddb-spatial-control-height-lg)] text-base"
+    root: "size-[var(--reddb-spatial-control-height-lg)] text-body"
   }
 };
 const avatar = tv({

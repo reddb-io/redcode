@@ -13,6 +13,7 @@ import { CHART_PALETTE_10, CHART_PALETTE_40, chartPaletteFor, automaticChartPale
 export * from "./activity-timeline.variants.js";
 export * from "./projection-chart.variants.js";
 export * from "./dashboard-period.variants.js";
+export * from "./viz-frame.variants.js";
 export {
   CHART_PALETTE_10,
   CHART_PALETTE_40,

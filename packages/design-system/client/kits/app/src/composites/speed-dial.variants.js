@@ -1,5 +1,5 @@
 import { popover } from "@reddb-io/design-system/base/recipes";
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const speedDial = tv({
   slots: {
     content: popover({

@@ -1,5 +1,5 @@
 import { TONES, hitArea, typeRoleMerge } from "@reddb-io/design-system/base/recipes";
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const PILL_VARIANTS = ["tinted", "filled", "outline"];
 const PILL_TONES = TONES;
 const APPEARANCE = {

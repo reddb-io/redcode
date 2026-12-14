@@ -1,13 +1,13 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 export declare const calendar: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
             header?: import("tailwind-variants").ClassValue;
-            heading?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             cell?: import("tailwind-variants").ClassValue;
             grid?: import("tailwind-variants").ClassValue;
+            heading?: import("tailwind-variants").ClassValue;
             navigation?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             day?: import("tailwind-variants").ClassValue;
             months?: import("tailwind-variants").ClassValue;
             gridHead?: import("tailwind-variants").ClassValue;
@@ -19,11 +19,11 @@ export declare const calendar: import("tailwind-variants").TVReturnType<{
     [x: string]: {
         [x: string]: import("tailwind-variants").ClassValue | {
             header?: import("tailwind-variants").ClassValue;
-            heading?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             cell?: import("tailwind-variants").ClassValue;
             grid?: import("tailwind-variants").ClassValue;
+            heading?: import("tailwind-variants").ClassValue;
             navigation?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             day?: import("tailwind-variants").ClassValue;
             months?: import("tailwind-variants").ClassValue;
             gridHead?: import("tailwind-variants").ClassValue;
@@ -47,11 +47,11 @@ export declare const calendar: import("tailwind-variants").TVReturnType<{
     [key: string]: {
         [key: string]: import("tailwind-variants").ClassValue | {
             header?: import("tailwind-variants").ClassValue;
-            heading?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             cell?: import("tailwind-variants").ClassValue;
             grid?: import("tailwind-variants").ClassValue;
+            heading?: import("tailwind-variants").ClassValue;
             navigation?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             day?: import("tailwind-variants").ClassValue;
             months?: import("tailwind-variants").ClassValue;
             gridHead?: import("tailwind-variants").ClassValue;

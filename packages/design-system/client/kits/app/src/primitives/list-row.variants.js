@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 import { typeRoleMerge } from "@reddb-io/design-system/base/recipes";
 const SIZE = {
   /** The default: a row you can hit with a thumb. */
@@ -14,7 +14,7 @@ const INTERACTIVE = {
   true: {
     // Hover, pressed, focus and disabled are the quiet-control contract the
     // component wraps an interactive row in (wave 6A).
-    root: "cursor-pointer"
+    root: "cursor-pointer transition-none"
   },
   false: { root: "" }
 };

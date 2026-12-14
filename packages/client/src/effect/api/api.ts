@@ -6925,9 +6925,63 @@ export type FileFindInput = {
 export type FileFindOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<FileSystem.Entry> }
 export type FileFindOperation<E = never> = (input: FileFindInput) => Effect.Effect<FileFindOutput, E>
 
+export type FileEditorSearchInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly kind: "files" | "text" | "symbols" | "outline" | "problems"
+  readonly query: string
+  readonly path?: RelativePath | undefined
+}
+export type FileEditorSearchOutput = { readonly location: Location.PublicRef; readonly data: FileSystem.EditorResults }
+export type FileEditorSearchOperation<E = never> = (
+  input: FileEditorSearchInput,
+) => Effect.Effect<FileEditorSearchOutput, E>
+
+export type FileEditorNavigateInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly path: RelativePath
+  readonly text: string
+  readonly line: number
+  readonly character: number
+  readonly operation: "definition" | "references" | "hover" | "rename"
+  readonly name?: string | undefined
+}
+export type FileEditorNavigateOutput = {
+  readonly location: Location.PublicRef
+  readonly data: FileSystem.EditorNavigation
+}
+export type FileEditorNavigateOperation<E = never> = (
+  input: FileEditorNavigateInput,
+) => Effect.Effect<FileEditorNavigateOutput, E>
+
+export type FileEditorCheckInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly path: RelativePath
+  readonly text: string
+}
+export type FileEditorCheckOutput = {
+  readonly location: Location.PublicRef
+  readonly data: FileSystem.EditorDiagnostics
+}
+export type FileEditorCheckOperation<E = never> = (
+  input: FileEditorCheckInput,
+) => Effect.Effect<FileEditorCheckOutput, E>
+
+export type FileSaveReviewInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly path: RelativePath
+  readonly original: string
+  readonly text: string
+}
+export type FileSaveReviewOutput = { readonly location: Location.PublicRef; readonly data: FileSystem.ReviewResult }
+export type FileSaveReviewOperation<E = never> = (input: FileSaveReviewInput) => Effect.Effect<FileSaveReviewOutput, E>
+
 export interface FileApi<E = never> {
   readonly list: FileListOperation<E>
   readonly find: FileFindOperation<E>
+  readonly editorSearch: FileEditorSearchOperation<E>
+  readonly editorNavigate: FileEditorNavigateOperation<E>
+  readonly editorCheck: FileEditorCheckOperation<E>
+  readonly saveReview: FileSaveReviewOperation<E>
 }
 
 export type CommandListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }

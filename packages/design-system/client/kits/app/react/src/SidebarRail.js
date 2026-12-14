@@ -6,7 +6,7 @@ import { sidebarRailSizing } from "../../src/core/sidebar-rail-sizing.js";
 import { face, nameOf } from "../../src/core/sidebar-rail.js";
 import { navigationBadge, navigationMarkerLabel } from "../../src/composites/navigation.behavior.js";
 import { sidebarRail } from "../../src/composites/sidebar-rail.variants.js";
-function SidebarRail({ label, items, currentId, onSelect, top, bottom, showLabels = false, itemSize, iconSize, itemGap, labelGap, railWidth, railPadding, labelSize, style, className, onKeyDown, onFocus, ...rest }) {
+function SidebarRail({ label, items, currentId, onSelect, top, bottom, showLabels = false, itemSize, itemAspect, iconSize, itemGap, labelGap, railWidth, railPadding, labelSize, style, className, onKeyDown, onFocus, ...rest }) {
   const initial = () => {
     const current = items.findIndex((item) => item.id === currentId && !item.disabled);
     return current >= 0 ? current : Math.max(0, items.findIndex((item) => !item.disabled));
@@ -15,7 +15,7 @@ function SidebarRail({ label, items, currentId, onSelect, top, bottom, showLabel
   useEffect(() => {
     if (!items[focusIndex] || items[focusIndex]?.disabled) setFocusIndex(initial());
   }, [items, focusIndex, currentId]);
-  const sizing = sidebarRailSizing({ itemSize, iconSize, itemGap, labelGap, railWidth, railPadding, labelSize }, showLabels);
+  const sizing = sidebarRailSizing({ itemSize, itemAspect, iconSize, itemGap, labelGap, railWidth, railPadding, labelSize }, showLabels);
   return /* @__PURE__ */ jsxs("nav", { ...rest, style: { ...style, ...sizing.root }, "aria-label": label, "data-sidebar-rail": true, "data-sidebar-rail-labels": showLabels ? "" : void 0, className: styles.root({ class: className }), onKeyDown: (event) => {
     onKeyDown?.(event);
     if (event.defaultPrevented || !(event.target instanceof HTMLElement) || !event.target.dataset.sidebarRailItem) return;
@@ -33,7 +33,7 @@ function SidebarRail({ label, items, currentId, onSelect, top, bottom, showLabel
   }, children: [
     /* @__PURE__ */ jsx("div", { "data-sidebar-rail-region": "top", className: styles.region(), style: sizing.list, children: top }),
     /* @__PURE__ */ jsx("div", { "data-sidebar-rail-region": "middle", className: styles.region({ class: styles.middle() }), children: /* @__PURE__ */ jsx("ul", { "data-sidebar-rail-items": true, className: styles.list(), style: sizing.list, children: items.map((item, index) => {
-      const glyph = item.icon ? /* @__PURE__ */ jsx(Icon, { icon: item.icon, size: "md", "aria-hidden": "true", "data-sidebar-rail-glyph": true, style: sizing.glyph }) : /* @__PURE__ */ jsx("span", { "aria-hidden": "true", "data-sidebar-rail-glyph": true, className: styles.fallback(), style: sizing.label, children: face(item) });
+      const glyph = item.icon ? /* @__PURE__ */ jsx(Icon, { icon: item.icon, size: "lg", "aria-hidden": "true", "data-sidebar-rail-glyph": true, style: sizing.glyph }) : /* @__PURE__ */ jsx("span", { "aria-hidden": "true", "data-sidebar-rail-glyph": true, className: styles.fallback(), style: sizing.label, children: face(item) });
       return /* @__PURE__ */ jsxs("li", { className: "w-full", children: [
         item.separatorBefore && index > 0 && /* @__PURE__ */ jsx(Divider, { "data-sidebar-rail-divider": true, className: styles.divider() }),
         /* @__PURE__ */ jsx(Tooltip, { content: navigationMarkerLabel(item, item.label), disabled: item.disabled, child: ({ props }) => /* @__PURE__ */ jsxs(Button, { ...props, variant: "ghost", href: item.href, "aria-label": navigationMarkerLabel(item, nameOf(item, showLabels)), disabled: item.disabled, tabIndex: !item.disabled && index === focusIndex ? 0 : -1, "aria-pressed": item.href ? void 0 : item.id === currentId, "aria-current": item.href && item.id === currentId ? "page" : void 0, "aria-expanded": item.expanded, "aria-controls": item.controls, "data-sidebar-rail-item": item.id, "data-sidebar-rail-index": index, className: styles.item(), style: { ...props.style, ...sizing.item }, onClick: () => onSelect?.(item.id), children: [

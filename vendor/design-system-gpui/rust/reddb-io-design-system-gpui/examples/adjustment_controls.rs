@@ -1,7 +1,7 @@
 use reddb_design_system_gpui::{
     automation::Runner,
     base::{
-        Appearance, Density, Scheme, Slider, SliderState, ToggleButton, ToggleGroup, ToggleOption,
+        Appearance, AppearanceSwitch, Density, Scheme, Slider, SliderState, ToggleButton, ToggleGroup, ToggleOption,
     },
     gpui::{
         AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
@@ -86,6 +86,27 @@ impl Render for Controls {
                         Slider::new(&self.appearance, "locked", "Somente leitura", &self.locked)
                             .disabled(true),
                     ),
+                )
+                .child(
+                    AppearanceSwitch::new(&self.appearance, "appearance")
+                        .on_scheme({
+                            let owner = cx.weak_entity();
+                            move |scheme, _, cx| {
+                                let _ = owner.update(cx, |view, cx| {
+                                    view.appearance.set_scheme(scheme, cx);
+                                    cx.notify();
+                                });
+                            }
+                        })
+                        .on_density({
+                            let owner = cx.weak_entity();
+                            move |density, _, cx| {
+                                let _ = owner.update(cx, |view, cx| {
+                                    view.appearance = view.appearance.region(Some(density));
+                                    cx.notify();
+                                });
+                            }
+                        }),
                 ),
         )
     }
@@ -237,6 +258,13 @@ mod tests {
                         Err(Error::StaleObservation)
                     );
                     assert_eq!(window.find("pin").checked(), Some(true));
+                    let option = |key: &'static str| (ElementId::from("appearance"), key);
+                    for choice in Scheme::ALL {
+                        assert_eq!(window.find(option(choice.key())).checked(), Some(choice == scheme));
+                    }
+                    for choice in Density::ALL {
+                        assert_eq!(window.find(option(choice.key())).checked(), Some(choice == density));
+                    }
                     let quads = window.painted_quads();
                     let has_fill = |color: Hsla| {
                         quads
@@ -306,6 +334,23 @@ mod tests {
                     assert_eq!(window.find("range").value(), Some("50"));
                 }
             }
+
+            // Each axis has its own keyboard group and retains the other's selection.
+            let option = |key: &'static str| (ElementId::from("appearance"), key);
+            window.click(option("light"), cx);
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).appearance.scheme(), Scheme::Light);
+            assert_eq!(view.read(cx).appearance.density(), Density::Spacious);
+            window.press("right", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(option("dark")).checked(), Some(true));
+            window.click(option("compact"), cx);
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).appearance.density(), Density::Compact);
+            window.press("end", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(option("spacious")).checked(), Some(true));
+            assert_eq!(view.read(cx).appearance.scheme(), Scheme::Dark);
         })
         .unwrap();
     }

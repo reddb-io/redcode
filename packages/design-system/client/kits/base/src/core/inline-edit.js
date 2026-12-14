@@ -1,3 +1,13 @@
+function availableOption(value, options) {
+  return options?.find((option) => option.value === value && !option.disabled);
+}
+function inlineEditDraftError(value, rules) {
+  if (rules.required && inlineEditEmpty(value)) return rules.requiredMessage;
+  if (rules.control === "select" && !inlineEditEmpty(value) && !availableOption(value, rules.options)) {
+    return rules.unavailableMessage || "Option unavailable.";
+  }
+  return rules.validate?.(value) ?? "";
+}
 function createInlineEditSession(value, changed) {
   let state = { draft: value, error: "", saving: false };
   let generation = 0;
@@ -22,7 +32,7 @@ function createInlineEditSession(value, changed) {
     async save(options) {
       if (state.saving) return { status: "busy" };
       const candidate = state.draft;
-      const error = options.required && !candidate.trim() ? options.requiredMessage : options.validate?.(candidate) ?? "";
+      const error = inlineEditDraftError(candidate, options);
       if (error) {
         publish({ ...state, error });
         return { status: "invalid" };
@@ -39,13 +49,36 @@ function createInlineEditSession(value, changed) {
       if (ticket !== generation) return { status: "stale" };
       publish({ ...state, saving: false });
       return { status: "committed", value: candidate };
+    },
+    async clear(options) {
+      if (state.saving) return { status: "busy" };
+      const ticket = ++generation;
+      publish({ ...state, saving: true, error: "" });
+      try {
+        await options.confirm?.("");
+      } catch {
+        if (ticket !== generation) return { status: "stale" };
+        publish({ ...state, saving: false, error: options.saveErrorMessage });
+        return { status: "failed" };
+      }
+      if (ticket !== generation) return { status: "stale" };
+      publish({ draft: "", saving: false, error: "" });
+      return { status: "committed", value: "" };
     }
   };
 }
-function inlineEditReadValue(value, inputType, emptyLabel) {
-  return value ? inputType === "password" ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022" : value : emptyLabel;
+function inlineEditEmpty(value) {
+  return !value.trim();
+}
+function inlineEditReadValue(value, inputType, emptyLabel, options, unavailableMessage) {
+  if (inlineEditEmpty(value)) return emptyLabel;
+  if (inputType === "password") return "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
+  if (options) return availableOption(value, options)?.label ?? (unavailableMessage || "Option unavailable.");
+  return value;
 }
 export {
   createInlineEditSession,
+  inlineEditDraftError,
+  inlineEditEmpty,
   inlineEditReadValue
 };

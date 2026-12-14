@@ -76,6 +76,67 @@ export const FileSystemGroup = HttpApiGroup.make("server.fs")
       ),
   )
   .add(
+    HttpApiEndpoint.post("fs.editorSearch", "/api/experimental/fs/editor-search", {
+      query: LocationQuery,
+      payload: FileSystem.EditorSearch,
+      success: Location.response(FileSystem.EditorResults),
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.fs.editorSearch",
+          summary: "Search saved workspace files and language server results",
+          description: "Return bounded, workspace-relative editor targets with one-based line numbers.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.post("fs.editorNavigate", "/api/experimental/fs/editor-navigate", {
+      query: LocationQuery,
+      payload: FileSystem.EditorNavigate,
+      success: Location.response(FileSystem.EditorNavigation),
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.fs.editorNavigate",
+          summary: "Navigate a symbol or preview a rename in the current editor snapshot",
+          description: "Return workspace targets, plain text documentation or proposed edits without writing files.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.post("fs.editorCheck", "/api/experimental/fs/editor-check", {
+      query: LocationQuery,
+      payload: FileSystem.EditorCheck,
+      success: Location.response(FileSystem.EditorDiagnostics),
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.fs.editorCheck",
+          summary: "Check an in-memory editor snapshot",
+          description: "Return diagnostics for one document without publishing to the agent or saving the file.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.post("fs.saveReview", "/api/experimental/fs/review-save", {
+      query: LocationQuery,
+      payload: FileSystem.ReviewSave,
+      success: Location.response(FileSystem.ReviewResult),
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.fs.saveReview",
+          summary: "Save a review draft",
+          description:
+            "Compare the full original UTF-8 file, including its BOM and line endings, before replacing an existing workspace file with LF-normalized draft text. Returns a conflict if the original has changed.",
+        }),
+      ),
+  )
+  .add(
     HttpApiEndpoint.post("fs.write", "/api/experimental/fs/write", {
       query: WriteQuery,
       payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),

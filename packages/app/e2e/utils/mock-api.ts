@@ -235,6 +235,41 @@ const Group = HttpApiGroup.make("mock")
   )
   .add(HttpApiEndpoint.get("fsFind", "/api/fs/find", { query: Query, success: Json }))
   .add(
+    HttpApiEndpoint.post("fsEditorSearch", "/api/experimental/fs/editor-search", {
+      payload: Schema.Struct({ kind: Schema.String, query: Schema.String, path: Schema.optional(Schema.String) }),
+      success: Json,
+      error: Unsupported,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("fsEditorNavigate", "/api/experimental/fs/editor-navigate", {
+      payload: Schema.Struct({
+        path: Schema.String,
+        text: Schema.String,
+        operation: Schema.Literals(["definition", "references", "hover", "rename"]),
+        name: Schema.optional(Schema.String),
+        line: Schema.Number,
+        character: Schema.Number,
+      }),
+      success: Json,
+      error: Unsupported,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("fsEditorCheck", "/api/experimental/fs/editor-check", {
+      payload: Schema.Struct({ path: Schema.String, text: Schema.String }),
+      success: Json,
+      error: Unsupported,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("fsSaveReview", "/api/experimental/fs/review-save", {
+      payload: Schema.Struct({ path: Schema.String, original: Schema.String, text: Schema.String }),
+      success: Json,
+      error: Unsupported,
+    }),
+  )
+  .add(
     HttpApiEndpoint.post("fsWrite", "/api/experimental/fs/write", {
       payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
       success: Json,

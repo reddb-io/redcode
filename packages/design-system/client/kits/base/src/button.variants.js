@@ -1,11 +1,11 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { QUIET_HOVER, QUIET_OPEN, QUIET_PRESSED } from "./quiet-control.variants.js";
 import { typeRoleMerge } from "./type-roles.js";
 const VARIANT = {
   /** The affirmative action of a view — at most one per view. */
   primary: "reddb-sheen bg-primary text-on-primary",
   /** Everything else that is still an action: outlined, not filled. */
-  secondary: "border-control-edge bg-transparent text-foreground hover:border-foreground",
+  secondary: "reddb-sheen border-control-edge bg-transparent text-foreground hover:border-foreground hover:bg-state-hover",
   /**
    * An action that should not compete for attention. It is the quiet-control
    * contract (quiet-control.variants.ts, wave 6A): transparent at rest, the
@@ -21,9 +21,9 @@ const TONE = {
   danger: ""
 };
 const SIZE = {
-  sm: "min-h-[var(--reddb-spatial-control-height-sm)] px-[var(--reddb-spatial-inset-sm)] text-label",
-  md: "min-h-[var(--reddb-spatial-control-height-md)] px-[var(--reddb-spatial-inset-md)] text-label",
-  lg: "min-h-[var(--reddb-spatial-control-height-lg)] px-[var(--reddb-spatial-inset-lg)] text-base"
+  sm: "min-h-[var(--reddb-spatial-control-height-sm)] px-[var(--reddb-spatial-inset-sm)] text-caption font-medium leading-tight [--reddb-glyph-size:var(--reddb-type-caption-glyph-size)] [--reddb-glyph-gap:var(--reddb-type-caption-glyph-gap)]",
+  md: "min-h-[var(--reddb-spatial-control-height-md)] px-[var(--reddb-spatial-inset-md)] text-label leading-tight",
+  lg: "min-h-[var(--reddb-spatial-control-height-lg)] px-[var(--reddb-spatial-inset-lg)] text-label leading-tight"
 };
 const BLOCK = {
   /** Fills its column — a form's submit, a drawer's confirm, a mobile action. */
@@ -33,8 +33,8 @@ const BLOCK = {
 };
 const button = tv({
   base: [
-    // A glyph beside the label follows the label role (ADR 0054): an
-    // `Icon size="text"` inside takes the pairing's size, and the gap is its gap.
+    // The small size pairs its caption with a caption glyph. Otherwise an
+    // Icon or spinner and its gap follow the label role (ADR 0054).
     "inline-flex items-center justify-center gap-[var(--reddb-glyph-gap)] [--reddb-glyph-size:var(--reddb-type-label-glyph-size)] [--reddb-glyph-gap:var(--reddb-type-label-glyph-gap)]",
     "rounded-md border border-transparent",
     // A label wraps between words, and inside a word only when that word alone
@@ -43,7 +43,7 @@ const button = tv({
     // its longest word, so a row that cannot fit wraps or overflows instead of
     // squeezing every label to a letter. A caller that truncates a label adds
     // `min-w-0` to let the Button shrink (ADR 0052, wave 1).
-    "h-auto max-w-full font-medium leading-tight whitespace-normal wrap-break-word",
+    "h-auto max-w-full font-medium whitespace-normal wrap-break-word",
     // Never narrower than the target floor (ADR 0022): a glyph-only or one-digit
     // Button is as tall as its control height, which a coarse pointer raises to
     // 44px, and its padding alone left it 38px wide.
@@ -51,7 +51,7 @@ const button = tv({
     // Tactile geometric response (ADR 0064): animates transform & shadow on the
     // compositor without ever interpolating colours, preserving AA contrast on
     // immediate state and Color Scheme switches.
-    "motion-safe:transition-[transform,box-shadow] motion-safe:duration-[var(--reddb-motion-press-duration)] motion-safe:ease-[var(--reddb-easing-spring)] motion-safe:hover:translate-y-[var(--reddb-motion-hover-lift)] motion-safe:active:translate-y-0 motion-safe:active:scale-[var(--reddb-motion-press-scale)] motion-reduce:transition-none",
+    "transition-[transform,translate,scale,box-shadow] duration-[var(--reddb-motion-press-duration)] ease-[var(--reddb-easing-spring)] hover:translate-y-[var(--reddb-motion-hover-lift)] active:translate-y-0 active:scale-[var(--reddb-motion-press-scale)]",
     // No colour transition (quiet-control.variants.ts): states and a Color
     // Scheme switch land at full contrast at once.
     // One ink focus ring for every variant and tone (ADR 0023): 2px, offset
@@ -151,7 +151,7 @@ const button = tv({
 }, typeRoleMerge);
 const buttonSpinner = tv({
   slots: {
-    root: "shrink-0 motion-safe:animate-spin motion-reduce:animate-pulse",
+    root: "shrink-0 motion-safe:animate-spin reddb-motion-loop motion-reduce:animate-pulse",
     track: "fill-none stroke-current opacity-25",
     head: "fill-none stroke-current"
   },

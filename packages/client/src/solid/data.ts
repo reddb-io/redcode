@@ -87,6 +87,7 @@ export type CreateDataInput = {
 
 const messageIDFromEvent = (eventID: string) => eventID.replace(/^evt_/, "msg_")
 const messagePageLimit = 20
+const suspendedMessageLimit = 10
 // Trailing window for event bursts that each ask for the same refetch.
 export const settleMs = 150
 
@@ -158,7 +159,8 @@ type Store = {
     active: Record<string, DataSessionStatus>
     waits: Record<string, readonly SessionWait.Info[]>
     message: Record<string, SessionMessageInfo[]>
-    messageCursor: Record<string, string | undefined>
+    // null means the tab dropped part of the newest page. Its old cursor would skip those rows.
+    messageCursor: Record<string, string | null | undefined>
     messageLoading: Record<string, boolean>
     pending: Record<string, SessionInboxInfo[]>
     permission: Record<string, PermissionRequest[]>
@@ -224,6 +226,9 @@ function createSync() {
     },
     has(key: string) {
       return state.has(key)
+    },
+    ready(key: string) {
+      return state.get(key) === true
     },
     pending(key: string) {
       const active = state.get(key)
@@ -428,6 +433,7 @@ export function createData(config: CreateDataInput) {
   // failure does not block the next.
   const sending = new Map<string, Promise<unknown>>()
   const messageLoads = new Map<string, Promise<unknown>>()
+  const suspended = new Set<string>()
   const compacting = new Map<string, { id: string; observed: Set<string>; request: Promise<SessionInboxCompaction> }>()
   onCleanup(() => compacting.clear())
 
@@ -505,15 +511,39 @@ export function createData(config: CreateDataInput) {
     })
   }
 
+  function trimHistory(sessionID: string) {
+    const rows = store.session.message[sessionID]
+    if (!rows || rows.length <= suspendedMessageLimit) return
+    const pending = new Set((store.session.pending[sessionID] ?? []).map((item) => item.id))
+    const local = (item: SessionMessageInfo) => pending.has(item.id) || outbox.has(item.id)
+    let start = rows.length
+    let remaining = suspendedMessageLimit
+    while (start > 0 && remaining > 0) {
+      start--
+      if (!local(rows[start]!)) remaining--
+    }
+    if (start === 0) return
+    const tail = rows.slice(start)
+    if (pending.size || outbox.size) tail.unshift(...rows.slice(0, start).filter(local))
+    if (tail.length === rows.length) return
+    messageIndex.set(sessionID, new Map(tail.map((item, position) => [item.id, position])))
+    // Replace the array itself so the old slots and their reactive indexes can be collected.
+    setStore("session", "message", sessionID, tail)
+    setStore("session", "messageCursor", sessionID, null)
+  }
+
   const message = {
     update(sessionID: string, fn: (messages: SessionMessageInfo[], index: Map<string, number>) => void) {
-      setStore(
-        "session",
-        "message",
-        produce((draft) => {
-          fn((draft[sessionID] ??= []), index(sessionID))
-        }),
-      )
+      batch(() => {
+        setStore(
+          "session",
+          "message",
+          produce((draft) => {
+            fn((draft[sessionID] ??= []), index(sessionID))
+          }),
+        )
+        if (suspended.has(sessionID)) trimHistory(sessionID)
+      })
     },
     append(messages: SessionMessageInfo[], index: Map<string, number>, item: SessionMessageInfo) {
       if (index.has(item.id)) return
@@ -645,6 +675,7 @@ export function createData(config: CreateDataInput) {
   }
 
   function evictSession(sessionID: string, keepPending = false) {
+    suspended.delete(sessionID)
     if (sessionOutbox.has(sessionID)) return
     if (!keepPending) sync.invalidate(`session.pending:${sessionID}`)
     sync.invalidate(`session.message:${sessionID}`)
@@ -677,6 +708,8 @@ export function createData(config: CreateDataInput) {
   }
 
   function removeSession(sessionID: string) {
+    suspended.delete(sessionID)
+    messageLoads.delete(sessionID)
     refreshSpending(sessionID)
     spending.delete(sessionID)
     sync.invalidate(`session.spend:${sessionID}`)
@@ -1875,15 +1908,18 @@ export function createData(config: CreateDataInput) {
       },
       sync(sessionID: string, options?: { children?: boolean }) {
         return sync.run(options?.children ? `session.family:${sessionID}` : `session:${sessionID}`, async () => {
+          // The tab can finish loading its title before it asks for background agent activity.
+          const known = options?.children && sync.ready(`session:${sessionID}`) && store.session.info[sessionID]
           const [info, children] = await Promise.all([
-            api().session.get({ sessionID }),
+            known ? undefined : api().session.get({ sessionID }),
             options?.children
               ? api()
                   .session.list({ parentID: sessionID, order: "desc" })
                   .then((response) => response.data)
               : [],
           ])
-          const sessions = [info, ...children]
+          const sessions = info ? [info, ...children] : children
+          if (!sessions.length) return
           batch(() => {
             setStore(
               "session",
@@ -1903,6 +1939,20 @@ export function createData(config: CreateDataInput) {
         sync.invalidate(`session:${sessionID}`)
       },
       message: {
+        suspend(sessionID: string) {
+          suspended.add(sessionID)
+          messageLoads.delete(sessionID)
+          batch(() => {
+            setStore("session", "messageLoading", sessionID, false)
+            trimHistory(sessionID)
+          })
+        },
+        resume(sessionID: string) {
+          suspended.delete(sessionID)
+        },
+        trimmed(sessionID: string) {
+          return store.session.messageCursor[sessionID] === null
+        },
         list(sessionID: string) {
           return store.session.message[sessionID] ?? []
         },
@@ -1958,6 +2008,7 @@ export function createData(config: CreateDataInput) {
               messageIndex.set(sessionID, new Map(messages.map((message, index) => [message.id, index])))
               setStore("session", "message", sessionID, reconcile(messages))
               setStore("session", "messageCursor", sessionID, response.cursor.next ?? undefined)
+              if (suspended.has(sessionID)) trimHistory(sessionID)
             })
           })
         },
@@ -1994,24 +2045,27 @@ export function createData(config: CreateDataInput) {
             if ((!options?.all && published) || signal?.aborted) return
           }
           const cursor = store.session.messageCursor[sessionID]
-          if (!cursor || signal?.aborted) return
+          if (cursor === undefined || signal?.aborted || suspended.has(sessionID)) return
           setStore("session", "messageLoading", sessionID, true)
-          const request = (async () => {
+          const load = async () => {
             const fetched: SessionMessageInfo[] = []
-            let next: string | undefined = cursor
+            let next = cursor ?? undefined
+            // Replay the newest page on the first upward scroll. Overlap is removed by ID
+            // so a live assistant row wins over an older copy in the HTTP response.
+            const overlap = cursor === null ? (store.session.message[sessionID]?.length ?? 0) : 0
             do {
               const response = await api().message.list(
                 {
                   sessionID,
-                  limit: options?.all ? 200 : messagePageLimit,
-                  cursor: next,
+                  limit: options?.all ? 200 : Math.min(200, messagePageLimit + (next ? 0 : overlap)),
+                  ...(next ? { cursor: next } : { order: "desc" as const }),
                 },
                 { signal },
               )
-              if (signal?.aborted) return
+              if (signal?.aborted || messageLoads.get(sessionID) !== request) return
               fetched.push(...response.data.map(stored))
               next = response.cursor.next ?? undefined
-              if (!options?.all) break
+              if (!options?.all && fetched.length > overlap) break
             } while (next)
             // A jump through history publishes once, not once per page of offscreen messages.
             const existing = store.session.message[sessionID] ?? []
@@ -2024,11 +2078,14 @@ export function createData(config: CreateDataInput) {
               setStore("session", "messageCursor", sessionID, next)
             })
             return true
-          })()
+          }
+          const request: Promise<unknown> = load()
             .catch((error) => {
-              if (!signal?.aborted) throw error
+              if (!signal?.aborted && messageLoads.get(sessionID) === request) throw error
             })
-            .finally(() => setStore("session", "messageLoading", sessionID, false))
+            .finally(() => {
+              if (messageLoads.get(sessionID) === request) setStore("session", "messageLoading", sessionID, false)
+            })
           track(messageLoads, sessionID, request)
           await request
         },

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'"
+    />
+    <title>Editor parity probe</title>
+    <style>
+      body {
+        margin: 0;
+      }
+      .cm-editor {
+        height: 440px;
+      }
+      .cm-scroller {
+        overflow: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <main></main>
+    <script type="module" src="./.out/view.js"></script>
+  </body>
+</html>

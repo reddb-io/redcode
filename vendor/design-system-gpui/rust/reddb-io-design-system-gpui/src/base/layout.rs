@@ -10,7 +10,7 @@ use gpui_kit::{
 pub struct Container {
     appearance: Appearance,
     size: Measure,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl Container {
@@ -18,7 +18,7 @@ impl Container {
         Self {
             appearance: appearance.clone(),
             size: Measure::Content,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -55,7 +55,7 @@ impl RenderOnce for Container {
 pub struct AspectRatio {
     ratio: f32,
     width: Option<f32>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl AspectRatio {
@@ -63,7 +63,7 @@ impl AspectRatio {
         Self {
             ratio: if ratio.is_finite() && ratio > 0. { ratio } else { 16. / 9. },
             width: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -98,7 +98,7 @@ impl RenderOnce for AspectRatio {
 pub struct GridList {
     appearance: Appearance,
     columns: usize,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl GridList {
@@ -106,7 +106,7 @@ impl GridList {
         Self {
             appearance: appearance.clone(),
             columns: 2,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -148,7 +148,7 @@ pub struct List {
     appearance: Appearance,
     id: Option<ElementId>,
     divided: bool,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl List {
@@ -157,7 +157,7 @@ impl List {
             appearance: appearance.clone(),
             id: None,
             divided: false,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -207,14 +207,14 @@ impl RenderOnce for List {
 #[derive(IntoElement)]
 pub struct ListContainer {
     appearance: Appearance,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl ListContainer {
     pub fn new(appearance: &Appearance) -> Self {
         Self {
             appearance: appearance.with_surface(Surface::Raised),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }
@@ -251,7 +251,7 @@ pub struct MediaObject {
     appearance: Appearance,
     media: Option<AnyElement>,
     trailing: Option<AnyElement>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl MediaObject {
@@ -260,7 +260,7 @@ impl MediaObject {
             appearance: appearance.clone(),
             media: None,
             trailing: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 

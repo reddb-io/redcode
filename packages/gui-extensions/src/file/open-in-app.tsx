@@ -10,7 +10,7 @@ import { Tooltip } from "@opencode/ui/tooltip"
 import { createLatest, useExtension, type Context, type OS, type MountedSession, type SessionScreen } from "../sdk"
 import type { OpenApp } from "./apps"
 import { useShared, type OpenRequest } from "./context"
-import { openInAppParentPath } from "./path"
+import { openInAppParentPath, resolveOpenInAppPath } from "./path"
 
 const MAC_OPEN_APPS = [
   { id: "vscode", label: "open.app.vscode", icon: "vscode", openWith: "Visual Studio Code" },
@@ -68,13 +68,20 @@ const showRequestError = (ctx: Context, err: Error | string) => {
   })
 }
 
-export function useOpenInApp(input: { session: MountedSession; path: () => string; request?: OpenRequest }) {
+export function useOpenInApp(input: {
+  session: MountedSession
+  path: () => string
+  request?: OpenRequest
+  file?: () => boolean
+}) {
   const ctx = useExtension()
   const desktop = ctx.desktop
   const shared = useShared()
 
   const os = () => desktop?.os ?? "linux"
-  const apps = createMemo(() => openAppsForOS(os()))
+  const apps = createMemo(() =>
+    openAppsForOS(os()).filter((app) => !input.file?.() || ["vscode", "cursor", "zed", "antigravity"].includes(app.id)),
+  )
   const fileManager = createMemo(() => fileManagerApp(os()))
 
   const checkAppExists = (app: string) => {
@@ -130,7 +137,7 @@ export function useOpenInApp(input: { session: MountedSession; path: () => strin
     shared.app?.set(app)
   }
 
-  const openPath = (app: OpenApp | "finder", target = input.path(), reveal = false) => {
+  const openPath = (app: OpenApp | "finder", target = input.path(), reveal = input.file?.() ?? false) => {
     if (opening() || !canOpen() || !desktop) return
 
     if (!target) return
@@ -186,10 +193,17 @@ export function useOpenInApp(input: { session: MountedSession; path: () => strin
 
 type OpenInAppState = ReturnType<typeof useOpenInApp>
 
-export default function OpenInAppButton(props: { session: MountedSession; screen: SessionScreen }) {
+export default function OpenInAppButton(props: { session: MountedSession; screen: SessionScreen; file?: string }) {
   const ctx = useExtension()
-  const directory = () => props.screen.file.root
-  const state = useOpenInApp({ session: props.session, path: directory, request: useShared().request })
+  const directory = () => resolveOpenInAppPath(props.screen.file.root, props.file ?? "")
+  const state = useOpenInApp({
+    get session() {
+      return props.session
+    },
+    path: directory,
+    file: () => !!props.file,
+    request: useShared().request,
+  })
 
   return (
     <Show when={directory() && state.canOpen()}>

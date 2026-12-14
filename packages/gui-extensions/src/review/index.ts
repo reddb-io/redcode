@@ -10,6 +10,20 @@ const PanelState = Schema.Struct({ expandMode: Schema.Literals(["expand", "colla
 
 const MobileDiff = Schema.Struct({ wrap: Schema.Boolean })
 
+// Separate from layout and server-side session metadata. Only an explicit
+// Keep locally action writes text into this device's extension storage.
+const Recovery = Schema.Struct({
+  files: Schema.Array(
+    Schema.Struct({
+      root: Schema.String,
+      path: Schema.String,
+      id: Schema.String,
+      original: Schema.String,
+      text: Schema.String,
+    }),
+  ),
+})
+
 const SessionState = Schema.Struct({
   mode: Schema.optional(Schema.Literals(["git", "branch", "turn"])),
   file: Schema.optional(Schema.String),
@@ -23,6 +37,7 @@ export default Extension.define({
   // file extension's "Open in" button.
   uses: { tree: FileTree, openIn: OpenInApp },
   stores: {
+    recovery: Store.session(Recovery, { files: [] }),
     diff: Store.global(
       DiffState,
       { diffStyle: "split" },

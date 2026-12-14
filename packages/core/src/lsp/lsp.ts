@@ -39,10 +39,12 @@ export interface Status {
 }
 
 export interface Interface {
+  readonly navigateDraft: (file: string, text: string, query: LSPClient.SymbolQuery) => Effect.Effect<{ value: unknown; version: number } | "no-server" | "unavailable">
   readonly status: () => Effect.Effect<Status[]>
   readonly hasClients: (file: string) => Effect.Effect<boolean>
   readonly touchFile: (file: string, diagnostics?: "document" | "full") => Effect.Effect<void>
   readonly diagnostics: () => Effect.Effect<Record<string, LSPClient.Diagnostic[]>>
+  readonly checkDraft: (file: string, text: string) => Effect.Effect<LSPClient.Diagnostic[] | "no-server" | "unavailable">
   readonly request: (operation: Operation, position: Position, abort?: AbortSignal) => Effect.Effect<unknown[]>
 }
 
@@ -86,6 +88,67 @@ const layer = Layer.effect(
             return result.map((item) => item.id === id ? server : item)
           }, defaults)
     const clients = new Map<string, Promise<LSPClient.Info | undefined>>()
+    // Keep the active editor separate from tool clients. Reuse its process
+    // across typing pauses, without retaining buffers or downloading servers.
+    let editor: { key: string; client: Promise<LSPClient.Info> } | undefined
+    let idle: ReturnType<typeof setTimeout> | undefined
+    const releaseEditor = () => {
+      clearTimeout(idle)
+      const previous = editor
+      editor = undefined
+      return previous?.client.then((client) => client.shutdown()).catch(() => undefined)
+    }
+    const inEditor = <T>(file: string, run: (client: LSPClient.Info, signal: AbortSignal) => Promise<T | undefined>) =>
+      Effect.promise(async (signal): Promise<T | "no-server" | "unavailable"> => {
+        if (!fileInside(location.directory, file)) return "unavailable"
+        for (const info of servers) {
+          if (!backend.matches(info, file)) continue
+          const root = await backend.root(info, file, location.directory, location.project.directory)
+          if (!root || !backend.available(info, root, location.directory, false)) continue
+          if (signal.aborted) return "unavailable"
+          const key = JSON.stringify([info.id, root])
+          if (editor?.key !== key) {
+            void releaseEditor()
+            const client = backend
+              .start(info, root, location.directory, false, (url) => Effect.runPromise(releases.get(url)))
+              .then((server) => {
+                void server.exited.then(() => {
+                  if (editor?.client === client) void releaseEditor()
+                })
+                return backend
+                  .createClient({
+                    serverID: info.id,
+                    server,
+                    root,
+                    directory: location.directory,
+                    draftOnly: true,
+                  })
+                  .catch((error) => {
+                    server.process.kill("SIGTERM")
+                    throw error
+                  })
+              })
+            editor = { key, client }
+          }
+          const current = editor
+          clearTimeout(idle)
+          idle = setTimeout(() => void releaseEditor(), 60_000)
+          idle.unref()
+          try {
+            const client = await current.client
+            if (signal.aborted || current !== editor) return "unavailable"
+            return (await run(client, signal)) ?? "unavailable"
+          } catch {
+            if (editor === current) void releaseEditor()
+            return "unavailable"
+          }
+        }
+        return "no-server"
+      })
+    const checkDraft = (file: string, text: string) =>
+      inEditor(file, (client, signal) => client.checkDraft(file, text, signal))
+    const navigateDraft = (file: string, text: string, query: LSPClient.SymbolQuery) =>
+      inEditor(file, (client, signal) => client.navigateDraft(file, text, query, signal))
     const broken = new Map<string, Status>()
     const failedAt = new Map<string, number>()
     const used = new Map<string, number>()
@@ -115,6 +178,7 @@ const layer = Layer.effect(
       }
     }
     yield* Effect.addFinalizer(() => Effect.promise(async () => {
+      await releaseEditor()
       await Promise.all(active().map(async (item) => (await item)?.shutdown()))
     }))
 
@@ -294,7 +358,7 @@ const layer = Layer.effect(
       }),
     )
 
-    return Service.of({ status, hasClients, touchFile, diagnostics, request })
+    return Service.of({ status, hasClients, touchFile, diagnostics, checkDraft, navigateDraft, request })
   }),
 )
 

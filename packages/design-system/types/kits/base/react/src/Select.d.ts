@@ -2,8 +2,11 @@ import { type ComponentPropsWithRef } from "react";
 import { type SelectSize } from "../../src/select.variants";
 import { type SelectOption } from "../../src/core/choices";
 import type { SearchOptions } from "../../src/core/choice-search";
+import type { SearchSelectContract } from "../../src/core/contracts/searchselect";
 export type { SelectOption } from "../../src/core/choices";
-export interface SelectProps extends Omit<ComponentPropsWithRef<"select">, "value" | "size"> {
+export interface SelectProps extends Omit<ComponentPropsWithRef<"select">, "value" | "size" | "placeholder">, Pick<SearchSelectContract, "searchPlaceholder" | "emptyText"> {
+    /** Hint for the empty trigger. Null uses the empty option label or the default hint. */
+    placeholder?: string | null;
     /** Flat caller-owned options; native children can append options and optgroups. */
     options?: readonly SelectOption[];
     /** Performs an API search. Defaults to local fuzzy matching. */
@@ -19,4 +22,4 @@ export interface SelectProps extends Omit<ComponentPropsWithRef<"select">, "valu
     /** The native `size` attribute: the number of visible rows. */
     htmlSize?: number;
 }
-export declare function Select({ options, searchOptions, value, size, htmlSize, className, children, onChange, onValueChange, ref, ...rest }: SelectProps): import("react").JSX.Element;
+export declare function Select({ options, searchOptions, placeholder, searchPlaceholder, emptyText, value, size, htmlSize, className, children, onChange, onValueChange, ref, ...rest }: SelectProps): import("react").JSX.Element;

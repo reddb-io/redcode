@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { useEffect, useId, useRef, useState } from "react";
-import { Button, Icon, Tabs, useControllableValue } from "@reddb-io/design-system/base";
+import { Button, ControlSizeReactContext, Icon, Tabs, useControllableValue } from "@reddb-io/design-system/base";
 import { clampDeveloperPanelHeight, developerPanelHeightForKey } from "../../src/developer-panel.js";
 import { developerPanelClasses as styles } from "../../src/developer-panel.variants.js";
 function DeveloperPanel(props) {
@@ -47,7 +47,7 @@ function DeveloperPanel(props) {
     /* @__PURE__ */ jsx(Button, { variant: "ghost", size: "md", className: "w-[var(--reddb-spatial-control-height-md)] min-w-[var(--reddb-spatial-control-height-md)] p-0", "aria-label": maximized ? "Restore panel size" : "Maximize panel", title: maximized ? "Restore panel size" : "Maximize panel", onClick: () => setMaximized(!maximized), children: /* @__PURE__ */ jsx(Icon, { icon: maximized ? "restore" : "maximize", size: "md", color: "current", "aria-hidden": "true" }) }),
     /* @__PURE__ */ jsx(Button, { variant: "ghost", size: "lg", className: "w-[var(--reddb-spatial-control-height-lg)] min-w-[var(--reddb-spatial-control-height-lg)] p-0", "aria-label": "Close", title: "Close", onClick: () => setOpen(false), children: /* @__PURE__ */ jsx(Icon, { icon: "x", size: "md", color: "current", "aria-hidden": "true" }) })
   ] });
-  return /* @__PURE__ */ jsxs("section", { ref: root, id: panelId, "aria-label": label, "data-developer-panel": true, "data-maximized": maximized && open, style: !open || resizedHeight === void 0 || maximized ? void 0 : { height: `${resizedHeight}px` }, className: `${styles.root} ${desktopOnly ? "hidden md:flex" : ""} ${contained ? "absolute max-h-full" : "fixed max-h-[100dvh]"} ${open ? maximized ? styles.maximized : styles.expanded : ""} ${className}`, children: [
+  return /* @__PURE__ */ jsx(ControlSizeReactContext.Provider, { value: "sm", children: /* @__PURE__ */ jsxs("section", { ref: root, id: panelId, "aria-label": label, "data-developer-panel": true, "data-maximized": maximized && open, style: !open || resizedHeight === void 0 || maximized ? void 0 : { height: `${resizedHeight}px` }, className: `${styles.root} ${desktopOnly ? "hidden md:flex" : ""} ${contained ? "absolute max-h-full" : "fixed max-h-[100dvh]"} ${open ? maximized ? styles.maximized : styles.expanded : ""} ${className}`, children: [
     open && !maximized && /* @__PURE__ */ jsx("div", { className: styles.resize, role: "separator", tabIndex: 0, "aria-label": "Resize developer panel", "aria-controls": panelId, "aria-orientation": "horizontal", "aria-valuemin": Math.min(160, Math.round(measure.available)), "aria-valuemax": Math.round(measure.available), "aria-valuenow": Math.round(measure.height), onPointerDown: (event) => {
       if (event.button !== 0 || !root.current) return;
       event.preventDefault();
@@ -100,7 +100,7 @@ function DeveloperPanel(props) {
         ] })
       }
     )
-  ] });
+  ] }) });
 }
 var DeveloperPanel_default = DeveloperPanel;
 export {

@@ -7,4 +7,4 @@ export interface LinkProps extends Omit<ComponentPropsWithRef<"a">, "children" |
     /** The link text or content. */
     children?: ReactNode;
 }
-export declare function Link({ href, className, children, ...rest }: LinkProps): import("react").JSX.Element;
+export declare function Link({ href, target, rel, className, children, ...rest }: LinkProps): import("react").JSX.Element;

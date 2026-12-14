@@ -10,4 +10,4 @@ export interface AccordionProps extends AccordionContract {
     /** Additional root classes. */
     className?: string;
 }
-export declare function Accordion({ label, items, value, multiple, disabled, onValueChange, children, className, triggerClass, contentClass }: AccordionProps): import("react").JSX.Element;
+export declare function Accordion({ label, items, value, multiple, disabled, headingLevel, hiddenUntilFound, onValueChange, children, className, triggerClass, contentClass }: AccordionProps): import("react").JSX.Element;

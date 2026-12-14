@@ -73,6 +73,7 @@ impl WorkspaceTabs {
         on_event: impl Fn(WorkspaceTabEvent, &mut Window, &mut App) + 'static,
         cx: &App,
     ) -> AnyElement {
+        let a = &a.for_app(cx);
         self.focus
             .retain(|id, _| items.iter().any(|item| item.id == *id));
         let enabled: Rc<[_]> = items

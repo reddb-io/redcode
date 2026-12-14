@@ -1,4 +1,8 @@
 import { FileSystem } from "@opencode/core/filesystem"
+import { FileMutation } from "@opencode/core/file-mutation"
+import { Bus } from "@opencode/core/bus"
+import { Location } from "@opencode/core/location"
+import path from "node:path"
 import { RelativePath } from "@opencode/core/schema"
 import { FileNotFoundError } from "@opencode/protocol/errors"
 import { Effect, Option, Stream } from "effect"
@@ -7,9 +11,12 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Api } from "../api"
 import { ContentHeaders } from "../content-headers"
 import { response } from "../location"
+import { editorCheck, editorSearch } from "./editor-search"
+import { editorNavigate } from "./editor-navigate"
 
 export const FileSystemHandler = HttpApiBuilder.group(Api, "server.fs", (handlers) =>
   Effect.gen(function* () {
+    const bus = yield* Bus.Service
     return handlers
       .handleRaw("fs.read", (ctx) =>
         Effect.gen(function* () {
@@ -44,6 +51,24 @@ export const FileSystemHandler = HttpApiBuilder.group(Api, "server.fs", (handler
           Effect.gen(function* () {
             const fs = yield* FileSystem.Service
             return yield* fs.find(ctx.query)
+          }),
+        ),
+      )
+      .handle("fs.editorSearch", (ctx) => response(editorSearch(ctx.payload)))
+      .handle("fs.editorCheck", (ctx) => response(editorCheck(ctx.payload)))
+      .handle("fs.editorNavigate", (ctx) => response(editorNavigate(ctx.payload)))
+      .handle("fs.saveReview", (ctx) =>
+        response(
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.Service
+            const location = yield* Location.Service
+            const result = yield* fs.saveReview(ctx.payload)
+            if (result.status === "saved") {
+              yield* FileMutation.publishChanges(bus, [
+                { file: path.resolve(location.directory, ctx.payload.path), event: "change" },
+              ])
+            }
+            return result
           }),
         ),
       )

@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "./tv";
 export declare const DEFAULT_WINDOW_MOCKUP_RATIO: number;
 export declare const windowMockup: import("tailwind-variants").TVReturnType<{
     [key: string]: {

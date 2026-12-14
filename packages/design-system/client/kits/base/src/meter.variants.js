@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 import { TONES } from "./tone.js";
 const MEASURE_TONE_FILL = {
@@ -13,9 +13,9 @@ const meter = tv({
     root: "flex w-full flex-col gap-[var(--reddb-spatial-gap-sm)] text-foreground",
     summary: "flex items-baseline justify-between gap-[var(--reddb-spatial-gap-md)]",
     label: "text-label",
-    value: "text-label font-regular tabular-nums text-ink-muted",
+    value: "text-label font-regular numeric text-ink-muted",
     track: "h-2 w-full overflow-hidden rounded-full bg-muted",
-    indicator: "h-full rounded-full transition-[width] motion-reduce:transition-none"
+    indicator: "h-full rounded-full transition-[width] duration-[var(--reddb-motion-slide-duration)] motion-reduce:transition-none"
   },
   variants: {
     layout: {

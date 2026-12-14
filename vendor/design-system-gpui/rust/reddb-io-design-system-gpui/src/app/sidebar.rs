@@ -81,6 +81,7 @@ impl SidebarRail {
         on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
         cx: &App,
     ) -> AnyElement {
+        let a = &a.for_app(cx);
         let focus = self.focus.prepare(
             items
                 .iter()
@@ -99,18 +100,16 @@ impl SidebarRail {
         let tiny = a.density() == Density::Tiny;
         let compact = a.density() == Density::Compact;
         let focus_color = a.workspace_colors().focus.gpui();
-        let item_inset = if tiny {
-            sp.inset_sm()
-        } else if compact {
+        let item_inset = if tiny || compact {
             sp.gap_sm()
         } else {
             s.gap() / 2.
         };
         let item_outline = px(2.);
         let gutter = item_inset * 2. + px(1.);
-        // In Tiny density, hide text labels and collapse tiles to compact icon-only
-        // controls (full label remains on the tooltip and accessible name).
-        // In Compact density, use sleek tight proportions (~62px rail, ~56×52px tiles,
+        // In Tiny density, keep the same outer rail column width (~48px) while shrinking
+        // horizontal padding (`gap_sm`) so icon-only tiles fill the column cleanly.
+        // In Compact density, use sleek RedCode proportions (~62px rail, ~56×52px tiles,
         // scaled caption label) matching the Web compact rail.
         let label_size = if compact {
             a.text_size(TextRole::Caption) * 0.85
@@ -125,23 +124,24 @@ impl SidebarRail {
         let content_height = label_line_height * 2. + a.text_size(TextRole::Body) + item_inset;
         let labelled_height =
             content_height + (if compact { sp.gap_sm() } else { s.gap() }) * 2. + item_outline * 2.;
-        let compact_tile = sp.control_height_lg().max(sp.target_min());
+        let tiny_tile_w = (sp.control_height_lg() + sp.inset_sm() * 2. - gutter).max(sp.control_height_lg());
+        let tiny_tile_h = (sp.control_height_lg() + sp.gap_lg()).max(sp.target_min());
         let tile_width = if tiny {
-            compact_tile
+            tiny_tile_w
         } else if compact {
             (sp.control_height_md() * 2. + sp.gap_md() - gutter).max(sp.control_height_md() * 1.75)
         } else {
             (self.width - gutter).max(sp.control_height_md() * 2.)
         };
         let tile_height = if tiny {
-            compact_tile
+            tiny_tile_h
         } else if compact {
             (tile_width / 1.08).max(labelled_height)
         } else {
             (tile_width / self.tile_aspect).max(labelled_height)
         };
         let label_width = tile_width - item_inset * 2. - item_outline * 2.;
-        let children: Vec<_> = items
+        let children = items
             .into_iter()
             .map(|item| {
                 let id = item.id;
@@ -149,31 +149,33 @@ impl SidebarRail {
                 let select = on_select.clone();
                 let mut tooltip = item.label.clone();
                 let badge = item.notification.map(|(count, description)| {
-                    let visible = if count > 99 {
-                        "99+".to_owned()
+                    let visible: SharedString = if count > 99 {
+                        SharedString::new_static("99+")
                     } else {
-                        count.to_string()
+                        count.to_string().into()
                     };
                     let detail = if description.is_empty() {
                         format!("{count} notifications")
                     } else {
                         description.to_string()
                     };
-                    tooltip = if detail.contains(&visible) {
+                    tooltip = if detail.contains(visible.as_ref()) {
                         format!("{}, {detail}", item.label).into()
                     } else {
                         format!("{}, {visible} ({detail})", item.label).into()
                     };
-                    let height = a.text_line_height(TextRole::Caption);
-                    let inset = item_inset / 2. - item_outline;
+                    let badge_font = a.text_size(TextRole::Caption) * 0.82;
+                    let height = (badge_font * 1.35).max(px(14.));
+                    let offset = if tiny { px(-2.) } else { px(2.) };
                     div()
                         .id(("rail-badge", id))
                         .test_support()
                         .absolute()
-                        .top(inset)
-                        .inset_e(inset, cx)
+                        .top(offset)
+                        .inset_e(offset, cx)
                         .h(height)
                         .min_w(height)
+                        .px(px(4.))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -181,6 +183,8 @@ impl SidebarRail {
                         .bg(p.ink.gpui())
                         .child(
                             a.text(TextRole::Caption)
+                                .text_size(badge_font)
+                                .line_height(badge_font)
                                 .text_color(p.canvas.gpui())
                                 .child(visible),
                         )
@@ -257,8 +261,7 @@ impl SidebarRail {
                                 select(id, window, cx);
                             })
                     })
-            })
-            .collect();
+            });
         div()
             .id(self.id.clone())
             .test_support()
@@ -277,6 +280,7 @@ impl SidebarRail {
             .border_color(p.border.gpui())
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
+            .children(children)
             .on_key_down(move |event, window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space")
                     && let Some(id) = focus.focused_id(window)
@@ -291,7 +295,6 @@ impl SidebarRail {
                     scroll.scroll_to_item(index);
                 }
             })
-            .children(children)
             .into_any_element()
     }
 }
@@ -342,8 +345,30 @@ impl SidebarPanel {
         self
     }
 
+    /// Builds panel controls with compact `ControlSize::Sm` chrome sizing, matching Web `SidebarPanel`.
+    pub fn controls_with<E: IntoElement>(
+        mut self,
+        a: &Appearance,
+        build: impl FnOnce(&Appearance) -> E,
+    ) -> Self {
+        let chrome = a.with_control_size(crate::ControlSize::Sm);
+        self.controls = Some(build(&chrome).into_any_element());
+        self
+    }
+
     pub fn footer(mut self, content: impl IntoElement) -> Self {
         self.footer = Some(content.into_any_element());
+        self
+    }
+
+    /// Builds footer controls with compact `ControlSize::Sm` chrome sizing, matching Web `SidebarPanel`.
+    pub fn footer_with<E: IntoElement>(
+        mut self,
+        a: &Appearance,
+        build: impl FnOnce(&Appearance) -> E,
+    ) -> Self {
+        let chrome = a.with_control_size(crate::ControlSize::Sm);
+        self.footer = Some(build(&chrome).into_any_element());
         self
     }
 

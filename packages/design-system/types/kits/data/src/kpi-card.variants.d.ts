@@ -1,11 +1,19 @@
 import { type Tone } from "@reddb-io/design-system/base/recipes";
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 export declare const kpiCard: import("tailwind-variants").TVReturnType<{
-    trend: {
-        true: {
+    layout: {
+        default: {};
+        compact: {
             root: string;
+            value: string;
+            label: string;
+            delta: string;
+            details: string;
             sparkline: string;
         };
+    };
+    trend: {
+        true: {};
     };
     tone: {
         neutral: {
@@ -44,11 +52,19 @@ export declare const kpiCard: import("tailwind-variants").TVReturnType<{
     action: string;
     sparkline: string;
 }, undefined, {
-    trend: {
-        true: {
+    layout: {
+        default: {};
+        compact: {
             root: string;
+            value: string;
+            label: string;
+            delta: string;
+            details: string;
             sparkline: string;
         };
+    };
+    trend: {
+        true: {};
     };
     tone: {
         neutral: {
@@ -87,11 +103,19 @@ export declare const kpiCard: import("tailwind-variants").TVReturnType<{
     action: string;
     sparkline: string;
 }, import("tailwind-variants").TVReturnType<{
-    trend: {
-        true: {
+    layout: {
+        default: {};
+        compact: {
             root: string;
+            value: string;
+            label: string;
+            delta: string;
+            details: string;
             sparkline: string;
         };
+    };
+    trend: {
+        true: {};
     };
     tone: {
         neutral: {

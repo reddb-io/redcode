@@ -20,6 +20,9 @@ const manifest = JSON.parse(readFileSync(join(root, "design-system.manifest.json
   dest: string
 }
 const dest = join(root, manifest.dest)
+const gpuiManifest = join(root, "apps/desktop-gpui/design-system.manifest.json")
+if (existsSync(gpuiManifest) && JSON.parse(readFileSync(gpuiManifest, "utf8")).version !== manifest.version)
+  throw new Error("Pin the same design system release for Electron and GPUI before syncing.")
 
 // Run the pinned producer without moving the adjacent checkout or its active worktrees.
 const pinned = (await Bun.$`git -C ${source} rev-parse ${manifest.version}^{commit}`.text()).trim()
@@ -46,7 +49,6 @@ const env = {
   [`GIT_CONFIG_VALUE_${gitConfigCount}`]: "false",
 }
 await Bun.$`node --import ${loader} ${join(producer.path, "scripts/producer/src/cli.ts")}`.cwd(root).env(env)
-const gpuiManifest = join(root, "apps/desktop-gpui/design-system.manifest.json")
 if (existsSync(gpuiManifest)) {
   await Bun.$`node --import ${loader} ${join(producer.path, "scripts/producer/src/cli.ts")} ${gpuiManifest}`
     .cwd(root)

@@ -19,7 +19,7 @@ struct Dashboard {
 impl Dashboard {
     fn new(appearance: Appearance) -> Self {
         Self {
-            appearance: appearance.with_density_typography(),
+            appearance,
             curve: ChartCurve::default(),
         }
     }
@@ -286,9 +286,7 @@ mod tests {
         });
         app.update_window(handle, |_, window, cx| {
             for scheme in Scheme::ALL {
-                for (density, type_scale) in
-                    Density::ALL.into_iter().zip([0.8125, 0.9375, 1., 1.125])
-                {
+                for density in Density::ALL {
                     view.update(cx, |view, cx| {
                         view.appearance = view.appearance.region(Some(density));
                         view.appearance.set_scheme(scheme, cx);
@@ -297,11 +295,24 @@ mod tests {
                     window.render_frame(cx);
                     let a = &view.read(cx).appearance;
                     let reference = a.region(Some(Density::Comfortable));
-                    for role in [TextRole::Title, TextRole::Heading, TextRole::Caption] {
-                        assert_eq!(a.text_size(role), reference.text_size(role) * type_scale);
-                        let line_difference = a.text_line_height(role)
-                            - reference.text_line_height(role) * type_scale;
-                        assert!(line_difference.as_f32().abs() < 0.001);
+                    // Density changes spatial tokens only (ADRs 0003 and 0061).
+                    assert_eq!(a.density(), density);
+                    if density != Density::Comfortable {
+                        assert_ne!(a.spacing().row(), reference.spacing().row());
+                    }
+                    assert_eq!(a.radius(), reference.radius());
+                    let legacy = a.with_density_typography();
+                    for role in [
+                        TextRole::Title,
+                        TextRole::Heading,
+                        TextRole::Body,
+                        TextRole::Caption,
+                        TextRole::Code,
+                    ] {
+                        assert_eq!(a.text_size(role), reference.text_size(role));
+                        assert_eq!(a.text_line_height(role), reference.text_line_height(role));
+                        assert_eq!(legacy.text_size(role), a.text_size(role));
+                        assert_eq!(legacy.text_line_height(role), a.text_line_height(role));
                     }
                     let cards =
                         ["requests", "latency", "error-rate"].map(|id| window.find(id).bounds());

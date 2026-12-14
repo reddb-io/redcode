@@ -2,10 +2,15 @@ use serde::{Deserialize, Serialize};
 
 /// Axis-aligned world-space bounding box.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Bounds {
+    #[serde(alias = "min_x")]
     pub min_x: f64,
+    #[serde(alias = "min_y")]
     pub min_y: f64,
+    #[serde(alias = "max_x")]
     pub max_x: f64,
+    #[serde(alias = "max_y")]
     pub max_y: f64,
 }
 
@@ -88,10 +93,13 @@ impl Viewport {
 
 /// Smart clamped anchor coordinates for a floating translucent chart tooltip.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TooltipPlacement {
     pub left: f64,
     pub top: f64,
+    #[serde(alias = "flip_x")]
     pub flip_x: bool,
+    #[serde(alias = "flip_y")]
     pub flip_y: bool,
 }
 

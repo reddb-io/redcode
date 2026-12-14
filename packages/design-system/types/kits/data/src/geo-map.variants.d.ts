@@ -4,9 +4,9 @@ export declare const geoMap: import("tailwind-variants").TVReturnType<{
             title?: import("tailwind-variants").ClassValue;
             data?: import("tailwind-variants").ClassValue;
             svg?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
             row?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             description?: import("tailwind-variants").ClassValue;
         };
     };
@@ -16,9 +16,9 @@ export declare const geoMap: import("tailwind-variants").TVReturnType<{
             title?: import("tailwind-variants").ClassValue;
             data?: import("tailwind-variants").ClassValue;
             svg?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
             row?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             description?: import("tailwind-variants").ClassValue;
         };
     };
@@ -36,9 +36,9 @@ export declare const geoMap: import("tailwind-variants").TVReturnType<{
             title?: import("tailwind-variants").ClassValue;
             data?: import("tailwind-variants").ClassValue;
             svg?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
             row?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             description?: import("tailwind-variants").ClassValue;
         };
     };

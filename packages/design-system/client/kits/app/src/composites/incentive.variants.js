@@ -1,5 +1,5 @@
 import { mediaObject } from "@reddb-io/design-system/base/recipes";
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const ROOT = mediaObject({ align: "start", gap: "md" }).root({
   class: "isolate w-full min-w-0"
 });

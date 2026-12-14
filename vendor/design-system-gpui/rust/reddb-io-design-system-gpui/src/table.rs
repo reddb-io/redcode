@@ -23,7 +23,11 @@ pub(crate) enum GridGesture {
 
 pub(crate) type GridListener = Rc<dyn Fn(GridGesture, &mut Window, &mut App)>;
 
+pub(crate) type RowHoverListener = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
+
 pub(crate) struct GridNavigation {
+    pub inspected_row: Option<usize>,
+    pub on_row_hover: Option<RowHoverListener>,
     pub focus: FocusHandle,
     pub scroll: ScrollHandle,
     pub cursor: Option<GridPosition>,
@@ -309,6 +313,8 @@ impl Table {
         let hover = palette.hover.gpui();
         let selection = palette.selected.gpui();
         let selected_row = self.selected_row;
+        let inspected = navigation.as_ref().and_then(|nav| nav.inspected_row);
+        let row_hover = navigation.as_ref().and_then(|nav| nav.on_row_hover.clone());
         let muted = palette.muted.gpui();
         let row_count = self.rows.len();
         let rows = self.rows.clone();
@@ -347,7 +353,11 @@ impl Table {
                             row.bg(selection).aria_selected(true)
                         })
                         .when(selected_row != Some(index), |row| {
-                            row.hover(|style| style.bg(hover))
+                            row.when(inspected == Some(index), |row| row.bg(hover))
+                                .hover(|style| style.bg(hover))
+                        })
+                        .when_some(row_hover.clone(), |row, listener| {
+                            row.on_hover(move |over, window, cx| listener(index, *over, window, cx))
                         })
                         .children(number_cell.into_iter().chain(data_cells))
                 })

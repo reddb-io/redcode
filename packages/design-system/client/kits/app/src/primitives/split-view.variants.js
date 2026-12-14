@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const ORIENTATION = {
   /** Panes side by side, divided by a vertical rule. */
   // The rule stays 4px; a transparent band around it takes the pointer, so the

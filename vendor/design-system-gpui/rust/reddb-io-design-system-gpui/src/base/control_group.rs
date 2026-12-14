@@ -1,4 +1,4 @@
-use crate::Appearance;
+use crate::{Appearance, specs::control_group as spec};
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
@@ -21,7 +21,7 @@ pub struct ControlGroup {
     label: SharedString,
     vertical: bool,
     align: GroupAlign,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 impl ControlGroup {
     pub fn new(a: &Appearance, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
@@ -31,7 +31,7 @@ impl ControlGroup {
             label: label.into(),
             vertical: false,
             align: GroupAlign::End,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
     /// Aligns the tops of labeled fields so feedback below one control does not shift its peers.
@@ -65,23 +65,28 @@ impl ParentElement for ControlGroup {
 }
 impl RenderOnce for ControlGroup {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let group = div()
+        let slots = spec::resolve(spec::Props {
+            orientation: if self.vertical {
+                spec::Orientation::Vertical
+            } else {
+                spec::Orientation::Horizontal
+            },
+        });
+        let group = slots
+            .root
+            .apply(div(), &self.appearance)
+            .w_full()
             .id(self.id)
             .test_support()
             .role(Role::Group)
-            .aria_label(self.label)
-            .w_full()
-            .min_w_0()
-            .flex()
-            // ADR 0061: matches Web `control-group.variants.ts` (`--reddb-spatial-gap-sm`).
-            .gap(self.appearance.spatial().gap_sm());
+            .aria_label(self.label);
         let group = if self.vertical {
-            group.flex_col()
+            group
         } else {
             match self.align {
-                GroupAlign::Start => group.flex_wrap().items_start(),
-                GroupAlign::Center => group.flex_wrap().items_center(),
-                GroupAlign::End => group.flex_wrap().items_end(),
+                GroupAlign::Start => group.items_start(),
+                GroupAlign::Center => group.items_center(),
+                GroupAlign::End => group.items_end(),
             }
         };
         group.children(self.children)

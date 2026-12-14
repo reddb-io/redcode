@@ -35,6 +35,8 @@ export interface FileTree {
 export const FileTree = Contract.define<FileTree, "file.tree">("file.tree")
 
 export interface OpenInAppProps {
+  /** A validated workspace-relative source file. Omit to open the project directory. */
+  readonly file?: string
   /** The session screen whose workspace opens. */
   readonly screen: SessionScreen
   readonly session: MountedSession

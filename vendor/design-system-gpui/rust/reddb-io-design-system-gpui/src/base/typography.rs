@@ -1,5 +1,8 @@
 use super::label_size;
-use crate::{Appearance, TextRole};
+use crate::{
+    Appearance, TextRole,
+    specs::{heading, text},
+};
 use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -34,7 +37,7 @@ pub struct Heading {
     id: Option<ElementId>,
     text: SharedString,
     level: u8,
-    role: TextRole,
+    role: Option<TextRole>,
     muted: bool,
 }
 
@@ -45,7 +48,7 @@ impl Heading {
             id: None,
             text: text.into(),
             level: 2,
-            role: TextRole::Heading,
+            role: None,
             muted: false,
         }
     }
@@ -61,7 +64,7 @@ impl Heading {
     }
 
     pub fn role(mut self, role: TextRole) -> Self {
-        self.role = role;
+        self.role = Some(role);
         self
     }
 
@@ -69,23 +72,43 @@ impl Heading {
         self.muted = muted;
         self
     }
+
+    fn resolved_role(&self) -> TextRole {
+        self.role.unwrap_or(if self.level == 1 {
+            TextRole::Title
+        } else {
+            TextRole::Heading
+        })
+    }
 }
 
 impl RenderOnce for Heading {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let a = &self.appearance;
-        let color = if self.muted {
-            a.palette().muted
-        } else {
-            a.palette().ink
+        let role = self.resolved_role();
+        let mut el = match role {
+            TextRole::Title | TextRole::Heading => {
+                let visual = if matches!(role, TextRole::Title) {
+                    heading::Role::Title
+                } else {
+                    heading::Role::Heading
+                };
+                heading::resolve(heading::Props { role: visual })
+                    .root
+                    .apply(a.text(role), a)
+            }
+            _ => a.text(role).text_color(a.palette().ink.gpui()),
         };
-        let el = a
-            .text(self.role)
-            .font_family(a.sans_family())
-            .text_color(color.gpui())
-            .child(self.text);
+        if self.muted {
+            el = el.text_color(a.palette().muted.gpui());
+        }
+        let el = el.font_family(a.sans_family()).child(self.text);
         if let Some(id) = self.id {
-            el.id(id).test_support().role(Role::Heading).into_any_element()
+            el.id(id)
+                .test_support()
+                .role(Role::Heading)
+                .aria_level(self.level as usize)
+                .into_any_element()
         } else {
             el.into_any_element()
         }
@@ -99,7 +122,7 @@ pub struct Text {
     id: Option<ElementId>,
     content: SharedString,
     role: TextRole,
-    muted: bool,
+    muted: Option<bool>,
     medium: bool,
 }
 
@@ -110,7 +133,7 @@ impl Text {
             id: None,
             content: content.into(),
             role: TextRole::Body,
-            muted: false,
+            muted: None,
             medium: false,
         }
     }
@@ -126,7 +149,7 @@ impl Text {
     }
 
     pub fn muted(mut self, muted: bool) -> Self {
-        self.muted = muted;
+        self.muted = Some(muted);
         self
     }
 
@@ -134,25 +157,44 @@ impl Text {
         self.medium = medium;
         self
     }
+
+    fn resolved_ink(&self) -> text::Ink {
+        if self.muted.unwrap_or(matches!(self.role, TextRole::Caption)) {
+            text::Ink::Muted
+        } else {
+            text::Ink::Default
+        }
+    }
 }
 
 impl RenderOnce for Text {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let a = &self.appearance;
-        let color = if self.muted {
-            a.palette().muted
-        } else {
-            a.palette().ink
+        let ink = self.resolved_ink();
+        let role = match self.role {
+            TextRole::Body => Some(text::Role::Body),
+            TextRole::Caption => Some(text::Role::Caption),
+            TextRole::Code => Some(text::Role::Code),
+            // Existing native consumers can also request heading typography on body copy.
+            TextRole::Heading | TextRole::Title => None,
         };
-        let mut el = a
-            .text(self.role)
-            .font_family(if matches!(self.role, TextRole::Code) {
-                a.mono_family()
-            } else {
-                a.sans_family()
+        let mut el = if let Some(role) = role {
+            text::resolve(text::Props { ink, role })
+                .root
+                .apply(div(), a)
+        } else {
+            let palette = a.palette();
+            a.text(self.role).text_color(match ink {
+                text::Ink::Muted => palette.muted.gpui(),
+                text::Ink::Default => palette.ink.gpui(),
             })
-            .text_color(color.gpui())
-            .child(self.content);
+        }
+        .font_family(if matches!(self.role, TextRole::Code) {
+            a.mono_family()
+        } else {
+            a.sans_family()
+        })
+        .child(self.content);
         if self.medium {
             el = el.font_weight(FontWeight::MEDIUM);
         }
@@ -248,7 +290,7 @@ impl RenderOnce for Label {
 pub struct Prose {
     appearance: Appearance,
     measure: Measure,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl Prose {
@@ -256,7 +298,7 @@ impl Prose {
         Self {
             appearance: appearance.clone(),
             measure: Measure::Prose,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -300,7 +342,7 @@ pub struct SectionHeading {
     title: SharedString,
     eyebrow: Option<SharedString>,
     description: Option<SharedString>,
-    actions: Vec<AnyElement>,
+    actions: crate::Children,
 }
 
 impl SectionHeading {
@@ -311,7 +353,7 @@ impl SectionHeading {
             title: title.into(),
             eyebrow: None,
             description: None,
-            actions: Vec::new(),
+            actions: crate::Children::new(),
         }
     }
 
@@ -378,5 +420,48 @@ impl RenderOnce for SectionHeading {
         } else {
             row.into_any_element()
         }
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use super::*;
+    use gpui_kit::{HeadlessAppContext, platform};
+    use std::sync::Arc;
+
+    #[test]
+    fn outline_and_caption_defaults_yield_to_explicit_overrides_in_either_order() {
+        let text = platform::current_platform(true).text_system();
+        let mut app = HeadlessAppContext::with_asset_source(text, Arc::new(crate::Assets));
+        app.update(|cx| {
+            let a = Appearance::initialize(cx, crate::Scheme::Light);
+            for level in 1..=6 {
+                let heading = Heading::new(&a, "Title").level(level);
+                assert_eq!(
+                    matches!(heading.resolved_role(), TextRole::Title),
+                    level == 1
+                );
+            }
+            for heading in [
+                Heading::new(&a, "Title").role(TextRole::Heading).level(1),
+                Heading::new(&a, "Title").level(1).role(TextRole::Heading),
+            ] {
+                assert!(matches!(heading.resolved_role(), TextRole::Heading));
+            }
+            let caption = || Text::new(&a, "Caption").role(TextRole::Caption);
+            assert_eq!(caption().resolved_ink(), text::Ink::Muted);
+            assert_eq!(caption().muted(false).resolved_ink(), text::Ink::Default);
+            assert_eq!(
+                Text::new(&a, "Caption")
+                    .muted(false)
+                    .role(TextRole::Caption)
+                    .resolved_ink(),
+                text::Ink::Default
+            );
+            assert_eq!(
+                caption().role(TextRole::Body).resolved_ink(),
+                text::Ink::Default
+            );
+        });
     }
 }

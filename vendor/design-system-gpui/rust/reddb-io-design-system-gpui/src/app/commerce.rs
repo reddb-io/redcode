@@ -1,5 +1,7 @@
 use super::primitives::Pill;
-use crate::base::{Badge, Button, ButtonVariant, Card, Rating, Text, Tone};
+use crate::base::{
+    Badge, Button, ButtonVariant, Card, CollectionFeedback, Rating, Text, Tone,
+};
 use crate::{Appearance, ControlSize, IconName, TextRole};
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement,
@@ -15,7 +17,7 @@ pub struct StoreNavigation {
     id: ElementId,
     brand: SharedString,
     cart_count: usize,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl StoreNavigation {
@@ -29,7 +31,7 @@ impl StoreNavigation {
             id: id.into(),
             brand: brand.into(),
             cart_count: 0,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -141,15 +143,23 @@ impl RenderOnce for CategoryPreview {
 #[derive(IntoElement)]
 pub struct ProductList {
     appearance: Appearance,
-    children: Vec<AnyElement>,
+    feedback: CollectionFeedback,
+    children: crate::Children,
 }
 
 impl ProductList {
     pub fn new(appearance: &Appearance) -> Self {
         Self {
             appearance: appearance.clone(),
-            children: Vec::new(),
+            feedback: CollectionFeedback::ready(),
+            children: crate::Children::new(),
         }
+    }
+
+    /// Binds the collection request state without affecting surrounding controls.
+    pub fn collection(mut self, feedback: CollectionFeedback) -> Self {
+        self.feedback = feedback;
+        self
     }
 }
 
@@ -162,13 +172,16 @@ impl ParentElement for ProductList {
 impl RenderOnce for ProductList {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let s = self.appearance.spatial();
-        div()
+        let count = self.children.len();
+        let grid = div()
             .w_full()
             .flex()
             .flex_row()
             .flex_wrap()
             .gap(s.gap_md())
-            .children(self.children)
+            .children(self.children);
+        self.feedback
+            .body(&self.appearance, count, "No products available.", grid)
     }
 }
 
@@ -608,7 +621,7 @@ pub struct CheckoutForm {
     appearance: Appearance,
     id: ElementId,
     submit_label: SharedString,
-    children: Vec<AnyElement>,
+    children: crate::Children,
     on_submit: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
 }
 
@@ -618,7 +631,7 @@ impl CheckoutForm {
             appearance: appearance.clone(),
             id: id.into(),
             submit_label: "Complete order".into(),
-            children: Vec::new(),
+            children: crate::Children::new(),
             on_submit: None,
         }
     }

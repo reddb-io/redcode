@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const skipLink = tv({
   base: [
     "sr-only focus:not-sr-only",

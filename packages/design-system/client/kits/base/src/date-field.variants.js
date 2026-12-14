@@ -1,10 +1,10 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 import { field } from "./field.variants.js";
 import { input } from "./input.variants.js";
 const segment = [
   input(),
-  "w-[var(--reddb-spatial-control-height-md)] px-0 text-center tabular-nums"
+  "w-[var(--reddb-spatial-control-height-md)] px-0 text-center numeric"
 ].join(" ");
 const dateField = tv({
   slots: {

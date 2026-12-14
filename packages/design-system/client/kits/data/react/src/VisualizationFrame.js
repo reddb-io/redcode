@@ -2,14 +2,18 @@
 import { jsx, jsxs } from "react/jsx-runtime";
 import {
   useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from "react";
-import { visualizationControls } from "../../src/visualization-controls.variants.js";
-import { quietControl } from "@reddb-io/design-system/base";
+import { frameControlClasses as controls } from "../../src/internal/frame-control-classes.js";
+import { quietControlPreset } from "@reddb-io/design-system/base";
 import {
   seriesColor
 } from "../../src/visualization.js";
+import { parseMarkTooltip } from "../../src/core/chart-tooltip.js";
+import { ChartHoverTooltip } from "./ChartHoverTooltip.js";
+import { VisualizationHoverContext } from "./visualization-hover-context.js";
 function VisualizationFrame({
   label,
   description,
@@ -27,8 +31,7 @@ function VisualizationFrame({
   className = "",
   children
 }) {
-  const controls = visualizationControls();
-  const probe = useRef(null), drawing = useRef(null), [box, setBox] = useState({ unit: 0, width: 0, height: 0 }), count = { sm: 6, md: 10, lg: 14 };
+  const probe = useRef(null), stage = useRef(null), drawing = useRef(null), [box, setBox] = useState({ unit: 0, width: 0, height: 0 }), [hoveredMark, setHoveredMark] = useState(null), count = { sm: 6, md: 10, lg: 14 };
   useLayoutEffect(() => {
     const measure = () => {
       const unit = probe.current?.getBoundingClientRect().height ?? 0, rect = drawing.current?.getBoundingClientRect();
@@ -47,6 +50,43 @@ function VisualizationFrame({
     widthUnits === void 0 ? 480 : widthUnits * (box.unit || 32),
     box.width || 800
   ), h = height ?? (box.height || (heightUnits ?? count[size]) * 32);
+  const stageCoords = (event) => {
+    const rect = stage.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+  const hoverContext = useMemo(
+    () => ({
+      hoveredId: hoveredMark?.id ?? null,
+      enter(id, markLabel, event) {
+        const { x, y } = stageCoords(event);
+        setHoveredMark({ id, label: markLabel, x, y });
+      },
+      move(event) {
+        const { x, y } = stageCoords(event);
+        setHoveredMark((prev) => prev ? { ...prev, x, y } : prev);
+      },
+      leave(id) {
+        setHoveredMark((prev) => prev?.id === id ? null : prev);
+      }
+    }),
+    [hoveredMark?.id]
+  );
+  const tooltipPayload = hoveredMark ? (() => {
+    const legendMatch = legend.find((item) => item.id === hoveredMark.id);
+    const rowMatch = rows.find((row) => row.id === hoveredMark.id);
+    const swatch = legendMatch ? seriesColor(legendMatch.series, legendMatch.color) : void 0;
+    const parsed = parseMarkTooltip(hoveredMark.label, legendMatch?.label ?? rowMatch?.label, swatch);
+    const rect = stage.current?.getBoundingClientRect();
+    return {
+      x: hoveredMark.x,
+      y: hoveredMark.y,
+      containerWidth: rect?.width || w,
+      containerHeight: rect?.height || h,
+      title: parsed.title,
+      items: parsed.items
+    };
+  })() : null;
   return /* @__PURE__ */ jsxs(
     "figure",
     {
@@ -62,9 +102,7 @@ function VisualizationFrame({
             "a",
             {
               href: detailHref,
-              className: quietControl({
-                class: "inline-flex min-h-[var(--reddb-spatial-target-min)] items-center text-caption text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-              }),
+              className: `${quietControlPreset("foreground")} inline-flex min-h-[var(--reddb-spatial-target-min)] items-center text-caption underline underline-offset-4`,
               children: "Explore"
             }
           )
@@ -77,26 +115,31 @@ function VisualizationFrame({
             className: "pointer-events-none invisible absolute h-[var(--reddb-spatial-control-height-md)] w-[var(--reddb-spatial-inset-sm)]"
           }
         ),
-        /* @__PURE__ */ jsx(
+        /* @__PURE__ */ jsxs(
           "div",
           {
-            className: "min-w-0 overflow-x-auto",
+            ref: stage,
+            className: "relative min-w-0 overflow-x-auto",
             tabIndex: 0,
             role: "region",
             "aria-label": `${label} visualization`,
-            children: /* @__PURE__ */ jsx(
-              "div",
-              {
-                ref: drawing,
-                className: "min-w-[calc(var(--reddb-spatial-control-height-md)*15)]",
-                style: {
-                  minWidth: widthUnits === void 0 ? void 0 : `calc(var(--reddb-spatial-control-height-md) * ${widthUnits})`,
-                  width: width === void 0 ? void 0 : `${width}px`,
-                  height: height === void 0 ? `calc(var(--reddb-spatial-control-height-md) * ${heightUnits ?? count[size]})` : `${height}px`
-                },
-                children: children({ width: w, height: h, unit: box.unit || 32 })
-              }
-            )
+            onPointerLeave: () => setHoveredMark(null),
+            children: [
+              /* @__PURE__ */ jsx(VisualizationHoverContext.Provider, { value: hoverContext, children: /* @__PURE__ */ jsx(
+                "div",
+                {
+                  ref: drawing,
+                  className: "min-w-[calc(var(--reddb-spatial-control-height-md)*15)]",
+                  style: {
+                    minWidth: widthUnits === void 0 ? void 0 : `calc(var(--reddb-spatial-control-height-md) * ${widthUnits})`,
+                    width: width === void 0 ? void 0 : `${width}px`,
+                    height: height === void 0 ? `calc(var(--reddb-spatial-control-height-md) * ${heightUnits ?? count[size]})` : `${height}px`
+                  },
+                  children: children({ width: w, height: h, unit: box.unit || 32 })
+                }
+              ) }),
+              /* @__PURE__ */ jsx(ChartHoverTooltip, { payload: tooltipPayload })
+            ]
           }
         ),
         legend.length > 0 && /* @__PURE__ */ jsx(
@@ -121,7 +164,7 @@ function VisualizationFrame({
                     "button",
                     {
                       type: "button",
-                      className: quietControl({ class: controls.action({ class: "cursor-pointer" }) }),
+                      className: `${quietControlPreset()} ${controls.action} cursor-pointer`,
                       "aria-pressed": selected === item.id,
                       onClick: () => onSelect(item.id),
                       children: item.label
@@ -134,7 +177,7 @@ function VisualizationFrame({
           }
         ),
         rows.length > 0 ? /* @__PURE__ */ jsxs("details", { className: "text-caption", "data-mark-equivalent": onSelect ? "each" : void 0, children: [
-          /* @__PURE__ */ jsxs("summary", { className: controls.summary({ class: "w-fit cursor-pointer text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" }), children: [
+          /* @__PURE__ */ jsxs("summary", { className: `${controls.summary} w-fit cursor-pointer text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus`, children: [
             "Explore data (",
             rows.length,
             ")"
@@ -185,9 +228,7 @@ function VisualizationFrame({
                               "a",
                               {
                                 href: row.href,
-                                className: quietControl({
-                                  class: controls.action({ class: "underline focus-visible:outline-2 focus-visible:outline-focus" })
-                                }),
+                                className: `${quietControlPreset()} ${controls.action} underline`,
                                 children: row.label
                               }
                             ) : onSelect ? /* @__PURE__ */ jsx(
@@ -197,9 +238,7 @@ function VisualizationFrame({
                                 "data-equivalent-for": row.id,
                                 "aria-pressed": selected === row.id,
                                 onClick: () => onSelect(row.id),
-                                className: quietControl({
-                                  class: controls.action({ class: "cursor-pointer text-start underline focus-visible:outline-2 focus-visible:outline-focus" })
-                                }),
+                                className: `${quietControlPreset()} ${controls.action} cursor-pointer text-start underline`,
                                 children: row.label
                               }
                             ) : row.label,
@@ -207,7 +246,7 @@ function VisualizationFrame({
                           ]
                         }
                       ),
-                      /* @__PURE__ */ jsx("td", { className: "p-[var(--reddb-spatial-inset-sm)] text-end font-mono tabular-nums", children: row.value })
+                      /* @__PURE__ */ jsx("td", { className: "p-[var(--reddb-spatial-inset-sm)] text-end font-code numeric", children: row.value })
                     ]
                   },
                   row.id

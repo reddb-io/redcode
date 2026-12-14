@@ -87,7 +87,7 @@ function BreakdownBar(props) {
                         }
                       ),
                       item.label,
-                      /* @__PURE__ */ jsx("span", { className: "text-ink-muted tabular-nums", children: format(item.value) })
+                      /* @__PURE__ */ jsx("span", { className: "text-ink-muted numeric", children: format(item.value) })
                     ]
                   }
                 ) }, item.id);

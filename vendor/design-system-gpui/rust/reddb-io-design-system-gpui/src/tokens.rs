@@ -59,6 +59,7 @@ impl Density {
 pub struct Color(u32);
 
 impl Color {
+    #[inline]
     pub fn gpui(self) -> Hsla {
         rgba(self.0).into()
     }
@@ -106,7 +107,7 @@ impl SeriesRole {
     ];
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 pub struct Palette {
     pub canvas: Color,
     pub ink: Color,
@@ -142,7 +143,7 @@ pub(crate) struct FeedbackColors {
     pub border: Color,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 pub(crate) struct FeedbackPalette {
     pub info: FeedbackColors,
     pub success: FeedbackColors,
@@ -218,26 +219,26 @@ pub struct SpatialRoles {
 }
 
 impl SpatialRoles {
-    pub fn control_height_sm(self) -> Pixels { px(self.control_height_sm) }
-    pub fn control_height_md(self) -> Pixels { px(self.control_height_md) }
-    pub fn control_height_lg(self) -> Pixels { px(self.control_height_lg) }
-    pub fn gap_sm(self) -> Pixels { px(self.gap_sm) }
-    pub fn gap_md(self) -> Pixels { px(self.gap_md) }
-    pub fn gap_lg(self) -> Pixels { px(self.gap_lg) }
-    pub fn inset_sm(self) -> Pixels { px(self.inset_sm) }
-    pub fn inset_md(self) -> Pixels { px(self.inset_md) }
-    pub fn inset_lg(self) -> Pixels { px(self.inset_lg) }
-    pub fn layout_gap_sm(self) -> Pixels { px(self.layout_gap_sm) }
-    pub fn layout_gap_md(self) -> Pixels { px(self.layout_gap_md) }
-    pub fn layout_gap_lg(self) -> Pixels { px(self.layout_gap_lg) }
-    pub fn section_inset(self) -> Pixels { px(self.section_inset) }
-    pub fn section_gap(self) -> Pixels { px(self.section_gap) }
-    pub fn icon_size_sm(self) -> Pixels { px(self.icon_size_sm) }
-    pub fn icon_size_md(self) -> Pixels { px(self.icon_size_md) }
-    pub fn icon_size_lg(self) -> Pixels { px(self.icon_size_lg) }
-    pub fn target_min(self) -> Pixels { px(self.target_min) }
-    pub fn switch_track_height(self) -> Pixels { px(self.switch_track_height) }
-    pub fn switch_thumb_size(self) -> Pixels { px(self.switch_thumb_size) }
+    #[inline] pub fn control_height_sm(self) -> Pixels { px(self.control_height_sm) }
+    #[inline] pub fn control_height_md(self) -> Pixels { px(self.control_height_md) }
+    #[inline] pub fn control_height_lg(self) -> Pixels { px(self.control_height_lg) }
+    #[inline] pub fn gap_sm(self) -> Pixels { px(self.gap_sm) }
+    #[inline] pub fn gap_md(self) -> Pixels { px(self.gap_md) }
+    #[inline] pub fn gap_lg(self) -> Pixels { px(self.gap_lg) }
+    #[inline] pub fn inset_sm(self) -> Pixels { px(self.inset_sm) }
+    #[inline] pub fn inset_md(self) -> Pixels { px(self.inset_md) }
+    #[inline] pub fn inset_lg(self) -> Pixels { px(self.inset_lg) }
+    #[inline] pub fn layout_gap_sm(self) -> Pixels { px(self.layout_gap_sm) }
+    #[inline] pub fn layout_gap_md(self) -> Pixels { px(self.layout_gap_md) }
+    #[inline] pub fn layout_gap_lg(self) -> Pixels { px(self.layout_gap_lg) }
+    #[inline] pub fn section_inset(self) -> Pixels { px(self.section_inset) }
+    #[inline] pub fn section_gap(self) -> Pixels { px(self.section_gap) }
+    #[inline] pub fn icon_size_sm(self) -> Pixels { px(self.icon_size_sm) }
+    #[inline] pub fn icon_size_md(self) -> Pixels { px(self.icon_size_md) }
+    #[inline] pub fn icon_size_lg(self) -> Pixels { px(self.icon_size_lg) }
+    #[inline] pub fn target_min(self) -> Pixels { px(self.target_min) }
+    #[inline] pub fn switch_track_height(self) -> Pixels { px(self.switch_track_height) }
+    #[inline] pub fn switch_thumb_size(self) -> Pixels { px(self.switch_thumb_size) }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -334,6 +335,11 @@ pub enum MotionLevel {
 
 impl MotionLevel {
     pub const ALL: [Self; 4] = [Self::Calm, Self::Tactile, Self::Expressive, Self::Playful];
+
+    /// Respect the platform preference even for an explicitly scoped level.
+    pub const fn resolve(self, reduced: bool) -> Self {
+        if reduced { Self::Calm } else { self }
+    }
 
     pub fn key(self) -> &'static str {
         match self {
@@ -666,6 +672,23 @@ impl Tokens {
 mod tests {
     use super::*;
     use crate::DesignSystemBundle;
+
+    #[test]
+    fn legacy_motion_defaults_match_the_bundled_specifications() {
+        let tokens = DesignSystemBundle::bundled().tokens;
+        let motion = tokens.motion.as_ref().expect("bundled motion specifications");
+        for level in MotionLevel::ALL {
+            assert_eq!(motion.get(level), MotionSpec::default_for(level), "{level:?}");
+        }
+    }
+
+    #[test]
+    fn reduced_motion_overrides_each_level_without_losing_the_request() {
+        for level in MotionLevel::ALL {
+            assert_eq!(level.resolve(true), MotionLevel::Calm);
+            assert_eq!(level.resolve(false), level);
+        }
+    }
 
     #[test]
     fn exports_both_gpui_themes_with_the_expected_application_palette() {

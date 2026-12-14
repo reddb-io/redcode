@@ -724,3 +724,135 @@ fn field_lists_display_order_and_initial_sort_use_stable_keys() {
         );
     });
 }
+
+#[test]
+fn usage_meter_and_toggle_group_respect_label_hidden_and_control_size() {
+    use reddb_design_system_gpui::{
+        app::UsageMeter,
+        base::{Button, ControlSize, ToggleButton, ToggleGroup, ToggleOption},
+    };
+
+    struct ConsistencySurface {
+        appearance: Appearance,
+    }
+
+    impl Render for ConsistencySurface {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let sm = self.appearance.with_control_size(ControlSize::Sm);
+            let md = &self.appearance;
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    UsageMeter::new(md, "ctx-usage", "Contexto", 64., 128.)
+                        .summary("64k / 128k"),
+                )
+                .child(
+                    div()
+                        .id("sm-bar")
+                        .test_support()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(Button::new(&sm, "sm-btn", "Aplicar"))
+                        .child(ToggleButton::new(&sm, "sm-toggle", "Pin", true))
+                        .child(
+                            div()
+                                .id("hidden-group-wrap")
+                                .test_support()
+                                .child(
+                                    ToggleGroup::new(
+                                        &sm,
+                                        "sm-group-hidden",
+                                        "Modo",
+                                        [
+                                            ToggleOption::new("code", "Code"),
+                                            ToggleOption::new("diff", "Diff"),
+                                        ],
+                                    )
+                                    .value("code")
+                                    .label_hidden(true),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("visible-group-wrap")
+                                .test_support()
+                                .child(
+                                    ToggleGroup::new(
+                                        &sm,
+                                        "sm-group-visible",
+                                        "Visualização",
+                                        [
+                                            ToggleOption::new("list", "Lista"),
+                                            ToggleOption::new("grid", "Grade"),
+                                        ],
+                                    )
+                                    .value("list"),
+                                ),
+                        ),
+                )
+        }
+    }
+
+    let mut app = app();
+    let (handle, view) = app.update(|cx| {
+        let appearance =
+            Appearance::install(cx, Scheme::Light, DesignSystemBundle::bundled()).unwrap();
+        gpui_kit::open_window(options(), cx, |_, cx| {
+            cx.new(|_| ConsistencySurface { appearance })
+        })
+        .unwrap()
+    });
+
+    app.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let appearance = &view.read(cx).appearance;
+        let sm = appearance.with_control_size(ControlSize::Sm);
+        let sm_h = sm.control_height(None);
+        let md_h = appearance.control_height(None);
+        assert!(sm_h < md_h, "expected Sm control height ({sm_h:?}) < Md ({md_h:?})");
+
+        // (1) UsageMeter delegates track-only Meter: height == spacing.gap(),
+        // preserving Role::Meter and accessible label/value with zero duplicated header.
+        let meter = window.find("ctx-usage");
+        assert_eq!(meter.role(), Some(Role::Meter));
+        assert_eq!(meter.label(), Some("Contexto"));
+        assert_eq!(meter.bounds().size.height, appearance.spacing().gap());
+
+        // (2) ToggleGroup::label_hidden(true) omits the visible legend wrapper while keeping
+        // the accessible group name, so its total height matches the control bar height.
+        let hidden_wrap = window.find("hidden-group-wrap");
+        let visible_wrap = window.find("visible-group-wrap");
+        assert_eq!(hidden_wrap.bounds().size.height, sm_h);
+        assert!(
+            visible_wrap.bounds().size.height > sm_h,
+            "expected ToggleGroup with visible legend to be taller than bar height"
+        );
+
+        // (3) Button, ToggleButton, and ToggleGroup all share identical Sm height on the same bar
+        // (group segments sit inside the 1px top/bottom border, so segment height == sm_h - 2px).
+        assert_eq!(window.find("sm-btn").bounds().size.height, sm_h);
+        assert_eq!(window.find("sm-toggle").bounds().size.height, sm_h);
+        assert_eq!(
+            window
+                .find((gpui_kit::ElementId::from("sm-group-hidden"), "code"))
+                .bounds()
+                .size
+                .height,
+            sm_h - px(2.)
+        );
+        assert_eq!(
+            window
+                .find((gpui_kit::ElementId::from("sm-group-visible"), "list"))
+                .bounds()
+                .size
+                .height,
+            sm_h - px(2.)
+        );
+    })
+    .unwrap();
+}

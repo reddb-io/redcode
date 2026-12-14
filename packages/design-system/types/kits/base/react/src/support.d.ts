@@ -9,7 +9,7 @@ export { gridList, type GridListColumn } from "../../src/grid-list.variants";
 export { mediaObject } from "../../src/media-object.variants";
 export { formatPercent, normalizeRange } from "../../src/progress.behavior";
 export type { ButtonVariant } from "../../src/button.variants";
-export { quietControl } from "../../src/quiet-control.variants";
+export { quietControl, quietControlPreset } from "../../src/quiet-control.variants";
 export type { ComboboxOption } from "../../src/combobox.variants";
 export { dropdownMenu, type DropdownMenuSize } from "../../src/dropdown-menu.variants";
 export { dropdownMenuGroups, dropdownMenuItems } from "../../src/core/dropdown-menu";

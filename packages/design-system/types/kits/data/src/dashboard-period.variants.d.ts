@@ -2,7 +2,10 @@
 export declare const dashboardPeriodPicker: import("tailwind-variants").TVReturnType<{
     paired: {
         true: {
+            layout: string;
+            endpoints: string;
             main: string;
+            extras: string;
         };
     };
 }, {
@@ -23,7 +26,10 @@ export declare const dashboardPeriodPicker: import("tailwind-variants").TVReturn
 }, undefined, {
     paired: {
         true: {
+            layout: string;
+            endpoints: string;
             main: string;
+            extras: string;
         };
     };
 }, {
@@ -44,7 +50,10 @@ export declare const dashboardPeriodPicker: import("tailwind-variants").TVReturn
 }, import("tailwind-variants").TVReturnType<{
     paired: {
         true: {
+            layout: string;
+            endpoints: string;
             main: string;
+            extras: string;
         };
     };
 }, {

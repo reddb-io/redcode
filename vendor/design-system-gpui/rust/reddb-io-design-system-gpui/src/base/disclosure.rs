@@ -72,7 +72,7 @@ impl Disclosure {
 
 impl RenderOnce for Disclosure {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let appearance = &self.appearance;
+        let appearance = &self.appearance.for_app(cx);
         let local = self
             .open
             .is_none()

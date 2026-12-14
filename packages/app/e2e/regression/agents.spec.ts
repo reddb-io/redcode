@@ -5,6 +5,7 @@ import { AbsolutePath } from "@opencode/schema/schema"
 import { Schema } from "effect"
 import { fixture, installStressSessionTabs, mockStressTimeline } from "../utils/session-fixture"
 import { expectPath, seed, sessionHref } from "../utils/app"
+import { expectAppVisible } from "../utils/waits"
 import { status } from "../utils/timeline"
 import {
   mockRemoteWorkers,
@@ -562,6 +563,82 @@ test("searches discovered Codex models and permits an explicit custom model ID",
   expect((await opened).postDataJSON()).toMatchObject({ driver: "codex", model: "explicit-model-id" })
 })
 
+test("command center filters a nested agent and restores unsent instructions between runs", async ({ page }) => {
+  await mockStressTimeline(page)
+  await installStressSessionTabs(page, { sessionIDs: [] })
+  const common = {
+    directory: AbsolutePath.make(fixture.directory),
+    createdAt: "2026-12-12T00:00:00Z",
+    queued: 0,
+    capabilities: { steer: true, resume: true, interrupt: true },
+  }
+  const quiet = { depth: 0, requests: 0, activeTasks: 0, activeDescendants: 0, working: false }
+  const submitted: { run: string; id: string; text: string; delivery: string }[] = []
+  await mockHarnessOperations(page, {
+    acceptPrompt(run, { id, text, delivery }) {
+      submitted.push({ run, id, text, delivery })
+      return run !== "standalone" || submitted.filter((item) => item.run === run).length > 1
+    },
+    output: Array.from({ length: 150 }, (_, i) => `Output line ${i}`).join("\n"),
+    runs: [
+      { ...common, id: "worker-b", driver: "antigravity", state: "waiting", queued: 2 },
+      { ...common, id: "standalone", driver: "claude", state: "running" },
+      { ...common, id: "root-a", driver: "codex", state: "ready" },
+    ],
+    activity: [
+      { ...quiet, runID: "root-a", activeDescendants: 1 },
+      { ...quiet, runID: "worker-b", parentRunID: "root-a", depth: 1, requests: 1 },
+      { ...quiet, runID: "standalone", working: true },
+    ],
+  })
+  await page.goto("/agents?view=harness")
+  const board = page.getByRole("region", { name: "Agent Command Center" })
+  const rows = board.getByRole("listitem")
+  const run = (id: string) => rows.filter({ hasText: id })
+  await expect(rows).toHaveCount(3)
+  await board.getByRole("button", { name: /Needs input/ }).click()
+  await expect(rows).toHaveCount(2)
+  await expect(run("root-a")).toContainText("Parent")
+  await expect(run("worker-b")).toContainText("Queued · 2")
+  await board.getByRole("button", { name: /^All/ }).click()
+  await board.getByLabel("Search runs").fill("antigravity worker")
+  await expect(rows).toHaveCount(2)
+  await run("worker-b").getByRole("button", { name: "Inspect" }).click()
+  const field = page.getByLabel("Instruction", { exact: true })
+  await field.fill("Review the patch")
+  await field.press("Home")
+  await field.press("ArrowRight")
+  const log = page.getByRole("log", { name: "Harness output" })
+  await expect.poll(() => log.evaluate((node) => node.scrollTop)).toBeGreaterThan(100)
+  await log.evaluate((node) => (node.scrollTop = 96))
+  await expect(log).toHaveJSProperty("scrollTop", 96)
+  await run("root-a").getByRole("button", { name: "Inspect" }).click()
+  await expect(field).toHaveValue("")
+  await expect.poll(() => log.evaluate((node) => node.scrollTop)).toBeGreaterThan(100)
+  await field.fill("Check tests")
+  await run("worker-b").getByRole("button", { name: "Inspect" }).click()
+  await expect(field).toHaveValue("Review the patch")
+  await expect(field).toHaveJSProperty("selectionStart", 1)
+  await expect(log).toHaveJSProperty("scrollTop", 96)
+  await expect(run("worker-b").getByRole("button", { name: "Inspect" })).toHaveAttribute("aria-pressed", "true")
+  await board.getByRole("button", { name: "Select visible matches" }).click()
+  await expect(board.getByLabel("Select root-a")).not.toBeChecked()
+  await expect(board.getByLabel("Select worker-b")).toBeChecked()
+  await board.getByLabel("Search runs").fill("")
+  await board.getByLabel("Select standalone").check()
+  await board.getByLabel("Shared instruction").fill("Check the workspace")
+  expect(submitted).toHaveLength(0)
+  await board.getByRole("button", { name: "Queue for 2 runs" }).click()
+  await expect(board.getByRole("status")).toContainText("Accepted by 1 of 2 runs.")
+  await expect(board.getByLabel("Select worker-b")).not.toBeChecked()
+  await board.getByRole("button", { name: "Queue for 1 run" }).click()
+  await expect(board.getByRole("status")).toContainText("Accepted by 1 of 1 runs.")
+  expect(submitted.map((item) => item.run).sort()).toEqual(["standalone", "standalone", "worker-b"])
+  expect(new Set(submitted.filter((item) => item.run === "standalone").map((item) => item.id)).size).toBe(1)
+  expect(submitted.every((item) => item.delivery === "queue" && item.text === "Check the workspace")).toBe(true)
+  await expect(field).toHaveValue("Review the patch")
+})
+
 test("shows the selected Codex model, account, machine and wait even after a turn is rerouted", async ({ page }) => {
   await mockStressTimeline(page)
   await installStressSessionTabs(page, { sessionIDs: [] })
@@ -590,7 +667,7 @@ test("starts a native Claude harness and preserves question input across host re
   const harness = await mockHarnessOperations(page)
   await page.goto("/agents?view=harness")
   const workspace = page.getByRole("region", { name: "Agents", exact: true })
-  await expect(workspace.getByText("No external CLI sessions on this host yet.", { exact: true })).toBeVisible()
+  await expectAppVisible(workspace.getByText("No external CLI sessions on this host yet.", { exact: true }))
   await expect(workspace.getByRole("button", { name: "Sessions", exact: true })).toHaveCount(0)
   await chooseSearchOption(page, workspace.getByRole("button", { name: /, Coding agent$/ }), "Claude Code CLI")
   await workspace.getByLabel("Checkout directory on this host", { exact: true }).fill(fixture.directory)
@@ -2324,6 +2401,85 @@ test("reviews local checkout enablement and registers a native slot without cred
   await expect(hosts.getByRole("button", { name: /reference-worker/ })).toBeVisible()
   await expect(hosts.getByRole("button")).toHaveCount(2)
   await expect(hosts.getByRole("button", { name: /Coordinator host/ })).toBeVisible()
+})
+
+test("provider limits open the requested account and keep usage filters", async ({ page }) => {
+  await mockStressTimeline(page)
+  await installStressSessionTabs(page, { sessionIDs: [] })
+  const usage = await mockNativeUsage(page)
+  let unavailable = false
+  const accounts = [
+    { id: "claude-home", label: "Personal", used: 40 },
+    { id: "claude-team", label: "Team", used: 94 },
+  ]
+  await mockHarnessOperations(page, {
+    limitsUnavailable: () => unavailable,
+    providers: () =>
+      accounts.map(({ id, label, used }) => ({
+        id,
+        label,
+        installed: true,
+        authenticated: true,
+        driver: "claude",
+        executable: "claude",
+        limits: [
+          { window: "seven_day", used: 55, resetsAt: "2030-04-03T15:00:00Z" },
+          { window: "model", model: "Sonnet", used, resetsAt: "2030-04-01T10:30:00-03:00" },
+        ],
+      })),
+  })
+  await page.goto("/agents?view=usage")
+  const menu = page.getByRole("navigation", { name: "Agents", exact: true })
+  const workspace = page.getByRole("region", { name: "Agents", exact: true })
+  const button = (name: string) => workspace.getByRole("button", { name, exact: true })
+  await button("Last thirty days").click()
+  await workspace.getByRole("button", { name: /, Project$/ }).click()
+  await page.getByRole("option", { name: fixture.project.name, exact: true }).click()
+  await expect.poll(() => usage.requests.at(-1)?.searchParams.get("project")).toBe(fixture.project.id)
+  const model = button("opencode/native-test")
+  await model.click()
+  await expect(model).toHaveAttribute("aria-pressed", "false")
+  await menu.getByRole("button", { name: "Executors", exact: true }).click()
+  await workspace.getByRole("tab", { name: "Agent setup", exact: true }).click()
+  const account = workspace.getByRole("article", { name: "Claude Code CLI" }).filter({ hasText: "Team" })
+  const sonnet = account.getByRole("button", { name: /Sonnet limit/ })
+  await expect(sonnet).toContainText("94% used")
+  await sonnet.focus()
+  accounts[1]!.used = 92
+  await expect(sonnet).toContainText("92% used")
+  await expect(sonnet).toBeFocused()
+  await sonnet.press("Enter")
+  await expect(button("Limits")).toHaveAttribute("aria-pressed", "true")
+  const panel = workspace.getByRole("region", { name: "Provider limits", exact: true })
+  const selected = panel.getByRole("article", { name: "Team · Sonnet limit", exact: true })
+  await expect(selected).toHaveAttribute("aria-current", "true")
+  await expect(selected.getByRole("meter", { name: "Sonnet limit" })).toHaveAttribute("aria-valuenow", "92")
+  await expect(selected).toContainText("Resets 2030-04-01 13:30 UTC")
+  await expect(panel.getByRole("article")).toHaveCount(4)
+  await expect(panel.locator('[aria-current="true"]')).toHaveCount(1)
+  await button("Overview").click()
+  await expect(button("Last thirty days")).toHaveAttribute("aria-pressed", "true")
+  await expect(workspace.getByRole("button", { name: /, Project$/ })).toContainText(fixture.project.name)
+  await expect(model).toHaveAttribute("aria-pressed", "false")
+  await button("Limits").click()
+  await menu.getByRole("button", { name: "Executors", exact: true }).click()
+  await workspace.getByRole("tab", { name: "Agent setup", exact: true }).click()
+  await account.getByRole("button", { name: /Weekly limit/ }).click()
+  await expect(panel.getByRole("article", { name: "Team · Weekly limit" })).toHaveAttribute("aria-current", "true")
+  await expect(button("Refresh limits")).toBeEnabled()
+  unavailable = true
+  await button("Refresh limits").click()
+  await expect(panel.getByRole("alert")).toContainText("Showing the last reported values.")
+  await expect(panel.getByRole("article")).toHaveCount(4)
+  unavailable = false
+  accounts.pop()
+  await button("Refresh limits").click()
+  await expect(panel.getByRole("status")).toHaveText("The selected limit is no longer reported.")
+  await expect(panel.getByRole("article")).toHaveCount(2)
+  await expect(panel.locator('[aria-current="true"]')).toHaveCount(0)
+  accounts.pop()
+  await button("Refresh limits").click()
+  await expect(panel.getByRole("status")).toHaveText("No usage limits reported by this server.")
 })
 
 test("shows native daily usage with linked charts, explicit coverage and project filters", async ({ page }) => {

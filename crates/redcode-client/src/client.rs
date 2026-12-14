@@ -19,6 +19,78 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tokio::sync::mpsc;
 
+/// Server result for a comparison against an exact worktree snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReviewSaveStatus {
+    Saved,
+    Conflict,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EditorQuery {
+    Files,
+    Text,
+    Symbols,
+    Outline,
+    Problems,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct EditorTarget {
+    pub path: String,
+    pub line: usize,
+    pub label: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct EditorResults {
+    pub status: String,
+    pub items: Vec<EditorTarget>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct EditorIssue {
+    pub line: usize,
+    pub severity: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct EditorLocation {
+    pub path: String,
+    pub line: usize,
+    pub character: usize,
+    pub label: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct RenameEdit {
+    pub path: String,
+    pub original: String,
+    pub text: String,
+    pub count: usize,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct EditorNavigation {
+    pub status: String,
+    pub items: Vec<EditorLocation>,
+    pub hover: String,
+    pub edits: Vec<RenameEdit>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct EditorDiagnostics {
+    pub status: String,
+    pub items: Vec<EditorIssue>,
+    pub truncated: bool,
+}
+
 #[derive(Debug)]
 pub enum ClientError {
     Http(reqwest::Error),
@@ -55,6 +127,20 @@ mod search_tests {
     use super::*;
 
     #[test]
+    fn local_ide_handoff_uses_the_parsed_host() {
+        for (url, expected) in [
+            ("http://localhost:4096", true),
+            ("https://127.0.0.1:35555", true),
+            ("http://[::1]:3000", true),
+            ("http://localhost.example.org", false),
+            ("https://127.0.0.1.example.org", false),
+        ] {
+            let client = RedcodeClient::new(Endpoint::new(url, None));
+            assert_eq!(client.is_loopback(), expected, "{url}");
+        }
+    }
+
+    #[test]
     fn history_search_encodes_scope_and_literal_terms() {
         let client = RedcodeClient::new(Endpoint::new("http://localhost:35555", None));
         let request = client.session_search_request(" Fix 100% & C++ ", true, Some(r"D:\code & docs"))
@@ -87,6 +173,13 @@ impl RedcodeClient {
 
     pub fn endpoint(&self) -> &Endpoint {
         &self.endpoint
+    }
+
+    pub fn is_loopback(&self) -> bool {
+        reqwest::Url::parse(&self.endpoint.url).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+        })
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
@@ -151,6 +244,17 @@ impl RedcodeClient {
 
     pub async fn list_sessions(&self) -> Result<Vec<SessionInfo>, ClientError> {
         self.list_sessions_filtered(None, 100).await
+    }
+
+    pub async fn session_info(&self, id: &str) -> Result<Option<SessionInfo>, ClientError> {
+        if id.is_empty()
+            || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Ok(None);
+        }
+        let req = self.request(Method::GET, &format!("/api/session/{id}"));
+        let envelope: DataEnvelope<SessionInfo> = self.send_json(req).await?;
+        Ok((envelope.data.id == id).then_some(envelope.data))
     }
 
     pub async fn list_sessions_filtered(
@@ -332,6 +436,33 @@ impl RedcodeClient {
         let envelope: DataEnvelope<Vec<SessionMessage>> =
             self.send_json(self.request(Method::GET, &path)).await?;
         Ok(envelope.data)
+    }
+
+    /// Fetch newest first on the wire, then expose chronological rows to the desktop.
+    pub async fn message_page(
+        &self,
+        session_id: &str,
+        limit: usize,
+        cursor: Option<&str>,
+    ) -> Result<(Vec<SessionMessage>, Option<String>), ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Cursor {
+            next: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Page {
+            data: Vec<SessionMessage>,
+            cursor: Option<Cursor>,
+        }
+        let path = format!("/api/session/{session_id}/message");
+        let request = self.request(Method::GET, &path).query(&[("limit", limit)]);
+        let request = match cursor {
+            Some(value) => request.query(&[("cursor", value)]),
+            None => request.query(&[("order", "desc")]),
+        };
+        let mut page: Page = self.send_json(request).await?;
+        page.data.reverse();
+        Ok((page.data, page.cursor.and_then(|cursor| cursor.next)))
     }
 
     pub async fn list_session_diffs(
@@ -576,6 +707,107 @@ impl RedcodeClient {
             )
             .await?;
         Ok(envelope.data)
+    }
+
+    /// Only complete responses can back a review editor. Preserve literal URL delimiters
+    /// in file names and reject a partial or oversized response before rendering it.
+    pub async fn review_source(&self, directory: &str, file: &str) -> Result<Option<Vec<u8>>, ClientError> {
+        const LIMIT: usize = 2 * 1024 * 1024;
+        let mut req = self.with_location(self.request(Method::GET, "/api/fs/read"), directory).build()?;
+        {
+            let Ok(mut path) = req.url_mut().path_segments_mut() else { return Ok(None) };
+            for part in file.split('/') {
+                if matches!(part, "" | "." | "..") || part.contains(['\\', ':']) {
+                    return Ok(None);
+                }
+                path.push(part);
+            }
+        }
+        let mut response = self.http.execute(req).await?;
+        if response.status() != reqwest::StatusCode::OK
+            || response.content_length().is_some_and(|size| size > LIMIT as u64)
+        {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            if bytes.len() + chunk.len() > LIMIT {
+                return Ok(None);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(Some(bytes))
+    }
+
+    pub async fn editor_search(
+        &self,
+        directory: &str,
+        kind: EditorQuery,
+        query: &str,
+        file: Option<&str>,
+    ) -> Result<EditorResults, ClientError> {
+        let req = self.request(Method::POST, "/api/experimental/fs/editor-search");
+        let mut body = json!({ "kind": kind, "query": query });
+        if let Some(file) = file {
+            body["path"] = json!(file);
+        }
+        let response: DataEnvelope<EditorResults> = self
+            .send_json(self.with_location(req, directory).json(&body))
+            .await?;
+        Ok(response.data)
+    }
+
+    pub async fn editor_navigate(
+        &self,
+        directory: &str,
+        at: &EditorLocation,
+        text: &str,
+        operation: &str,
+        name: Option<&str>,
+    ) -> Result<EditorNavigation, ClientError> {
+        let req = self.request(Method::POST, "/api/experimental/fs/editor-navigate");
+        let mut body = json!({ "path": at.path, "text": text, "line": at.line,
+            "character": at.character, "operation": operation });
+        if let Some(name) = name {
+            body["name"] = json!(name);
+        }
+        let result: DataEnvelope<EditorNavigation> = self
+            .send_json(self.with_location(req, directory).json(&body))
+            .await?;
+        Ok(result.data)
+    }
+
+    pub async fn editor_check(
+        &self,
+        directory: &str,
+        path: &str,
+        text: &str,
+    ) -> Result<EditorDiagnostics, ClientError> {
+        let req = self.request(Method::POST, "/api/experimental/fs/editor-check");
+        let result: DataEnvelope<EditorDiagnostics> = self
+            .send_json(self.with_location(req, directory).json(&json!({ "path": path, "text": text })))
+            .await?;
+        Ok(result.data)
+    }
+
+    pub async fn save_review(
+        &self,
+        directory: &str,
+        path: &str,
+        original: &str,
+        text: &str,
+    ) -> Result<ReviewSaveStatus, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct ReviewResult {
+            status: ReviewSaveStatus,
+        }
+        let request = self.request(Method::POST, "/api/experimental/fs/review-save");
+        let result: DataEnvelope<ReviewResult> = self
+            .send_json(self.with_location(request, directory).json(&json!({
+                "path": path, "original": original, "text": text,
+            })))
+            .await?;
+        Ok(result.data.status)
     }
 
     pub async fn fs_read_text(&self, directory: &str, rel_path: &str) -> Result<String, ClientError> {

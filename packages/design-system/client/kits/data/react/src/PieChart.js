@@ -1,24 +1,28 @@
 "use client";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { Button, Dialog, quietControl, useControllableValue } from "@reddb-io/design-system/base";
-import { circularModel } from "../../src/core/circular-chart.js";
+import { useVizSync, useVizSyncSnapshot } from "./viz-sync-context.js";
+import { chooseSlice, circularModel } from "../../src/core/circular-chart.js";
 import { number } from "../../src/visualization.js";
 import { compositeChart } from "../../src/composite-chart.variants.js";
 import { circularChart } from "../../src/circular-chart.variants.js";
 import { chartHeightStyle } from "../../src/chart-layout.variants.js";
 import Plot from "./CircularPlot.js";
 function PieChart(props) {
-  const { selected: initialSelected = null, expanded: initialExpanded = false, data, label, description, palette, interactive = true, format = number, legend = "compact", labels = "none", layout = "roomy", size, height, expandable = true, className } = props;
-  const [selected, setSelected] = useControllableValue(props.selected, initialSelected, props.onSelectedChange);
+  const { expanded: initialExpanded = false, data, label, description, palette, interactive = true, format = number, legend = "compact", labels = "none", layout = "roomy", size, height, expandable = true, className } = props;
+  const sync = useVizSync();
+  const group = useVizSyncSnapshot(sync);
+  const [local, setSelected] = useControllableValue(props.selected, null, props.onSelectedChange);
   const [expanded, setExpanded] = useControllableValue(props.expanded, initialExpanded, props.onExpandedChange);
+  const selected = sync && props.selected === void 0 ? group.selectedCategory : local;
   const model = circularModel(data, void 0, selected, palette), styles = circularChart();
-  const choose = (id) => setSelected(selected === id ? null : id);
-  const plot = (fill = false) => /* @__PURE__ */ jsx(Plot, { data, label, selected, palette, labels, format, height: fill ? "100%" : chartHeightStyle(layout, 10, size, height) ?? "100%", onSelect: interactive ? choose : void 0 });
+  const choose = (id) => setSelected(chooseSlice(sync, selected, id));
+  const plot = (fill = false) => /* @__PURE__ */ jsx(Plot, { data, label, selected: model.reading.selected?.id, palette, labels, format, height: fill ? "100%" : chartHeightStyle(layout, 10, size, height) ?? "100%", onSelect: interactive ? choose : void 0 });
   const legendContent = legend === "compact" && /* @__PURE__ */ jsx("div", { "aria-label": `${label} groups`, className: styles.legend(), children: model.slices.map((slice) => /* @__PURE__ */ jsxs("button", { type: "button", disabled: !interactive, "aria-pressed": selected === slice.id, "data-circular-legend": slice.id, className: quietControl({ ink: "foreground", class: styles.item() }), onClick: () => choose(slice.id), children: [
     /* @__PURE__ */ jsx("span", { "aria-hidden": "true", className: styles.swatch(), style: { background: slice.paint } }),
     slice.label,
     " ",
-    /* @__PURE__ */ jsx("span", { className: "tabular-nums", children: format(slice.value) })
+    /* @__PURE__ */ jsx("span", { className: "numeric", children: format(slice.value) })
   ] }, slice.id)) });
   return /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsxs("figure", { "data-circular-chart": "PieChart", "aria-label": label, className: styles.root({ class: `${height === "fill" ? "h-full" : ""} ${className ?? ""}` }), children: [

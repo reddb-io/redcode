@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+import { REDUCED_MOTION_QUERY, watchMediaPreference } from "../../src/core/motion-preference.js";
 function useReducedMotion() {
   const [current, setCurrent] = useState(false);
   useEffect(() => {
@@ -8,8 +8,7 @@ function useReducedMotion() {
     if (!media) return;
     const update = () => setCurrent(media.matches);
     update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
+    return watchMediaPreference(media, update);
   }, []);
   return { current };
 }

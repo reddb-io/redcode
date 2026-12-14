@@ -99,7 +99,7 @@ function MetricChart(props) {
               children: [
                 /* @__PURE__ */ jsxs("div", { className: "min-w-0", children: [
                   /* @__PURE__ */ jsx("p", { className: "m-0 text-caption text-ink-muted", children: label }),
-                  /* @__PURE__ */ jsx("p", { "data-metric-value": true, className: "m-0 text-title tabular-nums", children: reading(headline) }),
+                  /* @__PURE__ */ jsx("p", { "data-metric-value": true, className: "m-0 text-title numeric", children: reading(headline) }),
                   description ? /* @__PURE__ */ jsx(Fragment, { children: /* @__PURE__ */ jsx("p", { className: "m-0 text-caption text-ink-muted", children: description }) }) : null
                 ] }),
                 /* @__PURE__ */ jsxs(
@@ -184,7 +184,7 @@ function MetricChart(props) {
                             children: row.label
                           }
                         ),
-                        /* @__PURE__ */ jsx("span", { className: "shrink-0 text-ink-muted tabular-nums", children: reading(row[aggregate]) })
+                        /* @__PURE__ */ jsx("span", { className: "shrink-0 text-ink-muted numeric", children: reading(row[aggregate]) })
                       ]
                     }
                   ) }, row.id);

@@ -2,7 +2,7 @@ use crate::{Appearance, TextRole, tokens::GlyphSpacing};
 use gpui::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    component::{Sizable, spinner::Spinner},
+    component::{Icon, IconName, Sizable, spinner::Spinner},
     div, px, relative,
 };
 use gpui_kit as gpui;
@@ -55,21 +55,50 @@ impl LoadingIndicator {
     }
 }
 
+impl Appearance {
+    // The source token order is caption, label, body. Keep the fallback for
+    // consumers pinned to a token document predating the glyph roles.
+    fn paired_glyphs(&self) -> [GlyphSpacing; 3] {
+        self.system.tokens.typography().loading_glyphs.unwrap_or([
+            GlyphSpacing { size: 12., gap: 4. },
+            GlyphSpacing { size: 16., gap: 8. },
+            GlyphSpacing { size: 16., gap: 8. },
+        ])
+    }
+
+    pub(crate) fn caption_glyph(&self) -> GlyphSpacing {
+        self.paired_glyphs()[0]
+    }
+
+    pub(crate) fn label_glyph(&self) -> GlyphSpacing {
+        self.paired_glyphs()[1]
+    }
+}
+
+pub(super) fn spinner(a: &Appearance, size: gpui::Pixels, color: gpui::Hsla) -> gpui::AnyElement {
+    if a.motion() == crate::MotionLevel::Calm {
+        Icon::new(IconName::Loader)
+            .with_size(size)
+            .text_color(color)
+            .into_any_element()
+    } else {
+        Spinner::new()
+            .with_size(size)
+            .color(color)
+            .into_any_element()
+    }
+}
+
 impl RenderOnce for LoadingIndicator {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let appearance = &self.appearance;
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let appearance = &self.appearance.for_app(cx);
         let tokens = &appearance.system.tokens;
         let (index, text_size) = match self.size {
             LoadingIndicatorSize::Small => (0, appearance.text_size(TextRole::Caption)),
             LoadingIndicatorSize::Medium => (1, super::label_size(appearance)),
             LoadingIndicatorSize::Large => (2, appearance.text_size(TextRole::Body)),
         };
-        let glyphs = tokens.typography().loading_glyphs.unwrap_or([
-            GlyphSpacing { size: 12., gap: 4. },
-            GlyphSpacing { size: 16., gap: 8. },
-            GlyphSpacing { size: 16., gap: 8. },
-        ]);
-        let GlyphSpacing { size, gap } = glyphs[index];
+        let GlyphSpacing { size, gap } = appearance.paired_glyphs()[index];
         let glyph_size = if self.label_hidden {
             tokens.loading_icons(appearance.density())[index]
         } else {
@@ -93,7 +122,7 @@ impl RenderOnce for LoadingIndicator {
             .text_size(text_size)
             .text_color(palette.muted.gpui())
             .line_height(relative(1.2))
-            .child(Spinner::new().with_size(px(glyph_size)).color(color.gpui()))
+            .child(spinner(appearance, px(glyph_size), color.gpui()))
             .children((!self.label_hidden).then_some(self.label))
     }
 }

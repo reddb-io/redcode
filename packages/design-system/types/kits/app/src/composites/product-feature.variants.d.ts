@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 export declare const productFeature: import("tailwind-variants").TVReturnType<{
     mediaSide: {
         start: {};

@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const glyphLabel = tv({
   base: "inline-flex min-w-0 items-center gap-[var(--reddb-glyph-gap)]",
   variants: {

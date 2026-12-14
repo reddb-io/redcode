@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const DEFAULT_PHONE_MOCKUP_RATIO = 9 / 16;
 const phoneMockup = tv({
   slots: {

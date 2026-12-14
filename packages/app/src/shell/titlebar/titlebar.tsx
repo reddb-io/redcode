@@ -12,6 +12,7 @@ import { useSettings } from "@/settings/model"
 import { WindowsAppMenu } from "./windows-menu"
 import { applyPath, backPath, forwardPath, type HistoryLocation } from "./history"
 import { TitlebarTabStrip } from "@/shell/titlebar/tab-strip"
+import { useHarnessWork } from "./harness-work"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
 import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/shell/titlebar/session-events"
@@ -138,6 +139,7 @@ export function Titlebar() {
   const tabsStoreActions = tabs
 
   if (platform.setTaskbarState || platform.setKeepAwake) {
+    const harnessWork = platform.setKeepAwake ? useHarnessWork() : () => false
     let previous = new Set<string>()
     let last = ""
     let lastKeepAwake = false
@@ -150,7 +152,7 @@ export function Titlebar() {
     createEffect(() => {
       const requests = new Set<string>()
       const needingAttention = new Set<string>()
-      let busy = false
+      let busy = harnessWork()
       const servers = new Map(global.servers.list().map((server) => [ServerConnection.key(server), server]))
       for (const tab of tabsStore) {
         if (tab.type !== "session") continue

@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, Div, ElementId, FontWeight, IntoElement as _, Pixels,
 #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum SpecDirection { Column, Row }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum SpecAlign { Stretch, Start, Center, End, Baseline }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum SpecJustify { Start, Center, End, Between }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum SpecGap { None, Sm, Md, Lg, LayoutSm, LayoutMd, LayoutLg, Section }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum SpecGap { None, GlyphCaption, GlyphLabel, Sm, Md, Lg, LayoutSm, LayoutMd, LayoutLg, Section }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum SpecPadding { None, Sm, Md, Lg, Section }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum SpecMinHeight { ControlSm, ControlMd, ControlLg, TargetMin }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum SpecMinWidth { Zero, TargetMin }
@@ -53,6 +53,8 @@ impl SpecSlot {
         let s = a.spatial();
         self.gap.map(|g| match g {
             SpecGap::None => px(0.),
+            SpecGap::GlyphCaption => px(a.caption_glyph().gap),
+            SpecGap::GlyphLabel => px(a.label_glyph().gap),
             SpecGap::Sm => s.gap_sm(),
             SpecGap::Md => s.gap_md(),
             SpecGap::Lg => s.gap_lg(),
@@ -167,7 +169,8 @@ impl SpecSlot {
                 SpecTypeRole::Heading => TextRole::Heading,
                 SpecTypeRole::Title | SpecTypeRole::Display => TextRole::Title,
             };
-            el = el.text_size(a.text_size(r)).line_height(a.text_line_height(r));
+            let size = if role == SpecTypeRole::Label { crate::base::label_size(a) } else { a.text_size(r) };
+            el = el.text_size(size).line_height(a.text_line_height(r));
         }
         if let Some(weight) = self.weight {
             el = el.font_weight(match weight {
@@ -633,8 +636,8 @@ pub mod button {
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub enum Variant {
         Ghost,
-        #[default]
         Primary,
+        #[default]
         Secondary,
     }
 
@@ -649,7 +652,7 @@ pub mod button {
         slots.root.direction = Some(SpecDirection::Row);
         slots.root.align = Some(SpecAlign::Center);
         slots.root.justify = Some(SpecJustify::Center);
-        slots.root.gap = Some(SpecGap::Sm);
+        slots.root.gap = Some(SpecGap::GlyphLabel);
         slots.root.radius = Some(SpecRadius::Md);
         slots.root.type_role = Some(SpecTypeRole::Label);
         slots.root.weight = Some(SpecWeight::Medium);
@@ -663,8 +666,10 @@ pub mod button {
                 slots.root.min_height = Some(SpecMinHeight::ControlMd);
             }
             Size::Sm => {
+                slots.root.gap = Some(SpecGap::GlyphCaption);
                 slots.root.padding_x = Some(SpecPadding::Sm);
                 slots.root.min_height = Some(SpecMinHeight::ControlSm);
+                slots.root.type_role = Some(SpecTypeRole::Caption);
             }
         }
         match props.variant {
@@ -1009,6 +1014,45 @@ pub mod fieldset {
     }
 }
 
+pub mod heading {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub struct Slots {
+        pub root: SpecSlot,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum Role {
+        Display,
+        #[default]
+        Heading,
+        Title,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub struct Props {
+        pub role: Role,
+    }
+
+    pub fn resolve(props: Props) -> Slots {
+        let mut slots = Slots::default();
+        slots.root.text = Some(SpecText::Foreground);
+        match props.role {
+            Role::Display => {
+                slots.root.type_role = Some(SpecTypeRole::Display);
+            }
+            Role::Heading => {
+                slots.root.type_role = Some(SpecTypeRole::Heading);
+            }
+            Role::Title => {
+                slots.root.type_role = Some(SpecTypeRole::Title);
+            }
+        }
+        slots
+    }
+}
+
 pub mod notification {
     use super::*;
 
@@ -1241,6 +1285,64 @@ pub mod tabs {
             }
             Size::Sm => {
                 slots.list.min_height = Some(SpecMinHeight::ControlSm);
+            }
+        }
+        slots
+    }
+}
+
+pub mod text {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub struct Slots {
+        pub root: SpecSlot,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum Ink {
+        #[default]
+        Default,
+        Muted,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum Role {
+        #[default]
+        Body,
+        Caption,
+        Code,
+        Label,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub struct Props {
+        pub ink: Ink,
+        pub role: Role,
+    }
+
+    pub fn resolve(props: Props) -> Slots {
+        let mut slots = Slots::default();
+        match props.ink {
+            Ink::Default => {
+                slots.root.text = Some(SpecText::Foreground);
+            }
+            Ink::Muted => {
+                slots.root.text = Some(SpecText::InkMuted);
+            }
+        }
+        match props.role {
+            Role::Body => {
+                slots.root.type_role = Some(SpecTypeRole::Body);
+            }
+            Role::Caption => {
+                slots.root.type_role = Some(SpecTypeRole::Caption);
+            }
+            Role::Code => {
+                slots.root.type_role = Some(SpecTypeRole::Code);
+            }
+            Role::Label => {
+                slots.root.type_role = Some(SpecTypeRole::Label);
             }
         }
         slots

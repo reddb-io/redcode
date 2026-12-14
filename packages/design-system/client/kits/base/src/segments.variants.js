@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const segments = tv({
   slots: {
     track: "grid w-full gap-[var(--reddb-spatial-gap-sm)]",

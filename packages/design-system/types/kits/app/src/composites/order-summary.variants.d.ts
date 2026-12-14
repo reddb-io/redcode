@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /** One caller-owned amount or fact in an order summary. */
 export interface OrderSummaryLine {
     label: string;

@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const dateRangePicker = tv({
   slots: {
     // The range pair is a size container with no width of its own, so the

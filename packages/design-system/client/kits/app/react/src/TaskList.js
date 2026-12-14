@@ -1,6 +1,7 @@
-import { jsx } from "react/jsx-runtime";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { ListFeedback } from "./internal/ListFeedback.js";
 import { TaskCard } from "./TaskCard.js";
-import { EmptyState } from "@reddb-io/design-system/base";
+import { ContentState, collectionView, EmptyState } from "@reddb-io/design-system/base";
 import {
   validateTasks
 } from "../../src/composites/task-list.behavior.js";
@@ -12,27 +13,44 @@ function TaskList({
   empty,
   emptyLabel = "No tasks",
   emptyDescription,
+  state,
+  errorMessage = "Could not load tasks.",
+  refreshingLabel = "Refreshing",
+  retryLabel = "Retry",
+  loadingRows = 5,
+  onRetry,
   className,
   ...rest
 }) {
   const tasks = validateTasks(items), styles = taskList();
-  return /* @__PURE__ */ jsx("div", { ...rest, "data-task-list": true, className: styles.root({ class: className }), children: tasks.length ? /* @__PURE__ */ jsx("ul", { "aria-label": label, className: styles.list(), children: tasks.map((item) => /* @__PURE__ */ jsx(
-    "li",
+  const view = collectionView(state, tasks.length);
+  return /* @__PURE__ */ jsx("div", { ...rest, "data-task-list": true, "data-collection-state": view.placeholder ?? state ?? "ready", className: styles.root({ class: className }), children: view.placeholder ? /* @__PURE__ */ jsx(
+    ContentState,
     {
-      "data-task-id": item.id,
-      "data-state": item.state,
-      className: styles.item(),
-      children: /* @__PURE__ */ jsx(TaskCard, { item, surface: false, actions })
-    },
-    item.id
-  )) }) : empty ?? /* @__PURE__ */ jsx(
-    EmptyState,
-    {
-      title: emptyLabel,
-      description: emptyDescription,
-      size: "sm"
+      state: view.placeholder,
+      label,
+      emptyTitle: emptyLabel,
+      empty: empty ?? /* @__PURE__ */ jsx(EmptyState, { title: emptyLabel, description: emptyDescription, size: "sm" }),
+      errorMessage,
+      retryLabel,
+      onRetry,
+      shape: "list",
+      rows: loadingRows,
+      children: /* @__PURE__ */ jsx("span", {})
     }
-  ) });
+  ) : /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx(ListFeedback, { view, errorMessage, retryLabel, refreshingLabel, onRetry }),
+    /* @__PURE__ */ jsx("ul", { "aria-label": label, "aria-busy": view.busy || void 0, className: styles.list(), children: tasks.map((item) => /* @__PURE__ */ jsx(
+      "li",
+      {
+        "data-task-id": item.id,
+        "data-state": item.state,
+        className: styles.item(),
+        children: /* @__PURE__ */ jsx(TaskCard, { item, surface: false, actions })
+      },
+      item.id
+    )) })
+  ] }) });
 }
 export {
   TaskList

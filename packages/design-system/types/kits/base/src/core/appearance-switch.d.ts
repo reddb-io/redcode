@@ -17,8 +17,7 @@ export interface AppearanceSwitchContract {
     /** Stable persistence key. Defaults to one key per independent axis. */
     persistKey?: string;
 }
-/** Only enabled caller-owned options can change an appearance axis. */
-export declare function appearanceValue(options: readonly AppearanceOption[], ...candidates: (string | null | undefined)[]): string | undefined;
+export { enabledChoiceValue as appearanceValue } from "./choices";
 export declare function appearancePersistence(storage?: AppearanceStorage): AppearanceStorage | undefined;
 export declare function readAppearance(storage: AppearanceStorage | undefined, key: string): string | undefined;
 /** Persistence is optional; blocked storage cannot prevent an appearance change. */

@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const orderSummary = tv({
   slots: {
     root: "w-full min-w-0",

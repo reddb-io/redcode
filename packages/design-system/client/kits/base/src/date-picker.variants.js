@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const datePicker = tv({
   slots: {
     // The trigger wraps under the field when the row cannot hold both; the

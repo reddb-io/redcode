@@ -78,12 +78,8 @@ impl Field {
 
     /// Renders an editable text input using the existing state and appearance.
     pub fn text_input(self, state: &Entity<InputState>, cx: &App) -> AnyElement {
-        let input = self
-            .appearance
-            .field(self.id.clone(), state, self.control_label())
-            .when(self.is_invalid(), |input| {
-                input.border_color(self.border_color().gpui())
-            });
+        let input = super::Input::new(&self.appearance, self.id.clone(), state, self.control_label())
+            .invalid(self.is_invalid());
         self.control(state.focus_handle(cx), input)
     }
 

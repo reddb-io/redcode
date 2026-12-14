@@ -205,7 +205,7 @@ impl RenderOnce for LinkPreview {
                 _escape: escape,
             }
         });
-        let appearance = self.link.appearance.clone();
+        let appearance = self.link.appearance.for_app(cx);
         let panel_id = (self.id.clone(), "panel");
         let surface_id = (self.id.clone(), "surface");
         let preview = state.read(cx);

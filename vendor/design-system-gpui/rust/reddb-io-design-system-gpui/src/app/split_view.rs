@@ -4,8 +4,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext, Axis, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Point, Render, Role, SharedString, Stateful,
+    App, AppContext, Axis, Context, Div, ElementId, Entity, FocusHandle, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, Point, Render, Role, SharedString, Stateful,
     StatefulInteractiveElement, Styled, TestSupportExt, Window, accesskit::Orientation, div, px,
 };
 use std::ops::RangeInclusive;
@@ -51,6 +51,21 @@ impl SplitView {
             limits,
             focus,
         }
+    }
+
+    /// Renders two persistent `Entity` panes automatically wrapped in
+    /// [`super::cached_view`] Blink-style containment under `gpui-fast`.
+    pub fn render_views<A: Render + 'static, B: Render + 'static>(
+        self,
+        first: Entity<A>,
+        second: Entity<B>,
+        on_resize: impl Fn(Pixels, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        self.render(
+            super::cached_view(first),
+            super::cached_view(second),
+            on_resize,
+        )
     }
 
     /// Renders the panes. Dragging or using arrows, Home or End reports a

@@ -14,6 +14,7 @@ import { Context, Effect, Exit, Layer, Option, Schema, Scope, Stream } from "eff
 import { HttpClient } from "effect/unstable/http"
 import { HOST_SESSION_VARIABLES, harnessEnvironment, object, string, wire, type Frame, type Wire } from "./harness-wire"
 import { createHarnessTasks } from "./harness-tasks"
+import { createRunOverview } from "./harness-overview"
 import { bindComputerUse } from "./agent-runtime/acp-computer-use"
 import { createHarnessDelegation } from "./harness-delegation"
 import {
@@ -241,6 +242,7 @@ export async function createHarnesses(
     "CREATE TABLE IF NOT EXISTS metric (id TEXT PRIMARY KEY, data TEXT NOT NULL, reported INTEGER NOT NULL DEFAULT 0)",
   )
   const tasks = createHarnessTasks(db)
+  const overview = createRunOverview(db)
   const live = new Map<string, Live>()
   const supervisor = createAgentRuntimeSupervisor()
   db.exec("CREATE TABLE IF NOT EXISTS harness_parked (run TEXT PRIMARY KEY)")
@@ -748,13 +750,18 @@ export async function createHarnesses(
     return result
   }
   const requests = (id: string) => [...(live.get(id)?.pending.values() ?? [])].map((item) => item.request)
+  const board = () =>
+    overview(
+      runs().map((run) => ({ ...run, wait: live.get(run.id)?.wait })),
+      (id) => live.get(id)?.pending.size ?? 0,
+    )
   const frame = (id: string, value: Frame) => {
     if (lifetime.closed) return
     const run = read(id)
     const connection = live.get(id)
     if (!connection) return
     // Native background items may finish after their launching turn; correlate their identities before turn filtering.
-    tasks.observe(run, value)
+    if (run.driver !== "antigravity") tasks.observe(run, value)
     // Closing may still flush native frames; they cannot reopen an execution already closed by the operator.
     if (run.state === "closed") return
     const adapter = agentRuntime(run.driver)
@@ -764,6 +771,8 @@ export async function createHarnesses(
       return
     }
     if (!adapter.accepts(input)) return
+    // Antigravity suppresses replay frames while it loads a saved session.
+    if (run.driver === "antigravity") tasks.observe(run, value)
     if (connection.tools?.handle(value)) return
     adapter
       .events(input)
@@ -1339,11 +1348,11 @@ export async function createHarnesses(
     },
     list: () => ({
       providers: providerInstances().map(provider),
-      runs: runs().map(presentRun),
+      ...board(),
     }),
     async listWithManaged() {
       const accounts = (await native?.codexChatGPT?.accounts()) ?? []
-      return { providers: [...providerInstances().map(provider), ...accounts.map(managedProvider)], runs: runs().map(presentRun) }
+      return { providers: [...providerInstances().map(provider), ...accounts.map(managedProvider)], ...board() }
     },
     async configure(input: Harness.Config) {
       const id = input.id ?? defaultInstanceID(input.driver)
@@ -1718,8 +1727,12 @@ export async function createHarnesses(
         if (owner?.run !== id) throw new Error("Input identity belongs to another run")
         return
       }
-      if (!busy && connection.authorize) await drain(id)
-      else if (!busy || (input.delivery === "steer" && !requests(id).some((item) => item.kind === "question")))
+      if (!busy && connection.authorize) {
+        // A fresh instruction can restart a live, interrupted thread. drain still checks
+        // credentials before delivery, and interrupt has already cancelled the old queue.
+        if (run.state === "interrupted") update(id, { state: "ready", detail: undefined })
+        await drain(id)
+      } else if (!busy || (input.delivery === "steer" && !requests(id).some((item) => item.kind === "question")))
         await deliver(id, input, busy)
     },
     async interrupt(id: string) {
@@ -1834,6 +1847,7 @@ export async function createHarnesses(
       db.query("DELETE FROM harness_parked WHERE run=?").run(id)
       // The user ends the calls still running; the process exit that follows finds none left.
       abandonTools(id, "stopped")
+      if (read(id).driver === "antigravity") tasks.unavailable(id)
       db.query("UPDATE harness_process SET eligible=0 WHERE run=?").run(id)
       live.get(id)?.tools?.cancel()
       await live.get(id)?.computerUse?.close()

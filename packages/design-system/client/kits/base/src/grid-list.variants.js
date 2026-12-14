@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const GRID_LIST_COLUMNS = [1, 2, 3, 4];
 const gridList = tv({
   base: "grid w-full",

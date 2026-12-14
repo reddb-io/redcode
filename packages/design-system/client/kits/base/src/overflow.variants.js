@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const textOverflow = tv({
   base: "min-w-0",
   variants: {

@@ -3,8 +3,8 @@ export declare const statusBreakdown: import("tailwind-variants").TVReturnType<{
         [key: string]: import("tailwind-variants").ClassValue | {
             track?: import("tailwind-variants").ClassValue;
             heading?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
             empty?: import("tailwind-variants").ClassValue;
             total?: import("tailwind-variants").ClassValue;
@@ -18,8 +18,8 @@ export declare const statusBreakdown: import("tailwind-variants").TVReturnType<{
         [x: string]: import("tailwind-variants").ClassValue | {
             track?: import("tailwind-variants").ClassValue;
             heading?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
             empty?: import("tailwind-variants").ClassValue;
             total?: import("tailwind-variants").ClassValue;
@@ -44,8 +44,8 @@ export declare const statusBreakdown: import("tailwind-variants").TVReturnType<{
         [key: string]: import("tailwind-variants").ClassValue | {
             track?: import("tailwind-variants").ClassValue;
             heading?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             list?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             item?: import("tailwind-variants").ClassValue;
             empty?: import("tailwind-variants").ClassValue;
             total?: import("tailwind-variants").ClassValue;

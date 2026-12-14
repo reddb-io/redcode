@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test"
+import type { FileEditorNavigateInput, FileEditorNavigateOutput } from "@opencode/client/promise"
 import type {
   LSPStatus,
   AttentionSnapshot,
@@ -214,11 +215,31 @@ export interface MockServerConfig {
   // ShellNotFoundError). The mock pages it like the server: from the request's byte `cursor`, at most `limit` bytes
   // (default 65,536).
   shellOutput?: (input: { id: string; directory: string }) => string | undefined
+  /** A server with the persistent PTY list endpoint and no open terminals. */
+  emptyTerminalList?: boolean
+  onSessionArchive?: (sessionID: string) => boolean
   // Records `POST /api/experimental/fs/write` (attachment uploads), which answers the requested path.
   // Without it, writes answer 501 MockUnsupported.
   onFileWrite?: (input: { path: string; directory: string; body: string }) => void
+  onReviewSave?: (input: {
+    path: string
+    directory: string
+    original: string
+    text: string
+  }) => "saved" | "conflict" | "unavailable"
   configEntries?: unknown[]
   lspStatuses?: LSPStatus[]
+  editorNavigate?: (input: FileEditorNavigateInput & { directory: string }) => FileEditorNavigateOutput["data"]
+  editorCheck?: (input: { path: string; text: string; directory: string }) => {
+    status: "ready" | "unavailable" | "no-server"
+    items: { line: number; message: string; severity: "error" | "warning" | "info" }[]
+    truncated: boolean
+  }
+  editorSearch?: (input: { kind: string; query: string; path?: string; directory: string }) => {
+    status: "ready" | "unavailable" | "no-server"
+    items: { path: string; line: number; label: string }[]
+    truncated: boolean
+  }
   directory: string
   project: unknown
   // Replaces the `/api/project` inventory, which defaults to `[project]`.
@@ -584,6 +605,9 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
   await page.route(/\/api\/experimental\/session\/[^/]+\/terminal(?:\?.*)?$/, (route) => {
     if (!answers(page, server, new URL(route.request().url()))) return route.fallback()
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: corsHeaders })
+    if (config.emptyTerminalList && route.request().method() === "GET") {
+      return route.fulfill({ status: 200, headers: corsHeaders, json: { data: [] } })
+    }
     return route.fulfill({ status: 404, headers: corsHeaders, json: { message: "Not found" } })
   })
 
@@ -1296,6 +1320,50 @@ function mockHandlers(
                 : entries,
             })),
           ),
+        fsEditorNavigate: (ctx) => {
+          const navigate = config.editorNavigate
+          if (!navigate) return unsupported("editor navigation", "editorNavigate")
+
+          return Effect.sync(() => {
+            const directory = requestDirectory(config, ctx.request)
+            const data = navigate({ ...ctx.payload, directory })
+
+            return { location: location(config, directory), data }
+          })
+        },
+        fsEditorCheck: (ctx) => {
+          const check = config.editorCheck
+          if (!check) return unsupported("editor check", "editorCheck")
+
+          return Effect.sync(() => {
+            const directory = requestDirectory(config, ctx.request)
+            const data = check({ ...ctx.payload, directory })
+
+            return { location: location(config, directory), data }
+          })
+        },
+        fsEditorSearch: (ctx) => {
+          const search = config.editorSearch
+          if (!search) return unsupported("editor search", "editorSearch")
+
+          return Effect.sync(() => {
+            const directory = requestDirectory(config, ctx.request)
+            const data = search({ ...ctx.payload, directory })
+
+            return { location: location(config, directory), data }
+          })
+        },
+        fsSaveReview: (ctx) => {
+          const save = config.onReviewSave
+          if (!save) return unsupported("save review", "onReviewSave")
+
+          return Effect.sync(() => {
+            const directory = requestDirectory(config, ctx.request)
+            const status = save({ ...ctx.payload, directory })
+
+            return { location: location(config, directory), data: { status } }
+          })
+        },
         fsWrite: (ctx) => {
           const write = config.onFileWrite
 
@@ -1488,6 +1556,8 @@ function mockHandlers(
           }),
         sessionArchive: (ctx) =>
           Effect.suspend(() => {
+            if (config.onSessionArchive?.(ctx.params.sessionID) === false)
+              return Effect.fail(new MockNotFound({ message: "Session unavailable" }))
             const session = config.sessions.find((item) => item.id === ctx.params.sessionID)
             if (!session) return new MockNotFound({ message: "Session not found" })
             session.time = { ...decodeSession(session).time, archived: ctx.payload.archived ? Date.now() : undefined }

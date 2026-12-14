@@ -1,12 +1,15 @@
 pub use super::plot::ChartCurve;
 use super::plot::{Marks, Range, Trace, axis, drawing, empty};
+use super::{VizPinnedPoint, VizSyncAction, VizSyncStore};
 use crate::{Appearance, Density, SeriesRole, TextRole};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
-    TestSupportExt as _, Window, base::ObservedElement, div,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
+    Window, base::ObservedElement, canvas, div, px, relative,
 };
+use std::{cell::Cell, rc::Rc};
 
 /// Plot height expressed in rows of the current Density.
 #[derive(Clone, Copy, Default)]
@@ -179,10 +182,17 @@ impl TimeSeriesPoint {
     }
 }
 
+fn time_value_at(points: &[TimeSeriesPoint], timestamp: i64) -> Option<f64> {
+    let index = points
+        .binary_search_by_key(&timestamp, |p| p.timestamp)
+        .ok()?;
+    points[index].value
+}
+
 /// A named series whose samples share the plot axes with the other datasets.
 pub struct TimeSeriesDataset {
     label: SharedString,
-    points: Vec<TimeSeriesPoint>,
+    points: Rc<Vec<TimeSeriesPoint>>,
     series: Option<SeriesRole>,
 }
 
@@ -196,9 +206,31 @@ impl TimeSeriesDataset {
         points.sort_by_key(|sample| sample.timestamp);
         Self {
             label: label.into(),
-            points,
+            points: Rc::new(points),
             series: None,
         }
+    }
+
+    fn pin_detail(&self, pin: &VizPinnedPoint, current: i64) -> Option<String> {
+        let delta = pin.compare_in_series(current as f64, |x| {
+            if x.fract() != 0. {
+                return None;
+            }
+            time_value_at(&self.points, x as i64)
+        })?;
+        if delta.delta_x == 0. {
+            return Some("Pinned A".to_owned());
+        }
+        let sign = |v: f64| if v > 0. { "+" } else { "" };
+        let mut detail = format!(
+            "vs A: {}{}",
+            sign(delta.delta_y),
+            super::plot::number(delta.delta_y)
+        );
+        if let Some(percent) = delta.percent_change {
+            detail.push_str(&format!(" ({}{percent:.1}%)", sign(percent)));
+        }
+        Some(detail)
     }
 
     /// Sets a stable color role when the caller reorders datasets.
@@ -207,6 +239,8 @@ impl TimeSeriesDataset {
         self
     }
 }
+
+type SelectTime = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 
 /// A native chart for one or more named numeric series over time.
 #[derive(IntoElement)]
@@ -220,7 +254,10 @@ pub struct TimeSeries {
     fill_height: bool,
     area: bool,
     curve: ChartCurve,
-    format_time: Box<dyn Fn(i64) -> SharedString>,
+    format_time: Rc<dyn Fn(i64) -> SharedString>,
+    store: Option<Entity<VizSyncStore>>,
+    interactive: bool,
+    on_select: Option<SelectTime>,
 }
 
 impl TimeSeries {
@@ -241,7 +278,10 @@ impl TimeSeries {
             fill_height: false,
             area: false,
             curve: ChartCurve::default(),
-            format_time: Box::new(|timestamp| {
+            interactive: false,
+            on_select: None,
+            store: None,
+            format_time: Rc::new(|timestamp| {
                 jiff::Timestamp::from_millisecond(timestamp)
                     .map(|time| time.strftime("%m-%d %H:%M").to_string())
                     .unwrap_or_else(|_| timestamp.to_string())
@@ -280,15 +320,336 @@ impl TimeSeries {
         self
     }
 
+    /// Keeps samples explorable even without a selection callback. Static by default.
+    /// A selection callback always enables exploration.
+    pub fn interactive(mut self, enabled: bool) -> Self {
+        self.interactive = enabled;
+        self
+    }
+
+    /// Share the cursor, pinned instant and zoom with sibling timelines.
+    /// Use a distinct chart id per source within the group.
+    pub fn linked(mut self, store: &Entity<VizSyncStore>) -> Self {
+        self.store = Some(store.clone());
+        self
+    }
+
+    /// Enables timestamp selection by click, tap or keyboard. Receives Unix milliseconds.
+    /// Arrow keys, Home and End move the cursor without changing the active query.
+    pub fn on_select(mut self, select: impl Fn(i64, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(select));
+        self
+    }
+
     /// Formats the time endpoints. The default displays UTC month, day, and time.
     pub fn format_time(mut self, format: impl Fn(i64) -> SharedString + 'static) -> Self {
-        self.format_time = Box::new(format);
+        self.format_time = Rc::new(format);
         self
     }
 }
 
+impl TimeSeries {
+    fn sample_cursor(
+        &self,
+        a: &Appearance,
+        start: i64,
+        end: i64,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<(AnyElement, SharedString)> {
+        let select = self.on_select.clone();
+        if !self.interactive && select.is_none() && self.store.is_none() {
+            return None;
+        }
+        let mut times: Vec<_> = self
+            .datasets
+            .iter()
+            .flat_map(|dataset| dataset.points.iter().map(|point| point.timestamp))
+            .collect();
+        times.sort_unstable();
+        times.dedup();
+        let state = window.use_keyed_state((self.id.clone(), "time-cursor"), cx, |_, cx| {
+            (cx.focus_handle().tab_index(0).tab_stop(true), None::<i64>)
+        });
+        let (focus, local) = state.read(cx).clone();
+        let cursor = shared_cursor(self.store.as_ref(), local, cx);
+        let index = cursor_index(&times, cursor);
+        let current = times[index];
+        let anchor = self
+            .store
+            .as_ref()
+            .and_then(|store| store.read(cx).snapshot().pinned_point.as_ref())
+            .filter(|p| p.x >= start as f64 && p.x <= end as f64);
+        let mut reading = (self.format_time)(current).to_string();
+        for dataset in &self.datasets {
+            let point = time_value_at(&dataset.points, current);
+            reading.push_str(&format!(
+                ", {}: {}",
+                dataset.label,
+                point.map_or_else(|| "No sample".to_owned(), super::plot::number)
+            ));
+            if let Some(detail) = anchor.and_then(|pin| dataset.pin_detail(pin, current)) {
+                reading.push_str(", ");
+                reading.push_str(&detail);
+            }
+        }
+        let reading: SharedString = reading.into();
+        let label = format!("Explore {}", self.label);
+
+        let times = Rc::new(times);
+        let last_index = times.len() - 1;
+        let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+        let measure = bounds.clone();
+        let keys = times.clone();
+        // Pointer and keyboard activation must share the same pin and callback.
+        let activate: SelectTime = {
+            let store = self.store.clone();
+            let primary = self
+                .datasets
+                .first()
+                .map(|d| (d.label.clone(), d.points.clone()));
+            let format = self.format_time.clone();
+            let select = select.clone();
+            Rc::new(move |stamp, window, cx| {
+                if let Some(store) = &store
+                    && let Some((name, points)) = &primary
+                    && let Some(y) = time_value_at(points, stamp)
+                {
+                    let pin = VizPinnedPoint {
+                        x: stamp as f64,
+                        y,
+                        series_id: Some(name.to_string()),
+                        label: format(stamp).to_string(),
+                    };
+                    store.update(cx, |s, cx| {
+                        let same = s
+                            .snapshot()
+                            .pinned_point
+                            .as_ref()
+                            .is_some_and(|p| p.x == pin.x && p.series_id == pin.series_id);
+                        s.dispatch(VizSyncAction::Pin((!same).then_some(pin)), cx);
+                    });
+                }
+                if let Some(select) = &select {
+                    select(stamp, window, cx);
+                }
+            })
+        };
+        let keyboard = activate.clone();
+        let pointer_focus = focus.clone();
+        let ring = a.workspace_colors().focus.gpui();
+        let position = time_fraction(cursor.unwrap_or(current), start, end);
+        let crosshair = self.store.is_some() && cursor.is_some_and(|t| t >= start && t <= end);
+        let pinned = anchor.map(|p| p.x.round() as i64);
+        let pointer_state = state.clone();
+        let source = self.id.clone();
+        let link = self.store.clone();
+        let key_link = link.clone();
+        let key_source = source.clone();
+        let pointer_times = times.clone();
+        let can_activate = select.is_some() || link.is_some();
+        let pointer_focus_down = focus.clone();
+        let pointer_bounds = bounds.clone();
+        let drag = window.use_keyed_state((self.id.clone(), "time-brush"), cx, |_, _| {
+            None::<(Pixels, Pixels)>
+        });
+        let preview = *drag.read(cx);
+        let cancel = drag.clone();
+        let drag_escape = drag.clone();
+        Some((
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .when(select.is_some() || link.is_some(), |el| el.cursor_pointer())
+                .child(canvas(move |rect, _, _| measure.set(rect), |_, (), _, _| {}).size_full())
+                .when_some(preview, |el, (start, current)| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .h_full()
+                            .left(start.min(current))
+                            .w(start.max(current) - start.min(current))
+                            .bg(ring.opacity(0.18)),
+                    )
+                })
+                .when_some(pinned, |el, t| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(relative(time_fraction(t, start, end)))
+                            .h_full()
+                            .w(px(1.))
+                            .bg(a.palette().muted.gpui()),
+                    )
+                })
+                .when(
+                    crosshair || (link.is_none() && focus.is_focused(window)),
+                    |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(relative(position))
+                                .h_full()
+                                .w(px(2.))
+                                .bg(ring),
+                        )
+                    },
+                )
+                .id("time-samples")
+                .test_support()
+                .track_focus(&focus)
+                .focus_visible(move |style| style.border_1().border_color(ring))
+                .when_some(link.clone(), |el, store| {
+                    let leave_store = store.clone();
+                    let leave_source = source.clone();
+                    let hover_source = source.clone();
+                    let hover_store = store.clone();
+                    let hover_times = times.clone();
+                    let hover_bounds = bounds.clone();
+                    let down = drag.clone();
+                    let down_bounds = bounds.clone();
+                    let release = drag.clone();
+                    el.on_hover(move |over, _, cx| {
+                        if !*over {
+                            send_hover(&leave_store, &leave_source, None, cx);
+                        }
+                    })
+                    .on_mouse_move(move |event, window, cx| {
+                        if let Some((from, _)) = *drag.read(cx) {
+                            let current = event.position.x - hover_bounds.get().left();
+                            drag.update(cx, |pos, _| *pos = Some((from, current)));
+                            window.refresh();
+                            return;
+                        }
+                        if let Some(x) =
+                            plot_timestamp(hover_bounds.get(), event.position.x, start, end)
+                        {
+                            let sample =
+                                hover_times[nearest_timestamp(&hover_times, x.round() as i64)];
+                            send_hover(&hover_store, &hover_source, Some(sample), cx);
+                        }
+                    })
+                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                        pointer_focus_down.focus(window, cx);
+                        let from = event.position.x - down_bounds.get().left();
+                        down.update(cx, |pos, _| *pos = Some((from, from)));
+                    })
+                    .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                        if cancel.read(cx).is_some() {
+                            cancel.update(cx, |pos, _| *pos = None);
+                            window.refresh();
+                        }
+                    })
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        move |event, window, cx| {
+                            let Some((offset, _)) = release.update(cx, |pos, _| pos.take()) else {
+                                return;
+                            };
+                            window.refresh();
+                            let rect = pointer_bounds.get();
+                            let from = rect.left() + offset;
+                            let Some(x) = plot_timestamp(rect, from, start, end) else {
+                                return;
+                            };
+                            if (event.position.x - from).as_f32().abs() >= 14. {
+                                if let Some(to) = plot_timestamp(rect, event.position.x, start, end)
+                                {
+                                    store.update(cx, |s, cx| {
+                                        s.dispatch(VizSyncAction::Brush(Some((x, to))), cx)
+                                    });
+                                }
+                                return;
+                            }
+                            let stamp =
+                                pointer_times[nearest_timestamp(&pointer_times, x.round() as i64)];
+                            send_hover(&store, &source, Some(stamp), cx);
+                            activate(stamp, window, cx);
+                        },
+                    )
+                })
+                .on_click(move |event, window, cx| {
+                    if link.is_some() || matches!(event, ClickEvent::Keyboard(_)) {
+                        return;
+                    }
+                    let Some(x) = plot_timestamp(bounds.get(), event.position().x, start, end)
+                    else {
+                        return;
+                    };
+                    pointer_focus.focus(window, cx);
+                    let timestamp = times[nearest_timestamp(&times, x.round() as i64)];
+                    pointer_state.update(cx, |state, _| state.1 = Some(timestamp));
+                    window.refresh();
+                    if let Some(select) = &select {
+                        select(timestamp, window, cx);
+                    }
+                })
+                .on_key_down(move |event, window, cx| {
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    // Multiple key events can arrive before the next frame.
+                    let cursor = shared_cursor(key_link.as_ref(), state.read(cx).1, cx);
+                    let index = cursor_index(&keys, cursor);
+                    let last = keys.len() - 1;
+                    let next = match event.keystroke.key.as_str() {
+                        "escape" if key_link.is_some() => {
+                            drag_escape.update(cx, |pos, _| *pos = None);
+                            window.refresh();
+                            if let Some(store) = &key_link {
+                                send_hover(store, &key_source, None, cx);
+                            }
+                            cx.stop_propagation();
+                            return;
+                        }
+                        "home" => 0,
+                        "end" => last,
+                        "left" | "down" => index.saturating_sub(1),
+                        "right" | "up" => (index + 1).min(last),
+                        "enter" | "space" if can_activate => {
+                            if !event.is_held && drag_escape.read(cx).is_none() {
+                                keyboard(keys[index], window, cx);
+                            }
+                            cx.stop_propagation();
+                            return;
+                        }
+                        _ => return,
+                    };
+                    if let Some(store) = &key_link {
+                        send_hover(store, &key_source, Some(keys[next]), cx);
+                    } else {
+                        state.update(cx, |value, _| value.1 = Some(keys[next]));
+                    }
+                    window.refresh();
+                    cx.stop_propagation();
+                })
+                .role(Role::Slider)
+                .aria_label(label)
+                .aria_value(reading.clone())
+                .aria_numeric_value(index as f64)
+                .aria_min_numeric_value(0.)
+                .aria_max_numeric_value(last_index as f64)
+                .aria_numeric_value_step(1.)
+                .into_any_element(),
+            reading,
+        ))
+    }
+}
+
 impl RenderOnce for TimeSeries {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let sync = self.store.as_ref().map(|store| store.read(cx).snapshot());
+        let viewport = sync.and_then(|state| state.brush_range);
+        if let Some(state) = sync.filter(|state| state.brush_range.is_some()) {
+            for data in &mut self.datasets {
+                Rc::make_mut(&mut data.points).retain(|p| state.includes_time(p.timestamp as f64));
+            }
+        }
         let a = &self.appearance.with_density_typography();
         let height = self.height.unwrap_or_else(|| self.size.height(a));
         let readings = Range::from_values(
@@ -297,7 +658,13 @@ impl RenderOnce for TimeSeries {
                 .flat_map(|dataset| dataset.points.iter().filter_map(|point| point.value)),
         );
         let title = plot_title(a, self.label.clone());
-        let chart = figure(a, self.id, self.label, readings, self.fill_height);
+        let chart = figure(
+            a,
+            self.id.clone(),
+            self.label.clone(),
+            readings,
+            self.fill_height,
+        );
         let Some(readings) = readings else {
             return chart
                 .child(title)
@@ -322,6 +689,9 @@ impl RenderOnce for TimeSeries {
             .map(|point| point.timestamp)
             .max()
             .unwrap_or(start);
+        let (start, end) = viewport.map_or((start, end), |(from, to)| {
+            (from.floor() as i64, to.ceil() as i64)
+        });
         let color = |index, role: Option<SeriesRole>| {
             let roles = SeriesRole::CATEGORICAL;
             a.series_color(role.unwrap_or_else(|| roles[index % roles.len()]))
@@ -343,6 +713,7 @@ impl RenderOnce for TimeSeries {
                     .child(a.text(TextRole::Caption).child(dataset.label.clone()))
             }),
         );
+        let (interaction, reading) = self.sample_cursor(a, start, end, window, cx).unzip();
         let traces = self
             .datasets
             .into_iter()
@@ -351,7 +722,7 @@ impl RenderOnce for TimeSeries {
                 color: color(index, dataset.series),
                 points: dataset
                     .points
-                    .into_iter()
+                    .iter()
                     .map(|point| {
                         point.value.map(|value| {
                             (
@@ -396,7 +767,57 @@ impl RenderOnce for TimeSeries {
                 range,
                 marks,
                 times,
+                interaction,
             ))
+            .children(reading.map(|text| a.text(TextRole::Caption).flex_none().child(text)))
+    }
+}
+
+fn shared_cursor(
+    store: Option<&Entity<VizSyncStore>>,
+    local: Option<i64>,
+    cx: &App,
+) -> Option<i64> {
+    match store {
+        Some(store) => store.read(cx).snapshot().hover_x.map(|x| x.round() as i64),
+        None => local,
+    }
+}
+
+fn send_hover(store: &Entity<VizSyncStore>, id: &ElementId, stamp: Option<i64>, cx: &mut App) {
+    store.update(cx, |s, cx| {
+        s.dispatch(
+            VizSyncAction::Hover(id.clone(), stamp.map(|t| t as f64)),
+            cx,
+        )
+    });
+}
+
+fn plot_timestamp(rect: Bounds<Pixels>, x: Pixels, start: i64, end: i64) -> Option<f64> {
+    if rect.size.width <= px(0.) {
+        return None;
+    }
+    let padding = px(2.).min(rect.size.width / 2.).min(rect.size.height / 2.);
+    let plot = rect.inset(padding);
+    let fraction = ((x - plot.left()) / plot.size.width.max(px(1.))).clamp(0., 1.);
+    Some(start as f64 + f64::from(fraction) * (end as f64 - start as f64))
+}
+
+fn cursor_index(times: &[i64], cursor: Option<i64>) -> usize {
+    cursor.map_or(times.len() - 1, |stamp| nearest_timestamp(times, stamp))
+}
+
+// Search the actual sampled timestamps rather than evenly spaced slots.
+fn nearest_timestamp(times: &[i64], stamp: i64) -> usize {
+    let upper = times.partition_point(|&time| time < stamp);
+    if upper == 0 {
+        0
+    } else if upper == times.len()
+        || times[upper - 1].abs_diff(stamp) <= times[upper].abs_diff(stamp)
+    {
+        upper - 1
+    } else {
+        upper
     }
 }
 
@@ -493,8 +914,32 @@ impl RenderOnce for BarChart {
             Range::from_values(self.categories.iter().filter_map(|category| category.value));
         let title = plot_title(a, self.label.clone());
         let chart = figure(a, self.id, self.label, readings, self.fill_height).child(title);
+        let labels = div()
+            .flex()
+            .children(self.categories.iter().enumerate().map(|(index, category)| {
+                let value = category
+                    .value
+                    .map_or_else(|| "No sample".to_owned(), super::plot::number);
+                div()
+                    .id(("category", index))
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label(format!("{}, {value}", category.label))
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        a.text(TextRole::Caption)
+                            .text_color(a.palette().muted.gpui())
+                            .text_center()
+                            .truncate()
+                            .child(category.label.clone()),
+                    )
+            }));
         let Some(readings) = readings else {
-            return chart.child(plot_height(empty(a), height, self.fill_height));
+            // A known category with no reading is distinct from an empty chart.
+            return chart
+                .child(plot_height(empty(a), height, self.fill_height))
+                .when(!self.categories.is_empty(), |chart| chart.child(labels));
         };
         let range = readings.include_zero();
         let marks = Marks::Bars {
@@ -507,32 +952,6 @@ impl RenderOnce for BarChart {
             baseline: range.fraction(0.),
             color: a.series_color(self.series).gpui(),
         };
-        let labels = div()
-            .flex()
-            .children(
-                self.categories
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, category)| {
-                        let value = category
-                            .value
-                            .map_or_else(|| "No sample".to_owned(), super::plot::number);
-                        div()
-                            .id(("category", index))
-                            .test_support()
-                            .role(Role::Group)
-                            .aria_label(format!("{}, {value}", category.label))
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                a.text(TextRole::Caption)
-                                    .text_color(a.palette().muted.gpui())
-                                    .text_center()
-                                    .truncate()
-                                    .child(category.label),
-                            )
-                    }),
-            );
         chart.child(plot_with_axes(
             a,
             height,
@@ -540,6 +959,7 @@ impl RenderOnce for BarChart {
             range,
             marks,
             labels,
+            None,
         ))
     }
 }
@@ -559,6 +979,7 @@ fn plot_with_axes(
     range: Range,
     marks: Marks,
     labels: Div,
+    interaction: Option<AnyElement>,
 ) -> Div {
     let gap = a.small_gap();
     let caption_height = a.text_line_height(TextRole::Caption);
@@ -584,7 +1005,15 @@ fn plot_with_axes(
                 .flex()
                 .flex_col()
                 .gap(gap)
-                .child(plot_height(drawing(a, true, marks), height, fill))
+                .child(plot_height(
+                    div()
+                        .relative()
+                        .w_full()
+                        .child(drawing(a, true, marks).h_full())
+                        .children(interaction),
+                    height,
+                    fill,
+                ))
                 .child(
                     labels
                         .h(caption_height)
@@ -736,6 +1165,42 @@ impl RenderOnce for Histogram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparisons_use_exact_local_samples_and_skip_percentages_from_zero() {
+        let errors = TimeSeriesDataset::new(
+            "Errors",
+            [
+                TimeSeriesPoint::new(0, 0.),
+                TimeSeriesPoint::new(100, 2.),
+                TimeSeriesPoint::new(200, None),
+            ],
+        );
+        let mut pin = VizPinnedPoint {
+            x: 0.,
+            y: 40.,
+            label: "Start".into(),
+            series_id: Some("Requests".into()),
+        };
+        assert_eq!(errors.pin_detail(&pin, 100).as_deref(), Some("vs A: +2"));
+        assert_eq!(errors.pin_detail(&pin, 200), None);
+        pin.x = 0.5;
+        assert_eq!(errors.pin_detail(&pin, 100), None);
+        pin.x = 100.;
+        assert_eq!(
+            errors.pin_detail(&pin, 0).as_deref(),
+            Some("vs A: -2 (-100.0%)")
+        );
+    }
+
+    #[test]
+    fn cursor_uses_elapsed_time_and_the_earlier_sample_on_ties() {
+        let times = [10, 20, 100];
+        for (stamp, expected) in [(2, 0), (15, 0), (16, 1), (60, 1), (61, 2), (120, 2)] {
+            assert_eq!(nearest_timestamp(&times, stamp), expected);
+        }
+        assert_eq!(nearest_timestamp(&[i64::MIN, i64::MAX], 0), 1);
+    }
 
     #[test]
     fn timestamps_keep_order_and_missing_samples() {

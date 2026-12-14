@@ -46,6 +46,7 @@ export interface ChartStream<T extends ChartStreamPoint> {
     stats(): {
         readonly buffered: number;
         readonly received: number;
+        readonly pendingWhilePaused: number;
     };
     /** Cancel scheduled work and release subscriptions/buffer. Late writes are ignored; disposal is idempotent. */
     dispose(): void;

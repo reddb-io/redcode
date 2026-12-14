@@ -17,6 +17,7 @@ export function createTimelineModel(input: { session: Pick<SessionModel, "identi
       if (!id) return
       const owner = input.session.ownership.capture()
       await Promise.all([data.session.message.sync(id), data.session.pending.sync(id)])
+      if (data.session.message.trimmed(id)) return id
       await enrichLeadingTurn({
         current: owner.current,
         messages: () => data.session.message.list(id),
@@ -56,6 +57,11 @@ export function createTimelineModel(input: { session: Pick<SessionModel, "identi
     return id ? data.session.message.loading(id) : false
   }
 
+  const trimmed = () => {
+    const id = input.session.identity.sessionID()
+    return !!id && data.session.message.trimmed(id)
+  }
+
   const loadOlder = async (options?: { before?: () => void; after?: (done: boolean) => void }) => {
     return loadOlderTimeline({
       sessionID: input.session.identity.sessionID,
@@ -68,7 +74,7 @@ export function createTimelineModel(input: { session: Pick<SessionModel, "identi
   }
 
   return {
-    history: { loadOlder, loading, more },
+    history: { loadOlder, loading, more, trimmed },
     lastUserMessage: input.session.history.lastUserMessage,
     messages: input.session.history.messages,
     ready,

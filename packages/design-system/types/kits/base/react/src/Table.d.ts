@@ -1,10 +1,14 @@
 import { type ComponentPropsWithRef, type ReactNode } from "react";
 import type { TableColumn, TableRow, TableCellContext } from "../../src/core/table";
+import { type TableDividers } from "../../src/table.variants";
 export type { TableColumn, TableRow, TableCellContext, TableCellValue } from "../../src/core/table";
+export type { TableDividers } from "../../src/table.variants";
 export interface TableProps extends Omit<ComponentPropsWithRef<"table">, "children"> {
     /** Required visible name for the table. */
     caption: string;
-    /** Alternates the background of displayed body rows. Defaults to false. */
+    /** Row and column border treatment (`"none"` negative-space lines, `"horizontal"` clean rows, or `"grid"`). Defaults to `"horizontal"`. */
+    dividers?: TableDividers;
+    /** Alternates the background of displayed body rows with a subtle tint. Defaults to false. */
     striped?: boolean;
     /** Columns rendered in this order with native column-header scope. */
     columns: readonly TableColumn[];
@@ -29,4 +33,4 @@ export interface TableProps extends Omit<ComponentPropsWithRef<"table">, "childr
     /** Extra classes merged onto each body cell, row-header cells included. */
     cellClass?: string;
 }
-export declare function Table({ caption, striped, columns, rows, rowHeader, cell, className, containerClass, captionClass, headerClass, rowClass, headClass, cellClass, ...rest }: TableProps): import("react").JSX.Element;
+export declare function Table({ caption, dividers, striped, columns, rows, rowHeader, cell, className, containerClass, captionClass, headerClass, rowClass, headClass, cellClass, ...rest }: TableProps): import("react").JSX.Element;

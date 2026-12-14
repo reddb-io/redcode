@@ -4,7 +4,7 @@ function createChartStream(options = {}) {
   if (windowMs !== void 0 && (!Number.isFinite(windowMs) || windowMs <= 0)) throw new Error("ChartStream: windowMs must be finite and positive.");
   if (!Number.isFinite(intervalMs) || intervalMs < 0) throw new Error("ChartStream: intervalMs must be finite and nonnegative.");
   const points = /* @__PURE__ */ new Map(), keys = [], listeners = /* @__PURE__ */ new Set();
-  let latest = -Infinity, received = 0, dirty = false, paused = false, disposed = false;
+  let latest = -Infinity, received = 0, pendingCount = 0, dirty = false, paused = false, disposed = false;
   let timer;
   function validate(batch) {
     for (const point of batch) if (!Number.isFinite(+point.x)) throw new Error("ChartStream: observation timestamps must be finite.");
@@ -12,6 +12,7 @@ function createChartStream(options = {}) {
   function receive(batch) {
     for (const point of batch) {
       received++;
+      if (paused) pendingCount++;
       const x = +point.x;
       latest = Math.max(latest, x);
       if (windowMs !== void 0 && x < latest - windowMs) continue;
@@ -77,6 +78,7 @@ function createChartStream(options = {}) {
     pause() {
       if (disposed || paused) return;
       paused = true;
+      pendingCount = 0;
       cancel();
       snapshot = Object.freeze({ ...snapshot, paused, revision: snapshot.revision + 1 });
       notify();
@@ -84,6 +86,7 @@ function createChartStream(options = {}) {
     resume() {
       if (disposed || !paused && !dirty) return;
       paused = false;
+      pendingCount = 0;
       publish();
     },
     flush() {
@@ -105,7 +108,7 @@ function createChartStream(options = {}) {
         if (!listeners.size) cancel();
       };
     },
-    stats: () => ({ buffered: points.size, received }),
+    stats: () => ({ buffered: points.size, received, pendingWhilePaused: paused ? pendingCount : 0 }),
     dispose() {
       if (disposed) return;
       disposed = true;

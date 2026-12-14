@@ -4,8 +4,8 @@ export declare const sidebarPanel: import("tailwind-variants").TVReturnType<{
             body?: import("tailwind-variants").ClassValue;
             footer?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             toolbar?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             actions?: import("tailwind-variants").ClassValue;
             controls?: import("tailwind-variants").ClassValue;
         };
@@ -16,8 +16,8 @@ export declare const sidebarPanel: import("tailwind-variants").TVReturnType<{
             body?: import("tailwind-variants").ClassValue;
             footer?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             toolbar?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             actions?: import("tailwind-variants").ClassValue;
             controls?: import("tailwind-variants").ClassValue;
         };
@@ -36,8 +36,8 @@ export declare const sidebarPanel: import("tailwind-variants").TVReturnType<{
             body?: import("tailwind-variants").ClassValue;
             footer?: import("tailwind-variants").ClassValue;
             header?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
             toolbar?: import("tailwind-variants").ClassValue;
+            root?: import("tailwind-variants").ClassValue;
             actions?: import("tailwind-variants").ClassValue;
             controls?: import("tailwind-variants").ClassValue;
         };

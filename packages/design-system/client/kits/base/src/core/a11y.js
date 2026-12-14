@@ -43,7 +43,7 @@ function hasAccessibleName(element, { fromContent = false } = {}) {
 const FIELD_NAME_FIX = "Wrap it in a Field with a `label`, or pass `aria-label` or `aria-labelledby`, or point a native <label for> at its id";
 function checkFieldName(component, element) {
   if (!a11yDevelopment() || !element) return;
-  if (hasAccessibleName(element)) return;
+  if (element.closest("[inert]") || hasAccessibleName(element)) return;
   warnA11y(component, "renders a form control with no accessible name", `${FIELD_NAME_FIX}.`);
 }
 function contentWords(node) {

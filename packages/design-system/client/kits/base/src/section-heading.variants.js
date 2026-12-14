@@ -1,7 +1,7 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 import { typeRoleMerge } from "./type-roles.js";
 const SIZE = {
-  sm: { title: "text-base font-medium leading-tight" },
+  sm: { title: "text-heading leading-tight", description: "text-caption" },
   md: { title: "text-heading leading-tight" },
   lg: { title: "text-title font-medium leading-tight" },
   // The Theme's display role (ADR 0025): 5xl in Base and Application, and in

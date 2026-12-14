@@ -1,0 +1,104 @@
+{
+  "version": 7,
+  "prefix": "let value = 0;\n",
+  "cases": [
+    {
+      "name": "ASCII identifier",
+      "source": "fn build() {}",
+      "from16": 3,
+      "to16": 8,
+      "insert": "check",
+      "expected": "fn check() {}"
+    },
+    {
+      "name": "Astral character before target",
+      "source": "😀 café end",
+      "from16": 8,
+      "to16": 11,
+      "insert": "ok",
+      "expected": "😀 café ok"
+    },
+    {
+      "name": "Whole emoji pair",
+      "source": "A🚀Z",
+      "from16": 1,
+      "to16": 3,
+      "insert": "🧪",
+      "expected": "A🧪Z"
+    },
+    {
+      "name": "Combining mark and tab",
+      "source": "\té = 3",
+      "from16": 1,
+      "to16": 3,
+      "insert": "é",
+      "expected": "\té = 3"
+    },
+    {
+      "name": "Windows multi-line edit",
+      "source": "a\r\nb\r\nc\r\n",
+      "from16": 2,
+      "to16": 5,
+      "insert": "new\nrow",
+      "expected": "a\r\nnew\r\nrow\r\n"
+    },
+    {
+      "name": "Empty document",
+      "source": "",
+      "from16": 0,
+      "to16": 0,
+      "insert": "hello\n",
+      "expected": "hello\n"
+    },
+    {
+      "name": "Past preview limit",
+      "source": "let old = 42;\n",
+      "from16": 4,
+      "to16": 7,
+      "insert": "new",
+      "expected": "let new = 42;\n",
+      "prefixLines": 10000
+    },
+    {
+      "name": "Reject a split surrogate",
+      "source": "a😀b",
+      "from16": 2,
+      "to16": 3,
+      "insert": "broken",
+      "expected": null
+    },
+    {
+      "name": "Reject an out-of-bounds edit",
+      "source": "x",
+      "from16": 1,
+      "to16": 2,
+      "insert": "bad",
+      "expected": null
+    },
+    {
+      "name": "Reject a stale revision",
+      "source": "before",
+      "from16": 0,
+      "to16": 6,
+      "insert": "after",
+      "expected": null,
+      "baseVersion": 6
+    },
+    {
+      "name": "Keep mixed endings read-only",
+      "source": "a\r\nb\nc",
+      "from16": 0,
+      "to16": 1,
+      "insert": "x",
+      "expected": null
+    },
+    {
+      "name": "Reject reversed range",
+      "source": "abcd",
+      "from16": 3,
+      "to16": 1,
+      "insert": "",
+      "expected": null
+    }
+  ]
+}

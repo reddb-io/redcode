@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 import { CHART_ROWS } from "./chart.js";
 const chartSurface = tv({
   base: "@container/chart group/chart relative flex min-h-0 min-w-0 flex-col",

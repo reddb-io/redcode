@@ -23,7 +23,21 @@ function paginationSteps(pages, pageCount) {
     next: current < last ? current + 1 : null
   };
 }
+function paginationPageRel(page, steps) {
+  if (steps.previous !== null && page === steps.previous) return "prev";
+  if (steps.next !== null && page === steps.next) return "next";
+  return void 0;
+}
+function paginationStepHrefs(pages, steps, explicit) {
+  const byPage = new Map(pages.map((item) => [item.page, item.href]));
+  return {
+    previousHref: explicit?.previousHref ?? (steps.previous !== null ? byPage.get(steps.previous) : void 0),
+    nextHref: explicit?.nextHref ?? (steps.next !== null ? byPage.get(steps.next) : void 0)
+  };
+}
 export {
+  paginationPageRel,
+  paginationStepHrefs,
   paginationSteps,
   paginationWindow,
   validatePagination

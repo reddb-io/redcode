@@ -1,6 +1,4 @@
-function toggleGroupValue(options, value) {
-  return options.find((option) => !option.disabled && option.value === value)?.value ?? options.find((option) => !option.disabled)?.value ?? "";
-}
+import { enabledChoiceValue } from "./choices.js";
 function toggleGroupTarget(options, current, key, rtl = false) {
   const enabled = options.map((option, index) => ({ option, index })).filter(({ option }) => !option.disabled);
   const position = enabled.findIndex(({ index }) => index === current);
@@ -14,5 +12,5 @@ function toggleGroupTarget(options, current, key, rtl = false) {
 }
 export {
   toggleGroupTarget,
-  toggleGroupValue
+  enabledChoiceValue as toggleGroupValue
 };

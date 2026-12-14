@@ -21,7 +21,7 @@ use reddb_design_system_gpui::{Appearance, Density, Scheme};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-fn open_headless_desktop() -> (
+pub(crate) fn open_headless_desktop() -> (
     HeadlessAppContext,
     gpui::AnyWindowHandle,
     gpui::Entity<RedcodeDesktop>,
@@ -570,9 +570,7 @@ fn bench_render_and_resize_frame_times() {
 }
 
 #[cfg(target_os = "windows")]
-#[test]
-#[ignore]
-fn profile_memory_checkpoints() {
+pub(crate) fn mem_mb() -> (f64, f64) {
     #[repr(C)]
     #[allow(non_snake_case)]
     struct ProcessMemoryCountersEx {
@@ -596,28 +594,32 @@ fn profile_memory_checkpoints() {
             cb: u32,
         ) -> i32;
     }
-    fn mem_mb() -> (f64, f64) {
-        let mut info = ProcessMemoryCountersEx {
-            cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
-            PageFaultCount: 0,
-            PeakWorkingSetSize: 0,
-            WorkingSetSize: 0,
-            QuotaPeakPagedPoolUsage: 0,
-            QuotaPagedPoolUsage: 0,
-            QuotaPeakNonPagedPoolUsage: 0,
-            QuotaNonPagedPoolUsage: 0,
-            PagefileUsage: 0,
-            PeakPagefileUsage: 0,
-            PrivateUsage: 0,
-        };
-        unsafe {
-            K32GetProcessMemoryInfo(GetCurrentProcess(), &mut info, info.cb);
-        }
-        (
-            info.WorkingSetSize as f64 / (1024.0 * 1024.0),
-            info.PrivateUsage as f64 / (1024.0 * 1024.0),
-        )
+    let mut info = ProcessMemoryCountersEx {
+        cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
+        PageFaultCount: 0,
+        PeakWorkingSetSize: 0,
+        WorkingSetSize: 0,
+        QuotaPeakPagedPoolUsage: 0,
+        QuotaPagedPoolUsage: 0,
+        QuotaPeakNonPagedPoolUsage: 0,
+        QuotaNonPagedPoolUsage: 0,
+        PagefileUsage: 0,
+        PeakPagefileUsage: 0,
+        PrivateUsage: 0,
+    };
+    unsafe {
+        assert_ne!(K32GetProcessMemoryInfo(GetCurrentProcess(), &mut info, info.cb), 0);
     }
+    (
+        info.WorkingSetSize as f64 / (1024.0 * 1024.0),
+        info.PrivateUsage as f64 / (1024.0 * 1024.0),
+    )
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore]
+fn profile_memory_checkpoints() {
     let log = |tag: &str, prev: &mut f64| {
         let (ws, priv_mb) = mem_mb();
         eprintln!(

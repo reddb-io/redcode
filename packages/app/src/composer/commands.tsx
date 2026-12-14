@@ -160,6 +160,8 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
       description: language.t("command.model.recent.next.description"),
       keybind: "f2",
       editable: true,
+      when: (event) =>
+        event.key !== "F2" || !(event.target instanceof Element && event.target.closest('[aria-keyshortcuts~="F2"]')),
       onSelect: () => cycleRecent(1),
     }),
     modelCommand({

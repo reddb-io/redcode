@@ -17,4 +17,4 @@ export interface InlineEditProps extends Omit<InlineEditContract, "maxlength"> {
     /** Native field-group ref. */
     ref?: Ref<HTMLDivElement>;
 }
-export declare function InlineEdit({ label, icon, presentation, editVisibility, sourceLabel, savedLabel, inputType, value, editing, defaultEditing, onValueChange, onEditingChange, validate, onConfirm, disabled, required, maxLength, emptyLabel, editLabel, saveLabel, cancelLabel, requiredMessage, saveErrorMessage, className, ref }: InlineEditProps): import("react").JSX.Element;
+export declare function InlineEdit({ label, description, icon, presentation, layout, control, options, searchPlaceholder, emptyText, suffix, rows, activateOnClick, saveOnBlur, editVisibility, sourceLabel, savedLabel, inputType, value, editing, defaultEditing, onValueChange, onEditingChange, validate, onConfirm, disabled, required, maxLength, emptyLabel: suppliedEmptyLabel, editLabel, saveLabel, cancelLabel, actionStyle, clearable, clearLabel, requiredMessage, unavailableMessage, saveErrorMessage, className, ref, }: InlineEditProps): import("react").JSX.Element;

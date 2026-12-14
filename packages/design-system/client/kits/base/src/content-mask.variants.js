@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const CONTENT_MASK_SHAPES = [
   "squircle",
   "heart",

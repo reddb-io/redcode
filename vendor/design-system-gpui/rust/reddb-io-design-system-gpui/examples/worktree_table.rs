@@ -7,89 +7,23 @@ use reddb_design_system_gpui::{
     },
     gpui::{
         AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-        Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowBounds,
-        WindowOptions,
+        Render, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+        Window, WindowBounds, WindowOptions,
         component::input::{InputEvent, InputState},
         div, open_window, px, size,
     },
 };
-use serde::Deserialize;
+#[path = "worktree_table/model.rs"]
+mod model;
+use model::{Inventory, Query, Results, reading};
+use reddb_design_system_gpui::data::Sparkline;
 
-#[derive(Clone, Default)]
-struct Query {
-    project: String,
-    recent: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Inventory {
-    week_start: String,
-    as_of: String,
-    records: Vec<Record>,
-}
-#[derive(Deserialize)]
-struct Record {
-    project: String,
-    branch: String,
-    revision: String,
-    date: String,
-    storage: Option<i64>,
-}
-
-fn reading(value: Option<i64>) -> String {
-    value.map_or_else(|| "—".into(), |n| format!("{} MiB", n as f64 / 100.))
-}
-
-struct Results {
-    rows: Vec<Vec<SharedString>>,
-    projects: Vec<(String, Option<i64>)>,
-    total: Option<i64>,
-    pending: usize,
-}
-
-impl Inventory {
-    fn results(&self, query: &Query) -> Results {
-        let project = query.project.trim().to_lowercase();
-        let mut result = Results {
-            rows: vec![],
-            projects: vec![],
-            total: None,
-            pending: 0,
-        };
-        for row in self.records.iter().filter(|r| {
-            r.project.to_lowercase().contains(&project)
-                && (!query.recent || (r.date >= self.week_start && r.date <= self.as_of))
-        }) {
-            let index = result
-                .projects
-                .iter()
-                .position(|(name, _)| name == &row.project)
-                .unwrap_or_else(|| {
-                    result.projects.push((row.project.clone(), None));
-                    result.projects.len() - 1
-                });
-            if let Some(value) = row.storage {
-                *result.total.get_or_insert(0) += value;
-                *result.projects[index].1.get_or_insert(0) += value;
-            } else {
-                result.pending += 1;
-            }
-            result.rows.push(
-                [
-                    row.project.clone(),
-                    row.branch.clone(),
-                    row.date.clone(),
-                    reading(row.storage),
-                    row.revision.clone(),
-                ]
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            );
-        }
-        result
-    }
+fn table_rows(results: &Results) -> Vec<Vec<SharedString>> {
+    results
+        .rows
+        .iter()
+        .map(|row| row.iter().cloned().map(Into::into).collect())
+        .collect()
 }
 
 struct Worktrees {
@@ -109,7 +43,7 @@ impl Worktrees {
             |view, input, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
                     let mut query = view.filters.draft().clone();
-                    query.project = input.read(cx).value().to_string();
+                    query.search(input.read(cx).value().as_ref());
                     view.filters.edit(query);
                 }
                 InputEvent::PressEnter { .. } => view.apply(cx),
@@ -126,7 +60,7 @@ impl Worktrees {
             .enumerate()
             .map(|(i, name)| DataColumn::new(name).sortable(i < 3))
             .collect();
-        let table = DataTable::new("worktrees", "Worktrees", columns, results.rows.clone(), cx)
+        let table = DataTable::new("worktrees", "Worktrees", columns, table_rows(&results), cx)
             .unwrap()
             .striped(true)
             .with_page_size(3);
@@ -143,23 +77,22 @@ impl Worktrees {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.results = self.inventory.results(self.filters.applied());
         self.table.set_page(1);
-        self.table.replace_rows(self.results.rows.clone()).unwrap();
+        self.table.replace_rows(table_rows(&self.results)).unwrap();
         cx.notify();
     }
     fn apply(&mut self, cx: &mut Context<Self>) {
         let mut query = self.filters.draft().clone();
-        query.project = self.project.read(cx).value().to_string();
+        query.search(self.project.read(cx).value().as_ref());
         self.filters.edit(query);
         self.filters.apply();
         self.refresh(cx);
     }
-    fn inspect(&mut self, project: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        let mut query = self.filters.applied().clone();
-        query.project = project.into();
-        self.project
-            .update(cx, |input, cx| input.set_value(project, window, cx));
-        self.filters.edit(query);
-        self.apply(cx);
+    fn inspect(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.filters.refine(|query| query.focus(project));
+        self.project.update(cx, |input, cx| {
+            input.set_value(project.to_owned(), window, cx)
+        });
+        self.refresh(cx);
     }
 }
 impl Render for Worktrees {
@@ -204,38 +137,90 @@ impl Render for Worktrees {
                 vec![ToolbarItem::new(0, apply), ToolbarItem::new(1, clear)],
                 cx,
             ));
-        let metrics = MetricStrip::new(a, "metrics", "Worktree storage")
-            .child(
-                KpiCard::new(
-                    a,
-                    "measured",
-                    "Measured storage",
-                    reading(self.results.total),
+        let mut measured = KpiCard::new(
+            a,
+            "measured",
+            "Measured storage",
+            reading(self.results.storage.total),
+        );
+        if self.results.trend.len() > 1 {
+            measured = measured.sparkline(Sparkline::new(
+                a,
+                "storage-trend",
+                "Measured storage trend",
+                self.results.trend.iter().copied(),
+            ));
+        }
+        if let Some(name) = self.results.largest() {
+            let project = name.to_owned();
+            measured = measured.action(
+                a.button(
+                    "inspect-largest",
+                    format!("Inspect {name}"),
+                    ButtonStyle::Outline,
+                    None,
                 )
-                .action(
-                    a.button("inspect-ui", "Inspect Red UI", ButtonStyle::Outline, None)
-                        .on_click(cx.listener(|v, _, w, cx| v.inspect("Red UI", w, cx))),
-                ),
-            )
-            .child(
-                KpiCard::new(
-                    a,
-                    "pending",
-                    "Awaiting measurement",
-                    self.results.pending.to_string(),
-                )
-                .action(
-                    a.button("inspect-dev", "Inspect Red Dev", ButtonStyle::Outline, None)
-                        .on_click(cx.listener(|v, _, w, cx| v.inspect("Red Dev", w, cx))),
-                ),
+                .on_click(cx.listener(move |v, _, w, cx| v.inspect(&project, w, cx))),
             );
+        }
+        let mut pending = KpiCard::new(
+            a,
+            "pending",
+            "Awaiting measurement",
+            self.results.storage.missing.to_string(),
+        );
+        if let Some(name) = self.results.waiting() {
+            let project = name.to_owned();
+            pending = pending.action(
+                a.button(
+                    "inspect-pending",
+                    format!("Inspect {name}"),
+                    ButtonStyle::Outline,
+                    None,
+                )
+                .on_click(cx.listener(move |v, _, w, cx| v.inspect(&project, w, cx))),
+            );
+        }
+        let metrics = MetricStrip::new(a, "metrics", "Worktree storage")
+            .child(measured)
+            .child(pending);
+        let can_focus = self.results.storage.groups().len() > 1;
+        let can_reset = !self.filters.applied().project.is_empty();
+        let mut choices = ControlGroup::new(a, "project-choices", "Filter storage by project");
+        if can_reset {
+            choices = choices.child(
+                a.button("all-projects", "All projects", ButtonStyle::Outline, None)
+                    .on_click(cx.listener(|v, _, w, cx| v.inspect("", w, cx))),
+            );
+        }
+        if can_focus {
+            for (index, group) in self.results.storage.groups().iter().enumerate() {
+                let project = group.key.clone();
+                choices = choices.child(
+                    a.button(
+                        ("show-project", index),
+                        format!("Show {project}"),
+                        ButtonStyle::Outline,
+                        None,
+                    )
+                    .on_click(cx.listener(move |v, _, w, cx| v.inspect(&project, w, cx))),
+                );
+            }
+        }
         let owner = cx.weak_entity();
         let table = self
             .table
-            .render(a, "No matching worktrees", window, move |event, _, cx| {
+            .render(a, "No matching worktrees", window, move |event, w, cx| {
                 let _ = owner.update(cx, |v, cx| {
-                    v.table.handle_event(event, &v.appearance);
-                    cx.notify();
+                    let activated = v.table.handle_event_with_activation(event, &v.appearance);
+                    if v.results.storage.groups().len() > 1
+                        && let Some(row) = activated
+                    {
+                        let project = v.results.rows[row][0].clone();
+                        v.inspect(&project, w, cx);
+                    } else {
+                        cx.notify();
+                    }
                 });
             });
         a.canvas()
@@ -248,19 +233,23 @@ impl Render for Worktrees {
             .p(a.control_inset())
             .child(div().flex_none().child(controls))
             .child(div().flex_none().child(metrics))
-            .children((!self.results.projects.is_empty()).then(|| {
+            .children((!self.results.storage.groups().is_empty()).then(|| {
                 div().flex_none().child(
                     BarChart::new(
                         a,
                         "storage-chart",
                         "Storage by project (MiB)",
-                        self.results.projects.iter().map(|(label, n)| {
-                            BarCategory::new(label.clone(), n.map(|v| v as f64 / 100.))
+                        self.results.storage.groups().iter().map(|group| {
+                            BarCategory::new(
+                                group.key.clone(),
+                                group.total.map(|v| v as f64 / 100.),
+                            )
                         }),
                     )
                     .size(ChartSize::Small),
                 )
             }))
+            .children((can_focus || can_reset).then(|| div().flex_none().child(choices)))
             .child(
                 div()
                     .min_w_0()
@@ -268,6 +257,7 @@ impl Render for Worktrees {
                     .flex_1()
                     .child(table),
             )
+            .test_support()
     }
 }
 fn main() {
@@ -291,6 +281,100 @@ mod tests {
         gpui::{self, HeadlessAppContext, test::TestWindowExt as _},
     };
     use std::sync::Arc;
+
+    #[test]
+    fn activating_a_paged_row_keeps_the_draft_and_resets_pagination() {
+        let mut app = HeadlessAppContext::with_asset_source(
+            gpui::platform::current_platform(true).text_system(),
+            Arc::new(reddb_design_system_gpui::Assets),
+        );
+        let (handle, view) = app.update(|cx| {
+            let a = Appearance::initialize(cx, Scheme::Light).region(Some(Density::Compact));
+            open_window(
+                WindowOptions {
+                    show: false,
+                    focus: false,
+                    window_bounds: Some(WindowBounds::centered(
+                        None,
+                        size(px(960.), px(1150.)),
+                        cx,
+                    )),
+                    ..Default::default()
+                },
+                cx,
+                |w, cx| cx.new(|cx| Worktrees::new(a, w, cx)),
+            )
+            .unwrap()
+        });
+        app.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            let pages: gpui::ElementId = (gpui::ElementId::from("worktrees"), "pages").into();
+            w.click((pages, "next"), cx);
+            w.render_frame(cx);
+            assert_eq!(view.read(cx).table.visible_rows(), &[3]);
+            assert_eq!(
+                w.find("measured").label(),
+                Some("Measured storage, 12,857.67 MiB")
+            );
+            assert_eq!(
+                w.within(("result", 0usize)).find(("cell", 3usize)).label(),
+                Some("0 MiB")
+            );
+            w.click("recent", cx);
+            w.render_frame(cx);
+            w.within(("result", 0usize)).click(("cell", 0usize), cx);
+            w.render_frame(cx);
+            let v = view.read(cx);
+            assert!(v.filters.draft().recent);
+            assert!(!v.filters.applied().recent);
+            assert_eq!(v.filters.applied().project, "Design System");
+            assert_eq!(v.table.visible_rows(), &[0, 1]);
+            assert_eq!(
+                w.find("measured").label(),
+                Some("Measured storage, 512 MiB")
+            );
+            w.click("all-projects", cx);
+            w.render_frame(cx);
+            assert_eq!(view.read(cx).table.visible_rows(), &[0, 1, 2]);
+            assert_eq!(
+                w.find("measured").label(),
+                Some("Measured storage, 12,857.67 MiB")
+            );
+            w.click((gpui::ElementId::from("project"), "label"), cx);
+            w.input("red", cx);
+            assert_eq!(view.read(cx).project.read(cx).value().as_ref(), "red");
+        })
+        .unwrap();
+        app.run_until_parked();
+        app.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            assert_eq!(view.read(cx).filters.draft().project, "red");
+            assert_eq!(view.read(cx).results.rows.len(), 4);
+            w.press("enter", cx);
+        })
+        .unwrap();
+        app.run_until_parked();
+        app.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            let v = view.read(cx);
+            assert!(v.filters.applied().recent);
+            assert_eq!(v.filters.applied().project, "red");
+            assert_eq!(v.results.rows[0][0], "Red Dev");
+            assert_eq!(v.table.visible_rows(), &[0]);
+            assert_eq!(w.find("measured").label(), Some("Measured storage, —"));
+            assert_eq!(w.find("pending").label(), Some("Awaiting measurement, 1"));
+            assert_eq!(
+                w.within("storage-chart").find(("category", 0usize)).label(),
+                Some("Red Dev, No sample")
+            );
+            w.click("clear", cx);
+            w.render_frame(cx);
+            assert_eq!(view.read(cx).table.visible_rows(), &[0, 1, 2]);
+            assert!(!view.read(cx).filters.draft().recent);
+            assert_eq!(view.read(cx).project.read(cx).value().as_ref(), "");
+        })
+        .unwrap();
+    }
 
     #[test]
     fn staged_filters_update_the_whole_dashboard() {
@@ -328,8 +412,16 @@ mod tests {
                     w.render_frame(cx);
                     assert_eq!(
                         w.find("measured").label(),
-                        Some("Measured storage, 12857.67 MiB")
+                        Some("Measured storage, 12,857.67 MiB")
                     );
+                    w.click("inspect-largest", cx);
+                    w.render_frame(cx);
+                    assert!(view.read(cx).filters.draft().recent);
+                    assert!(!view.read(cx).filters.applied().recent);
+                    assert_eq!(view.read(cx).results.storage.total, Some(1234567));
+                    w.click("all-projects", cx);
+                    w.render_frame(cx);
+                    assert_eq!(view.read(cx).results.rows.len(), 4);
                     w.click("apply", cx);
                     w.render_frame(cx);
                     assert_eq!(
@@ -341,10 +433,23 @@ mod tests {
                         w.within("storage-chart").find(("category", 0usize)).label(),
                         Some("Design System, 512")
                     );
-                    w.click("inspect-dev", cx);
+                    assert_eq!(view.read(cx).results.largest(), Some("Design System"));
+                    w.click(("show-project", 0usize), cx);
+                    w.render_frame(cx);
+                    assert_eq!(view.read(cx).results.rows.len(), 2);
+                    assert_eq!(view.read(cx).results.trend, [512., 0.]);
+                    assert!(w.try_find("inspect-pending").is_none());
+                    w.click("all-projects", cx);
+                    w.render_frame(cx);
+                    assert_eq!(view.read(cx).results.rows.len(), 3);
+                    w.click("inspect-pending", cx);
                     w.render_frame(cx);
                     assert_eq!(w.find("measured").label(), Some("Measured storage, —"));
                     assert_eq!(w.find("pending").label(), Some("Awaiting measurement, 1"));
+                    assert_eq!(
+                        w.within("storage-chart").find(("category", 0usize)).label(),
+                        Some("Red Dev, No sample")
+                    );
                     assert_eq!(view.read(cx).table.visible_rows().len(), 1);
                     view.read(cx)
                         .project
@@ -365,16 +470,31 @@ mod tests {
                     assert_eq!(view.read(cx).results.rows.len(), 4);
                     assert_eq!(
                         w.find("measured").label(),
-                        Some("Measured storage, 12857.67 MiB")
+                        Some("Measured storage, 12,857.67 MiB")
                     );
                     assert!(!view.read(cx).filters.draft().recent);
+                    // At narrow widths the wrapping controls can put the grid below the fold.
+                    let scroll = |dy| gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(dy)));
+                    w.scroll("worktree-dashboard", scroll(-900.), cx);
+                    w.render_frame(cx);
                     w.within("column-headings").click(("cell", 0usize), cx);
                     w.render_frame(cx);
-                    assert_eq!(view.read(cx).results.total, Some(1285767));
+                    assert_eq!(view.read(cx).results.storage.total, Some(1285767));
+                    w.press("down", cx);
+                    w.press("enter", cx);
+                    w.render_frame(cx);
+                    assert_eq!(view.read(cx).filters.applied().project, "Design System");
+                    assert_eq!(view.read(cx).results.rows.len(), 2);
+                    w.click("all-projects", cx);
+                    w.render_frame(cx);
+                    w.scroll("worktree-dashboard", scroll(-900.), cx);
+                    w.render_frame(cx);
                     w.within("column-headings").click(("cell", 0usize), cx);
                     w.render_frame(cx);
                     assert_eq!(view.read(cx).table.visible_rows()[0], 0);
                     w.within("column-headings").click(("cell", 0usize), cx);
+                    w.render_frame(cx);
+                    w.scroll("worktree-dashboard", scroll(900.), cx);
                     w.render_frame(cx);
                 })
                 .unwrap();

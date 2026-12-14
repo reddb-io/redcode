@@ -1,10 +1,10 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 import { typeRoleMerge } from "@reddb-io/design-system/base/recipes";
 const bottomNavigation = tv({
   slots: {
     root: "@container/dock w-full border-t border-muted bg-elevation-sunken-surface pb-[env(safe-area-inset-bottom)] text-foreground",
     face: "inline-flex size-[var(--reddb-spatial-icon-size-md)] items-center justify-center",
-    badge: "h-[var(--reddb-spatial-icon-size-md)] min-w-[var(--reddb-spatial-icon-size-md)] justify-center rounded-full p-0 tabular-nums",
+    badge: "h-[var(--reddb-spatial-icon-size-md)] min-w-[var(--reddb-spatial-icon-size-md)] justify-center rounded-full p-0 numeric",
     list: [
       "m-0 flex list-none items-stretch gap-[var(--reddb-spatial-gap-sm)] overflow-x-auto p-0",
       "px-[var(--reddb-spatial-inset-sm)] py-[var(--reddb-spatial-inset-sm)] @max-lg/dock:gap-0 @max-lg/dock:px-0"

@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 const DEFAULT_ORDER_HISTORY_LABELS = {
   order: "Order",
   placed: "Placed",

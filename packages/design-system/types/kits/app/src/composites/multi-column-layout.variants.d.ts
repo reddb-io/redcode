@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /** Two or three columns that answer to their own container, with no assumptions about their content. */
 export declare const multiColumnLayout: import("tailwind-variants").TVReturnType<{
     columns: {

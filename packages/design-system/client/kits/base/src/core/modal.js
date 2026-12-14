@@ -12,7 +12,18 @@ function createModalController(dialog, options) {
   const document = dialog.ownerDocument;
   const activeElement = () => dialog.getRootNode().activeElement;
   let active = false, returnFocus = null;
-  const focusables = () => [...dialog.querySelectorAll(modalFocusable)].filter((element) => !element.closest("[hidden],[inert]") && !element.matches(":disabled") && element.tabIndex >= 0 && element.closest("dialog") === dialog);
+  function focusables() {
+    return [...dialog.querySelectorAll(modalFocusable)].filter((element) => {
+      if (element.tabIndex < 0 || element.matches(':disabled,input[type="hidden"]') || element.closest("[hidden],[inert]") || element.closest("dialog") !== dialog) return false;
+      if (element.checkVisibility) return element.checkVisibility({ visibilityProperty: true });
+      const view = document.defaultView;
+      if (view?.getComputedStyle(element).visibility === "hidden") return false;
+      for (let node = element; node && node !== dialog; node = node.parentElement) {
+        if (view?.getComputedStyle(node).display === "none") return false;
+      }
+      return true;
+    });
+  }
   function release(close = false) {
     if (!active) return;
     active = false;
@@ -42,14 +53,15 @@ function createModalController(dialog, options) {
       locks.set(document, lock);
       document.documentElement.style.overflow = "hidden";
       const region = dialog.querySelector(options.initialFocus() === "actions" ? "[data-dialog-actions]" : "[data-dialog-body]");
-      (focusables().find((element) => region?.contains(element)) ?? focusables()[0] ?? dialog).focus();
+      const nodes = focusables();
+      (nodes.find((element) => region?.contains(element)) ?? nodes[0] ?? dialog).focus();
     } else if (!open && active) {
       release(true);
     }
   }
   function keydown(event) {
     if (event.target instanceof Element && event.target.closest("dialog") !== dialog) return;
-    if (event.key !== "Tab") return;
+    if (event.defaultPrevented || event.key !== "Tab") return;
     if (event.target instanceof Element && event.target.closest("[data-ds-focus-scope]")) return;
     const nodes = focusables(), first = nodes[0], last = nodes.at(-1);
     if (!first || !last) {

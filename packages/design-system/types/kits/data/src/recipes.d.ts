@@ -13,3 +13,4 @@ export { CHART_PALETTE_10, CHART_PALETTE_40, chartPaletteFor, automaticChartPale
 export * from "./activity-timeline.variants";
 export * from "./projection-chart.variants";
 export * from "./dashboard-period.variants";
+export * from "./viz-frame.variants";

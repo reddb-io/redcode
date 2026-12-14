@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "@reddb-io/design-system/base/recipes";
 import { typeRoleMerge } from "@reddb-io/design-system/base/recipes";
 const chatMessage = tv({
   slots: {
@@ -6,7 +6,7 @@ const chatMessage = tv({
     content: "grid min-w-0 gap-[var(--reddb-spatial-gap-md)]",
     header: "flex flex-wrap items-baseline gap-[var(--reddb-spatial-gap-sm)]",
     author: "font-medium text-foreground",
-    time: "text-body tabular-nums text-ink-muted",
+    time: "text-body numeric text-ink-muted",
     body: "min-w-0 text-body text-foreground",
     actions: "flex flex-wrap items-center gap-[var(--reddb-spatial-gap-sm)]",
     note: "m-0 text-caption text-ink-muted",

@@ -1,7 +1,7 @@
-use crate::Appearance;
+use crate::{Appearance, specs::stack as spec};
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    Styled, TestSupportExt, Window, div, px,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    TestSupportExt, Window, div,
 };
 
 /// Main-axis direction of a Stack, matching Web `StackDirection` (ADR 0024, ADR 0061).
@@ -57,7 +57,7 @@ pub struct Stack {
     align: StackAlign,
     justify: StackJustify,
     wrap: bool,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl Stack {
@@ -70,7 +70,7 @@ impl Stack {
             align: StackAlign::Stretch,
             justify: StackJustify::Start,
             wrap: false,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -108,20 +108,6 @@ impl Stack {
         self.wrap = wrap;
         self
     }
-
-    fn resolve_gap(&self) -> Pixels {
-        let s = self.appearance.spatial();
-        match self.gap {
-            StackGap::None => px(0.),
-            StackGap::Sm => s.gap_sm(),
-            StackGap::Md => s.gap_md(),
-            StackGap::Lg => s.gap_lg(),
-            StackGap::LayoutSm => s.layout_gap_sm(),
-            StackGap::LayoutMd => s.layout_gap_md(),
-            StackGap::LayoutLg => s.layout_gap_lg(),
-            StackGap::Section => s.section_gap(),
-        }
-    }
 }
 
 impl ParentElement for Stack {
@@ -132,26 +118,40 @@ impl ParentElement for Stack {
 
 impl RenderOnce for Stack {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let gap = self.resolve_gap();
-        let flow = div().min_w_0().flex().gap(gap);
-        let flow = match self.direction {
-            StackDirection::Column => flow.flex_col(),
-            StackDirection::Row => flow.flex_row(),
-        };
-        let flow = match self.align {
-            StackAlign::Stretch => flow,
-            StackAlign::Start => flow.items_start(),
-            StackAlign::Center => flow.items_center(),
-            StackAlign::End => flow.items_end(),
-        };
-        let flow = match self.justify {
-            StackJustify::Start => flow.justify_start(),
-            StackJustify::Center => flow.justify_center(),
-            StackJustify::End => flow.justify_end(),
-            StackJustify::Between => flow.justify_between(),
-        };
-        let flow = if self.wrap { flow.flex_wrap() } else { flow };
-        let flow = flow.children(self.children);
+        let slots = spec::resolve(spec::Props {
+            align: match self.align {
+                StackAlign::Stretch => spec::Align::Stretch,
+                StackAlign::Start => spec::Align::Start,
+                StackAlign::Center => spec::Align::Center,
+                StackAlign::End => spec::Align::End,
+            },
+            direction: match self.direction {
+                StackDirection::Column => spec::Direction::Column,
+                StackDirection::Row => spec::Direction::Row,
+            },
+            gap: match self.gap {
+                StackGap::None => spec::Gap::None,
+                StackGap::Sm => spec::Gap::Sm,
+                StackGap::Md => spec::Gap::Md,
+                StackGap::Lg => spec::Gap::Lg,
+                StackGap::LayoutSm => spec::Gap::LayoutSm,
+                StackGap::LayoutMd => spec::Gap::LayoutMd,
+                StackGap::LayoutLg => spec::Gap::LayoutLg,
+                StackGap::Section => spec::Gap::Section,
+            },
+            justify: match self.justify {
+                StackJustify::Start => spec::Justify::Start,
+                StackJustify::Center => spec::Justify::Center,
+                StackJustify::End => spec::Justify::End,
+                StackJustify::Between => spec::Justify::Between,
+            },
+            wrap: if self.wrap {
+                spec::Wrap::True
+            } else {
+                spec::Wrap::False
+            },
+        });
+        let flow = slots.root.apply(div(), &self.appearance).children(self.children);
         if let Some(id) = self.id {
             flow.id(id).test_support().into_any_element()
         } else {

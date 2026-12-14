@@ -9,6 +9,7 @@ import { chartTimeIndex, chartCursor } from "../../src/core/chart-time.js";
 import { compositeChart } from "../../src/composite-chart.variants.js";
 import { compositeLayout, compositeNearest, compositeKey, compositeInspection } from "../../src/core/composite-chart.js";
 import { useChartEngine, useChartLoading, useChartRhythm, useElementBox } from "./chart-state.js";
+import { ChartHoverTooltip } from "./ChartHoverTooltip.js";
 let pending;
 const importPlot = () => import("./CompositeChartPlot.js");
 const loadPlot = () => pending ??= importPlot();
@@ -17,13 +18,29 @@ function CompositeChartPanel({ model, label, layoutMode, readoutMode, orientatio
   const styles = compositeChart(), figure = useRef(null), plot = useRef(null), probe = useRef(null);
   const box = useElementBox(plot), rhythm = useChartRhythm(probe), wanted = useChartLoading(figure, loading), Engine = useChartEngine(wanted, loadPlot);
   const [keyboard, setKeyboard] = useState(false);
+  const [hoverPos, setHoverPos] = useState(null);
   const fills = fill || height === "fill";
   const drawingWidth = Math.max(1, box?.width ? Math.floor(box.width) : 640), drawingHeight = Math.max(1, box?.height ? Math.floor(box.height) : typeof height === "number" ? height : rhythm.row * chartRows(layoutMode, 10, size));
   const layout = useMemo(() => compositeLayout(model, drawingWidth, drawingHeight, orientation === "horizontal", presentation, primaryAxis, secondaryAxis, formatX), [model, drawingWidth, drawingHeight, orientation, presentation, primaryAxis, secondaryAxis, formatX]);
   const inspection = compositeInspection(model, hiddenSeries, chartTimeIndex(model.samples, activeX, (sample) => sample.key), primaryAxis, secondaryAxis, formatX, legend === "compact");
+  const seriesPaintById = useMemo(() => new Map(model.series.map((s) => [s.id, s.paint])), [model.series]);
+  const hoverTooltip = interactive && hoverPos && !inspection.empty && inspection.readings.length > 0 ? {
+    x: hoverPos.x,
+    y: hoverPos.y,
+    containerWidth: drawingWidth,
+    containerHeight: drawingHeight,
+    title: inspection.sampleLabel,
+    items: inspection.readings.map((reading) => ({
+      id: reading.id,
+      label: reading.label,
+      value: reading.value,
+      color: seriesPaintById.get(reading.id)
+    }))
+  } : null;
   function pointer(event) {
     if (!interactive || !model.samples.length) return;
     const rect = event.currentTarget.getBoundingClientRect(), horizontal = orientation === "horizontal";
+    setHoverPos({ x: event.clientX - rect.left, y: event.clientY - rect.top });
     const position = horizontal ? event.clientY - rect.top - layout.padding.top : event.clientX - rect.left - layout.padding.left;
     const fraction = Math.max(0, Math.min(1, position / (horizontal ? layout.plotHeight : layout.plotWidth)));
     setKeyboard(false);
@@ -106,11 +123,16 @@ function CompositeChartPanel({ model, label, layoutMode, readoutMode, orientatio
               "aria-valuetext": interactive ? inspection.announcement : void 0,
               onPointerMove: pointer,
               onPointerDown: pointer,
+              onPointerLeave: () => setHoverPos(null),
               onKeyDown: key,
-              onBlur: () => setKeyboard(false),
+              onBlur: () => {
+                setKeyboard(false);
+                setHoverPos(null);
+              },
               children: [
                 Engine ? /* @__PURE__ */ jsx(Engine, { model, layout, hiddenSeries, presentation, cursor: interactive ? chartCursor(activeX, model.sampleDomain) : void 0 }) : /* @__PURE__ */ jsx("div", { "data-chart-placeholder": true, "aria-hidden": "true", className: "h-full w-full", children: /* @__PURE__ */ jsx(Skeleton, { shape: compositeSkeletonShape(model, orientation), className: "h-full max-w-none" }) }),
-                inspection.empty && /* @__PURE__ */ jsx("div", { "data-composite-empty": true, className: styles.empty(), children: inspection.empty })
+                inspection.empty && /* @__PURE__ */ jsx("div", { "data-composite-empty": true, className: styles.empty(), children: inspection.empty }),
+                /* @__PURE__ */ jsx(ChartHoverTooltip, { payload: hoverTooltip })
               ]
             }
           ),

@@ -1,4 +1,4 @@
-import { type VariantProps } from "tailwind-variants";
+import { type VariantProps } from "@reddb-io/design-system/base/recipes";
 /** The prompt composer's surface (ADR 0059): one field, settings and the send or stop action. */
 export declare const promptComposer: import("tailwind-variants").TVReturnType<{
     [key: string]: {

@@ -8,6 +8,421 @@ import { expectSessionTitle } from "../utils/waits"
 
 test.use({ viewport: { width: 1440, height: 900 } })
 
+test("review source navigates verified changes and returns to the same diff", async ({ page }) => {
+  const file = "src/example.ts"
+  const diff = fileDiff(file, { additions: 2, deletions: 2 })
+  const content = "export const value = 'after'\n// 🚀\nexport const more = 2\n"
+  let current = content
+
+  await openSession(page, {
+    name: "ReviewSource",
+    vcsDiff: [{ ...diff, patch: diff.patch + "@@ -3 +3 @@\n-export const more = 1\n+export const more = 2\n" }],
+    fileContent: (path) => ({ type: "text", content: path === file ? current : "" }),
+  })
+  await page.getByRole("button", { name: "Toggle review" }).click()
+  const panel = page.locator("#review-panel")
+  const open = panel.getByRole("button", { name: "Open source", exact: true })
+  await open.click()
+  const editor = panel.getByLabel("Review source", { exact: true })
+  await expect(editor).toHaveAttribute("aria-readonly", "true")
+  await expect(editor).toContainText("export const more = 2")
+  await expect(panel.getByText("1 / 2 · L1")).toBeVisible()
+  await panel.getByRole("button", { name: "Next change", exact: true }).click()
+  await expect(panel.getByText("2 / 2 · L3")).toBeVisible()
+  await panel.getByRole("button", { name: "Back to review", exact: true }).click()
+  await expect(panel.locator('[data-slot="session-review-v2-file-name"]')).toHaveText("example.ts")
+  await open.click()
+  await expect(editor).toContainText("export const more = 2")
+  current = content.replace("more = 2", "more = 3")
+  await panel.getByRole("button", { name: "Reload source", exact: true }).click()
+  await expect(editor).toContainText("export const more = 3")
+  await expect(panel.getByText("No verified current lines. Showing the file without a highlight.")).toBeVisible()
+  await expect(panel.getByRole("button", { name: "Next change", exact: true })).toHaveCount(0)
+  current = content
+  await panel.getByRole("button", { name: "Reload source", exact: true }).click()
+  await panel.getByRole("button", { name: "Next change", exact: true }).click()
+  await panel.getByRole("button", { name: "Comment", exact: true }).click()
+  const draft = panel.locator('[data-slot="line-comment-v2-textarea"]')
+  await draft.fill("Check the third line")
+  await open.click()
+  await expect(panel.getByText("2 / 2 · L3")).toBeVisible()
+  await panel.getByRole("button", { name: "Back to review", exact: true }).click()
+  await expect(draft).toHaveValue("Check the third line")
+})
+
+test("review drafts undo, resume and preserve unsaved work on conflict", async ({ page }) => {
+  const file = "src/draft.ts"
+  const content = "export const value = 'after'\r\n"
+  let current = content
+  const writes: string[] = []
+  await openSession(page, {
+    name: "DraftReview",
+    vcsDiff: [fileDiff(file)],
+    fileContent: (path) => (path === file ? current : ""),
+    onReviewSave: (input) => {
+      if (input.path !== file || input.directory !== "C:/OpenCode/DraftReview") return "unavailable"
+      writes.push(input.original)
+      if (input.original !== current) return "conflict"
+      current = input.text.replaceAll("\n", "\r\n")
+      return "saved"
+    },
+  })
+  await page.getByRole("button", { name: "Toggle review" }).click()
+  const panel = page.locator("#review-panel")
+  const button = (name: string) => panel.getByRole("button", { name, exact: true })
+  const editor = panel.getByLabel("Review source", { exact: true })
+  await button("Open source").click()
+  await button("Revert in draft").click()
+  await expect(editor).toContainText("export const value = 'before'")
+  await button("Undo").click()
+  await expect(editor).toContainText("export const value = 'after'")
+  await button("Redo").click()
+  await expect(editor).toContainText("export const value = 'before'")
+  await button("Back to review").click()
+  await button("Resume draft").click()
+  await expect(editor).toContainText("export const value = 'before'")
+  await button("Undo").click()
+  await expect(editor).toContainText("export const value = 'after'")
+  await expect(button("Save")).toBeDisabled()
+  await button("Redo").click()
+  await expect(editor).toContainText("export const value = 'before'")
+  expect(writes).toEqual([])
+  await editor.press("Control+s")
+  await expect(editor).toHaveAttribute("aria-readonly", "true")
+  await expect(button("Edit")).toBeVisible()
+  expect(current).toBe("export const value = 'before'\r\n")
+  await button("Edit").click()
+  await expect(editor).toBeEditable()
+  await editor.press("Control+Home")
+  await editor.pressSequentially("local ")
+  await expect(editor).toContainText("local export")
+  current = "external\r\n"
+  await button("Save").click()
+  await expect(panel.getByText(/The file changed on disk/)).toBeVisible()
+  await expect(editor).toContainText("local export")
+  expect(writes).toEqual([content, "export const value = 'before'\r\n"])
+  expect(current).toBe("external\r\n")
+  await button("Discard").click()
+  await button("Cancel").click()
+  await expect(editor).toContainText("local export")
+  await button("Discard").click()
+  await button("Discard edits?").click()
+  await expect(editor).toContainText("external")
+  await expect(editor).toHaveAttribute("aria-readonly", "true")
+})
+
+test("review recovery switches files and checks the disk again after comparison", async ({ page }) => {
+  const warnings: string[] = []
+  page.on("console", (message) => {
+    if (message.text().includes("will never be disposed")) warnings.push(message.text())
+  })
+  const file = "src/a.ts"
+  const other = "src/b.ts"
+  let current = "export const value = 'after'\r\n"
+  const bases: string[] = []
+  await openSession(page, {
+    name: "ReviewRecovery",
+    vcsDiff: [fileDiff(file), fileDiff(other)],
+    fileContent: (path) => (path === file ? current : "other file\n"),
+    onReviewSave: (input) => {
+      if (input.path !== file || input.directory !== "C:/OpenCode/ReviewRecovery") return "unavailable"
+      bases.push(input.original)
+      if (input.original !== current) return "conflict"
+      current = input.text.replaceAll("\n", "\r\n")
+      return "saved"
+    },
+  })
+  await page.getByRole("button", { name: "Toggle review" }).click()
+  const panel = page.locator("#review-panel")
+  const button = (name: string) => panel.getByRole("button", { name, exact: true })
+  const editor = panel.getByLabel("Review source", { exact: true })
+  const disk = panel.getByLabel("On disk", { exact: true })
+  await button("Open source").click()
+  await button("Revert in draft").click()
+  await button("Keep locally").click()
+  await expect(button("Kept locally")).toBeDisabled()
+  await button("Next file").click()
+  await expect(editor).toContainText("other file")
+  await button("Edit").click()
+  await editor.press("Control+Home")
+  await editor.pressSequentially("second ")
+  await button("Previous file").click()
+  await expect(editor).toContainText("'before'")
+  await button("Next file").click()
+  await expect(editor).toContainText("second other file")
+  await button("Previous file").click()
+  await expect(editor).toContainText("'before'")
+  expect(bases).toEqual([])
+  current = "external one\r\n"
+  await page.reload()
+  await expect(page.locator('[data-component="composer-editor"]')).toBeEditable({ timeout: 60000 })
+  await button("Resume draft").click()
+  await expect(disk).toHaveAttribute("aria-readonly", "true")
+  await expect(disk).toContainText("external one")
+  await expect(editor).toContainText("'before'")
+  await expect(button("Save")).toBeDisabled()
+  await button("Use disk as base").click()
+  await expect(disk).toHaveCount(0)
+  expect(bases).toEqual([])
+  current = "external two\r\n"
+  await button("Save").click()
+  await expect(disk).toContainText("external two")
+  expect(bases).toEqual(["external one\r\n"])
+  await button("Use disk as base").click()
+  await button("Save").click()
+  await expect(editor).toHaveAttribute("aria-readonly", "true")
+  expect(current).toBe("export const value = 'before'\r\n")
+  expect(bases).toEqual(["external one\r\n", "external two\r\n"])
+  await button("Back to review").click()
+  await expect(button("Open source")).toBeVisible()
+  expect(warnings).toEqual([])
+})
+
+test("editor tabs protect drafts and navigate saved text, symbols and diagnostics", async ({ page }) => {
+  const file = "src/review.ts"
+  const saved = "lib/service.ts"
+  const target = "// 🚀\r\nfunction fetchInvoice() {}\r\nlet count = 2\r\n"
+  const calls: string[] = []
+  await openSession(page, {
+    name: "EditorWorkspace",
+    vcsDiff: [fileDiff(file)],
+    fileContent: (path) => (path === file ? "export const value = 'after'\n" : target),
+    editorSearch: (input) => {
+      calls.push(input.kind)
+      if (input.directory !== "C:/OpenCode/EditorWorkspace")
+        return { status: "unavailable", items: [], truncated: false }
+      if ((input.kind === "outline" || input.kind === "problems") && input.path !== saved)
+        return { status: "no-server", items: [], truncated: false }
+      const issue = input.kind === "problems"
+      const label = issue ? "Warning · unused variable" : input.kind === "files" ? "" : "fetchInvoice"
+      return {
+        status: "ready",
+        items: [
+          { path: saved, line: issue ? 3 : 2, label },
+          { path: "../private", line: 1, label: "outside" },
+        ],
+        truncated: false,
+      }
+    },
+  })
+  await page.getByRole("button", { name: "Toggle review" }).click()
+  const panel = page.locator("#review-panel")
+  const button = (name: string) => panel.getByRole("button", { name, exact: true })
+  const editor = panel.getByLabel("Review source", { exact: true })
+  await button("Open source").click()
+  await button("Revert in draft").click()
+  await expect(button("Close review.ts")).toBeDisabled()
+  const search = async (kind: string, query: string) => {
+    await button("Search workspace").click()
+    await button(kind).click()
+    const input = panel.getByRole("searchbox", { name: "Search saved files" })
+    await input.fill(query)
+    await input.press("Enter")
+    const result = panel.getByRole("button", { name: /lib\/service\.ts/ })
+    await expect(result).toBeVisible()
+    await expect(panel.getByText("outside", { exact: true })).toHaveCount(0)
+    await result.click()
+  }
+  await search("Text", "Invoice")
+  await expect(panel.getByText("Saved file · L2", { exact: true })).toBeVisible()
+  await expect(editor).toContainText("fetchInvoice")
+  await expect(button("Close service.ts")).toBeEnabled()
+  await search("Outline", "")
+  await expect(editor).toContainText("fetchInvoice")
+  await search("Problems", "")
+  await expect(panel.getByText("Saved file · L3", { exact: true })).toBeVisible()
+  await search("Symbols", "fetchInvoice")
+  await expect(panel.locator("[data-editor-tab]")).toHaveCount(2)
+  await button("review.ts").click()
+  await expect(editor).toContainText("'before'")
+  await button("Undo").click()
+  await expect(editor).toContainText("'after'")
+  await expect(button("Close review.ts")).toBeEnabled()
+  await button("Back to review").click()
+  await expect(button("Open source")).toBeVisible()
+  await panel.locator("[data-editor-tab]").getByRole("button", { name: "review.ts", exact: true }).click()
+  await expect(button("Revert in draft")).toBeVisible()
+  await button("Close review.ts").click()
+  await expect(editor).toContainText("fetchInvoice")
+  await button("Close service.ts").click()
+  await expect(panel.locator("[data-editor-tab]")).toHaveCount(0)
+  await search("Files", "service")
+  await expect(editor).toContainText("fetchInvoice")
+  expect(calls).toEqual(["text", "outline", "problems", "symbols", "files"])
+})
+
+test("editor search works before the first diff and handles missing language servers", async ({ page }) => {
+  await openSession(page, {
+    name: "CleanWorkspace",
+    vcsDiff: [],
+    fileContent: () => "fn main() {}\n",
+    editorSearch: ({ kind }) =>
+      kind === "files"
+        ? { status: "ready", items: [{ path: "main.rs", line: 1, label: "" }], truncated: false }
+        : { status: "no-server", items: [], truncated: false },
+  })
+  await page.getByRole("button", { name: "Toggle review" }).click()
+  const panel = page.locator("#review-panel")
+  const button = (name: string) => panel.getByRole("button", { name, exact: true })
+  await button("Search workspace").click()
+  await expect(button("Outline")).toBeDisabled()
+  await expect(button("Problems")).toBeDisabled()
+  await button("Search").click()
+  await button("main.rs").click()
+  await expect(panel.getByLabel("Review source", { exact: true })).toContainText("fn main() {}")
+  await expect(button("Revert in draft")).toHaveCount(0)
+  await button("Search workspace").click()
+  await button("Problems").click()
+  await button("Search").click()
+  await expect(panel.getByText("No language server is available for this search.")).toBeVisible()
+  await button("Files").click()
+  await expect(panel.getByText("No language server is available for this search.")).toHaveCount(0)
+  await panel.getByRole("searchbox", { name: "Search saved files" }).press("Escape")
+  await button("Close main.rs").click()
+  await expect(panel.locator("[data-editor-tab]")).toHaveCount(0)
+})
+
+test("editor live checks track unsaved text, undo and navigation without writing", async ({ page }) => {
+  const file = "src/checks.ts"
+  const content = "// 🚀\nexport const answer = broken\n"
+  const calls: string[] = []
+  const writes: string[] = []
+  await openSession(page, {
+    name: "LiveReview",
+    vcsDiff: [fileDiff(file)],
+    fileContent: () => content,
+    onReviewSave: (input) => {
+      writes.push(input.text)
+      return "unavailable"
+    },
+    editorCheck: (input) => {
+      calls.push(input.text)
+      if (input.path !== file || input.directory !== "C:/OpenCode/LiveReview")
+        return { status: "unavailable", items: [], truncated: false }
+      return {
+        status: "ready",
+        items: input.text.includes("broken")
+          ? [
+              { line: 2, severity: "error", message: "Unknown binding" },
+              { line: 99, severity: "warning", message: "Invalid line" },
+            ]
+          : [],
+        truncated: false,
+      }
+    },
+  })
+  await page.getByRole("button", { name: "Toggle review" }).click()
+  const panel = page.locator("#review-panel")
+  const button = (name: string) => panel.getByRole("button", { name, exact: true })
+  const editor = panel.getByLabel("Review source", { exact: true })
+  await button("Open source").click()
+  await expect(editor.locator(".cm-source-keyword").first()).toBeVisible()
+  await expect(button("Live checks")).toHaveAttribute("aria-pressed", "false")
+  expect(calls).toEqual([])
+  await button("Edit").click()
+  await button("Live checks").click()
+  const result = panel.getByRole("button", { name: /L2 · Error · Unknown binding/ })
+  await expect(result).toBeVisible()
+  await expect(panel.getByText("Invalid line", { exact: false })).toHaveCount(0)
+  await expect(editor.locator(".cm-live-error")).toContainText("broken")
+  await result.click()
+  await page.keyboard.insertText("export const answer = 42")
+  await expect(editor).toContainText("// 🚀")
+  await expect(editor.locator(".cm-live-error")).toHaveCount(0)
+  await expect(panel.getByText("No issues reported.")).toBeVisible()
+  await button("Undo").click()
+  await expect(result).toBeVisible()
+  await button("Live checks").click()
+  await expect(result).toHaveCount(0)
+  await expect(editor.locator(".cm-live-error")).toHaveCount(0)
+  expect(calls).toEqual([content, content.replace("broken", "42"), content])
+  expect(writes).toEqual([])
+})
+
+test("editor symbol navigation follows references and previews a multi-file rename", async ({ page }) => {
+  const file = "src/nav.ts"
+  const other = "src/definition.ts"
+  const usage = "/* 🚀 */ sum(1)"
+  const declaration = "// 🚀\nexport const sum = (n: number) => n"
+  const writes: string[] = []
+  const calls: string[] = []
+  await openSession(page, {
+    name: "NavigationReview",
+    vcsDiff: [fileDiff(file)],
+    fileContent: (path) => (path === file ? usage : declaration),
+    onReviewSave: (input) => {
+      writes.push(input.text)
+      return "unavailable"
+    },
+    editorNavigate: (input) => {
+      const { path, line, character, operation } = input
+      calls.push([path, operation, line, character].join(":"))
+      const empty = { status: "ready" as const, items: [], edits: [], hover: "", truncated: false }
+      if (operation === "hover") return { ...empty, hover: "sum(n: number): number" }
+      if (operation === "references") return { ...empty, items: [{ path: file, line: 1, character: 9, label: usage }] }
+      if (operation === "definition")
+        return { ...empty, items: [{ path: other, line: 2, character: 13, label: "const sum" }] }
+      return {
+        ...empty,
+        edits: [
+          { path: other, original: declaration, text: declaration.replace("sum", input.name!), count: 1 },
+          { path: file, original: usage, text: usage.replace("sum", input.name!), count: 1 },
+        ],
+      }
+    },
+  })
+  await page.getByRole("button", { name: "Toggle review" }).click()
+  const panel = page.locator("#review-panel")
+  const button = (name: string) => panel.getByRole("button", { name, exact: true })
+  const editor = panel.getByLabel("Review source", { exact: true })
+  await button("Open source").click()
+  await expect(editor).toContainText("sum(1)")
+  await editor.press("Control+End")
+  for (let i = 0; i < 5; i++) await editor.press("ArrowLeft")
+  await editor.press("F12")
+  await expect(editor).toContainText("export const sum")
+  expect(calls).toContain("src/nav.ts:definition:1:10")
+  await editor.getByText("sum", { exact: true }).hover()
+  await expect(page.locator(".cm-tooltip-hover")).toContainText("sum(n: number): number")
+  await editor.press("Alt+ArrowLeft")
+  await expect(editor).toContainText("sum(1)")
+  await editor.press("Alt+ArrowRight")
+  await expect(editor).toContainText("export const sum")
+  await editor.press("Shift+F12")
+  await panel.getByRole("button", { name: /src\/nav.ts:1:10/ }).click()
+  expect(calls).toContain("src/definition.ts:references:2:13")
+  await expect(editor).toContainText("sum(1)")
+  await button("Symbol info").click()
+  await expect(panel.getByText("sum(n: number): number", { exact: true }).first()).toBeVisible()
+  await editor.press("F2")
+  const name = panel.getByRole("textbox", { name: "New symbol name" })
+  await expect(name).toBeFocused()
+  await expect(name).toHaveValue("sum")
+  await name.fill("total")
+  await name.press("Enter")
+  await expect(panel.getByText("src/definition.ts · 1 → total")).toBeVisible()
+  await expect(editor).toContainText("sum(1)")
+  await button("Apply to drafts").click()
+  await expect(editor).toContainText("total(1)")
+  await expect(panel.locator('[data-editor-tab][data-dirty="true"]')).toHaveCount(2)
+  await editor.press("Control+z")
+  await expect(editor).toContainText("sum(1)")
+  // The other tab still owns a draft. A second rename must leave both tabs untouched.
+  await editor.press("F2")
+  await name.fill("subtotal")
+  await name.press("Enter")
+  await button("Apply to drafts").click()
+  await expect(panel.getByText("Resolve other drafts or reload the file before renaming.")).toBeVisible()
+  await expect(editor).toContainText("sum(1)")
+  await button("Close symbol results").click()
+  await button("Go back").click()
+  await expect(editor).toContainText("export const total")
+  await editor.press("Control+z")
+  await expect(editor).toContainText("export const sum")
+  await expect(panel.locator('[data-editor-tab][data-dirty="true"]')).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
 test("finds a workbench panel by description and opens it from the keyboard", async ({ page }) => {
   await openSession(page, { name: "Launcher", pty: {}, seed: { panes: { ses_launcher: { review: true } } } })
   const group = page.getByRole("region", { name: "Top panel group" })

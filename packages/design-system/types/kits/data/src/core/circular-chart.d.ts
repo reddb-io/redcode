@@ -1,3 +1,4 @@
+import { type VizSyncStore } from "./viz-sync";
 import { type ColorToken, type ChartPalette } from "./chart-color";
 /** A nonnegative, independently selectable contribution. */
 export interface PieSlice {
@@ -42,5 +43,7 @@ export declare function circularModel(data: readonly PieSlice[], thickness: numb
     }[];
     reading: DonutReading;
 };
+/** Marks and legend buttons publish one transition using the selection actually displayed. */
+export declare function chooseSlice(store: VizSyncStore | null, selected: string | null, id: string): string | null;
 /** Move focus between actual graphical marks, without conflating focus and selection. */
 export declare function circularFocus(event: KeyboardEvent): void;

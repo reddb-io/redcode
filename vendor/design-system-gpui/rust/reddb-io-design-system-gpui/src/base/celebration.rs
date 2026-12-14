@@ -80,7 +80,7 @@ pub struct Celebration {
     tone: Tone,
     active: bool,
     seed: usize,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl Celebration {
@@ -91,7 +91,7 @@ impl Celebration {
             tone: Tone::Success,
             active: false,
             seed: 1,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -123,8 +123,8 @@ impl ParentElement for Celebration {
 }
 
 impl RenderOnce for Celebration {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let a = &self.appearance;
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let a = &self.appearance.for_app(cx);
         let p = a.palette();
         let ring_color = feedback::colors(a, self.tone).border;
         let mut root = div().relative().flex().items_center().justify_center().children(self.children);

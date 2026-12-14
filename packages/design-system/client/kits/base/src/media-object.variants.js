@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const ALIGN = {
   start: { root: "items-start" },
   center: { root: "items-center" },

@@ -4,6 +4,8 @@ import { ListRow } from "./ListRow.js";
 import { NavItem } from "./NavItem.js";
 import { ActionPanel } from "./ActionPanel.js";
 import { CardHeading } from "./CardHeading.js";
+import { PageFrame } from "./PageFrame.js";
+import { PAGE_FRAME_LAYOUTS } from "../../src/core/contracts/pageframe.js";
 import { PageHeading } from "./PageHeading.js";
 import { ActivityFeed } from "./ActivityFeed.js";
 import {
@@ -11,6 +13,7 @@ import {
 } from "./MultiColumnLayout.js";
 import { ChatMessage } from "./ChatMessage.js";
 import { PromptComposer } from "./PromptComposer.js";
+import { ConfigPicker } from "./ConfigPicker.js";
 import { ToolActivity } from "./ToolActivity.js";
 import { ApprovalPrompt } from "./ApprovalPrompt.js";
 import { UsageMeter } from "./UsageMeter.js";
@@ -82,6 +85,7 @@ export {
   ChatMessage,
   CheckoutForm,
   CommandPalette,
+  ConfigPicker,
   ContextMenu,
   Diff,
   EntityInspector,
@@ -97,6 +101,8 @@ export {
   OrderHistory,
   OrderSummary,
   OutcomeScreen,
+  PAGE_FRAME_LAYOUTS,
+  PageFrame,
   PageHeading,
   PhaseSummary,
   Pill,

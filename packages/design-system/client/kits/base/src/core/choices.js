@@ -1,3 +1,10 @@
+function enabledChoiceValue(options, ...candidates) {
+  for (const value of candidates) {
+    if (value != null && options.some((option) => !option.disabled && option.value === value)) return value;
+  }
+  return options.find((option) => !option.disabled)?.value;
+}
+const emptySelectOptions = Object.freeze([]);
 function readSelectValue(element) {
   return element.multiple ? Array.from(element.selectedOptions, (option) => option.value) : element.value;
 }
@@ -57,6 +64,8 @@ function isFirstInvalidSelect(element) {
 }
 export {
   commitSelectValue,
+  emptySelectOptions,
+  enabledChoiceValue,
   focusSelectTrigger,
   isFirstInvalidSelect,
   readSelectOptions,

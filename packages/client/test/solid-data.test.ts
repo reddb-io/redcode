@@ -330,6 +330,40 @@ test("revalidates after an event overtakes an active session read", async () => 
   }
 })
 
+for (const invalidate of [false, true]) {
+  test(`loading subagents ${invalidate ? "refreshes an invalidated" : "reuses a loaded"} parent session`, async () => {
+    const parent = session(1)
+    const child = { ...parent, id: "ses_child", parentID: parent.id }
+    let reads = 0
+    const api = OpenCode.make({
+      baseUrl: "http://opencode.local",
+      fetch: async (input, init) => {
+        const request = input instanceof Request ? input : new Request(input, init)
+        if (request.url.endsWith(`/api/session/${parent.id}`)) return Response.json({ data: session(++reads) })
+        return Response.json({ data: [child], cursor: {} })
+      },
+    })
+    const setup = createRoot((dispose) => ({
+      data: createData({
+        api: () => api,
+        directory: "/project",
+        event: { on: () => () => {}, listen: () => () => {} },
+      }),
+      dispose,
+    }))
+    try {
+      await setup.data.session.sync(parent.id)
+      if (invalidate) setup.data.session.invalidate(parent.id)
+      await setup.data.session.sync(parent.id, { children: true })
+      expect(reads).toBe(invalidate ? 2 : 1)
+      expect(setup.data.session.get(parent.id)?.time.viewed).toBe(reads)
+      expect(setup.data.session.root(child.id)).toBe(parent.id)
+    } finally {
+      setup.dispose()
+    }
+  })
+}
+
 test("preserves a live session rename across concurrent session and family reads", async () => {
   const family = Promise.withResolvers<void>()
   const renamed = Promise.withResolvers<void>()

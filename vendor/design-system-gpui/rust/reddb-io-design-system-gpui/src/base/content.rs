@@ -152,7 +152,7 @@ pub struct Indicator {
     appearance: Appearance,
     tone: Tone,
     label: Option<SharedString>,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl Indicator {
@@ -161,7 +161,7 @@ impl Indicator {
             appearance: appearance.clone(),
             tone: Tone::Info,
             label: None,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -373,7 +373,7 @@ pub struct ContentState {
     state: ContentStateKind,
     empty_title: SharedString,
     loading_label: SharedString,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl ContentState {
@@ -384,7 +384,7 @@ impl ContentState {
             state,
             empty_title: "No items".into(),
             loading_label: "Loading".into(),
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 
@@ -474,14 +474,14 @@ impl RenderOnce for StateIllustration {
 #[derive(IntoElement)]
 pub struct ContentMask {
     max_height: Pixels,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl ContentMask {
     pub fn new(max_height: Pixels) -> Self {
         Self {
             max_height,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }

@@ -3,6 +3,9 @@
 //!  Workspaces: project-environments, environments, worktrees;
 //!  Infrastructure: servers, hosts, memory).
 
+mod command_center;
+pub(crate) mod usage_limits;
+
 use crate::app::RedcodeDesktop;
 use crate::icons::{RcIcon, icon_button};
 use crate::state::{
@@ -224,7 +227,7 @@ impl RedcodeDesktop {
             .child(nav)
             .child(
                 div()
-                    .id("agents-hub-body")
+                    .id(SharedString::from(format!("agents-hub-body-{}", self.agents_view.id())))
                     .flex_1()
                     .min_w_0()
                     .h_full()
@@ -1587,10 +1590,10 @@ impl RedcodeDesktop {
             .flex_col()
             .gap(s.gap_md())
             .child(
-                PageHeading::new(a, "External Agents · Antigravity, Claude, Codex and ACP")
+                PageHeading::new(a, "Agent Command Center")
                     .eyebrow("EXECUTION")
                     .description(
-                        "Probe providers, verify authentication, and control active harness runs.",
+                        "Follow delegated runs, respond to requests and manage the queue on this server.",
                     )
                     .action(icon_button(
                         a,
@@ -1603,11 +1606,10 @@ impl RedcodeDesktop {
                             app.load_agents_view_data(AgentsView::Harness, window, cx);
                         }),
                     )),
-            )
-            .child(self.render_harness_launch_card(a, cx));
+            );
 
         let Some(snap) = self.harnesses.as_ref() else {
-            return root
+            return root.child(self.render_harness_launch_card(a, cx))
                 .child(
                     EmptyState::new(a, "hub-harness-empty", "Harness registry not loaded")
                         .description(
@@ -1625,6 +1627,155 @@ impl RedcodeDesktop {
                 .into_any_element();
         };
 
+        root = root.child(self.render_command_center(snap,a,cx));
+        if self.harness_control.loading.is_some() {
+            root=root.child(Text::new(a,"Loading run…").role(TextRole::Caption));
+        }
+        if let Some((ref run_id, ref val)) = self.harness_inspected_run {
+            let rid_send = run_id.clone();
+            let rid_steer = run_id.clone();
+            let rid_refresh = run_id.clone();
+            let state = val["run"]["state"].as_str().unwrap_or("unknown");
+            let busy = matches!(state, "running" | "waiting");
+            let mut actions = div().flex().flex_wrap().items_center().gap(s.gap_sm())
+                .child(Text::new(a, format!("{} · {} queued", state, val["run"]["queued"].as_u64().unwrap_or_default())))
+                .child(Button::new(a, "run-refresh", "Refresh").size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, w, cx| app.inspect_harness_run_action(rid_refresh.clone(), w, cx))));
+            if matches!(state, "interrupted" | "failed") && val["run"]["nativeID"].is_string()
+                && val["run"]["capabilities"]["resume"] == true {
+                let rid = run_id.clone();
+                actions = actions.child(Button::new(a, "run-resume", "Resume").size(ControlSize::Sm)
+                    .on_click(cx.listener(move |app, _, w, cx| app.respond_harness_action(rid.clone(), None, w, cx))));
+            }
+            let reconcile = run_id.clone();
+            let interrupt = run_id.clone();
+            let close = run_id.clone();
+            actions = actions
+                .when(state=="unknown", |row|row.child(Button::new(a,"run-reconcile","Reconcile")
+                    .size(ControlSize::Sm).variant(ButtonVariant::Secondary)
+                    .on_click(cx.listener(move|app,_,w,cx|app.close_or_reconcile_harness_run(reconcile.clone(),true,w,cx)))))
+                .when(busy,|row|row.child(Button::new(a,"run-interrupt","Interrupt")
+                    .size(ControlSize::Sm).variant(ButtonVariant::Secondary)
+                    .on_click(cx.listener(move|app,_,w,cx|app.interrupt_harness_run_action(interrupt.clone(),w,cx)))))
+                .when(!matches!(state, "closed" | "unknown"),|row|row.child(Button::new(a,"run-close","Close")
+                    .size(ControlSize::Sm).variant(ButtonVariant::Ghost)
+                    .on_click(cx.listener(move|app,_,w,cx|app.close_or_reconcile_harness_run(close.clone(),false,w,cx)))));
+            let mut requests = div().flex().flex_col().gap(s.gap_sm());
+            let mut tasks = div().flex().flex_col().gap(s.gap_sm());
+            let agents = val["tasks"].as_array().into_iter().flatten().filter(|t| t["kind"] == "agent");
+            for (idx, task) in agents.enumerate() {
+                if idx == 0 { tasks = tasks.child(Eyebrow::new(a, "Subagents")); }
+                let status = task["status"].as_str().unwrap_or("unknown");
+                let title = sanitize_text(task["title"].as_str().unwrap_or("Agent"));
+                tasks = tasks.child(Text::new(a, format!("{title} · {status}")));
+                if let Some(output) = task["output"].as_str().filter(|s| !s.is_empty()) {
+                    tasks = tasks.child(Text::new(a, truncate_chars(&sanitize_text(output), 400)).role(TextRole::Caption));
+                }
+            }
+            if let Some(detail) = val["run"]["detail"].as_str() {
+                tasks = tasks.child(Text::new(a, sanitize_text(detail)).role(TextRole::Caption));
+            }
+            for (index, request) in val["requests"].as_array().into_iter().flatten().enumerate() {
+                let Some(id) = request["id"].as_str() else { continue; };
+                let mut row = div().flex().flex_wrap().gap(s.gap_sm());
+                let mut choices = Vec::new();
+                requests = requests.child(Text::new(a, sanitize_text(request["title"].as_str().unwrap_or("Request"))))
+                    .child(Text::new(a, sanitize_text(request["detail"].as_str().unwrap_or(""))).role(TextRole::Caption));
+                match request["kind"].as_str() {
+                    Some("permission" | "plan") => {
+                        let label = if request["kind"] == "plan" { "Approve plan" } else { "Allow once" };
+                        choices.push((label, serde_json::json!({"request":id,"allow":true,"answers":{}})));
+                        if request["session"] == true {
+                            choices.push(("Allow for this session", serde_json::json!({"request":id,"allow":true,"session":true,"answers":{}})));
+                        }
+                    }
+                    Some("question") => {
+                        requests=requests.child(self.render_harness_questions(run_id,id,request,a,cx));
+                    }
+                    _ => {}
+                }
+                choices.push(("Decline", serde_json::json!({"request":id,"allow":false,"answers":{}})));
+                let reason = self.harness_control.declines.get(&(run_id.clone(), id.to_owned()));
+                if let Some(field) = reason {
+                    requests = requests.child(a.field(SharedString::from(format!("decline-{run_id}-{id}")), field, "Decline message"));
+                }
+                for (i, (label, payload)) in choices.into_iter().enumerate() {
+                    let rid = run_id.clone();
+                    let field = reason.cloned();
+                    row = row.child(Button::new(a, SharedString::from(format!("hrun-choice-{index}-{i}")), label)
+                        .size(ControlSize::Sm)
+                        .disabled(self.harness_control.pending.contains(run_id))
+                        .on_click(cx.listener(move |app, _, w, cx| {
+                            let mut answer = payload.clone();
+                            if answer["allow"] == false && let Some(field) = &field {
+                                let message = field.read(cx).value();
+                                if !message.trim().is_empty() {
+                                    answer["message"] = Value::String(message.trim().to_owned());
+                                }
+                            }
+                            app.respond_harness_action(rid.clone(), Some(answer), w, cx);
+                        })));
+                }
+                requests = requests.child(row);
+            }
+            root = root.child(
+                Card::new(a)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(Eyebrow::new(a, format!("Run Inspector · {run_id}")))
+                            .child(
+                                Button::new(a, "btn-close-hrun-insp", "Dismiss")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.harness_control.revision += 1;
+                                        app.harness_inspected_run = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(actions)
+                    .child(requests)
+                    .child(tasks)
+                    .child(self.render_harness_output(run_id, val, a, cx))
+                    .when(busy || state == "ready" || state == "interrupted", |card| card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(s.gap_sm())
+                            .child(div().flex_1().min_w_0().child(a.field(
+                                "hrun-followup-input",
+                                &self.harness_followup_input,
+                                "Follow-up prompt",
+                            )))
+                            .child(
+                                Button::new(a, "btn-hrun-followup-send", if busy { "Queue" } else { "Send" })
+                                    .variant(ButtonVariant::Primary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.prompt_harness_run_action(
+                                            rid_send.clone(), false,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            ).when(crate::harness_control::can_steer(val), |row| row.child(
+                                Button::new(a, "hrun-steer", "Steer").size(ControlSize::Sm)
+                                    .on_click(cx.listener(move |app, _, w, cx| {
+                                        app.prompt_harness_run_action(rid_steer.clone(), true, w, cx);
+                                    })),
+                            )),
+                    ))
+                    .child(
+                        CodeBlock::new(a, "hrun-insp-json", sanitize_json_pretty(val, 4000))
+                            .language("json"),
+                    ),
+            );
+        }
+        root=root.child(self.render_harness_launch_card(a,cx));
         for (idx, prov) in snap.providers.iter().enumerate() {
             let pid = prov
                 .id
@@ -1758,298 +1909,20 @@ impl RedcodeDesktop {
                                 }),
                         ),
                 );
-            if !prov.limits.is_empty() {
-                let mut limits_col = div().flex().flex_col().gap(s.gap_sm());
-                for (lidx, lim) in prov.limits.iter().enumerate() {
-                    let label = match lim.window.as_str() {
-                        "five_hour" => "5-hour quota".to_owned(),
-                        "seven_day" => "Weekly quota".to_owned(),
-                        _ => lim.model.clone().unwrap_or_else(|| lim.window.clone()),
-                    };
-                    let tone = if lim.used >= 90.0 {
-                        Tone::Danger
-                    } else if lim.used >= 70.0 {
-                        Tone::Warning
-                    } else {
-                        Tone::Info
-                    };
-                    limits_col = limits_col.child(
-                        Meter::new(
-                            a,
-                            SharedString::from(format!("hrn-lim-{idx}-{lidx}")),
-                            label,
-                            lim.used.clamp(0.0, 100.0),
-                        )
-                        .tone(tone),
-                    );
-                }
-                card = card.child(limits_col);
+            for (lidx, limit) in prov.limits.iter().enumerate() {
+                card = card.child(self.render_limit_link(a, prov, limit, (idx, lidx), cx));
             }
             root = root.child(card);
         }
 
-        if !snap.runs.is_empty() {
-            root = root.child(Eyebrow::new(a, "Active Harness Runs"));
-            for (idx, run) in snap.runs.iter().enumerate() {
-                let rid = run.id.clone();
-                let run_cmd = format!(
-                    "{} {}",
-                    harness_driver_label(run.driver),
-                    directory_basename(&run.directory)
-                );
-                let job_label = monitor_label(MonitorDescriptor {
-                    id: &run.id,
-                    command: &run_cmd,
-                });
-                let state_tone = match run.state.as_str() {
-                    "running" | "active" => Tone::Success,
-                    "failed" | "error" => Tone::Danger,
-                    "queued" | "waiting" => Tone::Warning,
-                    _ => Tone::Info,
-                };
-                root = root.child(
-                    Card::new(a).child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(s.gap_sm())
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        Text::new(a, job_label)
-                                            .role(TextRole::Body)
-                                            .medium(true),
-                                    )
-                                    .when_some(run.model.as_deref(), |col, model| {
-                                        col.child(
-                                            Text::new(a, format!("Model: {}", sanitize_text(model)))
-                                                .role(TextRole::Caption)
-                                                .muted(true),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(Pill::new(a, run.state.clone()).tone(state_tone))
-                                    .when(run.queued > 0, |row| {
-                                        row.child(
-                                            Pill::new(a, format!("{} queued", run.queued))
-                                                .tone(Tone::Warning),
-                                        )
-                                    })
-                                    .child({
-                                        let rid_insp = rid.clone();
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("btn-insp-hrun-{idx}")),
-                                            "Inspect",
-                                        )
-                                        .variant(ButtonVariant::Secondary)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.inspect_harness_run_action(
-                                                rid_insp.clone(),
-                                                window,
-                                                cx,
-                                            );
-                                        }))
-                                    })
-                                    .child({
-                                        let rid_rec = rid.clone();
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("btn-rec-hrun-{idx}")),
-                                            "Reconcile",
-                                        )
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.close_or_reconcile_harness_run(
-                                                rid_rec.clone(),
-                                                true,
-                                                window,
-                                                cx,
-                                            );
-                                        }))
-                                    })
-                                    .child({
-                                        let rid_int = rid.clone();
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("btn-int-hrun-{idx}")),
-                                            "Interrupt",
-                                        )
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.interrupt_harness_run_action(
-                                                rid_int.clone(),
-                                                window,
-                                                cx,
-                                            );
-                                        }))
-                                    })
-                                    .child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("btn-cls-hrun-{idx}")),
-                                            "Close",
-                                        )
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.close_or_reconcile_harness_run(
-                                                rid.clone(),
-                                                false,
-                                                window,
-                                                cx,
-                                            );
-                                        })),
-                                    ),
-                            ),
-                    ),
-                );
-            }
-        }
-
-        if let Some((ref run_id, ref val)) = self.harness_inspected_run {
-            let rid_send = run_id.clone();
-            let rid_steer = run_id.clone();
-            let rid_refresh = run_id.clone();
-            let state = val["run"]["state"].as_str().unwrap_or("unknown");
-            let busy = matches!(state, "running" | "waiting");
-            let mut actions = div().flex().flex_wrap().items_center().gap(s.gap_sm())
-                .child(Text::new(a, format!("{} · {} queued", state, val["run"]["queued"].as_u64().unwrap_or_default())))
-                .child(Button::new(a, "run-refresh", "Refresh").size(ControlSize::Sm)
-                    .on_click(cx.listener(move |app, _, w, cx| app.inspect_harness_run_action(rid_refresh.clone(), w, cx))));
-            if matches!(state, "interrupted" | "failed") && val["run"]["nativeID"].is_string()
-                && val["run"]["capabilities"]["resume"] == true {
-                let rid = run_id.clone();
-                actions = actions.child(Button::new(a, "run-resume", "Resume").size(ControlSize::Sm)
-                    .on_click(cx.listener(move |app, _, w, cx| app.respond_harness_action(rid.clone(), None, w, cx))));
-            }
-            let mut requests = div().flex().flex_col().gap(s.gap_sm());
-            let mut tasks = div().flex().flex_col().gap(s.gap_sm());
-            let agents = val["tasks"].as_array().into_iter().flatten().filter(|t| t["kind"] == "agent");
-            for (idx, task) in agents.enumerate() {
-                if idx == 0 { tasks = tasks.child(Eyebrow::new(a, "Subagents")); }
-                let status = task["status"].as_str().unwrap_or("unknown");
-                let title = sanitize_text(task["title"].as_str().unwrap_or("Agent"));
-                tasks = tasks.child(Text::new(a, format!("{title} · {status}")));
-                if let Some(output) = task["output"].as_str().filter(|s| !s.is_empty()) {
-                    tasks = tasks.child(Text::new(a, truncate_chars(&sanitize_text(output), 400)).role(TextRole::Caption));
-                }
-            }
-            if let Some(detail) = val["run"]["detail"].as_str() {
-                tasks = tasks.child(Text::new(a, sanitize_text(detail)).role(TextRole::Caption));
-            }
-            if let Some(events) = val["events"].as_array() {
-                for event in events.iter().rev().filter(|v| matches!(v["kind"].as_str(), Some("input" | "text" | "error"))).take(6).collect::<Vec<_>>().into_iter().rev() {
-                    let kind = event["kind"].as_str().unwrap_or_default();
-                    let text = sanitize_text(event["text"].as_str().unwrap_or_default());
-                    tasks = tasks.child(Text::new(a, format!("{kind} · {}", truncate_chars(&text, 1200))));
-                }
-            }
-            for (index, request) in val["requests"].as_array().into_iter().flatten().enumerate() {
-                let Some(id) = request["id"].as_str() else { continue; };
-                let mut row = div().flex().flex_wrap().gap(s.gap_sm());
-                let mut choices = vec![("Decline".to_owned(), serde_json::json!({"request":id,"allow":false,"answers":{}}))];
-                requests = requests.child(Text::new(a, sanitize_text(request["title"].as_str().unwrap_or("Request"))))
-                    .child(Text::new(a, sanitize_text(request["detail"].as_str().unwrap_or(""))).role(TextRole::Caption));
-                match request["kind"].as_str() {
-                    Some("permission" | "plan") => choices.push(("Allow once".into(), serde_json::json!({"request":id,"allow":true,"answers":{}}))),
-                    Some("question") => {
-                        let questions = request["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
-                        if let [q] = questions && let Some(key) = q["id"].as_str() {
-                            requests = requests.child(Text::new(a, sanitize_text(q["text"].as_str().unwrap_or(""))));
-                            for opt in q["options"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                                choices.push((opt.into(), serde_json::json!({"request":id,"allow":true,"answers":{(key):opt}})));
-                            }
-                        }
-                        if choices.len() == 1 {
-                            requests = requests.child(Text::new(a, "Open the web client to answer this form."));
-                        }
-                    }
-                    _ => {}
-                }
-                for (i, (label, payload)) in choices.into_iter().enumerate() {
-                    let rid = run_id.clone();
-                    row = row.child(Button::new(a, SharedString::from(format!("hrun-choice-{index}-{i}")), label)
-                        .size(ControlSize::Sm).on_click(cx.listener(move |app, _, w, cx| {
-                            app.respond_harness_action(rid.clone(), Some(payload.clone()), w, cx);
-                        })));
-                }
-                requests = requests.child(row);
-            }
-            root = root.child(
-                Card::new(a)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(Eyebrow::new(a, format!("Run Inspector · {run_id}")))
-                            .child(
-                                Button::new(a, "btn-close-hrun-insp", "Dismiss")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.harness_control.revision += 1;
-                                        app.harness_inspected_run = None;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(actions)
-                    .child(tasks)
-                    .child(requests)
-                    .when(busy || state == "ready", |card| card.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(s.gap_sm())
-                            .child(div().flex_1().min_w_0().child(a.field(
-                                "hrun-followup-input",
-                                &self.harness_followup_input,
-                                "Follow-up prompt",
-                            )))
-                            .child(
-                                Button::new(a, "btn-hrun-followup-send", if busy { "Queue" } else { "Send" })
-                                    .variant(ButtonVariant::Primary)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.prompt_harness_run_action(
-                                            rid_send.clone(), false,
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                            ).when(crate::harness_control::can_steer(val), |row| row.child(
-                                Button::new(a, "hrun-steer", "Steer").size(ControlSize::Sm)
-                                    .on_click(cx.listener(move |app, _, w, cx| {
-                                        app.prompt_harness_run_action(rid_steer.clone(), true, w, cx);
-                                    })),
-                            )),
-                    ))
-                    .child(
-                        CodeBlock::new(a, "hrun-insp-json", sanitize_json_pretty(val, 4000))
-                            .language("json"),
-                    ),
-            );
-        }
         root.into_any_element()
     }
 
     // ---------- 6. usage (Period Filter + BreakdownBar + Activity & Cost BarCharts + Sparklines) ----------
     fn render_agents_usage(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        if self.harness_control.usage_limits {
+            return self.render_provider_limits(a, cx);
+        }
         let s = a.spatial();
         let total_cost: f64 = self.sessions.iter().filter_map(|ses| ses.cost).sum();
         let input_tokens: f64 = self
@@ -2155,6 +2028,7 @@ impl RedcodeDesktop {
             .flex()
             .flex_col()
             .gap(s.gap_md())
+            .child(self.render_usage_tabs(cx))
             .child(
                 PageHeading::new(a, "Usage & Cost Analytics")
                     .eyebrow("EXECUTION")

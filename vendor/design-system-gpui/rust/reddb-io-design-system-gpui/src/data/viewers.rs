@@ -416,7 +416,7 @@ pub struct VirtualList {
     appearance: Appearance,
     id: ElementId,
     total_count: usize,
-    children: Vec<AnyElement>,
+    children: crate::Children,
 }
 
 impl VirtualList {
@@ -425,7 +425,7 @@ impl VirtualList {
             appearance: appearance.clone(),
             id: id.into(),
             total_count,
-            children: Vec::new(),
+            children: crate::Children::new(),
         }
     }
 }

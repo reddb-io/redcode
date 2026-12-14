@@ -12,7 +12,7 @@ function createDashboardFilterScope() {
     const store = useContext(Context);
     if (!store) throw new Error("Dashboard filters require a DashboardFilterProvider.");
     const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-    return { ...state, edit: store.edit, apply: store.apply, clear: store.clear };
+    return { ...state, edit: store.edit, apply: store.apply, refine: store.refine, clear: store.clear };
   }
   return { Provider: DashboardFilterProvider, useFilters };
 }

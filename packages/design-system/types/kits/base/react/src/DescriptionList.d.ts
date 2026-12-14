@@ -7,5 +7,7 @@ export interface DescriptionListProps extends ComponentPropsWithRef<"dl"> {
     items?: readonly DescriptionListItem[];
     /** Density-owned space within and between entries. */
     gap?: DescriptionListGap;
+    /** Subtle hairline separators between consecutive rows. Defaults to `true`. */
+    dividers?: boolean;
 }
-export declare function DescriptionList({ items, gap, className, ...rest }: DescriptionListProps): import("react").JSX.Element;
+export declare function DescriptionList({ items, gap, dividers, className, ...rest }: DescriptionListProps): import("react").JSX.Element;

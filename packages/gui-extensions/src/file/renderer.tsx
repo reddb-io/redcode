@@ -427,7 +427,7 @@ const setup: Setup<typeof File> = (ctx) => {
         <Show when={desktop}>
           <FileProvider>
             <Suspense>
-              <OpenInAppButton session={props.session} screen={props.screen} />
+              <OpenInAppButton session={props.session} screen={props.screen} file={props.file} />
             </Suspense>
           </FileProvider>
         </Show>

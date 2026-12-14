@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const SIZE = {
   prose: "max-w-prose",
   content: "max-w-content",

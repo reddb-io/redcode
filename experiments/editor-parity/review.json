@@ -1,0 +1,61 @@
+{
+  "files": [
+    {
+      "id": "a.rs",
+      "version": 3,
+      "text": "fn a() {\nlet answer = 1;\n}\n"
+    },
+    {
+      "id": "b.rs",
+      "version": 9,
+      "text": "// 🚀\nfn b() {\nlet answer = 1;\n}\n"
+    }
+  ],
+  "excerpts": [
+    {
+      "id": "a.rs",
+      "line": 1
+    },
+    {
+      "id": "b.rs",
+      "line": 2
+    }
+  ],
+  "separator": "\n⋯\n",
+  "projection": "let answer = 1;\n⋯\nlet answer = 1;",
+  "cases": [
+    {
+      "name": "Edit only the second identical excerpt",
+      "from16": 31,
+      "to16": 32,
+      "insert": "42",
+      "baseVersion": 9,
+      "target": "b.rs",
+      "expected": "// 🚀\nfn b() {\nlet answer = 42;\n}\n"
+    },
+    {
+      "name": "Reject a stale agent proposal",
+      "from16": 31,
+      "to16": 32,
+      "insert": "2",
+      "baseVersion": 8,
+      "reject": "stale"
+    },
+    {
+      "name": "Reject a rename across excerpt boundaries",
+      "from16": 13,
+      "to16": 21,
+      "insert": "2",
+      "baseVersion": 3,
+      "reject": "boundary"
+    },
+    {
+      "name": "Never persist the synthetic separator",
+      "from16": 16,
+      "to16": 17,
+      "insert": "3",
+      "baseVersion": 3,
+      "reject": "boundary"
+    }
+  ]
+}

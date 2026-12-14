@@ -130,7 +130,7 @@ impl SearchableListDelegate for Options {
     {
         self.visible
             .iter()
-            .position(|index| self.items[*index].value() == value)
+            .position(|index| !self.items[*index].disabled && self.items[*index].value() == value)
             .map(IndexPath::new)
             .or_else(|| {
                 if !self.multiple {
@@ -138,7 +138,7 @@ impl SearchableListDelegate for Options {
                 }
                 self.items
                     .iter()
-                    .position(|item| item.value() == value)
+                    .position(|item| !item.disabled && item.value() == value)
                     .map(|row| IndexPath::new(row).section(1))
             })
     }
@@ -244,7 +244,7 @@ impl Selection {
         self.native.read(cx).selected_value()
     }
 
-    /// Selects a value programmatically. An unknown value clears the selection.
+    /// Selects a value programmatically. An unknown or disabled value clears the selection.
     pub fn set_value(&self, value: Option<&str>, window: &mut Window, cx: &mut App) {
         self.native.update(cx, |state, cx| {
             if let Some(value) = value {
@@ -256,7 +256,7 @@ impl Selection {
         });
     }
 
-    /// Replaces the options and preserves a selected value that still exists.
+    /// Replaces the options and preserves a selected value that is still enabled.
     pub fn set_options(
         &self,
         options: impl IntoIterator<Item = SelectOption>,
@@ -399,7 +399,7 @@ impl RenderOnce for SelectionField {
         let appearance = &self.field.appearance;
         let spacing = appearance.spacing();
         let palette = appearance.palette();
-        let row = spacing.row();
+        let height = appearance.control_height(None);
         let anchor_width =
             window.use_keyed_state((self.field.id.clone(), "anchor-width"), cx, |_, _| px(0.));
         let body = appearance.text_size(TextRole::Body);
@@ -424,9 +424,9 @@ impl RenderOnce for SelectionField {
             .disabled(self.disabled)
             .with_size(popup_size)
             .menu_width(menu_width)
-            .menu_max_h(row * 8.)
-            .h(row)
-            .px(appearance.control_inset())
+            .menu_max_h(spacing.row() * 8.)
+            .h(height)
+            .px(appearance.inset_for(None))
             .py_0()
             .rounded(appearance.radius())
             .border_color(self.field.border_color().gpui())
@@ -439,7 +439,7 @@ impl RenderOnce for SelectionField {
         self.field.control(
             (!self.disabled).then(|| self.selection.native.focus_handle(cx)),
             div()
-                .h(row)
+                .h(height)
                 .when(can_clear, |el| {
                     el.on_key_down(move |event, window, cx| {
                         if event.keystroke.key == "delete" && selection.trigger.is_focused(window) {

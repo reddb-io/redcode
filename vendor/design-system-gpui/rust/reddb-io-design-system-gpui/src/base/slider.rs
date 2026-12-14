@@ -65,7 +65,7 @@ impl Slider {
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement + use<> {
-        let appearance = &self.appearance;
+        let appearance = &self.appearance.for_app(cx);
         let state = self.state.read(cx);
         let id = if start {
             (self.id.clone(), "start").into()

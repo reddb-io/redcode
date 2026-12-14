@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const GAP = {
   none: "gap-0",
   sm: "gap-[var(--reddb-spatial-gap-sm)]",

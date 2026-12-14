@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants";
+import { tv } from "./tv.js";
 const stateIllustration = tv({
   base: "block h-auto max-w-full shrink-0",
   variants: { size: {

@@ -772,3 +772,12 @@ markdown.
 It adds an illustration, guidance (`description`, `note`) and caller-owned
 `actions`. By default it fills the viewport for a standalone result. Set
 `fullPage={false}` to place it inside a layout.
+
+## ConfigPicker
+
+Use `ConfigPicker` for a named choice with searchable items and optional
+`subOptions`. Supply stable IDs, a `label` and the selected `value`. Keep the
+selected item and sub-option together in the owner. React reports the pair
+through `onSelect`. Svelte supports `bind:value`, `bind:subValue` and `onselect`.
+Escape closes the active picker and returns focus to its trigger. An outside
+click leaves focus with the clicked control.

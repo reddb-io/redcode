@@ -159,7 +159,7 @@ function CodeField(props) {
               style: {
                 minHeight: gutter ? "calc(var(--reddb-spatial-control-height-lg) * 3)" : void 0
               },
-              className: `relative overflow-visible rounded-md ${gutter ? "border border-control-edge" : ""} bg-background font-mono text-editable-md text-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${controlClass}`,
+              className: `relative overflow-visible rounded-md ${gutter ? "border border-control-edge" : ""} bg-background font-code text-editable-md text-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${controlClass}`,
               children: [
                 gutter ? /* @__PURE__ */ jsx(Fragment, { children: /* @__PURE__ */ jsx(
                   "div",
