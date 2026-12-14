@@ -1,5 +1,13 @@
 # @reddb-io/redcode
 
+## 0.94.2
+
+### Patch Changes
+
+- Keep the latest 15 messages when switching tabs in Electron and GPUI. Inactive tabs shrink to 10 messages after five minutes and three after thirty minutes. When available system memory falls to 10% or less, release inactive previews and fetch a fresh page on return. Drafts and pending messages stay available.
+- Update Electron and the native Rust desktop to Design System v2026.12.35. GPUI controls now follow the same motion settings as web controls, with clearer focus outlines and a bundled loading indicator.
+- Make the Settings shortcut available as soon as the application shell is ready, even while the initial view is loading.
+
 ## 0.94.1
 
 ### Patch Changes
