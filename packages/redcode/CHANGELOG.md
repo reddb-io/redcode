@@ -1,5 +1,12 @@
 # @reddb-io/redcode
 
+## 0.94.3
+
+### Patch Changes
+
+- Keep Changes, Terminal and the workbench toggle within reach while grouping secondary conversation and layout actions into expandable toolbars in Electron and GPUI. Narrow web panels use compact menus and phones keep their existing More drawer.
+- Use the design system's density and spacing for desktop navigation in Electron and GPUI. Collapse the sessions menu from its floating edge button without hiding the navigation rail. The menu remembers its width and the mobile drawer remains independent.
+
 ## 0.94.2
 
 ### Patch Changes
