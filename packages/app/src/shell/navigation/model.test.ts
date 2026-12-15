@@ -325,8 +325,8 @@ describe("pins and width", () => {
   })
 
   test("clamps the sidemenu width", () => {
-    expect(clampNavigationWidth(100)).toBe(220)
+    expect(clampNavigationWidth(100)).toBe(208)
     expect(clampNavigationWidth(300.4)).toBe(300)
-    expect(clampNavigationWidth(900)).toBe(420)
+    expect(clampNavigationWidth(900)).toBe(400)
   })
 })

@@ -16,6 +16,7 @@ import { TONES, FEEDBACK_TONES } from "../../src/tone.js";
 import { AspectRatio } from "./AspectRatio.js";
 import { Skeleton } from "./Skeleton.js";
 import { Prose } from "./Prose.js";
+import { ExpandableToolbar } from "./ExpandableToolbar.js";
 import { Eyebrow } from "./Eyebrow.js";
 import { Form } from "./Form.js";
 import { Kbd } from "./Kbd.js";
@@ -206,6 +207,7 @@ export {
   Drawer,
   DropdownMenu,
   EmptyState,
+  ExpandableToolbar,
   Eyebrow,
   FEEDBACK_TONES,
   Field,

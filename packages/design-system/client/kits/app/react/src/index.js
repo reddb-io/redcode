@@ -71,6 +71,11 @@ import { ShortcutHelp } from "./ShortcutHelp.js";
 import { createWorkspaceSession } from "../../src/core/workspace-session.js";
 import { ApplicationWorkspace } from "./ApplicationWorkspace.js";
 import { OutcomeScreen } from "./OutcomeScreen.js";
+import { SettingsSection } from "./SettingsSection.js";
+import { SettingsOverview } from "./SettingsOverview.js";
+import { FilterPanel } from "./FilterPanel.js";
+import { InspectorPanel } from "./InspectorPanel.js";
+import { matchesSetting, toggleSections } from "../../src/core/settings.js";
 export {
   ActionPanel,
   ActivityFeed,
@@ -92,7 +97,9 @@ export {
   EntityJourney,
   ErrorBoundary,
   Filter,
+  FilterPanel,
   Incentive,
+  InspectorPanel,
   ListRow,
   Menubar,
   MultiColumnLayout,
@@ -114,7 +121,9 @@ export {
   PromptComposer,
   PropertyPanel,
   Review,
+  SettingsOverview,
   SettingsRow,
+  SettingsSection,
   ShoppingCart,
   ShortcutHelp,
   SidebarLayout,
@@ -131,5 +140,7 @@ export {
   Toolbar,
   UsageMeter,
   WorkspaceTabs,
-  createWorkspaceSession
+  createWorkspaceSession,
+  matchesSetting,
+  toggleSections
 };

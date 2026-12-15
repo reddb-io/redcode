@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+// Match the design system's SidebarPanel dock across desktop renderers.
+pub const SIDEBAR_MIN_WIDTH: f32 = 208.;
+pub const SIDEBAR_DEFAULT_WIDTH: f32 = 272.;
+pub const SIDEBAR_MAX_WIDTH: f32 = 400.;
+
 fn default_true() -> bool {
     true
 }
@@ -113,7 +118,7 @@ impl Default for DesktopPrefs {
             density: "compact".into(),
             motion: "tactile".into(),
             sidebar_open: true,
-            sidebar_width: 260.0,
+            sidebar_width: SIDEBAR_DEFAULT_WIDTH,
             inspector_open: true,
             inspector_width: 440.0,
             inspector_tab: "review".into(),

@@ -1,28 +1,10 @@
 import { createMemo, lazy, onCleanup, Suspense } from "solid-js"
-import { IconButton } from "@opencode/ui/icon-button"
-import { Icon } from "@opencode/ui/icon"
-import { Tooltip } from "@opencode/ui/tooltip"
-import { Command, onIdle, Panel, Slot, usePanel, type PanelTab, type Setup } from "../sdk"
+import { Command, onIdle, Panel, usePanel, type PanelTab, type Setup } from "../sdk"
 import type definition from "./index"
 
 const setup: Setup<typeof definition> = (ctx) => {
   const DeliveryPanel = lazy(() => import("./panel"))
   onCleanup(onIdle(() => void DeliveryPanel.preload()))
-  ctx.add(Slot, {
-    at: "session.header",
-    order: 15,
-    render: (input) => (
-      <Tooltip value={ctx.t("open")}>
-        <IconButton
-          icon={<Icon name="status" size="small" />}
-          variant="ghost"
-          aria-label={ctx.t("open")}
-          aria-pressed={ctx.layout.state(`${ctx.id}:main`, input.session) === "visible"}
-          onClick={() => ctx.layout.toggle(`${ctx.id}:main`, input.session)}
-        />
-      </Tooltip>
-    ),
-  })
   const tab: PanelTab = {
     id: "main",
     get title() {
@@ -35,6 +17,7 @@ const setup: Setup<typeof definition> = (ctx) => {
   ctx.add(Panel, {
     id: "main",
     region: "side",
+    headerAction: { label: ctx.t("open"), icon: "status", order: 15 },
     mobile: {
       get title() {
         return ctx.t("title")

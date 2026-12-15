@@ -75,3 +75,4 @@ export { FlameGraph, type FlameGraphProps } from "./FlameGraph";
 export { GaugeChart, type GaugeChartProps } from "./GaugeChart";
 export { DashboardGrid, type DashboardGridProps } from "./DashboardGrid";
 export { DashboardToolbar, type DashboardToolbarProps } from "./DashboardToolbar";
+export { SummaryTable, type SummaryTableProps } from "./SummaryTable";

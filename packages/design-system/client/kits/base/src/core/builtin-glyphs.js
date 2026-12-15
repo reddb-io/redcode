@@ -22,6 +22,11 @@ const BUILTIN_GLYPHS = {
   "chevron-down": [
     { d: "m6 9 6 6 6-6" }
   ],
+  "arrow-left-from-line": [
+    { d: "m9 6-6 6 6 6" },
+    { d: "M3 12h14" },
+    { d: "M21 19V5" }
+  ],
   maximize: [
     { d: "M15 3h6v6" },
     { d: "m21 3-7 7" },

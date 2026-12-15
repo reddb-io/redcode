@@ -118,6 +118,7 @@ export * from "./core/collection-state.js";
 export * from "./core/pagination.js";
 export * from "./toaster.variants.js";
 export * from "./core/toast-queue.js";
+export * from "./expandable-toolbar.variants.js";
 export {
   TYPE_ROLE_UTILITIES,
   fieldAssociation,

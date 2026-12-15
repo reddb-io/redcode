@@ -8,7 +8,8 @@ const inlineEdit = tv({
     description: "m-0 text-caption text-ink-muted",
     controlColumn: "flex min-w-0 flex-col gap-[var(--reddb-spatial-gap-sm)]",
     row: "flex min-w-0 flex-wrap items-center gap-[var(--reddb-spatial-gap-sm)]",
-    rowMultiline: "flex min-w-0 flex-col gap-[var(--reddb-spatial-gap-sm)]",
+    // The field's 12ch flex basis is for horizontal rows. Let textarea rows set their own height.
+    rowMultiline: "grid min-w-0 grid-cols-1 gap-[var(--reddb-spatial-gap-sm)]",
     multilineActions: "flex items-center justify-end gap-[var(--reddb-spatial-gap-sm)]",
     value: "min-w-0 wrap-break-word",
     field: "relative min-w-0 flex-1 basis-[12ch]",

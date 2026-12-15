@@ -75,6 +75,7 @@ import { FlameGraph } from "./FlameGraph.js";
 import { GaugeChart } from "./GaugeChart.js";
 import { DashboardGrid } from "./DashboardGrid.js";
 import { DashboardToolbar } from "./DashboardToolbar.js";
+import { SummaryTable } from "./SummaryTable.js";
 export {
   ActivityTimeline,
   BarChart,
@@ -138,6 +139,7 @@ export {
   StateTimeline,
   StatsExplorer,
   StatusBreakdown,
+  SummaryTable,
   TableExplorer,
   TerminalSession,
   TimeSeries,

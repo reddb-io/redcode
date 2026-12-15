@@ -87,10 +87,6 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         setShowNavigation(value: boolean) {
           setStore("general", "showNavigation", value)
         },
-        navigationGap: withFallback(() => store.general?.navigationGap, 12),
-        setNavigationGap(value: number) {
-          setStore("general", "navigationGap", value)
-        },
         timelineWidth: withFallback(() => store.general?.timelineWidth, "wide" as TimelineWidth),
         setTimelineWidth(value: TimelineWidth) {
           setStore("general", "timelineWidth", value)

@@ -8,7 +8,7 @@ import { toggleGroupTarget, toggleGroupValue } from "../../src/core/toggle-group
 import { resolveControlSize } from "../../src/core/control-size.js";
 import { afterFormReset, associatedForm } from "../../src/core/native-controls.js";
 import { useControlSizeContext } from "./control-size-context.js";
-function ToggleGroup({ legend, options, value, defaultValue, name, disabled = false, help, error, size: ownSize, className, overflow = "scroll", listClass, optionClass, onValueChange, ref, ...rest }) {
+function ToggleGroup({ legend, options, value, defaultValue, name, disabled = false, help, error, size: ownSize, className, overflow = "scroll", listClass, optionClass, optionContent, onValueChange, ref, ...rest }) {
   const resolvedSize = resolveControlSize(ownSize, useControlSizeContext());
   const [local, setLocal] = useState(defaultValue);
   const initial = useRef(defaultValue);
@@ -46,7 +46,9 @@ function ToggleGroup({ legend, options, value, defaultValue, name, disabled = fa
           event.preventDefault();
           choose(next);
           list.current?.querySelectorAll("button")[next]?.focus();
-        }
+        },
+        title: optionContent ? option.label : void 0,
+        children: optionContent?.(option)
       },
       option.value
     )) }),

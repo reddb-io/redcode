@@ -204,6 +204,7 @@ impl Table {
     ) -> Stateful<Div> {
         let palette = appearance.palette();
         let spacing = appearance.spacing();
+        let row_height = table_row_height(appearance);
         let caption = appearance.text_size(TextRole::Caption);
         let min_cell_width = min_cell_width(appearance);
         let numbered = self.numbered;
@@ -275,7 +276,7 @@ impl Table {
                 .flex()
                 .flex_none()
                 .w_full()
-                .h(spacing.row())
+                .h(row_height)
                 .items_center()
         };
         let header = row("column-headings".into(), 0)
@@ -437,5 +438,33 @@ impl Table {
                         }
                     })
             })
+    }
+}
+
+/// Keep dense table sizing independent of other controls in the same region.
+pub fn table_row_height(a: &Appearance) -> gpui_kit::Pixels {
+    match a.density() {
+        crate::Density::Tiny | crate::Density::Compact => dense_row_height(a.spatial()),
+        _ => a.spacing().row(),
+    }
+}
+
+pub(crate) fn dense_row_height(s: crate::SpatialRoles) -> gpui_kit::Pixels {
+    s.control_height_lg().min(s.control_height_md() + s.gap_md())
+}
+
+#[cfg(test)]
+mod density_tests {
+    use crate::{Density, DesignSystemBundle};
+    use gpui_kit::px;
+
+    #[test]
+    fn dense_rows_use_table_specific_heights() {
+        let tokens = DesignSystemBundle::bundled().primary.tokens;
+        assert_eq!(
+            [Density::Tiny, Density::Compact]
+                .map(|density| super::dense_row_height(tokens.spatial_roles(density))),
+            [px(28.), px(34.)]
+        );
     }
 }

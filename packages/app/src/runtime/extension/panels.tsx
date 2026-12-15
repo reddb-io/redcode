@@ -131,6 +131,13 @@ export function createRegion(input: {
   const host = useExtensionHost()
   const stored = () => input.tabs().all()
   const providers = createMemo(() => host.items(Panel).filter((item) => item.value.region === input.region))
+  const headerActions = createMemo(() =>
+    providers()
+      .flatMap(({ extension, value }) =>
+        value.headerAction ? [{ ...value.headerAction, id: panelKey(extension, value.id) }] : [],
+      )
+      .sort((a, b) => a.order - b.order),
+  )
 
   const entries = createMemo(() =>
     providers().flatMap((item) => {
@@ -354,6 +361,7 @@ export function createRegion(input: {
 
   return {
     entries,
+    headerActions,
     /** Drawn strip order by key. Renders iterate keys so a provider's fresh tab objects never remount a trigger. */
     keys: createMemo(() => drawn().map((item) => item.key), [], { equals: same }),
     entry,

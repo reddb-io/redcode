@@ -4,6 +4,7 @@ import { Button } from "@reddb-io/design-system/base/Button"
 import { Tooltip } from "@reddb-io/design-system/base/Tooltip"
 import { toggleButton } from "@reddb-io/design-system/base/recipes"
 import { Icon } from "@/runtime/react/icon.react"
+import { PanelToolbar } from "@/runtime/react/panel-toolbar.react"
 import type { createSessionPanelServices, createSessionHeaderActionsServices } from "./session-header-actions"
 
 type Services = ReturnType<typeof createSessionPanelServices>
@@ -11,28 +12,17 @@ type Toggle = ReturnType<Services["snapshot"]["getSnapshot"]>["toggles"][number]
 
 export function SessionPanelTogglesView(props: { services: Services }) {
   const view = useSyncExternalStore(props.services.snapshot.subscribe, props.services.snapshot.getSnapshot)
+  const primary = (toggle: Toggle) => toggle.id === "terminal" || toggle.id === "changes"
   return (
     <div role="toolbar" aria-label={view.label} className="flex items-center gap-0.5">
-      {view.actions.map((action) => (
-        <Tooltip
-          key={action.id}
-          content={action.label}
-          child={({ props: trigger }) => (
-            <Button
-              {...trigger}
-              variant="ghost"
-              size="sm"
-              className="size-7 shrink-0 p-0"
-              aria-label={action.label}
-              data-action={`session-${action.id}`}
-              onClick={action.run}
-            >
-              <Icon name={action.icon} />
-            </Button>
-          )}
-        />
-      ))}
-      {view.toggles.map((toggle) => (
+      <PanelToolbar
+        area="session"
+        actions={[
+          ...view.toggles.filter((toggle) => !primary(toggle)),
+          ...view.actions.map((action) => ({ ...action, group: "conversation" })),
+        ]}
+      />
+      {view.toggles.filter(primary).map((toggle) => (
         <PanelToggleButton key={toggle.id} toggle={toggle} />
       ))}
       <div className="mx-1 h-4 w-px bg-muted" aria-hidden="true" />

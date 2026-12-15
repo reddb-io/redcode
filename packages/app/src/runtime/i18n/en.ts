@@ -1130,7 +1130,6 @@ export const dict = {
   "remoteWorkers.resources.cpu": "CPU slots",
   "remoteWorkers.resources.memory": "RAM budget (GiB)",
   "remoteWorkers.resources.load": "Maximum CPU usage (%) — optional",
-  "settings.general.row.navigationGap.exact": "Exact navigation spacing in pixels",
   "remoteWorkers.resources.note":
     "The coordinator waits for fresh measurements and counts declared budgets of unfinished tasks. These budgets do not enforce OS limits.",
   "remoteWorkers.resources.summary": "CPU: {{cpu}} · RAM: {{memory}} GiB",
@@ -2280,9 +2279,6 @@ export const dict = {
   "sidebar.project.clearNotifications": "Clear notifications",
   "navigation.label": "Navigation",
   "navigation.server": "Server",
-  "settings.general.row.navigationGap.title": "Navigation spacing",
-  "settings.general.row.navigationGap.description": "Vertical gap between desktop navigation items.",
-  "settings.general.row.navigationGap.value": "{{value}} px",
   "navigation.mobile": "Mobile navigation",
   "navigation.more": "More",
   "navigation.browse": "Browse",

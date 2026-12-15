@@ -1,5 +1,7 @@
 /** @jsxImportSource react */
 import type { KeyboardEvent, ReactNode } from "react"
+import { Activity, CircleHelp, House, Server, Settings } from "lucide-react"
+import { Icon as RailIcon } from "@reddb-io/design-system/base/Icon"
 import { DropdownMenu } from "@reddb-io/design-system/base/DropdownMenu"
 import { Tooltip } from "@reddb-io/design-system/base/Tooltip"
 import { sidebarRail, bottomNavigation, navItem } from "@reddb-io/design-system/app/recipes"
@@ -147,7 +149,7 @@ export function NavigationRail(props: NavigationProps) {
     }
     const move = keys[event.key]
     if (!move || !(event.target instanceof HTMLElement)) return
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-rail-item]")]
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-sidebar-rail-item]")]
     const index = items.indexOf(event.target)
     if (index === -1) return
     event.preventDefault()
@@ -161,14 +163,13 @@ export function NavigationRail(props: NavigationProps) {
     <nav
       data-component="navigation-rail"
       aria-label={language.t("navigation.label")}
-      className={rail.root({
-        class:
-          "w-[calc(max(5.1em,var(--reddb-spatial-control-height-md)*1.4)+var(--reddb-spatial-inset-sm))] min-w-[calc(var(--reddb-spatial-control-height-md)+var(--reddb-spatial-inset-sm)/2+1px)] p-[calc(var(--reddb-spatial-inset-sm)/4)]",
-      })}
+      data-sidebar-rail
+      data-sidebar-rail-labels=""
+      className={rail.root()}
       onKeyDown={onKeyDown}
     >
-      <div className={rail.region({ class: rail.middle({ class: "overflow-x-hidden" }) })}>
-        <ul className={rail.list()} style={{ gap: view.gap }}>
+      <div className={rail.region({ class: rail.middle() })}>
+        <ul className={rail.list()}>
           <RailItem
             label={language.t("home.title")}
             keybind={view.keybinds["home.toggle"]}
@@ -176,7 +177,7 @@ export function NavigationRail(props: NavigationProps) {
             first
             onClick={navigation.go.home}
           >
-            <Glyph name="home" />
+            <RailIcon icon={House} size="lg" data-sidebar-rail-glyph />
           </RailItem>
           <RailItem
             label={language.t("navigation.server")}
@@ -185,7 +186,7 @@ export function NavigationRail(props: NavigationProps) {
             current={view.route.servers}
             onClick={navigation.go.servers}
           >
-            <Icon name="server" />
+            <RailIcon icon={Server} size="lg" data-sidebar-rail-glyph />
           </RailItem>
           <RailItem
             label={language.t("agents.title")}
@@ -195,7 +196,7 @@ export function NavigationRail(props: NavigationProps) {
             onClick={navigation.go.agents}
           >
             <span className={notification.root({ class: rail.badgeAnchor() })}>
-              <Glyph name="activity" />
+              <RailIcon icon={Activity} size="lg" data-sidebar-rail-glyph />
               {view.count > 0 && (
                 <span data-indicator-marker className={notification.marker()} aria-hidden="true">
                   <span className={badge({ variant: "filled", class: rail.badge() })}>
@@ -208,17 +209,17 @@ export function NavigationRail(props: NavigationProps) {
         </ul>
       </div>
       <div className={rail.region()}>
-        <ul className={rail.list()} style={{ gap: view.gap }}>
+        <ul className={rail.list()}>
           <RailItem
             label={language.t("sidebar.settings")}
             keybind={view.keybinds["settings.open"]}
             current={view.route.settings && !view.route.servers}
             onClick={navigation.go.settings}
           >
-            <Icon name="settings-gear" />
+            <RailIcon icon={Settings} size="lg" data-sidebar-rail-glyph />
           </RailItem>
           <RailItem label={language.t("navigation.help")} onClick={navigation.go.help}>
-            <Icon name="help" />
+            <RailIcon icon={CircleHelp} size="lg" data-sidebar-rail-glyph />
           </RailItem>
         </ul>
       </div>
@@ -246,24 +247,18 @@ function RailItem(props: {
           <button
             {...trigger}
             type="button"
-            data-rail-item
+            data-sidebar-rail-item={props.label}
             tabIndex={props.first ? 0 : -1}
-            className={rail.item({
-              class: "flex min-h-10 items-center justify-center gap-[2px] py-[2px]",
-            })}
+            className={rail.item({ class: "flex items-center" })}
             aria-label={props.label}
             aria-description={props.description}
             aria-pressed={props.current}
             onClick={props.onClick}
           >
-            <span
-              className={rail.face({
-                class: "size-4 [&_svg]:size-4",
-              })}
-            >
+            <span data-sidebar-rail-face className={rail.face()}>
               {props.children}
             </span>
-            <span className={rail.label({ class: "leading-text-compact" })}>{props.label}</span>
+            <span data-sidebar-rail-label className={rail.label()}>{props.label}</span>
           </button>
         )}
       />

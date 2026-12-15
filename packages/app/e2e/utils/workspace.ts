@@ -70,6 +70,15 @@ export async function openSession(page: Page, input: WorkspaceInput & { sessionI
   return { ...workspace, session: target, editor }
 }
 
+export async function sessionTool(page: Page, name: string) {
+  const trigger = page.getByRole("button", { name: /^(More session actions|Collapse session actions)$/ })
+  await expect(trigger).toBeEnabled()
+  if ((await trigger.getAttribute("aria-pressed")) !== "true") await trigger.click()
+  const item = page.getByRole("button", { name, exact: true }).or(page.getByRole("menuitem", { name, exact: true }))
+  await expect(item).toBeEnabled()
+  return item
+}
+
 // File browsing now opens from the workbench launcher rather than a dedicated strip button.
 export async function openFileBrowser(page: Page) {
   const group = page.getByRole("region", { name: "Top panel group" })

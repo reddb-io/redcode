@@ -1499,6 +1499,11 @@ for (const direction of ["ltr", "rtl"] as const) {
     await expect.poll(() => toggle.boundingBox()).toEqual(closed)
     await expect(panel).toBeHidden()
 
+    // The focus tooltip floats above the header and casts a moving shadow over the sampled button.
+    await page.mouse.move(0, 0)
+    await toggle.blur()
+    await expect(page.getByRole("tooltip")).toHaveCount(0)
+
     // Pause in the same task as each click so even the first painted state can be inspected.
     for (const opened of [true, false]) {
       await toggle.evaluate((element) => {

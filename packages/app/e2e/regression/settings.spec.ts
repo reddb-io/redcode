@@ -5,7 +5,7 @@ import { NO_PROVIDER, REMOTE_SERVER, SERVER, holdRoute, project, seed, session, 
 import { fixture, installStressSessionTabs, mockStressTimeline } from "../utils/session-fixture"
 import { mockAgentTasks } from "../utils/agent-task-fixture"
 import { mockAgentTools, mockOpenCodeServer, mockUsageReporter } from "../utils/mock-server"
-import { mockRemoteServer, mockWorkspace, openSettings, type WorkspaceInput } from "../utils/workspace"
+import { mockRemoteServer, mockWorkspace, openSettings, sessionTool, type WorkspaceInput } from "../utils/workspace"
 import { mockHttpsAccess } from "../utils/https-fixture"
 import { mockConnectionEdits } from "../utils/credential-fixture"
 import { openProviderAuthentication } from "../utils/provider-auth-fixture"
@@ -313,7 +313,7 @@ test("Creator offers the published plugin in its conversation and installs only 
   await expect(page.getByRole("tab", { name: "Review", exact: true })).toBeVisible()
   await page.getByRole("button", {name: "Open Inspector", exact: true}).click()
   await expect(inspectorTab).toBeVisible()
-  await page.getByRole("button", {name: "Open Creator components", exact: true}).click()
+  await (await sessionTool(page, "Open Creator components")).click()
   await page.getByRole("tab", {name: "Server plugins", exact: true}).click()
   await expect(page.getByRole("tab", { name: "Server plugins", exact: true })).toHaveAttribute("aria-selected", "true")
   const plugin = page.getByRole("article").filter({ hasText: "Echo toolkit" })
@@ -344,7 +344,7 @@ test("Creator offers the published plugin in its conversation and installs only 
   await full.getByRole("button", {name:"Conversation",exact:true}).click()
   await expect(full).toHaveCount(0)
   await page.reload()
-  await expect(page.getByRole("button", {name:"Open Creator components",exact:true})).toBeVisible()
+  await expect(await sessionTool(page, "Open Creator components")).toBeVisible()
   await expect(shortcut).toHaveCount(0)
 
 })
@@ -356,12 +356,8 @@ test("settings has its own route and returns through app history", async ({ page
   await expect(home).toHaveAttribute("aria-pressed", "false")
   const history = page.locator('[data-slot="titlebar-history"]')
   const back = history.getByRole("button", { name: "Navigate back", exact: true })
-  const toggle = page.locator('[data-slot="titlebar-v2"]').getByRole("button", { name: "Toggle sidebar", exact: true })
-  await expect(toggle).toBeVisible()
-  await toggle.focus()
-  await page.keyboard.press("Tab")
-  await expect(back).toBeFocused()
   const forward = history.getByRole("button", { name: "Navigate forward", exact: true })
+  await expect(page.getByRole("button", { name: "Hide Projects and sessions" })).toBeVisible()
   await expect(forward).toBeDisabled()
   await back.click()
   await expect(page).toHaveURL("/")
@@ -543,10 +539,13 @@ test("desktop density condenses navigation without shrinking text and preserves 
   await seed(page, { theme: { id: "oc-2", scheme: "dark" } })
   await page.goto(sessionHref(fixture.sourceID))
   await expect(page.locator("html")).toHaveAttribute("data-density", "tiny")
-  await page.getByRole("button", { name: "Open delivery overview", exact: true }).click()
+  await (await sessionTool(page, "Open delivery overview")).click()
   const delivery = page.getByRole("region", { name: "Delivery", exact: true })
   await expect(delivery.getByText("Deliver a verified task workflow", { exact: true })).toBeVisible()
   const rail = page.getByRole("navigation", { name: "Navigation", exact: true })
+  const homeLabel = rail.getByText("Home", { exact: true })
+  await expect(homeLabel).toBeHidden()
+  const denseWidth = (await rail.boundingBox())!.width
   const row = page.locator(
     `[data-component="navigation-sidemenu"] [data-action="navigation-session"][data-session="${fixture.sourceID}"]`,
   )
@@ -568,6 +567,9 @@ test("desktop density condenses navigation without shrinking text and preserves 
   await expect(density).toHaveText("Dense")
   await chooseOption(page, page, "Desktop density", "Compact")
   await expect(page.locator("html")).toHaveAttribute("data-density", "compact")
+  await expect(homeLabel).toBeVisible()
+  const compactWidth = (await rail.boundingBox())!.width
+  expect(compactWidth).toBeGreaterThan(denseWidth)
   await returnToSession()
   const compact = await metrics()
   await page.screenshot({ path: test.info().outputPath("desktop-density-compact.png"), fullPage: true })
@@ -588,9 +590,13 @@ test("desktop density condenses navigation without shrinking text and preserves 
   await page.reload()
   await expect(density).toHaveText("Comfortable")
   await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable")
+  await expect(homeLabel).toBeVisible()
+  expect((await rail.boundingBox())!.width).toBeGreaterThan(compactWidth)
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.locator("html")).toHaveAttribute("data-density", "tiny")
   await expect(density).toHaveText("Comfortable")
+  await expect(page.locator("[data-sidebar-toggle]")).toHaveCount(0)
+  await expect(rail).toBeHidden()
   const browse = page
     .getByRole("navigation", { name: "Mobile navigation", exact: true })
     .getByRole("button", { name: "Browse", exact: true })
@@ -1793,20 +1799,23 @@ test("a pairing code with several addresses keeps the first one that works with 
   await expect(settings.getByText(second, { exact: true })).toHaveCount(0)
 })
 
-test("navigation spacing preserves the labelled rail and panel geometry across reload", async ({ page }) => {
+test("navigation follows the kit density and ignores retired pixel spacing across reload", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
-  const { settings } = await open(page, { seed: { settings: { general: { navigationLabels: false } } } })
+  const { settings } = await open(page, { seed: { settings: { general: { navigationLabels: false, navigationGap: 0 } } } })
   const rail = page.getByRole("navigation", { name: "Navigation", exact: true })
   const home = rail.getByRole("button", { name: "Home", exact: true })
-  const spacing = settings.getByRole("slider", { name: "Navigation spacing", exact: true })
+  await expect(settings.getByRole("slider", { name: "Navigation spacing" })).toHaveCount(0)
   const server = rail.getByRole("button", { name: "Server", exact: true })
   await expect(server).toHaveText("Server")
   await expect(rail.getByText(/127\.0\.0\.1/)).toHaveCount(0)
   await expect(settings.getByRole("switch", { name: "Navigation labels", exact: true })).toHaveCount(0)
   await expect(home).toHaveText("Home")
-  expect((await rail.boundingBox())!.width).toBeLessThanOrEqual(80)
-  expect((await home.boundingBox())!.height).toBe(40)
-  expect((await home.locator("svg").boundingBox())!.width).toBe(16)
+  const gap = async () => {
+    const first = (await home.boundingBox())!
+    const next = (await server.boundingBox())!
+    return next.y - first.y - first.height
+  }
+  await expect.poll(gap).toBeGreaterThan(0)
   const aligned = async () => {
     const iconColumn = await rail.boundingBox()
     const sidebar = await page.getByRole("complementary", { name: "Projects and sessions", exact: true }).boundingBox()
@@ -1823,37 +1832,11 @@ test("navigation spacing preserves the labelled rail and panel geometry across r
   await home.focus()
   await home.press("ArrowDown")
   await expect(server).toBeFocused()
-  await expect(spacing).toHaveValue("12")
-  await spacing.focus()
-  await spacing.press("End")
-  await expect(spacing).toHaveValue("16")
-  await expect
-    .poll(async () => {
-      const first = (await home.boundingBox())!
-      const next = (await server.boundingBox())!
-      return next.y - first.y - first.height
-    })
-    .toBe(16)
-  await settings.getByRole("heading", { name: "Preferences", exact: true }).hover()
-  await page.screenshot({ path: test.info().outputPath("labelled-navigation-spaced.png"), animations: "disabled" })
+  const initialGap = await gap()
   await page.reload()
   await expect(home).toHaveText("Home")
-  await expect(spacing).toHaveValue("16")
+  await expect.poll(gap).toBe(initialGap)
   await expect.poll(aligned).toBe(true)
-  await spacing.focus()
-  await spacing.press("Home")
-  await expect(spacing).toHaveValue("0")
-  const exact = settings.getByRole("spinbutton", { name: "Exact navigation spacing in pixels", exact: true })
-  await exact.fill("17")
-  await exact.press("Tab")
-  await expect(exact).toHaveValue("0")
-  await exact.fill("8")
-  await exact.press("Enter")
-  await expect(spacing).toHaveValue("8")
-  await spacing.focus()
-  await spacing.press("Home")
-  for (const key of Array.from({ length: 12 }, () => "ArrowRight")) await spacing.press(key)
-  await expect(spacing).toHaveValue("12")
   await server.hover()
   await expect(page.getByRole("tooltip")).toContainText("127.0.0.1")
   await settings.getByRole("heading", { name: "Preferences", exact: true }).hover()

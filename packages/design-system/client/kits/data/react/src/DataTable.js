@@ -68,6 +68,7 @@ function DataTable(props) {
     onPageChange,
     virtualize = false,
     captionHidden = false,
+    summary = false,
     columnVisibility = true,
     actions,
     cell,
@@ -900,7 +901,7 @@ function DataTable(props) {
             role: "region",
             "aria-label": `${caption} data`,
             tabIndex: 0,
-            className: dataTableScrollClass(dividers, Boolean(virtualize)),
+            className: summary ? appearance.summaryScroll : dataTableScrollClass(dividers, Boolean(virtualize)),
             onScroll: (event) => setScrollTop(event.currentTarget.scrollTop),
             style: {
               maxHeight: virtualize ? `${virtualize.viewportHeight}px` : void 0
@@ -923,12 +924,12 @@ function DataTable(props) {
                       children: caption
                     }
                   ),
-                  /* @__PURE__ */ jsx("thead", { className: dataTableHeaderClass(dividers), children: /* @__PURE__ */ jsxs("tr", { children: [
+                  /* @__PURE__ */ jsx("thead", { className: summary ? "bg-transparent" : dataTableHeaderClass(dividers), children: /* @__PURE__ */ jsxs("tr", { children: [
                     hasSelectCol ? /* @__PURE__ */ jsx(
                       "th",
                       {
                         scope: "col",
-                        className: `${dataTableHeadClass(dividers)} w-10 px-[var(--reddb-spatial-inset-sm)] py-[var(--reddb-spatial-inset-sm)] align-middle`,
+                        className: `${dataTableHeadClass(dividers)} w-10 px-[var(--reddb-spatial-inset-sm)] table-cell-rhythm align-middle`,
                         children: /* @__PURE__ */ jsx(
                           "input",
                           {
@@ -946,7 +947,7 @@ function DataTable(props) {
                       "th",
                       {
                         scope: "col",
-                        className: `${dataTableHeadClass(dividers)} w-9 px-[var(--reddb-spatial-gap-sm)] py-[var(--reddb-spatial-inset-sm)] align-middle`,
+                        className: `${dataTableHeadClass(dividers)} w-9 px-[var(--reddb-spatial-gap-sm)] table-cell-rhythm align-middle`,
                         children: /* @__PURE__ */ jsx("span", { className: "sr-only", children: "Expand row" })
                       }
                     ) : null,
@@ -957,7 +958,7 @@ function DataTable(props) {
                           scope: "col",
                           "aria-sort": sortValue(column),
                           "data-align": column.align ?? "start",
-                          className: `${dataTableHeadClass(dividers)} px-[var(--reddb-spatial-inset-md)] py-[var(--reddb-spatial-inset-sm)] align-middle ${dataTableAlignment(column.align)} ${pinClass(column)}`.trim(),
+                          className: `${summary ? appearance.summaryHead : dataTableHeadClass(dividers)} px-[var(--reddb-spatial-inset-md)] table-cell-rhythm align-middle ${dataTableAlignment(column.align)} ${pinClass(column)}`.trim(),
                           children: column.sortable ? /* @__PURE__ */ jsx(Fragment, { children: /* @__PURE__ */ jsxs(
                             "button",
                             {
@@ -993,7 +994,7 @@ function DataTable(props) {
                       "th",
                       {
                         scope: "col",
-                        className: `${dataTableHeadClass(dividers)} px-[var(--reddb-spatial-inset-md)] py-[var(--reddb-spatial-inset-sm)] text-end align-middle`,
+                        className: `${dataTableHeadClass(dividers)} px-[var(--reddb-spatial-inset-md)] table-cell-rhythm text-end align-middle`,
                         children: /* @__PURE__ */ jsx("span", { className: "sr-only", children: actionsLabel })
                       }
                     ) : null
@@ -1093,7 +1094,7 @@ function DataTable(props) {
                               openRowMenuAt(rowKeyValue, row, event.clientX, event.clientY);
                             },
                             children: [
-                              hasSelectCol ? /* @__PURE__ */ jsx("td", { className: `${dataTableCellClass(dividers)} w-10 px-[var(--reddb-spatial-inset-sm)] py-[var(--reddb-spatial-inset-sm)] align-middle`, children: /* @__PURE__ */ jsx(
+                              hasSelectCol ? /* @__PURE__ */ jsx("td", { className: `${dataTableCellClass(dividers)} w-10 px-[var(--reddb-spatial-inset-sm)] table-cell-rhythm align-middle`, children: /* @__PURE__ */ jsx(
                                 "input",
                                 {
                                   type: "checkbox",
@@ -1105,7 +1106,7 @@ function DataTable(props) {
                                   className: "size-4 cursor-pointer rounded-sm border border-control-edge accent-[var(--reddb-color-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                 }
                               ) }) : null,
-                              hasExpandCol ? /* @__PURE__ */ jsx("td", { className: `${dataTableCellClass(dividers)} w-9 px-[var(--reddb-spatial-gap-sm)] py-[var(--reddb-spatial-inset-sm)] align-middle`, children: /* @__PURE__ */ jsx(
+                              hasExpandCol ? /* @__PURE__ */ jsx("td", { className: `${dataTableCellClass(dividers)} w-9 px-[var(--reddb-spatial-gap-sm)] table-cell-rhythm align-middle`, children: /* @__PURE__ */ jsx(
                                 "button",
                                 {
                                   type: "button",
@@ -1148,7 +1149,7 @@ function DataTable(props) {
                                     "aria-readonly": !canEdit(row, column),
                                     "data-align": column.align ?? "start",
                                     tabIndex: tabRow === rowPosition && active.column === columnPosition ? 0 : -1,
-                                    className: `${dataTableCellClass(dividers)} px-[var(--reddb-spatial-inset-md)] py-[var(--reddb-spatial-inset-sm)] align-middle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${dataTableAlignment(column.align)} ${pinClass(column)}`.trim(),
+                                    className: `${dataTableCellClass(dividers)} px-[var(--reddb-spatial-inset-md)] table-cell-rhythm align-middle focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${dataTableAlignment(column.align)} ${pinClass(column)}`.trim(),
                                     onClick: (event) => {
                                       setActive({
                                         row: rowPosition,
@@ -1217,7 +1218,7 @@ function DataTable(props) {
                                 "td",
                                 {
                                   "data-table-row-actions": "",
-                                  className: `${dataTableCellClass(dividers)} px-[var(--reddb-spatial-inset-sm)] py-[var(--reddb-spatial-inset-sm)] text-end align-middle`,
+                                  className: `${dataTableCellClass(dividers)} px-[var(--reddb-spatial-inset-sm)] table-cell-rhythm text-end align-middle`,
                                   children: /* @__PURE__ */ jsxs("div", { className: "inline-flex items-center justify-end gap-[var(--reddb-spatial-gap-sm)] whitespace-nowrap", children: [
                                     rowActions ? /* @__PURE__ */ jsx(
                                       "div",

@@ -51,6 +51,8 @@ const BUNDLED_ICONS: &[(&str, &[u8])] = &[
     ("reddb/icons/play.svg", include_bytes!("../assets/icons/play.svg")),
     ("reddb/icons/plug.svg", include_bytes!("../assets/icons/plug.svg")),
     ("reddb/icons/trash.svg", include_bytes!("../assets/icons/trash.svg")),
+    ("reddb/icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
+    ("reddb/icons/sliders-horizontal.svg", include_bytes!("../assets/icons/sliders-horizontal.svg")),
     ("reddb/icons/x.svg", include_bytes!("../assets/icons/x.svg")),
 ];
 

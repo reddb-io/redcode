@@ -2,6 +2,7 @@ const ICON_SIZES = ["sm", "md", "lg", "text"];
 const BUILTIN_ICON_NAMES = [
   "menu",
   "chevron-down",
+  "arrow-left-from-line",
   "x",
   "maximize",
   "restore",

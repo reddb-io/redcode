@@ -349,6 +349,18 @@
 @utility numeric {
   font-variant-numeric: var(--reddb-type-numeric-variant);
 }
+[data-density], :host([data-density]) {
+  --_reddb-table-row: auto;
+  --_reddb-table-inset: var(--reddb-spatial-inset-sm);
+}
+[data-density="tiny"], [data-density="compact"], :host([data-density="tiny"]), :host([data-density="compact"]) {
+  --_reddb-table-row: min(var(--reddb-spatial-control-height-lg), calc(var(--reddb-spatial-control-height-md) + var(--reddb-spatial-gap-md)));
+  --_reddb-table-inset: var(--reddb-spatial-gap-sm);
+}
+@utility table-cell-rhythm {
+  height: var(--_reddb-table-row, auto);
+  padding-block: var(--_reddb-table-inset, var(--reddb-spatial-inset-sm));
+}
 @property --reddb-snackbar-travel {
   syntax: "<length>";
   inherits: false;

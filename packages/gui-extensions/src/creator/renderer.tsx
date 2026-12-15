@@ -1,9 +1,6 @@
 import { lazy, onCleanup, Show, Suspense } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Button } from "@opencode/ui/button"
-import { Icon } from "@opencode/ui/icon"
-import { IconButton } from "@opencode/ui/icon-button"
-import { Tooltip } from "@opencode/ui/tooltip"
 import {
   Command,
   MenuItem,
@@ -149,24 +146,10 @@ const setup: Setup<typeof definition> = (ctx) => {
       </Show>
     ),
   })
-  ctx.add(Slot, {
-    at: "session.header",
-    order: 16,
-    render: (input) => (
-      <Tooltip value={ctx.t("open")}>
-        <IconButton
-          icon={<Icon name="grid-plus" size="small" />}
-          variant="ghost"
-          aria-label={ctx.t("open")}
-          aria-pressed={ctx.layout.state(key, input.session) === "visible"}
-          onClick={() => ctx.layout.toggle(key, input.session)}
-        />
-      </Tooltip>
-    ),
-  })
   ctx.add(Panel, {
     id: "main",
     region: "side",
+    headerAction: { label: ctx.t("open"), icon: "grid-plus", order: 16 },
     mobile: { title: ctx.t("title"), order: 16, kind: "drawer", icon: "grid-plus" },
     list: (input) => (input.open.includes("main") ? [tab] : []),
     render: (props) => {

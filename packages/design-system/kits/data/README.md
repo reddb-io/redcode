@@ -1006,3 +1006,9 @@ unit is `duration-ms` and the compact legend placement is `inline-header`.
 When reopening a view, clear stale hover coordinates and their source.
 GPUI's `VizSyncStore::from_snapshot` already does this. The snapshot stores
 chart interaction state. Persist queries and dashboard filter values separately.
+
+## SummaryTable
+
+Use SummaryTable inside a SettingsSection for a short list of saved rules. Supply caption, columns, rows and rowKey. Omit priority on identity and the defining value. Medium priority columns appear at the xl container role and wide ones at 4xl. Cell renderers receive the DataTable context and current tier so narrow rows can fold status into the name. The panel width drives this choice.
+
+Row activation opens the record. Use selectionMode="multi", stable selectedRows and bulkActions for explicit management. Keep actions local and independent of the row activation callback. SummaryTable shares DataTable keyboard handling and density. Use Tiny for 28px rows or Compact for 34px on fine pointers.

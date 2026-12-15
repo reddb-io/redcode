@@ -9,6 +9,12 @@ import { contextMessages } from "../utils/context-usage"
 test("session toolbar copies the ID and forks the full conversation", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"])
   const workspace = await openSession(page, { name: "Fork toolbar", pageMessages: () => ({ items: contextMessages }) })
+  const more = page.getByRole("button", { name: "More session actions", exact: true })
+  const panels = page.getByRole("toolbar", { name: "Panels", exact: true })
+  await expect(panels.getByRole("button")).toHaveCount(4)
+  await expect(page.getByRole("button", { name: "Copy Session ID", exact: true })).toHaveCount(0)
+  await more.click()
+  await expect(panels.getByRole("button", { name: "Open Creator components", exact: true })).toBeInViewport({ ratio: 1 })
   await page.getByRole("button", { name: "Copy Session ID", exact: true }).click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(workspace.session.id)
   const requests: unknown[] = []
@@ -38,12 +44,40 @@ test("session toolbar can fork before a selected message and restore it as a dra
     requests.push(route.request().postDataJSON())
     await route.fulfill({ json: { data: { ...workspace.sessions[1], location: { directory: workspace.directory } } } })
   })
+  const more = page.getByRole("button", { name: "More session actions", exact: true })
+  await more.press("Enter")
+  await page.keyboard.press("Home")
+  await expect(page.getByRole("button", { name: "Copy Session ID", exact: true })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(more).toHaveAttribute("aria-expanded", "false")
+  await more.click()
   await page.getByRole("button", { name: "Fork conversation", exact: true }).click()
   await page.getByRole("dialog", { name: "Fork conversation" }).getByText("Measure context", { exact: true }).click()
   await expect.poll(() => requests.length).toBe(1)
   expect(requests[0]).toEqual({ before: "msg_context_prompt" })
   await expect(page).toHaveURL(/\/session\/ses_forked_before/)
   await expect(page.locator('[data-component="composer-editor"]')).toContainText("Measure context")
+})
+
+test.describe("narrow touch panels", () => {
+  test.use({ hasTouch: true, viewport: { width: 960, height: 840 } })
+
+  test("session tools fit a split window without horizontal scrolling", async ({ page }) => {
+    await openSession(page, { name: "Compact tools", pageMessages: () => ({ items: contextMessages }) })
+    const controls = page.getByRole("toolbar", { name: "Panels", exact: true })
+    await controls.getByRole("button", { name: "Toggle review" }).tap()
+    await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
+    const more = controls.getByRole("button", { name: "More session actions", exact: true })
+    await expect(more).toHaveAttribute("aria-haspopup", "menu")
+    await more.tap()
+    const menu = page.getByRole("menu", { name: "More session actions" })
+    await expect(menu).toBeInViewport({ ratio: 1 })
+    await expect(menu.getByRole("menuitem", { name: "Open execution graph" })).toBeEnabled()
+    await expect.poll(() => menu.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0)
+    await menu.getByRole("menuitem", { name: "Fork conversation" }).tap()
+    await expect(page.getByRole("dialog", { name: "Fork conversation" })).toBeVisible()
+  })
 })
 
 test("context usage includes reasoning and cache tokens in the model's window", async ({ page }) => {

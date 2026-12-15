@@ -858,7 +858,7 @@ impl DataTable {
                 "pageup" | "pagedown" => {
                     let body = self.vertical.0.borrow();
                     let height = body.base_handle.bounds().size.height;
-                    let step = ((height / a.spacing().row()).floor() as usize).max(1);
+                    let step = ((height / crate::table::table_row_height(a)).floor() as usize).max(1);
                     cursor.row = last_row.map(|last| {
                         let row = cursor.row.unwrap_or(0);
                         if key.as_str() == "pageup" {

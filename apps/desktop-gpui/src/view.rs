@@ -33,12 +33,13 @@ use std::sync::Arc;
 use redcode_client::{ModelRef, PromptDelivery, SessionMessage};
 use reddb_design_system_gpui::{
     Appearance, ControlSize, Scheme, TextRole,
-    app::{CommandPalette, OpenCommandPalette, SidebarPanel, SplitView},
+    app::{CommandPalette, OpenCommandPalette, SidebarPanel, SidebarRailItem, SplitView},
     base::{
         Alert, Badge, Button, ButtonVariant, Card, Dialog, DialogSize, EmptyState, Eyebrow,
-        StatusIndicator, Text, Tone,
+        ExpandableToolbar, StatusIndicator, Text, Tone, ToolbarAction, ToolbarDirection,
     },
     gpui::{
+        base::ElementExt as _,
         component::{
             Disableable as _, Selectable as _, Sizable as _, Size, TitleBar,
             button::{Button as KitButton, ButtonVariants as _},
@@ -144,14 +145,7 @@ impl Render for RedcodeDesktop {
                 app.pick_composer_attachments(window, cx);
             }))
             .on_action(cx.listener(|app, _: &ToggleThreadSearch, window, cx| {
-                app.thread_search_open = !app.thread_search_open;
-                if app.thread_search_open {
-                    app.thread_search_input
-                        .update(cx, |st, cx| st.focus(window, cx));
-                } else {
-                    app.thread_search_match_index = 0;
-                }
-                cx.notify();
+                app.toggle_thread_search(window, cx);
             }))
             .on_action(cx.listener(|app, _: &PromptHistoryPrev, window, cx| {
                 app.prompt_history_prev(window, cx);
@@ -649,21 +643,6 @@ impl RedcodeDesktop {
                     .child(div().px(px(6.)).flex_none().child(a.brand_mark()))
                     .child(icon_button(
                         a,
-                        "tb-sidebar",
-                        if self.sidebar_open {
-                            RcIcon::LayoutLeftFull
-                        } else {
-                            RcIcon::LayoutLeft
-                        },
-                        "Toggle sidebar",
-                        self.sidebar_open,
-                        false,
-                        cx.listener(|app, _, _, cx| {
-                            app.toggle_sidebar(cx);
-                        }),
-                    ))
-                    .child(icon_button(
-                        a,
                         "tb-back",
                         RcIcon::ArrowLeft,
                         "Navigate back",
@@ -806,212 +785,95 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    fn render_rail_tile(
-        a: &Appearance,
-        id: &'static str,
-        label: &'static str,
-        icon: RcIcon,
-        active: bool,
-        badge_count: usize,
-        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> AnyElement {
-        let p = a.palette();
-        let fg = if active { p.ink.gpui() } else { p.muted.gpui() };
-        KitButton::new(id)
-            .ghost()
-            .compact()
-            .with_size(Size::Small)
-            .selected(active)
-            .toggled(active)
-            .w(px(46.))
-            .h(px(46.))
-            .p_0()
-            .rounded(a.radius())
-            .text_color(fg)
-            .when(active, |el| el.bg(p.selected.gpui()))
-            .accessibility_label(label)
-            .tooltip(label)
-            .on_click(on_click)
-            .child(
-                div()
-                    .relative()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(3.))
-                    .when(active, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .left(px(0.))
-                                .top(px(6.))
-                                .bottom(px(6.))
-                                .w(px(2.))
-                                .rounded_full()
-                                .bg(p.ink.gpui()),
-                        )
-                    })
-                    .child(icon.render(px(16.)))
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .font_weight(if active {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .child(label),
-                    )
-                    .when(badge_count > 0, |el| {
-                        let txt = if badge_count > 99 {
-                            "99+".to_owned()
-                        } else {
-                            badge_count.to_string()
-                        };
-                        el.child(
-                            div()
-                                .absolute()
-                                .top(px(2.))
-                                .right(px(2.))
-                                .px(px(4.))
-                                .h(px(13.))
-                                .rounded_full()
-                                .bg(p.primary.gpui())
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    div()
-                                        .text_size(px(9.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.on_primary.gpui())
-                                        .child(txt),
-                                ),
-                        )
-                    }),
-            )
-            .into_any_element()
+    fn render_primary_rail(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        const HOME: usize = 0;
+        const SERVER: usize = 1;
+        const AGENTS: usize = 2;
+        const SETTINGS: usize = 3;
+        const HELP: usize = 4;
+        let selected = match self.page {
+            Page::Home | Page::Threads | Page::NewSession => HOME,
+            Page::Workers => SERVER,
+            Page::Harnesses => AGENTS,
+            Page::Connection => match self.settings_section {
+                SettingsSection::Shortcuts | SettingsSection::About => HELP,
+                _ => SETTINGS,
+            },
+        };
+        let destination = |id, label: &'static str, icon: RcIcon, count: usize, detail: &str| {
+            let item = SidebarRailItem::new(id, label, icon.render(a.spatial().icon_size_lg()));
+            if count == 0 { item } else { item.badge(count, format!("{count} {detail}")) }
+        };
+        let pending = self.active_session.permissions.len() + self.active_session.forms.len();
+        let online = self.workers.as_ref().map_or(0, online_worker_count);
+        let items = vec![
+            destination(HOME, "Home", RcIcon::Home, pending, "pending requests"),
+            destination(SERVER, "Server", RcIcon::Server, online, "online workers"),
+            destination(AGENTS, "Agents", RcIcon::Activity, self.active_sessions.len(), "running agents"),
+            destination(SETTINGS, "Settings", RcIcon::Settings, 0, ""),
+            destination(HELP, "Help", RcIcon::Help, 0, ""),
+        ];
+        let weak = cx.entity().downgrade();
+        self.primary_rail.render(a, items, Some(selected), move |id, window, cx| {
+            let _ = weak.update(cx, |app, cx| {
+                match id {
+                    HOME if app.page == Page::Threads => app.open_home_page(window, cx),
+                    HOME if app.selected_session_id.is_some() => app.page = Page::Threads,
+                    HOME => app.open_new_session_draft(window, cx),
+                    SERVER => {
+                        app.page = Page::Workers;
+                        app.select_agents_view(AgentsView::Servers, window, cx);
+                    }
+                    AGENTS => {
+                        app.page = Page::Harnesses;
+                        app.load_agents_view_data(app.agents_view, window, cx);
+                    }
+                    SETTINGS => {
+                        app.page = Page::Connection;
+                        if matches!(app.settings_section, SettingsSection::Shortcuts | SettingsSection::About) {
+                            app.settings_section = SettingsSection::General;
+                        }
+                        app.load_settings_section_data(app.settings_section, window, cx);
+                    }
+                    HELP => {
+                        app.page = Page::Connection;
+                        app.select_settings_section(SettingsSection::Shortcuts, window, cx);
+                    }
+                    _ => return,
+                }
+                cx.notify();
+            });
+        }, cx)
     }
 
-    fn render_primary_rail(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        let p = a.palette();
-        let pending_count =
-            self.active_session.permissions.len() + self.active_session.forms.len();
-        let online_workers = self.workers.as_ref().map_or(0, online_worker_count);
-        let running_agents = self.active_sessions.len();
-        let is_help = self.page == Page::Connection
-            && matches!(
-                self.settings_section,
-                SettingsSection::Shortcuts | SettingsSection::About
-            );
-        let is_settings = self.page == Page::Connection && !is_help;
-
+    fn render_sidebar_toggle(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        let spatial = a.spatial();
+        let (edge, icon, label) = if self.sidebar_open {
+            (self.sidebar_width, RcIcon::ArrowLeft, "Hide sessions")
+        } else {
+            (px(0.), RcIcon::ArrowRight, "Show sessions")
+        };
+        // Keep the hit target over the seam, outside the clipped navigation pane.
+        let target = spatial.target_min();
         div()
-            .id("redcode-primary-rail")
-            .w(px(54.))
-            .h_full()
-            .flex_none()
-            .bg(p.sunken.gpui())
-            .border_r_1()
-            .border_color(p.border.gpui())
-            .py(px(6.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_between()
+            .id("sidebar-edge")
+            .test_support()
+            .absolute()
+            .left(edge - target / 2.)
+            .top(spatial.inset_sm())
+            .w(target)
+            .h(spatial.control_height_lg())
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(Self::render_rail_tile(
-                        a,
-                        "rail-home",
-                        "Home",
-                        RcIcon::Home,
-                        matches!(self.page, Page::Home | Page::Threads | Page::NewSession),
-                        pending_count,
-                        cx.listener(|app, _, window, cx| {
-                            if app.page == Page::Threads {
-                                app.open_home_page(window, cx);
-                            } else if app.selected_session_id.is_some() {
-                                app.page = Page::Threads;
-                                cx.notify();
-                            } else {
-                                app.open_new_session_draft(window, cx);
-                            }
-                        }),
-                    ))
-                    .child(Self::render_rail_tile(
-                        a,
-                        "rail-server",
-                        "Server",
-                        RcIcon::Server,
-                        self.page == Page::Workers,
-                        online_workers,
-                        cx.listener(|app, _, window, cx| {
-                            app.page = Page::Workers;
-                            app.select_agents_view(AgentsView::Servers, window, cx);
-                            cx.notify();
-                        }),
-                    ))
-                    .child(Self::render_rail_tile(
-                        a,
-                        "rail-agents",
-                        "Agents",
-                        RcIcon::Activity,
-                        self.page == Page::Harnesses,
-                        running_agents,
-                        cx.listener(|app, _, window, cx| {
-                            app.page = Page::Harnesses;
-                            let v = app.agents_view;
-                            app.load_agents_view_data(v, window, cx);
-                            cx.notify();
-                        }),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(Self::render_rail_tile(
-                        a,
-                        "rail-settings",
-                        "Settings",
-                        RcIcon::Settings,
-                        is_settings,
-                        0,
-                        cx.listener(|app, _, window, cx| {
-                            app.page = Page::Connection;
-                            if matches!(
-                                app.settings_section,
-                                SettingsSection::Shortcuts | SettingsSection::About
-                            ) {
-                                app.settings_section = SettingsSection::General;
-                            }
-                            let s = app.settings_section;
-                            app.load_settings_section_data(s, window, cx);
-                            cx.notify();
-                        }),
-                    ))
-                    .child(Self::render_rail_tile(
-                        a,
-                        "rail-help",
-                        "Help",
-                        RcIcon::Help,
-                        is_help,
-                        0,
-                        cx.listener(|app, _, window, cx| {
-                            app.page = Page::Connection;
-                            app.select_settings_section(SettingsSection::Shortcuts, window, cx);
-                            cx.notify();
-                        }),
-                    )),
+                KitButton::new("sidebar-toggle")
+                    .compact()
+                    .accessibility_label(label)
+                    .tooltip(label)
+                    .toggled(self.sidebar_open)
+                    .size_full()
+                    .p_0()
+                    .rounded(a.radius())
+                    .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar(cx)))
+                    .child(icon.render(spatial.icon_size_sm())),
             )
             .into_any_element()
     }
@@ -1022,63 +884,14 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rail_view = self.render_primary_rail(a, cx);
-        let sidebar_view = if matches!(self.page, Page::Home | Page::Threads | Page::NewSession)
-            && self.sidebar_open
-        {
-            Some(
-                self.sidebar_view
-                    .clone()
-                    .cached(StyleRefinement::default().size_full())
-                    .into_any_element(),
-            )
-        } else {
-            None
-        };
-        let sidebar_width = self.sidebar_width;
-        let resize_weak = cx.entity().downgrade();
-
-        match self.page {
-            Page::Home => {
-                let content = self.render_home_dashboard(a, cx);
-                let mut frame = self.workspace.frame(a).rail(rail_view);
-                if let Some(nav) = sidebar_view {
-                    frame = frame.resizable_navigation(
-                        "Sessions",
-                        "Resize sessions sidebar",
-                        sidebar_width,
-                        px(210.)..=px(420.),
-                        nav,
-                        move |next_width, _, cx| {
-                            let _ = resize_weak.update(cx, |app, cx| {
-                                app.set_sidebar_width(next_width, cx);
-                            });
-                        },
-                    );
-                }
-                frame.content(content)
-            }
-            Page::NewSession => {
-                let content = self.render_new_session_page(a, cx);
-                let mut frame = self.workspace.frame(a).rail(rail_view);
-                if let Some(nav) = sidebar_view {
-                    frame = frame.resizable_navigation(
-                        "Sessions",
-                        "Resize sessions sidebar",
-                        sidebar_width,
-                        px(210.)..=px(420.),
-                        nav,
-                        move |next_width, _, cx| {
-                            let _ = resize_weak.update(cx, |app, cx| {
-                                app.set_sidebar_width(next_width, cx);
-                            });
-                        },
-                    );
-                }
-                frame.content(content)
-            }
+        let sessions = matches!(self.page, Page::Home | Page::Threads | Page::NewSession);
+        let content = match self.page {
+            Page::Home => self.render_home_dashboard(a, cx),
+            Page::NewSession => self.render_new_session_page(a, cx),
+            Page::Workers | Page::Harnesses => self.render_agents_hub_page(a, cx),
+            Page::Connection => self.render_full_settings_page(a, cx),
             Page::Threads => {
-                let content = if let Some(id) = self.unavailable_thread().map(str::to_owned) {
+                if let Some(id) = self.unavailable_thread().map(str::to_owned) {
                     div()
                         .size_full()
                         .flex()
@@ -1194,34 +1007,55 @@ impl RedcodeDesktop {
                                 ),
                         )
                         .into_any_element()
-                };
-
-                let mut frame = self.workspace.frame(a).rail(rail_view);
-                if let Some(nav) = sidebar_view {
-                    frame = frame.resizable_navigation(
-                        "Sessions",
-                        "Resize sessions sidebar",
-                        sidebar_width,
-                        px(210.)..=px(420.),
-                        nav,
-                        move |next_width, _, cx| {
-                            let _ = resize_weak.update(cx, |app, cx| {
-                                app.set_sidebar_width(next_width, cx);
-                            });
-                        },
-                    );
                 }
-                frame.content(content)
             }
-            Page::Workers | Page::Harnesses => {
-                let content = self.render_agents_hub_page(a, cx);
-                self.workspace.frame(a).rail(rail_view).content(content)
-            }
-            Page::Connection => {
-                let content = self.render_full_settings_page(a, cx);
-                self.workspace.frame(a).rail(rail_view).content(content)
-            }
+        };
+        let mut frame = self.workspace.frame(a);
+        if sessions && self.sidebar_open {
+            let weak = cx.entity().downgrade();
+            frame = frame.resizable_navigation_view(
+                "Sessions",
+                "Resize sessions sidebar",
+                self.sidebar_width,
+                px(crate::persistence::SIDEBAR_MIN_WIDTH)..=px(crate::persistence::SIDEBAR_MAX_WIDTH),
+                self.sidebar_view.clone(),
+                move |width, _, cx| {
+                    let _ = weak.update(cx, |app, cx| app.set_sidebar_width(width, cx));
+                },
+            );
         }
+
+        let workspace = frame.content(content);
+        let weak = cx.entity().downgrade();
+        let previous_width = self.rail_width;
+        let rail = div()
+            .flex_none()
+            .flex()
+            .h_full()
+            .child(self.render_primary_rail(a, cx))
+            .on_prepaint(move |bounds, _, cx| {
+                // The inspector needs the actual rail width, including changes of density.
+                if previous_width != bounds.size.width {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.rail_width = bounds.size.width;
+                        cx.notify();
+                    });
+                }
+            });
+        div()
+            .size_full()
+            .flex()
+            .child(rail)
+            .child(
+                div()
+                    .relative()
+                    .h_full()
+                    .min_w_0()
+                    .flex_1()
+                    .child(workspace)
+                    .when(sessions, |main| main.child(self.render_sidebar_toggle(a, cx))),
+            )
+            .into_any_element()
     }
 
     pub(crate) fn render_sessions_sidebar_panel(
@@ -1235,12 +1069,13 @@ impl RedcodeDesktop {
         let groups = self.cached_sidebar_groups(&filter);
 
         let header = div()
-            .px(s.inset_sm())
+            .pl(s.inset_md())
+            .pr(s.inset_md().max(s.target_min() / 2.))
             .pt(s.inset_sm())
-            .pb(px(4.))
+            .pb(s.gap_md())
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(s.gap_sm())
             .child(div().flex_1().min_w_0().child(a.field(
                 "sidebar-filter-sessions",
                 &self.session_filter_input,
@@ -1282,13 +1117,14 @@ impl RedcodeDesktop {
         let att_active = self.sidebar_mode == SidebarMode::Attention;
         let proj_active = self.sidebar_mode == SidebarMode::ByProject;
         let controls = div()
-            .px(s.inset_sm())
+            .px(s.inset_md())
+            .pb(s.inset_sm())
             .border_b_1()
             .border_color(p.border.gpui())
             .grid()
             .grid_cols(2)
             .items_center()
-            .gap(px(4.))
+            .gap(s.gap_sm())
             .child(
                 KitButton::new("mode-attention")
                     .ghost()
@@ -1296,8 +1132,6 @@ impl RedcodeDesktop {
                     .with_size(Size::XSmall)
                     .selected(att_active)
                     .toggled(att_active)
-                    .h(px(28.))
-                    .px(px(4.))
                     .rounded(px(0.))
                     .border_b_2()
                     .border_color(if att_active {
@@ -1323,8 +1157,6 @@ impl RedcodeDesktop {
                     .with_size(Size::XSmall)
                     .selected(proj_active)
                     .toggled(proj_active)
-                    .h(px(28.))
-                    .px(px(4.))
                     .rounded(px(0.))
                     .border_b_2()
                     .border_color(if proj_active {
@@ -1569,6 +1401,16 @@ impl RedcodeDesktop {
             let list_entity = cx.entity().clone();
             let list_a = a.clone();
             let inset_x = s.inset_sm();
+            // uniform_list measures one row. Keep headers and pinned sessions on the
+            // same stride as the active list, including its two-line attention rows.
+            let item_height = s.control_height_md().max(s.target_min());
+            let row_height = if is_by_project {
+                item_height + s.gap_sm()
+            } else {
+                item_height.max(a.text_line_height(TextRole::Caption) * 2. + s.gap_sm() * 3.)
+                    + s.gap_sm()
+            };
+            let indent = s.icon_size_lg() + s.gap_sm();
 
             uniform_list(
                 if is_by_project {
@@ -1589,20 +1431,20 @@ impl RedcodeDesktop {
                             let el: AnyElement = match row {
                                 SidebarRow::PinnedHeader => div()
                                     .w_full()
-                                    .h(px(28.))
+                                    .h(row_height)
                                     .px(inset_x)
                                     .flex()
                                     .items_center()
-                                    .child(div().px(px(4.)).child(Eyebrow::new(a, "★ Pinned")))
+                                    .child(div().px(s.gap_sm()).child(Eyebrow::new(a, "★ Pinned")))
                                     .into_any_element(),
                                 SidebarRow::ProjectsHeader => div()
                                     .w_full()
-                                    .h(px(32.))
+                                    .h(row_height)
                                     .px(inset_x)
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .child(div().px(px(4.)).child(Eyebrow::new(a, "Projects")))
+                                    .child(div().px(s.gap_sm()).child(Eyebrow::new(a, "Projects")))
                                     .child(icon_button(
                                         a,
                                         "sidebar-open-folder",
@@ -1629,12 +1471,12 @@ impl RedcodeDesktop {
                                     let g_idx = *g_idx;
                                     div()
                                         .w_full()
-                                        .h(px(32.))
+                                        .h(row_height)
                                         .px(inset_x)
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .gap(px(4.))
+                                        .gap(s.gap_sm())
                                         .on_mouse_down(
                                             MouseButton::Right,
                                             cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
@@ -1657,8 +1499,8 @@ impl RedcodeDesktop {
                                             .aria_expanded(!collapsed)
                                             .flex_1()
                                             .min_w_0()
-                                            .h(px(28.))
-                                            .px(px(6.))
+                                            .h(item_height)
+                                            .px(s.inset_sm())
                                             .rounded(a.radius())
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 app.toggle_project_collapsed(
@@ -1672,7 +1514,7 @@ impl RedcodeDesktop {
                                                     .min_w_0()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(6.))
+                                                    .gap(s.gap_md())
                                                     .child(
                                                         div().text_color(p.muted.gpui()).child(
                                                             if collapsed {
@@ -1684,7 +1526,7 @@ impl RedcodeDesktop {
                                                     )
                                                     .child(
                                                         div()
-                                                            .size(px(18.))
+                                                            .size(s.icon_size_lg())
                                                             .rounded(a.radius())
                                                             .bg(p.raised.gpui())
                                                             .border_1()
@@ -1756,7 +1598,7 @@ impl RedcodeDesktop {
                                     };
                                     div()
                                         .w_full()
-                                        .h(px(32.))
+                                        .h(row_height)
                                         .px(inset_x)
                                         .flex()
                                         .items_center()
@@ -1780,9 +1622,9 @@ impl RedcodeDesktop {
                                             .with_size(Size::XSmall)
                                             .selected(active)
                                             .w_full()
-                                            .h(px(28.))
-                                            .pl(px(22.))
-                                            .pr(px(8.))
+                                            .h(item_height)
+                                            .pl(indent)
+                                            .pr(s.inset_sm())
                                             .rounded(a.radius())
                                             .when(active, |btn| btn.bg(p.selected.gpui()))
                                             .on_click(cx.listener(move |app, _, window, cx| {
@@ -1795,14 +1637,14 @@ impl RedcodeDesktop {
                                                     .flex()
                                                     .items_center()
                                                     .justify_between()
-                                                    .gap(px(6.))
+                                                    .gap(s.gap_md())
                                                     .child(
                                                         div()
                                                             .flex_1()
                                                             .min_w_0()
                                                             .flex()
                                                             .items_center()
-                                                            .gap(px(6.))
+                                                            .gap(s.gap_md())
                                                             .when(
                                                                 needs_attention || is_running,
                                                                 |r| {
@@ -1861,9 +1703,9 @@ impl RedcodeDesktop {
                                     let show_all = *show_all;
                                     div()
                                         .w_full()
-                                        .h(px(32.))
+                                        .h(row_height)
                                         .px(inset_x)
-                                        .pl(px(26.))
+                                        .pl(inset_x + indent)
                                         .flex()
                                         .items_center()
                                         .child(
@@ -1886,12 +1728,11 @@ impl RedcodeDesktop {
                                 }
                                 SidebarRow::RecentsHeader => div()
                                     .w_full()
-                                    .h(px(32.))
+                                    .h(row_height)
                                     .px(inset_x)
-                                    .pt(px(6.))
                                     .flex()
                                     .items_center()
-                                    .child(div().px(px(4.)).child(Eyebrow::new(a, "Recents")))
+                                    .child(div().px(s.gap_sm()).child(Eyebrow::new(a, "Recents")))
                                     .into_any_element(),
                                 SidebarRow::RecentRow {
                                     id,
@@ -1905,7 +1746,7 @@ impl RedcodeDesktop {
                                     let active = *active;
                                     div()
                                         .w_full()
-                                        .h(px(32.))
+                                        .h(row_height)
                                         .px(inset_x)
                                         .flex()
                                         .items_center()
@@ -1927,8 +1768,8 @@ impl RedcodeDesktop {
                                                 .with_size(Size::XSmall)
                                                 .selected(active)
                                                 .w_full()
-                                                .h(px(28.))
-                                                .px(px(6.))
+                                                .h(item_height)
+                                                .px(s.inset_sm())
                                                 .rounded(a.radius())
                                                 .when(active, |btn| btn.bg(p.selected.gpui()))
                                                 .on_click(cx.listener(move |app, _, window, cx| {
@@ -1941,17 +1782,17 @@ impl RedcodeDesktop {
                                                         .flex()
                                                         .items_center()
                                                         .justify_between()
-                                                        .gap(px(6.))
+                                                        .gap(s.gap_md())
                                                         .child(
                                                             div()
                                                                 .flex_1()
                                                                 .min_w_0()
                                                                 .flex()
                                                                 .items_center()
-                                                                .gap(px(6.))
+                                                                .gap(s.gap_md())
                                                                 .child(
                                                                     div()
-                                                                        .size(px(18.))
+                                                                        .size(s.icon_size_lg())
                                                                         .flex_none()
                                                                         .rounded(a.radius())
                                                                         .bg(p.raised.gpui())
@@ -2017,9 +1858,8 @@ impl RedcodeDesktop {
                                     let needs_attention = *needs_attention;
                                     div()
                                         .w_full()
-                                        .h(px(52.))
+                                        .h(row_height)
                                         .px(inset_x)
-                                        .py(px(2.))
                                         .flex()
                                         .items_center()
                                         .on_mouse_down(
@@ -2040,9 +1880,9 @@ impl RedcodeDesktop {
                                                 .with_size(Size::XSmall)
                                                 .selected(active)
                                                 .w_full()
-                                                .h(px(48.))
-                                                .px(px(8.))
-                                                .py(px(4.))
+                                                .h(row_height - s.gap_sm())
+                                                .px(s.inset_sm())
+                                                .py(s.gap_sm())
                                                 .rounded(a.radius())
                                                 .when(active, |btn| btn.bg(p.selected.gpui()))
                                                 .on_click(cx.listener(move |app, _, window, cx| {
@@ -2058,20 +1898,20 @@ impl RedcodeDesktop {
                                                         .min_w_0()
                                                         .flex()
                                                         .flex_col()
-                                                        .gap(px(2.))
+                                                        .gap(s.gap_sm())
                                                         .child(
                                                             div()
                                                                 .flex()
                                                                 .items_center()
                                                                 .justify_between()
-                                                                .gap(px(6.))
+                                                                .gap(s.gap_md())
                                                                 .child(
                                                                     div()
                                                                         .flex_1()
                                                                         .min_w_0()
                                                                         .flex()
                                                                         .items_center()
-                                                                        .gap(px(6.))
+                                                                        .gap(s.gap_md())
                                                                         .when(
                                                                             needs_attention
                                                                                 || is_running,
@@ -2118,7 +1958,7 @@ impl RedcodeDesktop {
                                                                 .flex()
                                                                 .items_center()
                                                                 .justify_between()
-                                                                .gap(px(4.))
+                                                                .gap(s.gap_sm())
                                                                 .child(
                                                                     Text::new(a, dir_name.clone())
                                                                         .role(TextRole::Caption)
@@ -2239,7 +2079,7 @@ impl RedcodeDesktop {
             .into_any_element();
 
         let viewport_w = window.viewport_size().width;
-        let reserved = px(58.) + if self.sidebar_open { self.sidebar_width } else { px(0.) };
+        let reserved = self.rail_width + if self.sidebar_open { self.sidebar_width } else { px(0.) };
         let available = (viewport_w - reserved).max(px(640.));
         let min_thread = px(380.);
         let max_thread = (available - px(280.)).max(min_thread);
@@ -2270,6 +2110,31 @@ impl RedcodeDesktop {
                 }),
             )
             .into_any_element()
+    }
+
+    fn toggle_thread_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.thread_search_open = !self.thread_search_open;
+        if self.thread_search_open {
+            self.thread_search_input
+                .update(cx, |st, cx| st.focus(window, cx));
+        } else {
+            self.thread_search_match_index = 0;
+        }
+        cx.notify();
+    }
+
+    fn choose_session_fork(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .active_session
+            .messages
+            .iter()
+            .any(|m| matches!(m, SessionMessage::User { .. }))
+        {
+            self.fork_dialog_open = true;
+            cx.notify();
+        } else {
+            self.fork_active_session(window, cx);
+        }
     }
 
     pub(crate) fn render_thread_timeline_only(
@@ -2390,27 +2255,56 @@ impl RedcodeDesktop {
             self.thread_search_match_index % total_matches
         };
 
-        let delivery_active = self.inspector_open
-            && !self.workbench_launcher_open
-            && self.inspector_tab == InspectorTab::Delivery;
-        let creator_active = self.inspector_open
-            && !self.workbench_launcher_open
-            && self.inspector_tab == InspectorTab::Creator;
-        let term_active = self.inspector_open
-            && !self.workbench_launcher_open
-            && self.inspector_tab == InspectorTab::Terminal;
-        let review_active = self.inspector_open
-            && !self.workbench_launcher_open
-            && self.inspector_tab == InspectorTab::Review;
-        let context_active = self.inspector_open
-            && !self.workbench_launcher_open
-            && self.inspector_tab == InspectorTab::Context;
-        let browser_active = self.inspector_open
-            && !self.workbench_launcher_open
-            && self.inspector_tab == InspectorTab::Browser;
-        let file_active = self.inspector_open
-            && !self.workbench_launcher_open
-            && self.inspector_tab == InspectorTab::File;
+        let active = |tab| {
+            self.inspector_open && !self.workbench_launcher_open && self.inspector_tab == tab
+        };
+        let review_active = active(InspectorTab::Review);
+        let panel_action = |id: &'static str, label: &'static str, icon: RcIcon, tab| {
+            ToolbarAction::new(
+                id,
+                label,
+                icon.render(px(15.)),
+                cx.listener(move |app, _, window, cx| app.toggle_inspector_ext(tab, window, cx)),
+            )
+            .pressed(active(tab))
+            .group("panels")
+        };
+        let controls = a.with_control_size(ControlSize::Sm);
+        let toolbar = ExpandableToolbar::new(
+            &controls,
+            "thread-tools",
+            "Conversation tools",
+            vec![
+                panel_action("tb-term", "Toggle terminal", RcIcon::Terminal, InspectorTab::Terminal),
+                panel_action("tb-files", "Toggle file tree", RcIcon::FileTree, InspectorTab::File),
+                panel_action("tb-browser", "Toggle browser panel", RcIcon::Globe, InspectorTab::Browser),
+                ToolbarAction::new(
+                    "tb-search",
+                    "Search in conversation",
+                    RcIcon::Search.render(px(15.)),
+                    cx.listener(|app, _, window, cx| app.toggle_thread_search(window, cx)),
+                )
+                .tooltip("Search in conversation (Ctrl+F)")
+                .pressed(self.thread_search_open),
+                ToolbarAction::new(
+                    "tb-copy-id",
+                    "Copy session ID",
+                    RcIcon::Copy.render(px(15.)),
+                    cx.listener(|app, _, _, cx| app.copy_active_session_id(cx)),
+                ),
+                ToolbarAction::new(
+                    "tb-fork",
+                    "Fork session (choose turn)",
+                    RcIcon::BranchOut.render(px(15.)),
+                    cx.listener(|app, _, window, cx| app.choose_session_fork(window, cx)),
+                ),
+            ],
+        )
+        .visible_actions(1)
+        .trigger_icon(RcIcon::MoreHorizontal.render(px(15.)))
+        .pin_label("More session actions")
+        .collapse_label("Collapse session actions")
+        .direction(ToolbarDirection::Left);
 
         let header = div()
             .flex_none()
@@ -2531,57 +2425,7 @@ impl RedcodeDesktop {
                             .flex()
                             .items_center()
                             .gap(px(2.))
-                            .child(icon_button(
-                                a,
-                                "tb-fork",
-                                RcIcon::BranchOut,
-                                "Fork session (choose turn)",
-                                false,
-                                false,
-                                cx.listener(|app, _, window, cx| {
-                                    let has_turns = app
-                                        .active_session
-                                        .messages
-                                        .iter()
-                                        .any(|m| matches!(m, SessionMessage::User { .. }));
-                                    if has_turns {
-                                        app.fork_dialog_open = true;
-                                        cx.notify();
-                                    } else {
-                                        app.fork_active_session(window, cx);
-                                    }
-                                }),
-                            ))
-                            .child(icon_button(
-                                a,
-                                "tb-copy-id",
-                                RcIcon::Copy,
-                                "Copy session ID",
-                                false,
-                                false,
-                                cx.listener(|app, _, _, cx| {
-                                    app.copy_active_session_id(cx);
-                                }),
-                            ))
-                            .child(icon_button(
-                                a,
-                                "tb-search",
-                                RcIcon::Search,
-                                "Search in conversation (Ctrl+F)",
-                                self.thread_search_open,
-                                false,
-                                cx.listener(|app, _, window, cx| {
-                                    app.thread_search_open = !app.thread_search_open;
-                                    if app.thread_search_open {
-                                        app.thread_search_input
-                                            .update(cx, |st, cx| st.focus(window, cx));
-                                    } else {
-                                        app.thread_search_match_index = 0;
-                                    }
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(div().mx(px(3.)).w(px(1.)).h(px(16.)).bg(p.border.gpui()))
+                            .child(toolbar)
                             .child(icon_button_with_count(
                                 a,
                                 "tb-review",
@@ -2595,80 +2439,6 @@ impl RedcodeDesktop {
                                 review_active,
                                 cx.listener(|app, _, window, cx| {
                                     app.toggle_inspector_ext(InspectorTab::Review, window, cx);
-                                }),
-                            ))
-                            .child(icon_button(
-                                a,
-                                "tb-term",
-                                if term_active {
-                                    RcIcon::TerminalActive
-                                } else {
-                                    RcIcon::Terminal
-                                },
-                                "Toggle terminal",
-                                term_active,
-                                false,
-                                cx.listener(|app, _, window, cx| {
-                                    app.toggle_inspector_ext(InspectorTab::Terminal, window, cx);
-                                }),
-                            ))
-                            .child(icon_button(
-                                a,
-                                "tb-files",
-                                if file_active {
-                                    RcIcon::FileTreeActive
-                                } else {
-                                    RcIcon::FileTree
-                                },
-                                "Toggle file tree",
-                                file_active,
-                                false,
-                                cx.listener(|app, _, window, cx| {
-                                    app.toggle_inspector_ext(InspectorTab::File, window, cx);
-                                }),
-                            ))
-                            .child(icon_button(
-                                a,
-                                "tb-context",
-                                RcIcon::Layers,
-                                "Toggle context window",
-                                context_active,
-                                false,
-                                cx.listener(|app, _, window, cx| {
-                                    app.toggle_inspector_ext(InspectorTab::Context, window, cx);
-                                }),
-                            ))
-                            .child(icon_button(
-                                a,
-                                "tb-browser",
-                                RcIcon::Globe,
-                                "Toggle browser panel",
-                                browser_active,
-                                false,
-                                cx.listener(|app, _, window, cx| {
-                                    app.toggle_inspector_ext(InspectorTab::Browser, window, cx);
-                                }),
-                            ))
-                            .child(icon_button(
-                                a,
-                                "tb-delivery",
-                                RcIcon::Activity,
-                                "Toggle delivery & mission control",
-                                delivery_active,
-                                false,
-                                cx.listener(|app, _, window, cx| {
-                                    app.toggle_inspector_ext(InspectorTab::Delivery, window, cx);
-                                }),
-                            ))
-                            .child(icon_button(
-                                a,
-                                "tb-creator",
-                                RcIcon::GridPlus,
-                                "Toggle Creator components & plugins",
-                                creator_active,
-                                false,
-                                cx.listener(|app, _, window, cx| {
-                                    app.toggle_inspector_ext(InspectorTab::Creator, window, cx);
                                 }),
                             ))
                             .child(div().mx(px(3.)).w(px(1.)).h(px(16.)).bg(p.border.gpui()))
@@ -2704,7 +2474,7 @@ impl RedcodeDesktop {
                             .child(ghost_icon_dropdown_lazy(
                                 a,
                                 "session-actions-menu",
-                                RcIcon::MoreHorizontal,
+                                RcIcon::Sliders,
                                 "Session actions",
                                 Anchor::TopRight,
                                 move |_, cx| {
@@ -2746,17 +2516,7 @@ impl RedcodeDesktop {
                                             let w_ref = weak.clone();
                                             move |w, cx| {
                                                 let _ = w_ref.update(cx, |app, cx| {
-                                                    let has_turns = app
-                                                        .active_session
-                                                        .messages
-                                                        .iter()
-                                                        .any(|m| matches!(m, SessionMessage::User { .. }));
-                                                    if has_turns {
-                                                        app.fork_dialog_open = true;
-                                                        cx.notify();
-                                                    } else {
-                                                        app.fork_active_session(w, cx);
-                                                    }
+                                                    app.choose_session_fork(w, cx);
                                                 });
                                             }
                                         }),
@@ -2811,6 +2571,19 @@ impl RedcodeDesktop {
                                             }
                                         }),
                                     ];
+                                    for (label, tab) in [
+                                        ("Toggle context window", InspectorTab::Context),
+                                        ("Toggle execution graph", InspectorTab::Execution),
+                                        ("Toggle delivery & mission control", InspectorTab::Delivery),
+                                        ("Toggle Creator components & plugins", InspectorTab::Creator),
+                                    ] {
+                                        let desktop = weak.clone();
+                                        items.push(GhostMenuItem::new(label, move |window, cx| {
+                                            let _ = desktop.update(cx, |app, cx| {
+                                                app.toggle_inspector_ext(tab, window, cx);
+                                            });
+                                        }));
+                                    }
                                     if let Some((pos, len)) = visible_tab_pos {
                                         let sid_left = sid_for_menu.clone();
                                         let sid_right = sid_for_menu.clone();

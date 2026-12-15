@@ -1,6 +1,6 @@
 {
   "source": "reddb-io/design-system",
-  "version": "v2026.12.35",
+  "version": "v2026.12.38",
   "framework": "react",
   "consumer": "redcode",
   "kits": ["app", "data"],

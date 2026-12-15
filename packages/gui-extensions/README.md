@@ -222,7 +222,7 @@ SDK icon fields use `IconName` from `@opencode/ui/icons/catalog`, a dependency-f
 | --------------------------------------- | ------- | ------------------------------------------------------------------------------------------- |
 | [`Command`](src/sdk/registries.ts)      | window  | A palette command with an optional keybind and slash command                                |
 | [`MenuItem`](src/sdk/registries.ts)     | window  | An item of a host menu: the side panel + menu, Add server, a server row, a project row      |
-| [`Panel`](src/sdk/registries.ts)        | window  | Tabs in the session's side region, or the dock                                              |
+| [`Panel`](src/sdk/registries.ts)        | window  | Side tabs or the dock. Set `headerAction` for a desktop shortcut to a tab with the panel's id. |
 | [`SettingsPage`](src/sdk/registries.ts) | window  | A settings page, a section on a host page, or rows in a host section                        |
 | [`Server`](src/sdk/registries.ts)       | window  | A source of servers, such as SSH hosts                                                      |
 | [`LinkHandler`](src/sdk/registries.ts)  | window  | Opens local links, such as file paths in messages, and says whether their target exists     |

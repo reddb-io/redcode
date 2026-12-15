@@ -1,28 +1,19 @@
 export declare const sidebarPanel: import("tailwind-variants").TVReturnType<{
-    [key: string]: {
-        [key: string]: import("tailwind-variants").ClassValue | {
-            body?: import("tailwind-variants").ClassValue;
-            footer?: import("tailwind-variants").ClassValue;
-            header?: import("tailwind-variants").ClassValue;
-            toolbar?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
-            actions?: import("tailwind-variants").ClassValue;
-            controls?: import("tailwind-variants").ClassValue;
+    controlsFirst: {
+        true: {
+            header: string;
+            controls: string;
         };
     };
-} | {
-    [x: string]: {
-        [x: string]: import("tailwind-variants").ClassValue | {
-            body?: import("tailwind-variants").ClassValue;
-            footer?: import("tailwind-variants").ClassValue;
-            header?: import("tailwind-variants").ClassValue;
-            toolbar?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
-            actions?: import("tailwind-variants").ClassValue;
-            controls?: import("tailwind-variants").ClassValue;
-        };
-    };
-} | {}, {
+}, {
+    dock: string;
+    content: string;
+    edge: string;
+    toggle: string;
+    tab: string;
+    grip: string;
+    hideIcon: string;
+    showIcon: string;
     root: string;
     toolbar: string;
     header: string;
@@ -31,18 +22,21 @@ export declare const sidebarPanel: import("tailwind-variants").TVReturnType<{
     body: string;
     footer: string;
 }, undefined, {
-    [key: string]: {
-        [key: string]: import("tailwind-variants").ClassValue | {
-            body?: import("tailwind-variants").ClassValue;
-            footer?: import("tailwind-variants").ClassValue;
-            header?: import("tailwind-variants").ClassValue;
-            toolbar?: import("tailwind-variants").ClassValue;
-            root?: import("tailwind-variants").ClassValue;
-            actions?: import("tailwind-variants").ClassValue;
-            controls?: import("tailwind-variants").ClassValue;
+    controlsFirst: {
+        true: {
+            header: string;
+            controls: string;
         };
     };
-} | {}, {
+}, {
+    dock: string;
+    content: string;
+    edge: string;
+    toggle: string;
+    tab: string;
+    grip: string;
+    hideIcon: string;
+    showIcon: string;
     root: string;
     toolbar: string;
     header: string;
@@ -50,7 +44,22 @@ export declare const sidebarPanel: import("tailwind-variants").TVReturnType<{
     controls: string;
     body: string;
     footer: string;
-}, import("tailwind-variants").TVReturnType<unknown, {
+}, import("tailwind-variants").TVReturnType<{
+    controlsFirst: {
+        true: {
+            header: string;
+            controls: string;
+        };
+    };
+}, {
+    dock: string;
+    content: string;
+    edge: string;
+    toggle: string;
+    tab: string;
+    grip: string;
+    hideIcon: string;
+    showIcon: string;
     root: string;
     toolbar: string;
     header: string;

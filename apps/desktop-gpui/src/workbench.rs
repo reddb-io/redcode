@@ -14,7 +14,7 @@ use reddb_design_system_gpui::{
     app::PropertyPanel,
     base::{
         Badge, Button, ButtonVariant, Card, CardPadding, CodeBlock, EmptyState, Eyebrow, Heading,
-        Meter, StatusIndicator, Text, Tone,
+        ExpandableToolbar, Meter, StatusIndicator, Text, Tone, ToolbarAction, ToolbarDirection, ToolbarMode,
     },
     data::{BreakdownBar, BreakdownItem, TerminalSession},
     gpui::{
@@ -630,53 +630,59 @@ impl RedcodeDesktop {
                 )
         };
 
+        let mut layout = vec![
+            ToolbarAction::new(
+                "wb-move-down",
+                "Move to bottom split",
+                RcIcon::ArrowDownToLine.render(px(15.)),
+                cx.listener(|app, _, window, cx| {
+                    app.move_active_workbench_tab_down(window, cx);
+                }),
+            ),
+            ToolbarAction::new(
+                "wb-split-bottom",
+                "Toggle bottom split",
+                RcIcon::LayoutBottom.render(px(15.)),
+                cx.listener(|app, _, window, cx| {
+                    app.toggle_workbench_split(window, cx);
+                }),
+            )
+            .pressed(self.workbench_split_open),
+        ];
+        if !self.workbench_expanded {
+            layout.push(ToolbarAction::new(
+                "wb-expand-toggle",
+                "Expand workbench width",
+                RcIcon::LayoutRightFull.render(px(15.)),
+                cx.listener(|app, _, _, cx| app.toggle_workbench_expanded(cx)),
+            ));
+        }
+
         let right_actions = div()
             .flex_none()
             .flex()
             .items_center()
             .gap(px(2.))
+            .child(
+                ExpandableToolbar::new(a, "wb-layout", "Workbench layout", layout)
+                    .trigger_icon(RcIcon::MoreHorizontal.render(px(15.)))
+                    .pin_label("Layout actions")
+                    .collapse_label("Collapse layout actions")
+                    .direction(ToolbarDirection::Left)
+                    .mode(ToolbarMode::Push),
+            )
+            .when(self.workbench_expanded, |row| {
+                row.child(icon_button(
+                    a,
+                    "wb-restore",
+                    RcIcon::LayoutRightPartial,
+                    "Restore workbench width",
+                    true,
+                    false,
+                    cx.listener(|app, _, _, cx| app.toggle_workbench_expanded(cx)),
+                ))
+            })
             .child(self.render_open_in_app_menu(a, cx))
-            .child(icon_button(
-                a,
-                "wb-move-down",
-                RcIcon::ArrowDownToLine,
-                "Move to bottom split",
-                self.workbench_split_open,
-                false,
-                cx.listener(|app, _, window, cx| {
-                    app.move_active_workbench_tab_down(window, cx);
-                }),
-            ))
-            .child(icon_button(
-                a,
-                "wb-split-bottom",
-                RcIcon::LayoutBottom,
-                "Toggle bottom split",
-                self.workbench_split_open,
-                false,
-                cx.listener(|app, _, window, cx| {
-                    app.toggle_workbench_split(window, cx);
-                }),
-            ))
-            .child(icon_button(
-                a,
-                "wb-expand-toggle",
-                if self.workbench_expanded {
-                    RcIcon::LayoutRightPartial
-                } else {
-                    RcIcon::LayoutRightFull
-                },
-                if self.workbench_expanded {
-                    "Restore workbench width"
-                } else {
-                    "Expand workbench width"
-                },
-                self.workbench_expanded,
-                false,
-                cx.listener(|app, _, _, cx| {
-                    app.toggle_workbench_expanded(cx);
-                }),
-            ))
             .child(icon_button(
                 a,
                 "wb-close-pane",
@@ -700,7 +706,7 @@ impl RedcodeDesktop {
             .items_center()
             .justify_between()
             .gap(px(6.))
-            .child(header_left)
+            .child(header_left.overflow_hidden())
             .child(right_actions);
 
         let top_body = if self.workbench_launcher_open {

@@ -2,8 +2,8 @@
   "surface": {
     "canvas": "#12141b",
     "base": "#12141b",
-    "raised": "#1e222d",
-    "overlay": "#333949",
+    "raised": "#171a23",
+    "overlay": "#1f2022",
     "sunken": "#07080a",
     "selected": "#292b31",
     "muted": "#24262d",
@@ -29,7 +29,7 @@
     "hover": "#d11a46",
     "active": "#ad163a",
     "primaryForeground": "#07080a",
-    "secondary": "#333949",
+    "secondary": "#1e222d",
     "secondaryHover": "#4a5162",
     "secondaryActive": "#666d7e",
     "secondaryForeground": "#f4f5f7"

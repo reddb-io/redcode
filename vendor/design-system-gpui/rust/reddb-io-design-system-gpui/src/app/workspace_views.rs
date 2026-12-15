@@ -148,6 +148,7 @@ pub struct CategoryFilter {
     appearance: Appearance,
     title: SharedString,
     categories: Vec<(SharedString, usize, bool)>,
+    options: Option<(ElementId, bool, Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>)>,
 }
 
 impl CategoryFilter {
@@ -156,7 +157,15 @@ impl CategoryFilter {
             appearance: appearance.clone(),
             title: title.into(),
             categories: Vec::new(),
+            options: None,
         }
+    }
+
+    /// Controlled disclosure and checkbox activation. None toggles the group.
+    pub fn interactive(mut self, id: impl Into<ElementId>, open: bool,
+        change: impl Fn(Option<usize>, &mut Window, &mut App) + 'static) -> Self {
+        self.options = Some((id.into(), open, Rc::new(change)));
+        self
     }
 
     pub fn category(mut self, label: impl Into<SharedString>, count: usize, active: bool) -> Self {
@@ -169,6 +178,22 @@ impl RenderOnce for CategoryFilter {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let a = &self.appearance;
         let s = a.spatial();
+        if let Some((id, open, change)) = self.options {
+            use crate::base::{Checkbox, CheckboxState, Disclosure};
+            let checked = self.categories.iter().filter(|(_, _, active)| *active).count();
+            let title = if checked == 0 { self.title.to_string() } else {
+                format!("{} {}/{}", self.title, checked, self.categories.len())
+            };
+            let mut body = div().flex().flex_col().gap(s.gap_sm());
+            for (idx, (label, count, active)) in self.categories.into_iter().enumerate() {
+                let select = change.clone();
+                body = body.child(Checkbox::new(a, (id.clone(), idx.to_string()), format!("{label} ({count})"),
+                    if active { CheckboxState::Checked } else { CheckboxState::Unchecked })
+                    .on_change(move |_, window, cx| select(Some(idx), window, cx)));
+            }
+            return div().child(Disclosure::new(a, id, title).open(open).content(body)
+                .on_open_change(move |_, window, cx| change(None, window, cx)));
+        }
         let mut col = div()
             .w_full()
             .flex()

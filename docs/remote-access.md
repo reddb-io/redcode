@@ -183,8 +183,9 @@ For a non-interactive setup, explicitly select and accept with
 `redcode pair --remote --relay https://relay.example.org --yes`.
 Acceptance is remembered; declining leaves remote access disabled and local pairing available.
 
-On phones, the header's **Navigation** menu provides app destinations and settings. **Toggle sidebar**
-opens the project/session or agent sidemenu over the page; close it to use the full width for coding.
+On phones, tap **Browse** in the bottom bar to open projects and sessions or the
+Agents menu over the page. Close the drawer to return to the full-width editor.
+Tap **More** for settings, servers and help.
 
 ## Operate your own relay
 

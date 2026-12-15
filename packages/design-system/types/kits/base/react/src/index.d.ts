@@ -14,6 +14,8 @@ export { TONES, FEEDBACK_TONES, type Tone } from "../../src/tone";
 export { AspectRatio, type AspectRatioProps } from "./AspectRatio";
 export { Skeleton, type SkeletonProps } from "./Skeleton";
 export { Prose, type ProseProps } from "./Prose";
+export { ExpandableToolbar, type ExpandableToolbarProps } from "./ExpandableToolbar";
+export type { ExpandableToolbarContract, ToolbarAction, ToolbarSide } from "../../src/core/expandable-toolbar";
 export { Eyebrow, type EyebrowProps } from "./Eyebrow";
 export { Form, type FormProps } from "./Form";
 export type { FormActionsAlign, FormEditContract, FormEditMode, FormMeasure } from "../../src/core/form-edit";

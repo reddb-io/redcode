@@ -1,6 +1,6 @@
 # Redcode Desktop (Rust / GPUI)
 
-Native GPU-accelerated desktop client for Redcode powered by `@reddb-io/design-system` (`reddb-io-design-system-gpui` `v2026.12.22`) and `crates/redcode-client`.
+Native GPU-accelerated desktop client for Redcode powered by `@reddb-io/design-system` (see the [pinned GPUI release](design-system.manifest.json)) and `crates/redcode-client`.
 
 ## Architecture
 
@@ -12,7 +12,7 @@ Native GPU-accelerated desktop client for Redcode powered by `@reddb-io/design-s
   - **Workers & K8s:** Live fleet status (`online`, `Reverse tunnel` badges, latency), concurrent batches list, and one-click generator for `redcode workers connect --standalone` K8s/NAT tunnel invitations.
   - **Agent runs** show provider status for Claude, Codex, ACP and Antigravity. Each run keeps its own draft. Queued input and steering respect the capabilities of the selected agent.
   - **Goals** show live progress and the turn budget for the selected conversation. Start a goal from the inspector or with `/goal`. Pause, resume or remove it in the inspector.
-  - **Server & Appearance:** Local daemon discovery (`:35555`), one-click **Start Local Daemon** (`redcode serve --service`), custom remote URL + password, Light/Dark scheme toggle, and live global **Density** (`Tiny | Compact | Comfortable | Spacious`) and **Motion** (`Calm | Tactile | Expressive | Playful`) controls from `@reddb-io/design-system v2026.12.22`.
+  - **Server & Appearance:** Local daemon discovery (`:35555`), one-click **Start Local Daemon** (`redcode serve --service`), custom remote URL + password, Light/Dark scheme toggle, and live global **Density** (`Tiny | Compact | Comfortable | Spacious`) and **Motion** (`Calm | Tactile | Expressive | Playful`) controls from `@reddb-io/design-system`.
 
 ## Running locally
 

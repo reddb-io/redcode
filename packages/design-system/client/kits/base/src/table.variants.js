@@ -18,11 +18,11 @@ const table = tv({
     row: "transition-none",
     bodyRow: "transition-none hover:bg-state-hover",
     head: [
-      "px-[var(--reddb-spatial-inset-md)] py-[var(--reddb-spatial-inset-sm)]",
+      "px-[var(--reddb-spatial-inset-md)] table-cell-rhythm",
       "align-middle text-caption font-medium uppercase tracking-wide text-ink-muted"
     ].join(" "),
     cell: [
-      "px-[var(--reddb-spatial-inset-md)] py-[var(--reddb-spatial-inset-sm)]",
+      "px-[var(--reddb-spatial-inset-md)] table-cell-rhythm",
       "align-middle text-foreground"
     ].join(" ")
   },

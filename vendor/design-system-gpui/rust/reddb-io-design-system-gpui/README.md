@@ -391,3 +391,30 @@ o painel volta à escala inicial definida pela aplicação.
 O núcleo de visualização grava campos em camelCase e aceita também as chaves
 anteriores em snake_case. Atualize leitores externos que dependem do formato
 antigo antes de gravar os novos dados.
+
+## Settings and explorers
+
+Use app::SettingsOverview with keyed sections and app::SettingsSection for the disclosure, count and actions. Store closed keys in the owner and use SettingsOverview::toggle_sections for filtered views. Pass a persistent data::DataTable and per-column SummaryPriority values to data::SummaryTable::new. Call resize with measured content width before rendering. Use Always for identity, Medium for status and Wide for secondary details.
+
+Compose app::SidebarDock around app::FilterPanel and the workspace. Retain the last expanded width, focus handle and selected item in the view. Supply the search element and footer separately. Use CategoryFilter::interactive with empty checked values for unrestricted groups and InspectorPanel for selected details. Use ToggleOption::icon with a readable label for view choices.
+
+## Barra expansível e preferências rápidas
+
+Na crate sincronizada em formato source, execute `cargo run --example expandable_toolbar`. O [exemplo](examples/expandable_toolbar.rs) usa apenas o Base Kit. A prévia do arquivo fica sempre visível. Passe o mouse para revelar Executar e Limpar. Clique no gatilho para fixar a barra e use o mesmo botão ou Esc para recolher. As setas percorrem as ações disponíveis. Home e End vão às extremidades. A execução altera somente o contador local.
+
+Use `.radius(ToolbarRadius::Pill)` para abrir o botão circular em uma cápsula ou `.radius(ToolbarRadius::Square)` para manter todos os cantos retos. O padrão `ToolbarRadius::Theme` usa o raio do tema. Só as extremidades externas dos controles visíveis são arredondadas, inclusive ao inverter a direção ou manter ações visíveis.
+
+Use `ExpandableToolbar::new` com IDs estáveis e comandos `ToolbarAction`. Configure `visible_actions`, `group`, `tooltip`, `pressed` e `disabled`. O gatilho e o botão de fechar aceitam ícones e rótulos próprios. Para controlar a fixação pela aplicação, combine `pinned` e `on_pinned_change`. Em `ToolbarMode::Overlay`, a barra cobre o conteúdo ao lado. Em `ToolbarMode::Push`, reserve espaço para o vizinho encolher. Ancore a barra na borda correspondente e dimensione a área para a maior densidade. A direção automática do GPUI considera a janela. Em painéis estreitos, escolha explicitamente `ToolbarDirection::Left` ou `Right`.
+
+As preferências usam `Navbar::actions` e `Popover::trigger_icon` alinhado ao fim. Sistema acompanha a aparência da janela, Claro e Escuro forçam o esquema. `ToggleGroup::columns(2)` acomoda as quatro densidades. A seleção atualiza a região e mantém o painel aberto.
+
+### Composição de telas operacionais
+
+| Necessidade | API em Rust | Verificação |
+| --- | --- | --- |
+| Menu recolhível e redimensionável | `SidebarRail`, `SidebarDock`, `FilterPanel` e `CategoryFilter::interactive` | Mantenha a largura ao recolher e use o rodapé para limpar filtros. |
+| Filtros e tabelas | `DataTable::set_facet_filter`, `clear_facets` e `SummaryTable` | Uma lista vazia inclui todos. As linhas simples medem 28 px em Tiny e 34 px em Compact na escala padrão. |
+| Gráficos e inspetor | `DashboardFilters`, `VizSyncStore` e `InspectorPanel` | Compartilhe a janela de tempo e a seleção. Veja [séries vinculadas](examples/linked_series.rs). |
+| Configurações e formulários | `SettingsOverview`, `SettingsSection`, `FormEditMode`, `InlineEdit` e `ToggleOption::icon` | Mantenha os valores salvos até Editar e agrupe as ações por seção. |
+
+O exemplo de barra usa uma aplicação local. Os componentes de painel e dados acima exigem os Kits App e Data na sincronização.

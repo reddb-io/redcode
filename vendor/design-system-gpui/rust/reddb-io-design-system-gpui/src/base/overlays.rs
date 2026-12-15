@@ -38,6 +38,7 @@ pub struct Popover {
     appearance: Appearance,
     id: ElementId,
     trigger_label: SharedString,
+    trigger_icon: Option<gpui_kit::component::Icon>,
     content_label: SharedString,
     content: Option<Surface>,
     field: Option<AnyElement>,
@@ -63,6 +64,7 @@ impl Popover {
             appearance: appearance.clone(),
             id: id.into(),
             trigger_label: trigger_label.into(),
+            trigger_icon: None,
             content_label: content_label.into(),
             content: None,
             field: None,
@@ -74,6 +76,12 @@ impl Popover {
             outside_closes: true,
             on_open_change: None,
         }
+    }
+
+    /// Use a compact icon button while keeping the accessible trigger name.
+    pub fn trigger_icon(mut self, icon: gpui_kit::component::Icon) -> Self {
+        self.trigger_icon = Some(icon);
+        self
     }
 
     /// Uses an existing field as the anchor. The field controls opening and focus.
@@ -157,6 +165,29 @@ impl RenderOnce for Popover {
             .clone();
         let external = self.field.is_some();
         let trigger = self.field.unwrap_or_else(|| {
+            let toggle = {
+                let state = state.clone();
+                let focus = trigger_focus.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    state.update(cx, |state, cx| {
+                        if !state.is_open() {
+                            focus.focus(window, cx);
+                        }
+                        state.toggle_open(window, cx);
+                    });
+                }
+            };
+            if let Some(icon) = self.trigger_icon {
+                return super::IconButton::new(
+                    appearance, (self.id.clone(), "trigger"), self.trigger_label, icon,
+                )
+                .disabled(self.disabled)
+                .selected(open)
+                .expanded(open)
+                .managed_focus(&trigger_focus, true)
+                .on_click(toggle)
+                .into_any_element();
+            }
             appearance
                 .button(
                     (self.id.clone(), "trigger"),
@@ -167,17 +198,7 @@ impl RenderOnce for Popover {
                 .disabled(self.disabled)
                 .aria_expanded(open)
                 .track_focus(&trigger_focus)
-                .on_click({
-                    let state = state.clone();
-                    move |_, window, cx| {
-                        state.update(cx, |state, cx| {
-                            if !state.is_open() {
-                                trigger_focus.focus(window, cx);
-                            }
-                            state.toggle_open(window, cx);
-                        });
-                    }
-                })
+                .on_click(toggle)
                 .into_any_element()
         });
         let anchored = div()

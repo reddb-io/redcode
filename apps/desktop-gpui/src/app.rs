@@ -33,7 +33,7 @@ use redcode_client::{
     SkillInfo, WorkerInvitation, WorkerSnapshot, WorktreeInfo,
 };
 use serde_json::Value;
-use reddb_design_system_gpui::app::ApplicationWorkspace;
+use reddb_design_system_gpui::app::{ApplicationWorkspace, SidebarRail};
 use reddb_design_system_gpui::base::MenuAction;
 use reddb_design_system_gpui::gpui::{
     component::{
@@ -343,6 +343,8 @@ pub struct RedcodeDesktop {
     pub runtime: Arc<Runtime>,
     pub client: RedcodeClient,
     pub workspace: ApplicationWorkspace,
+    pub primary_rail: SidebarRail,
+    pub rail_width: Pixels,
     pub inspector_divider: FocusHandle,
     pub terminal_focus: FocusHandle,
     pub shortcut_recorder_focus: FocusHandle,
@@ -1115,12 +1117,18 @@ impl RedcodeDesktop {
             runtime,
             client: RedcodeClient::new(endpoint.clone()),
             workspace,
+            // Request the kit's intrinsic minimum. Keep roving focus and scroll across frames.
+            primary_rail: SidebarRail::new("redcode-primary-rail", "Navigation", px(0.)),
+            rail_width: px(0.),
             inspector_divider: cx.focus_handle(),
             terminal_focus: cx.focus_handle(),
             shortcut_recorder_focus: cx.focus_handle(),
             page: Page::Threads,
             sidebar_open: prefs.sidebar_open,
-            sidebar_width: px(prefs.sidebar_width.clamp(210.0, 420.0)),
+            sidebar_width: px(prefs.sidebar_width.clamp(
+                crate::persistence::SIDEBAR_MIN_WIDTH,
+                crate::persistence::SIDEBAR_MAX_WIDTH,
+            )),
             sidebar_mode: SidebarMode::ByProject,
             inspector_open: prefs.inspector_open,
             inspector_width: px(prefs.inspector_width.clamp(300.0, 760.0)),

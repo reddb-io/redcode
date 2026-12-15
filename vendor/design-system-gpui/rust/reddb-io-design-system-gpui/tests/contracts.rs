@@ -53,6 +53,7 @@ fn an_incompatible_or_inconsistent_export_is_rejected() {
 }
 
 struct ConsumerWorkspace {
+    table_density: Density,
     appearance: Appearance,
     workspace: ApplicationWorkspace,
     grid: DataTable,
@@ -61,7 +62,7 @@ struct ConsumerWorkspace {
 impl Render for ConsumerWorkspace {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let appearance = &self.appearance;
-        let table_appearance = appearance.region(Some(Density::Compact));
+        let table_appearance = appearance.region(Some(self.table_density));
         appearance.canvas().size_full().child(
             self.workspace
                 .frame(appearance)
@@ -81,6 +82,9 @@ fn a_consumer_installs_an_export_and_composes_base_app_and_data() {
     assert!(DesignSystemBundle::from_json(EXPORTED_TOKENS, exported_brand()).is_ok());
     let mut document: serde_json::Value = serde_json::from_str(EXPORTED_TOKENS).unwrap();
     document["revision"] = "consumer-fixture".into();
+    if let Some(alternate) = document.get_mut("alternate_theme") {
+        alternate["revision"] = "consumer-fixture".into();
+    }
     document["spacing"]["compact"]["row"] = 30.into();
     for (index, (scheme, color)) in [("light", "#fcfaee"), ("dark", "#111227")]
         .into_iter()
@@ -112,6 +116,7 @@ fn a_consumer_installs_an_export_and_composes_base_app_and_data() {
         ));
         gpui_kit::open_window(options(), cx, |_, cx| {
             cx.new(|cx| ConsumerWorkspace {
+                table_density: Density::Compact,
                 appearance,
                 workspace: ApplicationWorkspace::new("consumer-workspace", "Catálogo", "Itens", cx),
                 grid: DataTable::new(
@@ -142,9 +147,18 @@ fn a_consumer_installs_an_export_and_composes_base_app_and_data() {
                     && quad.bounds.size.height.as_f32() >= 300.
             }));
             assert_eq!(window.find("add").bounds().size.height, px(32.));
-            let rows = window.find_all_by_role(Role::Row);
-            assert_eq!(rows.len(), 2);
-            assert!(rows.iter().all(|row| row.bounds().size.height == px(30.)));
+            // Dense tables follow the density roles even when an export overrides generic spacing.
+            assert_eq!(view.read(cx).appearance.region(Some(Density::Compact)).spacing().row(), px(30.));
+            for (density, height) in [(Density::Tiny, 28.), (Density::Compact, 34.)] {
+                view.update(cx, |view, cx| {
+                    view.table_density = density;
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                let rows = window.find_all_by_role(Role::Row);
+                assert_eq!(rows.len(), 2);
+                assert!(rows.iter().all(|row| row.bounds().size.height == px(height)));
+            }
             assert_eq!(
                 window.find_by_label("Catálogo RedDB").role(),
                 Some(Role::Cell)
@@ -855,4 +869,32 @@ fn usage_meter_and_toggle_group_respect_label_hidden_and_control_size() {
         );
     })
     .unwrap();
+}
+
+#[test]
+fn empty_facets_show_everything_and_groups_combine_without_losing_other_filters() {
+    let mut app = app();
+    app.update(|cx| {
+        let mut grid = DataTable::new(
+            "hosts", "Hosts",
+            vec![DataColumn::new("Region"), DataColumn::new("Environment")],
+            vec![
+                vec!["West".into(), "Prod".into()],
+                vec!["East".into(), "Prod".into()],
+                vec!["East".into(), "Test".into()],
+            ],
+            cx,
+        ).unwrap();
+        assert_eq!(grid.visible_rows(), &[0, 1, 2]);
+        grid.set_facet_filter(0, vec!["East".into()]);
+        assert_eq!(grid.visible_rows(), &[1, 2]);
+        grid.set_facet_filter(1, vec!["Prod".into()]);
+        assert_eq!(grid.visible_rows(), &[1]);
+        grid.set_facet_filter(0, vec!["East".into(), "West".into()]);
+        assert_eq!(grid.visible_rows(), &[0, 1]);
+        grid.set_facet_filter(0, vec![]);
+        assert_eq!(grid.visible_rows(), &[0, 1]);
+        grid.clear_facets();
+        assert_eq!(grid.visible_rows(), &[0, 1, 2]);
+    });
 }

@@ -98,6 +98,8 @@ export interface TableContract extends CollectionStateContract {
     virtualize?: TableVirtualization | false;
     /** Keep the caption for assistive technology while a surrounding heading names the grid visibly. */
     captionHidden?: boolean;
+    /** Use quiet inset dividers and aligned headers inside a surrounding summary section. */
+    summary?: boolean;
     /** Offer the column visibility picker. Defaults to true. */
     columnVisibility?: boolean;
     /** Plain text shown when no row survives filtering and no \`empty\` snippet is given. */

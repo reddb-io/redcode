@@ -6,7 +6,7 @@
 export declare const ICON_SIZES: readonly ["sm", "md", "lg", "text"];
 export type IconSize = (typeof ICON_SIZES)[number];
 /** Glyphs available by name without installing an icon package. */
-export declare const BUILTIN_ICON_NAMES: readonly ["menu", "chevron-down", "x", "maximize", "restore", "mic", "eye", "pencil", "check", "copy", "trash", "plus", "refresh", "external-link"];
+export declare const BUILTIN_ICON_NAMES: readonly ["menu", "chevron-down", "arrow-left-from-line", "x", "maximize", "restore", "mic", "eye", "pencil", "check", "copy", "trash", "plus", "refresh", "external-link"];
 export type BuiltinIconName = (typeof BUILTIN_ICON_NAMES)[number];
 /** Semantic ink roles accepted by Icon. */
 export declare const ICON_COLORS: readonly ["current", "foreground", "ink-muted", "primary", "on-primary", "feedback-danger-foreground", "feedback-success-foreground", "feedback-warning-foreground", "feedback-info-foreground"];

@@ -98,7 +98,6 @@ describe("settings schema", () => {
         showFileTree: false,
         showNavigation: true,
         navigationLabels: true,
-        navigationGap: 12,
         timelineDetail: timelinePresets[1].value,
         showAgent: true,
         mobileTitlebarPosition: "top",
@@ -156,8 +155,8 @@ describe("settings schema", () => {
       autoSave: false,
       timelineDetail: timelinePresets[1].value,
       followUpBehavior: "steer",
-      navigationGap: 12,
     })
+    expect(settings.general).not.toHaveProperty("navigationGap")
     // The retired vertical tab layout decodes away.
     expect(settings.appearance).toEqual({
       density: "tiny",

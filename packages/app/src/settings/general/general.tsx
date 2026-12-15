@@ -20,7 +20,6 @@ export function SettingsGeneral() {
       language: settingsLanguage(language),
       values: {
         showNavigation: settings.general.showNavigation(),
-        navigationGap: settings.general.navigationGap(),
         workspaceDestination: settings.workspaces.defaultDestination(),
         autoApprove: settings.permissions.autoApprove(),
         showAgent: settings.general.showAgent(),

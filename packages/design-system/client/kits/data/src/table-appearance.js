@@ -1,3 +1,8 @@
+const pinnedCell = [
+  "sticky z-[var(--reddb-layer-raised)] bg-elevation-base-surface [&:is(th)]:bg-elevation-sunken-surface",
+  "before:pointer-events-none before:absolute before:inset-0 before:-z-10",
+  "group-hover/row:before:bg-state-hover group-aria-selected/row:before:bg-state-selected"
+].join(" ");
 const dataTableClasses = {
   // Native buttons can reset the header's font and ink and add an outset border.
   sort: "border-0 text-inherit font-sans text-caption font-medium [font-variant-numeric:inherit] -mx-[var(--reddb-spatial-gap-sm)] inline-flex min-h-[var(--reddb-spatial-control-height-sm)] min-w-[var(--reddb-spatial-target-min)] items-center gap-[var(--reddb-spatial-gap-sm)] rounded-sm px-[var(--reddb-spatial-gap-sm)] uppercase tracking-wide [[data-align=center]>&]:justify-center [[data-align=end]>&]:justify-end",
@@ -8,11 +13,13 @@ const dataTableClasses = {
   popover: "absolute z-[var(--reddb-layer-dropdown)] mt-1 min-w-52 rounded-lg border border-elevation-overlay-border bg-elevation-overlay-surface p-[var(--reddb-spatial-gap-sm)] text-elevation-overlay-foreground shadow-elevation-overlay",
   facetChip: "inline-flex items-center gap-[var(--reddb-spatial-gap-sm)] rounded-md border border-muted bg-elevation-raised-surface px-2 py-0.5 text-caption text-foreground",
   groupRow: "border-b border-muted/60 bg-elevation-sunken-surface/65",
-  pinnedStart: "sticky start-0 z-[var(--reddb-layer-raised)] bg-elevation-base-surface",
-  pinnedEnd: "sticky end-0 z-[var(--reddb-layer-raised)] bg-elevation-base-surface",
+  pinnedStart: `${pinnedCell} start-0`,
+  pinnedEnd: `${pinnedCell} end-0`,
   // Native table columns must not enlarge an ancestor's intrinsic inline size.
   // Keep their width inside this scroll region, as the Base Table does.
   scroll: "min-h-0 min-w-0 max-w-full flex-1 overflow-auto rounded-lg border border-elevation-base-border bg-background [contain:inline-size] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+  summaryScroll: "min-h-0 min-w-0 max-w-full flex-1 overflow-auto border-b border-elevation-base-border [contain:inline-size] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+  summaryHead: "border-b border-elevation-base-border text-caption font-medium text-ink-muted last:w-[10em] @xl/summary:last:w-[9em] @xl/summary:data-[align=end]:w-[6em] @xl/summary:first:w-1/4",
   scrollBorderless: "min-h-0 min-w-0 max-w-full flex-1 overflow-auto rounded-lg bg-transparent [contain:inline-size] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
   header: "sticky top-0 z-[var(--reddb-layer-raised)] bg-elevation-sunken-surface text-ink-muted",
   headerBorderless: "sticky top-0 z-[var(--reddb-layer-raised)] bg-elevation-base-surface text-ink-muted",

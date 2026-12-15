@@ -294,6 +294,15 @@ export interface Panel {
    * the panel's `id` and the view's `title`.
    */
   readonly mobile?: MobileView
+  /** Desktop shortcut for a side panel whose primary tab matches its id. Omit to leave the toolbar unchanged. */
+  readonly headerAction?: {
+    /** Accessible action name and tooltip shown in the compact menu and toolbar. */
+    readonly label: string
+    /** Catalog glyph shown beside the other session tools. */
+    readonly icon: IconName
+    /** Position among extension shortcuts, lowest first. */
+    readonly order: number
+  }
   /**
    * Reactive, and runs again when another session is routed. `open` holds this extension's tab ids stored in the
    * strip. List those that still apply, plus any `pinned` tab. The host renders triggers, restore, and selection from

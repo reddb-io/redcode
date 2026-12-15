@@ -9,12 +9,27 @@ host's density when one is set; otherwise it uses tiny on narrow viewports and
 compact on wider ones. Editable text and toolbar controls retain the DS touch
 floor on devices with a coarse pointer.
 
-Both desktop deliveries pin `v2026.12.35`. Electron uses the official compiled
+Both desktop deliveries pin `v2026.12.38`. Electron uses the official compiled
 React distribution and GPUI uses the source kit. Settings and the migrated shell surfaces consume native
 React controls through canonical Base, App and Data imports. Shared service adapters
 retain the existing router, persistence, server subscriptions and extension owners.
 See [React GUI migration](react-gui-migration.md) for the current boundary and
 validation evidence.
+
+### Session and workbench toolbars
+
+The React and GPUI clients use Base `ExpandableToolbar` for secondary commands.
+Changes, Terminal and the workbench toggle stay visible. The workbench keeps
+the panel launcher, app shortcuts and restore controls outside the layout group.
+Hover or focus previews commands. Activate the ellipsis to pin the group and
+press Escape to dismiss it.
+
+On the web and in Electron, each toolbar measures its own column, adjacent
+controls and the current density's touch target. If the expanded row would
+crowd the remaining controls, the same commands open in a Base `DropdownMenu`.
+Below 768 px the session keeps its mobile tabs and searchable More drawer.
+Extensions can supply a `Panel.headerAction` for a simple panel toggle. Custom
+header views such as usage and session details keep their own slots.
 
 The Agents Layer validates fixed choices in agent clarifications through A2UI.
 The existing dock submits the validated values through the session form API.
@@ -92,9 +107,9 @@ Delivery's optional task flow uses the Data kit's native `WorkflowDiagram` in a 
 chunk. It draws recorded prerequisites and exposes task criteria and assigned conversations
 through the existing overview snapshot, without additional queries or inferred progress.
 
-The current rail contract separates `itemGap` (between destinations) from `labelGap`
-(between icon and caption). Redcode's saved Navigation spacing remains the explicit
-destination gap, so the upstream labelled default does not override that preference.
+The App kit owns the rail width, tile size, insets and both gaps. Redcode leaves
+`itemGap` and `labelGap` unset. Older `navigationGap` preferences are ignored.
+
 The delivery retains the complete font policy. Upstream's optional `ui` profile offers
 smaller 400–700 resources with original-face fallback; adopting it also requires the
 embedded designer's font inliner to handle the profile's `web-fonts/` paths.
@@ -110,17 +125,18 @@ embedded designer's font inliner to handle the profile's `web-fonts/` paths.
   Kobalte. Long options wrap and remain scrollable on short screens.
 - Switch tracks and thumbs use Density tokens independently of their interactive
   target, including the minimum touch target on mobile.
-- The desktop rail uses the shared badge and indicator contracts. Counts above
-  99 display as `99+`; the accessible description retains the exact count.
-  Its labels are always visible. Saved choices from the retired icon-only mode
-  remain readable in settings storage but no longer hide the names. The grid
-  follows the rail's intrinsic width.
-  Redcode composes the rail recipe with smaller density-aware insets and item
-  gaps. Items use 18px icons and 11px captions with a 16px line height.
-  Coarse-pointer controls retain the Design System's touch floor.
-  Preferences → Navigation spacing controls the vertical gap from 0 to 16 CSS
-  pixels (12px by default) and retains the saved choice.
-  The Server action keeps its address in the tooltip rather than in its label.
+- The desktop rail follows Density. Dense (`tiny`) shows icons with accessible
+  names. Wider densities show captions too. Counts above 99 display as `99+`
+  and the accessible description retains the exact count. The Electron rail
+  uses the kit recipe to keep shortcut hints and the server address in tooltips.
+  GPUI keeps one `SidebarRail` instance for keyboard focus and scroll position.
+- The floating edge button toggles the sessions panel and leaves the rail in
+  place. Electron uses `SidebarPanel` for its controls and scrolling body. Its
+  dock slots let the shell synchronize the button, shortcut and saved state.
+  GPUI uses `SidebarPanel`, the workspace splitter and a native button anchored
+  to the same edge. The kit currently exposes the dock slots only on the web.
+  When updating the kit, check both clients against `app/src/core/sidebar-panel`
+  for the minimum, initial and maximum widths (208, 272 and 400 px).
 - Mobile uses `BottomNavigation` with Home, Browse, Agents, Search and More.
   Browse opens the current contextual sidemenu; More retains new-session,
   settings, server and help actions. The dock participates in shell layout, so
@@ -355,7 +371,7 @@ ownership remain desktop concerns.
 
 | DS capability                                 | Concrete opportunity                                                                                                    | Integration boundary                                                                                                                                                                                                                                                                                                                |
 | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Labelled `SidebarRail` and navigation markers | Make Agents, projects and Settings easier to identify while showing background work and approval counts.                | Integrated in [`rail.tsx`](../packages/app/src/shell/navigation/rail.tsx), with a persisted label preference. [`shell.tsx`](../packages/app/src/shell/shell.tsx) uses the rendered rail's intrinsic width instead of an icon-only calculation. Running counts remain on Agents; per-session approval states remain in the sidemenu. |
+| `SidebarRail` and navigation markers | Identify destinations and surface background work and approvals. | The [Electron rail](../packages/app/src/shell/navigation/rail.react.tsx) and [GPUI workspace](../apps/desktop-gpui/src/view.rs) follow Density. Running counts remain on Agents and per-session approvals remain in the sidemenu. |
 | `SidebarPanel`                                | Give Design and browser inspectors a consistent toolbar, independent scrolling body and contextual actions.             | The Design session panel already adopts these slots. The review itself remains in the browser pane beside its chat; its embedded mode continues to omit duplicate conversation content.                                                                                                                                             |
 | `SearchSelect`                                | Search hosts, harnesses and remote project directories by name, path or alias instead of scanning a long native select. | Integrated in [`Agents`](../packages/app/src/shell/navigation/agents-machines.tsx) through a shared Solid adapter. Model/provider selection retains its existing state owner.                                                                                                                                                       |
 | `TerminalSession`                             | Standardize terminal appearance, resize, loading failure, retry and read-only views.                                    | Keep the current terminal engine and PTY transport. The DS supplies presentation and adapter lifecycle; a Solid adapter must retain abort/dispose behavior and avoid importing the engine before the terminal opens.                                                                                                                |

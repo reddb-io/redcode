@@ -12,7 +12,6 @@ export function navigationView(
   command: ReturnType<typeof useCommand>,
   contributions: ReturnType<typeof useProjectMenuItems>,
   platform: ReturnType<typeof usePlatform>,
-  gap: number,
 ) {
   const tree = navigation.tree()
   const server = navigation.server()
@@ -22,7 +21,6 @@ export function navigationView(
     mobile: navigation.mobile(),
     opened: navigation.panel.opened(),
     width: navigation.panel.width(),
-    gap,
     count: navigation.background().length,
     server,
     serverKey: server ? ServerConnection.key(server) : undefined,
@@ -34,7 +32,7 @@ export function navigationView(
       servers: navigation.route.servers(),
     },
     keybinds: Object.fromEntries(
-      ["home.toggle", "tab.new", "command.palette", "agents.open", "settings.open"].map((id) => [
+      ["home.toggle", "sidebar.toggle", "tab.new", "command.palette", "agents.open", "settings.open"].map((id) => [
         id,
         command.keybindParts(id),
       ]),

@@ -5,6 +5,8 @@ mod json_tree;
 mod kpi_card;
 mod plot;
 mod table;
+mod summary_table;
+pub use summary_table::{SummaryTable, SummaryPriority};
 mod table_explorer;
 mod tree;
 

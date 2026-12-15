@@ -90,9 +90,17 @@
       "types": "./types/kits/app/react/src/Filter.d.ts",
       "default": "./client/kits/app/react/src/Filter.js"
     },
+    "./app/FilterPanel": {
+      "types": "./types/kits/app/react/src/FilterPanel.d.ts",
+      "default": "./client/kits/app/react/src/FilterPanel.js"
+    },
     "./app/Incentive": {
       "types": "./types/kits/app/react/src/Incentive.d.ts",
       "default": "./client/kits/app/react/src/Incentive.js"
+    },
+    "./app/InspectorPanel": {
+      "types": "./types/kits/app/react/src/InspectorPanel.d.ts",
+      "default": "./client/kits/app/react/src/InspectorPanel.js"
     },
     "./app/ListRow": {
       "types": "./types/kits/app/react/src/ListRow.d.ts",
@@ -174,9 +182,17 @@
       "types": "./types/kits/app/react/src/Review.d.ts",
       "default": "./client/kits/app/react/src/Review.js"
     },
+    "./app/SettingsOverview": {
+      "types": "./types/kits/app/react/src/SettingsOverview.d.ts",
+      "default": "./client/kits/app/react/src/SettingsOverview.js"
+    },
     "./app/SettingsRow": {
       "types": "./types/kits/app/react/src/SettingsRow.d.ts",
       "default": "./client/kits/app/react/src/SettingsRow.js"
+    },
+    "./app/SettingsSection": {
+      "types": "./types/kits/app/react/src/SettingsSection.d.ts",
+      "default": "./client/kits/app/react/src/SettingsSection.js"
     },
     "./app/ShoppingCart": {
       "types": "./types/kits/app/react/src/ShoppingCart.d.ts",
@@ -417,6 +433,10 @@
     "./base/EmptyState": {
       "types": "./types/kits/base/react/src/EmptyState.d.ts",
       "default": "./client/kits/base/react/src/EmptyState.js"
+    },
+    "./base/ExpandableToolbar": {
+      "types": "./types/kits/base/react/src/ExpandableToolbar.d.ts",
+      "default": "./client/kits/base/react/src/ExpandableToolbar.js"
     },
     "./base/Eyebrow": {
       "types": "./types/kits/base/react/src/Eyebrow.d.ts",
@@ -987,6 +1007,10 @@
       "types": "./types/kits/data/react/src/StatusBreakdown.d.ts",
       "default": "./client/kits/data/react/src/StatusBreakdown.js"
     },
+    "./data/SummaryTable": {
+      "types": "./types/kits/data/react/src/SummaryTable.d.ts",
+      "default": "./client/kits/data/react/src/SummaryTable.js"
+    },
     "./data/TableExplorer": {
       "types": "./types/kits/data/react/src/TableExplorer.d.ts",
       "default": "./client/kits/data/react/src/TableExplorer.js"
@@ -1286,6 +1310,10 @@
     "./contracts/settings-row": {
       "types": "./types/kits/app/src/composites/settings-row.variants.d.ts",
       "default": "./client/kits/app/src/composites/settings-row.variants.js"
+    },
+    "./contracts/settings": {
+      "types": "./types/kits/app/src/composites/settings.variants.d.ts",
+      "default": "./client/kits/app/src/composites/settings.variants.js"
     },
     "./contracts/sidebar-layout": {
       "types": "./types/kits/app/src/composites/sidebar-layout.variants.d.ts",

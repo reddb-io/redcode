@@ -1,7 +1,11 @@
 //! RedDB Application Kit components for desktop workspaces.
 
 mod application_workspace;
+#[cfg(all(test, feature = "test-support"))]
+mod collection_tests;
 mod sidebar;
+mod settings;
+pub use settings::{FilterPanel, InspectorPanel, SettingsOverview, SettingsSection, SidebarDock};
 mod split_view;
 mod toolbar;
 mod workspace_tabs;

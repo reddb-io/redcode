@@ -12,6 +12,8 @@ export declare const dataTableClasses: {
     pinnedStart: string;
     pinnedEnd: string;
     scroll: string;
+    summaryScroll: string;
+    summaryHead: string;
     scrollBorderless: string;
     header: string;
     headerBorderless: string;

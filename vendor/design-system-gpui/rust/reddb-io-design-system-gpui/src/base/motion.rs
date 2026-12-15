@@ -88,7 +88,8 @@ impl Transition {
     }
 }
 
-pub(super) fn switch_position(
+/// Animate a binary transition, including interrupted reversals.
+pub(super) fn transition_progress(
     id: ElementId,
     checked: bool,
     ms: u32,
@@ -97,7 +98,7 @@ pub(super) fn switch_position(
     cx: &mut App,
 ) -> f32 {
     let now = cx.background_executor().now();
-    let state = window.use_keyed_state((id, "switch-position"), cx, |_, _| {
+    let state = window.use_keyed_state((id, "transition-progress"), cx, |_, _| {
         (now, Cell::new(Transition::resting(checked)))
     });
     let (epoch, transition) = state.read(cx);

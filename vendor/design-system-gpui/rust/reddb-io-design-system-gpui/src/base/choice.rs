@@ -285,7 +285,7 @@ impl RenderOnce for Switch {
         } else {
             style.muted
         });
-        let position = super::motion::switch_position(
+        let position = super::motion::transition_progress(
             self.id.clone(),
             checked,
             if self.disabled { 0 } else { press_ms },

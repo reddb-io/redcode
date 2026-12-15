@@ -4,7 +4,7 @@ import { sessionHref } from "../utils/app"
 import { openWithDirection } from "../utils/direction"
 
 test("filters mobile panels and restores all choices on reopening", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 320, height: 640 })
   await mockStressTimeline(page)
   await page.goto(sessionHref(fixture.targetID))
   const more = page.getByRole("tab", { name: "More...", exact: true })
@@ -12,6 +12,11 @@ test("filters mobile panels and restores all choices on reopening", async ({ pag
   const drawer = page.getByRole("dialog", { name: "More options", exact: true })
   const search = drawer.getByRole("searchbox", { name: "Search options", exact: true })
   await expect(drawer.getByRole("button", { name: "Session details", exact: true })).toBeVisible()
+  await expect(page.locator('[data-slot="session-panel-toggles"]')).toHaveCount(0)
+  const tabs = page.locator('[data-slot="session-mobile-view-navigation"] [role="tablist"]')
+  for (const surface of [page.locator("html"), tabs, drawer]) {
+    await expect.poll(() => surface.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+  }
   await search.fill("unavailable panel")
   await expect(drawer.getByRole("status")).toHaveText("No matching options")
   await search.fill("files")

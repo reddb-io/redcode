@@ -11,7 +11,8 @@ import { splitView } from "@reddb-io/design-system/contracts/split-view"
 import { Tabs } from "@opencode/ui/tabs"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Icon } from "@opencode/ui/icon"
-import type { IconName } from "@opencode/ui/icons/catalog"
+import { ReactView } from "@/runtime/react/view"
+import { PanelToolbar, type PanelAction } from "@/runtime/react/panel-toolbar.react"
 import { ResizeHandle } from "@opencode/ui/resize-handle"
 import { Tooltip } from "@opencode/ui/tooltip"
 import type { MountedSession, SessionScreen, PanelSidebar } from "@opencode/gui-extensions/sdk"
@@ -198,37 +199,64 @@ export function SideRegion(props: {
     const own = props.region.groups[group]
     const other = otherGroup(group)
 
+    const commands = (): PanelAction[] => {
+      const items: PanelAction[] = []
+      if (has()[other] || own.entries().length > 1) {
+        items.push({
+          id: "move",
+          icon: group === "top" ? "arrow-down-to-line" : "arrow-up",
+          label: language.t(group === "top" ? "workbench.moveDown" : "workbench.moveUp"),
+          disabled: own.active() === undefined,
+          run: () => {
+            const key = own.active()
+            if (key) props.region.move(key, other)
+          },
+        })
+      }
+      if (group === "top" && !has().bottom) {
+        items.push({
+          id: "split",
+          icon: "layout-bottom",
+          label: language.t("workbench.split"),
+          run: () => setLauncher("bottom", true),
+        })
+      }
+      if (has()[other] && state().maximized !== group) {
+        items.push({
+          id: "maximize",
+          icon: "expand",
+          label: language.t("workbench.maximize"),
+          run: () => props.workbench.update((current) => toggleMaximized(current, group)),
+        })
+      }
+      if (!state().expanded) {
+        items.push({
+          id: "expand",
+          icon: "layout-right-full",
+          label: language.t("workbench.expand"),
+          run: () => props.workbench.update(toggleExpanded),
+        })
+      }
+      return items
+    }
+
     return (
       <>
-        <Show when={has()[other] || own.entries().length > 1}>
+        <ReactView component={PanelToolbar} props={{ area: "layout", actions: commands() }} />
+        <Show when={has()[other] && state().maximized === group}>
           <GroupAction
-            icon={group === "top" ? "arrow-down-to-line" : "arrow-up"}
-            label={language.t(group === "top" ? "workbench.moveDown" : "workbench.moveUp")}
-            disabled={own.active() === undefined}
-            onClick={() => {
-              const key = own.active()
-
-              if (key) props.region.move(key, other)
-            }}
-          />
-        </Show>
-        <Show when={group === "top" && !has().bottom}>
-          <GroupAction icon="layout-bottom" label={language.t("workbench.split")} onClick={() => setLauncher("bottom", true)} />
-        </Show>
-        <Show when={has()[other]}>
-          <GroupAction
-            icon={state().maximized === group ? "collapse" : "expand"}
-            label={language.t(state().maximized === group ? "workbench.restore" : "workbench.maximize")}
-            pressed={state().maximized === group}
+            icon="collapse"
+            label={language.t("workbench.restore")}
             onClick={() => props.workbench.update((current) => toggleMaximized(current, group))}
           />
         </Show>
-        <GroupAction
-          icon={state().expanded ? "layout-right-partial" : "layout-right-full"}
-          label={language.t(state().expanded ? "workbench.collapse" : "workbench.expand")}
-          pressed={state().expanded}
-          onClick={() => props.workbench.update(toggleExpanded)}
-        />
+        <Show when={state().expanded}>
+          <GroupAction
+            icon="layout-right-partial"
+            label={language.t("workbench.collapse")}
+            onClick={() => props.workbench.update(toggleExpanded)}
+          />
+        </Show>
       </>
     )
   }
@@ -582,10 +610,8 @@ function WorkbenchGroupView(props: {
 }
 
 function GroupAction(props: {
-  icon: IconName
+  icon: PanelAction["icon"]
   label: string
-  pressed?: boolean
-  disabled?: boolean
   onClick: () => void
 }): JSX.Element {
   return (
@@ -595,9 +621,8 @@ function GroupAction(props: {
         variant="ghost-muted"
         size="large"
         aria-label={props.label}
-        aria-pressed={props.pressed === undefined ? undefined : props.pressed}
-        state={props.pressed ? "pressed" : undefined}
-        disabled={props.disabled}
+        aria-pressed={true}
+        state="pressed"
         onClick={() => props.onClick()}
       />
     </Tooltip>

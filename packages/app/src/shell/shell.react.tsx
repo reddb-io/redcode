@@ -1,6 +1,8 @@
 /** @jsxImportSource react */
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
-import { sidebarLayout } from "@reddb-io/design-system/app/recipes"
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from "react"
+import { sidebarLayout, sidebarPanel } from "@reddb-io/design-system/app/recipes"
+import { Icon as DisclosureIcon } from "@reddb-io/design-system/base/Icon"
+import { quietControl } from "@reddb-io/design-system/base/recipes"
 import { Button } from "@reddb-io/design-system/base/Button"
 import { Tooltip } from "@reddb-io/design-system/base/Tooltip"
 import { Icon } from "@/runtime/react/icon.react"
@@ -11,14 +13,18 @@ import { NavigationRail, MobileNavigationDock } from "./navigation/rail.react"
 import { NavigationSidemenu } from "./navigation/sidemenu.react"
 import type { NavigationController } from "./navigation/controller"
 import {
+  NAVIGATION_DEFAULT_WIDTH,
   NAVIGATION_MAX_WIDTH,
   NAVIGATION_MIN_WIDTH,
   NAVIGATION_PANEL_ID,
   NAVIGATION_BROWSE_ID,
 } from "./navigation/model"
 import type { ShellSnapshot } from "./shell"
-import "../../../ui/src/components/resize-handle.css"
 import "./shell.css"
+
+// SidebarPanel's resizable prop owns private state. Use its dock slots here so the
+// command palette, shortcuts and persisted layout share one controlled panel.
+const dock = sidebarPanel({ controlsFirst: true })
 
 export function Shell(props: {
   source: SharedSource<ShellSnapshot>
@@ -28,7 +34,6 @@ export function Shell(props: {
   const state = useSyncExternalStore(props.source.subscribe, props.source.getSnapshot)
   const view = state.navigation
   const navigation = props.navigation
-  const [resizing, setResizing] = useState(false)
   const frame = sidebarLayout({ rail: true, railOpen: !view.mobile, panelOpen: view.opened })
   const dismissPanel = () => {
     navigation.panel.close()
@@ -45,6 +50,7 @@ export function Shell(props: {
     return () => window.removeEventListener("keydown", escape)
   }, [navigation, view.mobile, view.opened])
   const label = view.language.t(view.route.agents ? "agents.title" : "sidebar.nav.projectsAndSessions")
+  const disclosure = `${view.opened ? "Hide" : "Show"} ${label}`
   const sessionActions = (
     <>
       <Tooltip
@@ -102,8 +108,7 @@ export function Shell(props: {
         className={frame.root({ class: "min-h-0 flex-1 grid-rows-[minmax(0,1fr)]" })}
         style={{
           minHeight: "0",
-          gridTemplateColumns: !view.mobile && view.opened ? `max-content ${view.width}px minmax(0, 1fr)` : undefined,
-          transition: resizing ? "none" : undefined,
+          gridTemplateColumns: view.mobile ? undefined : "max-content max-content minmax(0, 1fr)",
         }}
       >
         <div
@@ -122,38 +127,64 @@ export function Shell(props: {
             onClick={dismissPanel}
           />
         )}
-        <aside
-          id={NAVIGATION_PANEL_ID}
-          tabIndex={-1}
-          aria-label={label}
-          data-sidebar-layout-region="sidebar"
-          data-mobile-presentation="drawer"
-          data-state={view.opened ? "open" : "closed"}
-          inert={!view.opened}
-          className={frame.panel({
-            class: `relative flex min-h-0 flex-col max-md:p-0 max-md:w-[min(20rem,100dvw)] ${!view.opened ? "max-md:invisible md:border-e-0" : ""}`,
-          })}
+        <div
+          data-sidebar-dock={!view.mobile || undefined}
+          className={view.mobile ? "contents" : dock.dock({ class: "z-[var(--reddb-layer-overlay)]" })}
+          style={{ width: !view.mobile && view.opened ? view.width : undefined }}
         >
-          {view.mobile && (
-            <div className="flex shrink-0 items-center justify-between gap-2 p-2">
-              <span className="text-13-medium">{label}</span>
-              <Button variant="ghost" size="sm" aria-label={view.language.t("navigation.close")} onClick={dismissPanel}>
-                <Icon name="close" />
-              </Button>
+          <aside
+            id={NAVIGATION_PANEL_ID}
+            tabIndex={-1}
+            aria-label={label}
+            data-sidebar-layout-region="sidebar"
+            data-mobile-presentation="drawer"
+            data-state={view.opened ? "open" : "closed"}
+            inert={!view.opened}
+            className={frame.panel({
+              class: `flex min-h-0 flex-1 flex-col max-md:p-0 max-md:w-[min(20rem,100dvw)] ${!view.opened ? "max-md:invisible md:border-e-0" : ""}`,
+            })}
+          >
+            {view.mobile && (
+              <div className="flex shrink-0 items-center justify-between gap-2 p-2">
+                <span className="text-13-medium">{label}</span>
+                <Button variant="ghost" size="sm" aria-label={view.language.t("navigation.close")} onClick={dismissPanel}>
+                  <Icon name="close" />
+                </Button>
+              </div>
+            )}
+            {view.route.agents ? (
+              <>
+                <div className={dock.controls({ class: "flex justify-end" })}>{sessionActions}</div>
+                <SharedSlot mount={props.slots.agents} />
+              </>
+            ) : (
+              <NavigationSidemenu key={view.serverKey} view={view} navigation={navigation}>{sessionActions}</NavigationSidemenu>
+            )}
+          </aside>
+          {!view.mobile && (
+            <div className={dock.edge()}>
+              <button
+                type="button"
+                data-sidebar-toggle
+                aria-controls={NAVIGATION_PANEL_ID}
+                aria-expanded={view.opened}
+                aria-label={disclosure}
+                title={[disclosure, ...(view.keybinds["sidebar.toggle"] ?? [])].join(" ")}
+                className={quietControl({ ink: "muted", class: dock.toggle() })}
+                onClick={navigation.panel.toggle}
+              >
+                <span aria-hidden="true" className={dock.tab()}>
+                  <DisclosureIcon
+                    icon="arrow-left-from-line"
+                    size="sm"
+                    className={view.opened ? dock.hideIcon() : dock.showIcon()}
+                  />
+                </span>
+              </button>
+              {view.opened && <PanelResize width={view.width} navigation={navigation} label={label} />}
             </div>
           )}
-          {view.route.agents ? (
-            <>
-              <div className="flex shrink-0 items-center justify-end gap-1 px-2 pt-2">{sessionActions}</div>
-              <SharedSlot mount={props.slots.agents} />
-            </>
-          ) : (
-            <NavigationSidemenu key={view.serverKey} view={view} navigation={navigation}>{sessionActions}</NavigationSidemenu>
-          )}
-          {!view.mobile && view.opened && (
-            <PanelResize width={view.width} navigation={navigation} label={label} onResizing={setResizing} />
-          )}
-        </aside>
+        </div>
         {/* Size containment collapses percentage-height descendants in WebKit. */}
         <main
           className={frame.main({
@@ -200,27 +231,28 @@ function PanelResize(props: {
   width: number
   navigation: NavigationController
   label: string
-  onResizing: (value: boolean) => void
 }) {
-  const drag = useRef<{ x: number; width: number; rtl: boolean; current: number }>(null)
-  const resize = (value: number) =>
-    props.navigation.panel.resize(Math.min(NAVIGATION_MAX_WIDTH, Math.max(NAVIGATION_MIN_WIDTH, value)))
-  useEffect(() => () => props.onResizing(false), [props.onResizing])
+  const drag = useRef<{ x: number; width: number; rtl: boolean }>(null)
+  const resize = props.navigation.panel.resize
   return (
     <div
-      data-component="resize-handle"
-      data-direction="horizontal"
-      data-edge="end"
-      // The panel clips overflow. Keep the entire hit target inside its trailing edge.
-      style={{ insetInlineEnd: 0, transform: "none", touchAction: "none" }}
+      className={dock.grip()}
       role="separator"
+      aria-controls={NAVIGATION_PANEL_ID}
       tabIndex={0}
-      aria-label={props.label}
+      aria-label={`Resize ${props.label}`}
       aria-orientation="vertical"
       aria-valuenow={props.width}
+      aria-valuetext={`${props.width} px`}
+      onDoubleClick={() => resize(NAVIGATION_DEFAULT_WIDTH)}
       aria-valuemin={NAVIGATION_MIN_WIDTH}
       aria-valuemax={NAVIGATION_MAX_WIDTH}
       onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault()
+          resize(NAVIGATION_DEFAULT_WIDTH)
+          return
+        }
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
         event.preventDefault()
         const rtl = getComputedStyle(event.currentTarget).direction === "rtl"
@@ -233,35 +265,30 @@ function PanelResize(props: {
         )
       }}
       onPointerDown={(event) => {
-        if (event.button !== 0 || event.detail > 1) return
+        if (drag.current || event.button !== 0 || event.detail > 1) return
         event.preventDefault()
         drag.current = {
           x: event.clientX,
           width: props.width,
           rtl: getComputedStyle(event.currentTarget).direction === "rtl",
-          current: props.width,
         }
         event.currentTarget.setPointerCapture(event.pointerId)
-        props.onResizing(true)
       }}
       onPointerMove={(event) => {
-        if (!drag.current) return
-        drag.current.current = drag.current.width + (event.clientX - drag.current.x) * (drag.current.rtl ? -1 : 1)
-        resize(drag.current.current)
+        if (!drag.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return
+        resize(drag.current.width + (event.clientX - drag.current.x) * (drag.current.rtl ? -1 : 1))
       }}
       onPointerUp={(event) => {
-        if (!drag.current) return
+        if (!drag.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return
         const width = drag.current.width + (event.clientX - drag.current.x) * (drag.current.rtl ? -1 : 1)
         const collapsed = width < NAVIGATION_MIN_WIDTH - 60
         drag.current = null
         event.currentTarget.releasePointerCapture(event.pointerId)
-        props.onResizing(false)
         if (collapsed) props.navigation.panel.close()
         else resize(width)
       }}
       onLostPointerCapture={() => {
         drag.current = null
-        props.onResizing(false)
       }}
     />
   )

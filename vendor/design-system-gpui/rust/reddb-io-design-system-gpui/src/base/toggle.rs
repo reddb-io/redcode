@@ -20,6 +20,7 @@ pub struct ToggleButton {
     id: ElementId,
     label: SharedString,
     pressed: bool,
+    icon: Option<crate::IconName>,
     disabled: bool,
     size: Option<ControlSize>,
     on_change: Option<Change<bool>>,
@@ -37,6 +38,7 @@ impl ToggleButton {
             appearance: appearance.clone(),
             id: id.into(),
             label: label.into(),
+            icon: None,
             pressed,
             disabled: false,
             size: None,
@@ -112,7 +114,8 @@ impl ToggleButton {
                     } else {
                         FontWeight::NORMAL
                     })
-                    .child(self.label),
+                    .when_some(self.icon, |face, icon| face.child(super::Icon::new(appearance, icon).size(super::IconSize::Text)))
+                    .when(self.icon.is_none(), |face| face.child(self.label)),
             )
             .relative()
     }
@@ -135,6 +138,7 @@ impl RenderOnce for ToggleButton {
 pub struct ToggleOption {
     value: SharedString,
     label: SharedString,
+    icon: Option<crate::IconName>,
     disabled: bool,
 }
 
@@ -144,8 +148,15 @@ impl ToggleOption {
         Self {
             value: value.into(),
             label: label.into(),
+            icon: None,
             disabled: false,
         }
+    }
+
+    /// Replace the visible text with a glyph, retaining the accessible label.
+    pub fn icon(mut self, icon: crate::IconName) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     /// Skips this segment during selection and keyboard navigation.
@@ -162,6 +173,7 @@ pub struct ToggleGroup {
     id: ElementId,
     legend: SharedString,
     option_parent: Option<ElementId>,
+    columns: Option<usize>,
     options: Vec<ToggleOption>,
     value: Option<SharedString>,
     disabled: bool,
@@ -183,6 +195,7 @@ impl ToggleGroup {
             id: id.into(),
             legend: legend.into(),
             option_parent: None,
+            columns: None,
             options: options.into_iter().collect(),
             value: None,
             disabled: false,
@@ -207,6 +220,13 @@ impl ToggleGroup {
     /// Disables all segment activation while keeping the selected state visible.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Lay out the segments in equal columns, wrapping them to fit a narrow panel.
+    /// Omit for a single horizontally scrollable row.
+    pub fn columns(mut self, columns: usize) -> Self {
+        self.columns = Some(columns.max(1));
         self
     }
 
@@ -271,6 +291,8 @@ impl RenderOnce for ToggleGroup {
             .map(|option| option.value.clone())
             .collect();
         let count = order.len();
+        let columns = self.columns.unwrap_or(count).min(count).max(1);
+        let rows = count.div_ceil(columns).max(1);
         let parent = self.option_parent.as_ref().unwrap_or(&self.id);
         let height = appearance.control_height(self.size);
         let segments = self
@@ -288,6 +310,7 @@ impl RenderOnce for ToggleGroup {
                     option.label,
                     pressed,
                 )
+                .map(|mut button| { button.icon = option.icon; button })
                 .disabled(self.disabled || option.disabled)
                 .when_some(self.size, |button, size| button.size(size))
                 .when_some(change, |button, change| {
@@ -299,9 +322,11 @@ impl RenderOnce for ToggleGroup {
                 })
                 .native(window, cx)
                 .h(height - px(2.))
+                .when(self.columns.is_some(), |el| el.w(gpui_kit::relative(1. / columns as f32)))
+                .when(index / columns + 1 < rows, |el| el.border_b_1())
                 .flex_shrink_0()
                 .border_color(edge)
-                .when(index + 1 < count, |button| button.border_e(px(1.), cx))
+                .when((index + 1) % columns != 0 && index + 1 < count, |button| button.border_e(px(1.), cx))
                 .when(index == 0, |button| button.rounded_s(radius, cx))
                 .when(index + 1 == count, |button| button.rounded_e(radius, cx))
                 .when_some(tab, |button, (handle, stop)| {
@@ -314,9 +339,9 @@ impl RenderOnce for ToggleGroup {
             .aria_label(self.legend.clone())
             .flex_row_dir(cx)
             .max_w_full()
-            .overflow_x_scroll()
-            .track_scroll(&scroll)
-            .h(height)
+            .when(self.columns.is_none(), |group| group.overflow_x_scroll().track_scroll(&scroll))
+            .when(self.columns.is_some(), |group| group.flex_wrap().w_full())
+            .h((height - px(2.)) * rows as f32 + px(2.))
             .border_1()
             .border_color(edge)
             .rounded(radius)
@@ -352,6 +377,7 @@ impl RenderOnce for ToggleGroup {
             .flex()
             .flex_col()
             .items_start()
+            .when(self.columns.is_some(), |el| el.w_full())
             .max_w_full()
             .gap(appearance.spacing().gap())
             .font_family(appearance.sans_family())

@@ -91,7 +91,6 @@ const generalSchema = Persistence.struct({
   showNavigation: Persistence.optional(Schema.Boolean),
   // Retired label-visibility preference; retain saved values when rewriting settings.
   navigationLabels: Persistence.optional(Schema.Boolean),
-  navigationGap: Persistence.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 16 }))),
   showSearch: Persistence.optional(Schema.Boolean),
   showTerminal: Persistence.optional(Schema.Boolean),
   timelineWidth: Persistence.optional(Schema.Literals(["comfortable", "wide", "full"])),
@@ -264,7 +263,6 @@ export const defaultSettings: Settings = {
     showFileTree: false,
     showNavigation: true,
     navigationLabels: true,
-    navigationGap: 12,
     // "detailed" mirrors the TUI's default rendering: edit and shell output expand inline
     // (the TUI shows the edit diff side by side as soon as the tool runs), while thinking
     // stays grouped and collapsed. "compact" hid the edit diffs the TUI shows by default.

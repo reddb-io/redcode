@@ -201,6 +201,99 @@ pub(crate) fn open_headless_desktop() -> (
 }
 
 #[test]
+fn session_menu_floats_on_the_edge_and_leaves_the_rail_in_place() {
+    let (mut app, handle, entity) = open_headless_desktop();
+    app.update_window(handle, |_, window, cx| {
+        window.resize(size(px(920.), px(640.)));
+        for density in Density::ALL {
+            entity.update(cx, |desktop, cx| {
+                // Exercising the real toggle must not write to the user's preferences.
+                desktop.detached = true;
+                desktop.skin = desktop.skin.region(Some(density))
+                    .with_motion(reddb_design_system_gpui::MotionLevel::Calm);
+                desktop.page = Page::Threads;
+                desktop.sidebar_open = true;
+                desktop.sidebar_width = px(304.);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            let rail = window.find("redcode-primary-rail").bounds();
+            let sidebar = window.find("workspace-navigation").bounds();
+            let edge = window.find("sidebar-edge").bounds();
+            assert_eq!(rail.right(), sidebar.left());
+            assert_eq!(edge.center().x, sidebar.right());
+            assert_eq!(sidebar.size.width, px(304.));
+            window.click("sidebar-edge", cx);
+            window.render_frame(cx);
+            assert!(!entity.read(cx).sidebar_open);
+            assert!(window.try_find("workspace-navigation").is_none());
+            assert_eq!(window.find("redcode-primary-rail").bounds(), rail);
+            assert_eq!(window.find("sidebar-edge").bounds().center().x, rail.right());
+            assert!(window.find(("rail-destination", 0usize)).visible());
+            window.click("sidebar-edge", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("workspace-navigation").bounds(), sidebar);
+        }
+    })
+    .expect("toggle the session panel without moving the rail");
+}
+
+#[test]
+fn session_and_workbench_tools_expand_inside_their_columns() {
+    let (mut app, handle, entity) = open_headless_desktop();
+    app.update_window(handle, |_, window, cx| {
+        entity.update(cx, |desktop, cx| {
+            desktop.skin = desktop.skin.with_motion(reddb_design_system_gpui::MotionLevel::Calm);
+            desktop.page = Page::Threads;
+            desktop.goal_dialog_open = false;
+            desktop.thread_search_open = false;
+            desktop.inspector_open = true;
+            desktop.inspector_width = px(280.);
+            desktop.workbench_expanded = false;
+            desktop.workbench_launcher_open = false;
+            desktop.workbench_split_open = false;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let thread = gpui::ElementId::from("thread-tools");
+        let layout = gpui::ElementId::from("wb-layout");
+        let trigger = (thread.clone(), "trigger");
+        let split = (layout.clone(), "wb-split-bottom");
+        assert!(window.find((thread.clone(), "tb-term")).visible());
+        assert!(window.try_find((thread.clone(), "tb-fork")).is_none());
+        assert!(window.try_find(split.clone()).is_none());
+        window.click(trigger.clone(), cx);
+        window.render_frame(cx);
+        assert!(window.find((thread.clone(), "tb-fork")).visible());
+        window.click((layout.clone(), "trigger"), cx);
+        window.render_frame(cx);
+        window.resize(size(px(920.), px(640.)));
+        for density in Density::ALL {
+            entity.update(cx, |desktop, cx| {
+                desktop.skin = desktop.skin.region(Some(density));
+                cx.notify();
+            });
+            window.render_frame(cx);
+            let session_tools = window.find((thread.clone(), "commands")).bounds();
+            let layout_tools = window.find((layout.clone(), "commands")).bounds();
+            assert!(session_tools.right() < layout_tools.left());
+            assert!(layout_tools.right() <= window.viewport_size().width);
+            assert!(window.find((thread.clone(), "tb-fork")).visible());
+            assert!(window.find(split.clone()).visible());
+            assert!(window.find((layout.clone(), "wb-expand-toggle")).visible());
+        }
+        window.click(split, cx);
+        assert!(entity.read(cx).workbench_split_open);
+        window.click((thread.clone(), "tb-search"), cx);
+        assert!(entity.read(cx).thread_search_open);
+        window.click(trigger, cx);
+        window.render_frame(cx);
+        assert!(window.try_find((thread, "tb-copy-id")).is_none());
+    })
+    .expect("exercise the native session and workbench toolbars");
+}
+
+#[test]
 fn headless_gpui_renders_all_18_extensions_12_agents_views_16_settings_pages_and_themes() {
     let (mut app, handle, entity) = open_headless_desktop();
 

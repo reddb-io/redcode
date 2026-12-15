@@ -288,6 +288,9 @@ pub struct IconButton {
     disabled: bool,
     loading: bool,
     badge: Option<usize>,
+    managed_focus: Option<(gpui_kit::FocusHandle, bool)>,
+    expanded: Option<bool>,
+    joined_radii: Option<(gpui_kit::Pixels, gpui_kit::Pixels)>,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
 }
 
@@ -311,6 +314,9 @@ impl IconButton {
             disabled: false,
             loading: false,
             badge: None,
+            managed_focus: None,
+            expanded: None,
+            joined_radii: None,
             on_click: None,
         }
     }
@@ -345,6 +351,21 @@ impl IconButton {
         self
     }
 
+    pub(super) fn joined(mut self, radii: (gpui_kit::Pixels, gpui_kit::Pixels)) -> Self {
+        self.joined_radii = Some(radii);
+        self
+    }
+
+    pub(super) fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
+        self
+    }
+
+    pub(super) fn managed_focus(mut self, handle: &gpui_kit::FocusHandle, stop: bool) -> Self {
+        self.managed_focus = Some((handle.clone(), stop));
+        self
+    }
+
     /// Shows a compact numeric badge in the top-right corner when count > 0.
     pub fn badge(mut self, count: usize) -> Self {
         self.badge = (count > 0).then_some(count);
@@ -372,6 +393,7 @@ impl RenderOnce for IconButton {
         let s = a.spatial();
         let palette = a.palette();
         let extent = a.control_height(self.size).max(s.target_min());
+        let (left, right) = self.joined_radii.unwrap_or_else(|| (a.radius(), a.radius()));
         let glyph_size = match self.size.unwrap_or(a.control_size()) {
             ControlSize::Sm => s.icon_size_sm(),
             ControlSize::Md => s.icon_size_md(),
@@ -401,7 +423,10 @@ impl RenderOnce for IconButton {
             .w(extent)
             .h(extent)
             .min_w(extent)
-            .rounded(a.radius())
+            .rounded_tl(left)
+            .rounded_bl(left)
+            .rounded_tr(right)
+            .rounded_br(right)
             .text_color(fg)
             .when(inactive, |el| el.opacity(0.5))
             .when(!inactive, |el| {
@@ -413,7 +438,10 @@ impl RenderOnce for IconButton {
         let (target, motion) = super::motion::control_motion(el, self.id, a, inactive, window, cx);
         let hot = motion.hovered || motion.pressed;
         let face = div()
-            .rounded(a.radius())
+            .rounded_tl(left)
+            .rounded_bl(left)
+            .rounded_tr(right)
+            .rounded_br(right)
             .border_1()
             .border_color(if hot { hover_border } else { border })
             .bg(if hot { hover_bg } else { bg });
@@ -423,6 +451,13 @@ impl RenderOnce for IconButton {
             el = el
                 .tab_index(0)
                 .on_click(move |event, window, cx| handler(event, window, cx));
+        }
+
+        if let Some(open) = self.expanded {
+            el = el.aria_expanded(open);
+        }
+        if let Some((handle, stop)) = self.managed_focus {
+            el = el.track_focus(&handle).tab_stop(stop);
         }
 
         if self.loading {

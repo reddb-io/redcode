@@ -31,6 +31,7 @@ pub struct SplitView {
     extent: Pixels,
     limits: RangeInclusive<Pixels>,
     focus: FocusHandle,
+    reset_extent: Option<Pixels>,
 }
 
 impl SplitView {
@@ -50,7 +51,14 @@ impl SplitView {
             extent,
             limits,
             focus,
+            reset_extent: None,
         }
+    }
+
+    /// Let Enter, Space or a double-click restore the original pane size.
+    pub fn reset_extent(mut self, extent: Pixels) -> Self {
+        self.reset_extent = Some(extent);
+        self
     }
 
     /// Renders two persistent `Entity` panes automatically wrapped in
@@ -89,6 +97,8 @@ impl SplitView {
             }
         });
         let on_drag = resize.clone();
+        let reset = self.reset_extent;
+        let on_reset = resize.clone();
         let step = px(8.);
         let click_focus = self.focus.clone();
         let paint_focus = self.focus.clone();
@@ -107,8 +117,11 @@ impl SplitView {
                     default_appearance(handle, window, cx)
                 }
             }))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                click_focus.focus(window, cx)
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                click_focus.focus(window, cx);
+                if let Some(size) = reset.filter(|_| event.click_count == 2) {
+                    on_reset(size, window, cx);
+                }
             })
             .on_drag(SplitDrag(self.id.clone()), |_, _, _, cx| {
                 cx.new(|_| InvisibleDrag)
@@ -140,6 +153,10 @@ impl SplitView {
                 let target = match (horizontal, event.keystroke.key.as_str()) {
                     (true, "left") | (false, "up") => extent - step,
                     (true, "right") | (false, "down") => extent + step,
+                    (_, "enter" | "space") => match reset {
+                        Some(size) => size,
+                        None => return,
+                    },
                     (_, "home") => min,
                     (_, "end") => max,
                     _ => return,

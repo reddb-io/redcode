@@ -93,7 +93,16 @@ export function createSessionPanelServices(props: { region: Region; dock?: strin
       },
     ]
 
-    return list.filter((toggle) => toggle !== false)
+    return [
+      ...list.filter((toggle) => toggle !== false),
+      ...props.region.headerActions().map(({ id, label, icon }): PanelToggle => ({
+        id,
+        label,
+        icon,
+        pressed: attachment.panels.state(id) === "visible",
+        run: () => attachment.panels.toggle(id),
+      })),
+    ]
   })
 
   return {

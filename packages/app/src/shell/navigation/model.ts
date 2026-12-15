@@ -9,8 +9,9 @@ import { pathKey } from "@/workspaces/path-key"
 export const NAVIGATION_PROJECT_LIMIT = 5
 /** Sessions the flat Recents section shows. */
 export const NAVIGATION_RECENT_LIMIT = 8
-export const NAVIGATION_MIN_WIDTH = 220
-export const NAVIGATION_MAX_WIDTH = 420
+// SidebarPanel's dock limits (app/core/sidebar-panel). The kit only exports its visual slots.
+export const NAVIGATION_MIN_WIDTH = 208
+export const NAVIGATION_MAX_WIDTH = 400
 export const NAVIGATION_DEFAULT_WIDTH = 272
 
 export type NavigationProjectLike = { id?: string; name?: string; worktree: string; sandboxes?: readonly string[] }

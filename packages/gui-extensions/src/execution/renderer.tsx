@@ -1,8 +1,5 @@
 import { lazy, onCleanup, Suspense } from "solid-js"
-import { Command, MenuItem, onIdle, Panel, Slot, usePanel, type PanelTab, type Setup } from "../sdk"
-import { Icon } from "@opencode/ui/icon"
-import { IconButton } from "@opencode/ui/icon-button"
-import { Tooltip } from "@opencode/ui/tooltip"
+import { Command, MenuItem, onIdle, Panel, usePanel, type PanelTab, type Setup } from "../sdk"
 import type definition from "./index"
 
 const setup: Setup<typeof definition> = (ctx) => {
@@ -21,24 +18,10 @@ const setup: Setup<typeof definition> = (ctx) => {
     closable: "compact",
   }
 
-  ctx.add(Slot, {
-    at: "session.header",
-    order: 12,
-    render: (input) => (
-      <Tooltip value={ctx.t("open")}>
-        <IconButton
-          icon={<Icon name="subagent" size="small" />}
-          variant="ghost"
-          aria-label={ctx.t("open")}
-          aria-pressed={ctx.layout.state(key, input.session) === "visible"}
-          onClick={() => ctx.layout.toggle(key, input.session)}
-        />
-      </Tooltip>
-    ),
-  })
   ctx.add(Panel, {
     id: "main",
     region: "side",
+    headerAction: { label: ctx.t("open"), icon: "subagent", order: 12 },
     mobile: { title: ctx.t("title"), order: 12, kind: "drawer", icon: "subagent" },
     list: (input) => (input.open.includes("main") ? [tab] : []),
     render: (props) => {

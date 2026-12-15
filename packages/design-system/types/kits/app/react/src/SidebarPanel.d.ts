@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef, ReactNode } from "react";
+import { type ComponentPropsWithRef, type ReactNode } from "react";
 import type { SidebarPanelContract } from "../../src/core/contracts/sidebarpanel";
 export interface SidebarPanelProps extends SidebarPanelContract, Omit<ComponentPropsWithRef<"section">, keyof SidebarPanelContract | "children"> {
     /** Optional close action; a custom toolbar replaces it. */
@@ -16,4 +16,4 @@ export interface SidebarPanelProps extends SidebarPanelContract, Omit<ComponentP
     /** Additional panel classes, including a caller-owned height constraint. */
     className?: string;
 }
-export declare function SidebarPanel({ title, badge, badgeLabel, badgeTone, status, headingLevel, backHref, backLabel, onDismiss, toolbar, actions, controls, children, footer, className, ...rest }: SidebarPanelProps): import("react").JSX.Element;
+export declare function SidebarPanel({ title, titleHidden, resizable, badge, badgeLabel, badgeTone, status, headingLevel, backHref, backLabel, onDismiss, toolbar, actions, controls, children, footer, className, ...rest }: SidebarPanelProps): import("react").JSX.Element;

@@ -16,6 +16,7 @@ function Checkbox({ label, help, error, required = false, id, checked, defaultCh
         checked: controlState.current,
         type: "checkbox",
         className: styles.control({ class: className }),
+        "aria-describedby": [control["aria-describedby"], rest["aria-describedby"]].filter(Boolean).join(" ") || void 0,
         onChange: (event) => {
           const next = event.currentTarget.checked;
           controlState.update(next);
