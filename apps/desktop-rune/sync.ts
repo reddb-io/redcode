@@ -98,7 +98,8 @@ export function sync(source?: string, destination = workspace) {
     const dir = path.join(stage, "desktop")
     mkdirSync(dir)
     git(repo, "archive", "--format=tar", "--output=" + archive, tree)
-    execFileSync("tar", ["-xf", archive, "-C", dir])
+    // GNU tar in Git Bash interprets drive letters in archive paths as remote hosts.
+    execFileSync("tar", ["-xf", path.basename(archive), "-C", path.basename(dir)], { cwd: stage })
     const relative = path.relative(root, dir).split(path.sep).join("/")
     git(root, "apply", "--directory=" + relative, patch)
     git(root, "apply", "--directory=" + relative, startup)
