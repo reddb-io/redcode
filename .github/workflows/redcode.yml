@@ -963,6 +963,17 @@ jobs:
           gpui=$(REDCODE_TEST_HOME="$(mktemp -d)" "$RUNNER_TEMP/redcode/redcode" desktop --native --path | tail -n 1)
           test "$gpui" = "$RUNNER_TEMP/redcode/desktop-native/redcode-desktop"
           test -x "$gpui"
+      - name: Install and verify Linux desktop runtime dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0
+          for app in desktop-native/redcode-desktop desktop-rune/redcode-rune; do
+            libraries=$(ldd "$RUNNER_TEMP/redcode/$app")
+            echo "$libraries"
+            if grep -q 'not found' <<< "$libraries"; then exit 1; fi
+          done
       - name: Check GPUI session discovery with the shipped CLI
         shell: bash
         run: REDCODE_TEST_NATIVE_PACKAGE="$RUNNER_TEMP/redcode" bun apps/desktop-rune/smoke.ts --gpui-only
