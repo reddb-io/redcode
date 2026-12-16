@@ -1,11 +1,13 @@
-name: Optional quality
+name: Quality & Tests
 on:
+  schedule:
+    - cron: '37 4 * * *' # 01:37 Sao Paulo, before RedDB core CI
   workflow_dispatch:
     inputs:
       suite:
         type: choice
         description: Quality suite to run
-        options: [checks, unit, browser, browser-tunnel, browser-profile, desktop-tool-views, desktop-quit, desktop-handoff, windows, coverage, workers, all]
+        options: [checks, unit, browser, browser-tunnel, browser-profile, desktop-tool-views, desktop-quit, desktop-handoff, windows, coverage, workers, all, claude-cli, fs001]
         default: checks
       browser_filter:
         type: string
@@ -23,10 +25,31 @@ on:
         type: boolean
         description: Show selected platforms without running builds, tests or publication
         default: false
+      claude_version:
+        description: "Claude Code npm version to test, such as latest or 2.1.327"
+        type: string
+        default: "latest"
+      runs:
+        description: FS-001 fresh processes per implementation and target
+        default: "5"
+        type: string
+      contract_only:
+        description: Run the FS-001 contract without the performance matrix
+        default: false
+        type: boolean
+      soak_minutes:
+        description: Optional FS-001 soak duration per target; zero disables it
+        default: "0"
+        type: string
+      baseline:
+        description: FS-001 legacy backend for the performance comparison
+        default: ripgrep
+        type: choice
+        options: [ripgrep, fff]
 permissions:
   contents: read
 concurrency:
-  group: optional-quality-${{ github.ref }}-${{ inputs.suite }}
+  group: quality-${{ github.ref }}-${{ inputs.preview_platforms && 'preview' || inputs.suite || 'nightly' }}
   cancel-in-progress: true
 env:
   GH_REPO: reddb-io/redcode
@@ -44,6 +67,7 @@ env:
   ENABLE_LINUX_X86: ${{ vars.ENABLE_LINUX_X86 || 'false' }}
 jobs:
   platforms:
+    if: inputs.preview_platforms || (github.event_name == 'schedule' && github.repository == 'reddb-io/redcode') || (github.event_name == 'workflow_dispatch' && inputs.suite != 'fs001' && inputs.suite != 'claude-cli')
     name: Select platforms
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -132,7 +156,7 @@ jobs:
       - platforms
     if: ${{ !inputs.preview_platforms && (needs.platforms.outputs.any == 'true') }}
   verify:
-    if: ${{ !inputs.preview_platforms && ((inputs.suite == 'all' || inputs.suite == 'workers' || inputs.suite == 'checks') && (needs.platforms.outputs.linux_x64 == 'true')) }}
+    if: ${{ !inputs.preview_platforms && ((github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'workers' || inputs.suite == 'checks') && (needs.platforms.outputs.linux_x64 == 'true')) }}
     name: typecheck
     needs:
       - plan
@@ -190,17 +214,19 @@ jobs:
 
 
   browser:
-    if: ${{ !inputs.preview_platforms && ((inputs.suite == 'all' || inputs.suite == 'browser') && (needs.platforms.outputs.linux_x64 == 'true')) }}
+    if: ${{ !inputs.preview_platforms && ((github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'browser') && (needs.platforms.outputs.linux_x64 == 'true')) }}
     name: browser journeys
     needs:
       - plan
       - platforms
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'schedule' && github.repository == 'reddb-io/redcode' && github.ref == 'refs/heads/main' && 'reddb-public-linux-x64' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
+      - uses: ./.github/actions/setup-runner
+        if: runner.environment == 'self-hosted'
       - uses: ./.github/actions/setup-bun
       - name: Use the primary Ubuntu package mirror
         run: |
@@ -236,7 +262,7 @@ jobs:
           --grep "$REDCODE_BROWSER_FILTER"
           --workers=1 --retries=0 --reporter=line,html
       - name: Exercise the browser against an isolated real backend
-        if: ${{ inputs.browser_filter == '' }}
+        if: ${{ !inputs.browser_filter }}
         working-directory: packages/app
         run: bun x playwright test --config e2e/live.config.ts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -477,7 +503,7 @@ jobs:
 
   windows-harness:
     name: windows harness
-    if: ${{ !inputs.preview_platforms && ((inputs.suite == 'all' || inputs.suite == 'windows') && (needs.platforms.outputs.windows_x64 == 'true')) }}
+    if: ${{ !inputs.preview_platforms && ((github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'windows') && (needs.platforms.outputs.windows_x64 == 'true')) }}
     needs:
       - plan
       - platforms
@@ -526,14 +552,13 @@ jobs:
 
 
   tests:
-    if: ${{ !inputs.preview_platforms && ((inputs.suite == 'all' || inputs.suite == 'unit') && (needs.platforms.outputs.enabled_tests == 'true')) }}
+    if: ${{ !inputs.preview_platforms && ((github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'unit') && (needs.platforms.outputs.enabled_tests == 'true')) }}
     needs:
       - plan
       - platforms
     name: unit (${{ matrix.name }})
     strategy:
       fail-fast: false
-      # The expensive Windows unit lane is explicitly selected.
       matrix: ${{ fromJSON(needs.platforms.outputs.matrix_tests) }}
     runs-on: ${{ matrix.host }}
     timeout-minutes: ${{ matrix.name == 'windows' && 45 || 30 }}
@@ -594,8 +619,7 @@ jobs:
 
 
   vault-coverage:
-    if: ${{ !inputs.preview_platforms && ((inputs.suite == 'all' || inputs.suite == 'workers' || inputs.suite == 'coverage') && (needs.platforms.outputs.linux_x64 == 'true')) }}
-    # Secret-handling tests and their coverage must pass before publication.
+    if: ${{ !inputs.preview_platforms && ((github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'workers' || inputs.suite == 'coverage') && (needs.platforms.outputs.linux_x64 == 'true')) }}
     needs:
       - plan
       - platforms
@@ -616,6 +640,7 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config --global user.name "github-actions[bot]"
       - name: Install test dependencies
+        if: runner.environment != 'self-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install --yes ripgrep
@@ -631,3 +656,170 @@ jobs:
           path: ${{ runner.temp }}/vault-coverage
           if-no-files-found: warn
           retention-days: 7
+
+  claude-cli:
+    if: github.event_name == 'workflow_dispatch' && !inputs.preview_platforms && inputs.suite == 'claude-cli'
+    name: Claude CLI contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - name: Install Claude Code
+        env:
+          CLAUDE_VERSION: ${{ inputs.claude_version }}
+        run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_VERSION}"
+      - name: Run the contract test
+        working-directory: packages/server
+        env:
+          REDCODE_CLAUDE_CLI: claude
+        run: |
+          claude --version
+          bun test test/claude-cli-contract.test.ts
+
+  fs001-native:
+    if: github.event_name == 'workflow_dispatch' && !inputs.preview_platforms && inputs.suite == 'fs001'
+    name: FS-001 (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            host: ubuntu-24.04
+          - target: linux-arm64
+            host: ubuntu-24.04-arm
+          - target: darwin-x64
+            host: macos-15-intel
+          - target: darwin-arm64
+            host: macos-15
+          - target: windows-x64
+            host: windows-2025
+          - target: windows-arm64
+            host: windows-11-arm
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/setup-bun
+        with:
+          install-flags: --filter=@opencode/core
+      - name: Pin Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup default 1.99.1
+          rustc -vV
+      - name: Ensure ripgrep is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v rg >/dev/null; then rg --version | head -1; exit 0; fi
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update -qq && sudo apt-get install -y ripgrep ;;
+            macOS) brew install ripgrep ;;
+            Windows) choco install ripgrep --yes --no-progress ;;
+            *) exit 1 ;;
+          esac
+          rg --version | head -1
+      - name: Build, exercise and measure the target
+        shell: bash
+        env:
+          FS001_TARGET: ${{ matrix.target }}
+          FS001_RUNS: ${{ inputs.runs }}
+          FS001_CONTRACT_ONLY: ${{ inputs.contract_only }}
+          FS001_SOAK_MINUTES: ${{ inputs.soak_minutes }}
+          FS001_BASELINE: ${{ inputs.baseline }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$FS001_CONTRACT_ONLY" = true ]; then extra+=(--skip-performance); fi
+          case "$FS001_SOAK_MINUTES" in ''|*[!0-9]*) echo 'soak_minutes must be a non-negative integer' >&2; exit 1 ;; esac
+          soak_ms=$((FS001_SOAK_MINUTES * 60000))
+          bun packages/core/script/native-path-search/validate-target.ts \
+            --target "$FS001_TARGET" \
+            --out "$RUNNER_TEMP/fs001" \
+            --cargo-target "$RUNNER_TEMP/fs001-cargo" \
+            --fixture-root "$RUNNER_TEMP/fs001-fixtures" \
+            --runs "$FS001_RUNS" \
+            --baseline "$FS001_BASELINE" \
+            --soak-ms "$soak_ms" \
+            "${extra[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fs001-${{ matrix.target }}
+          path: ${{ runner.temp }}/fs001
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  fs001-musl:
+    if: github.event_name == 'workflow_dispatch' && !inputs.preview_platforms && inputs.suite == 'fs001'
+    name: FS-001 (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64-musl
+            host: ubuntu-24.04
+          - target: linux-arm64-musl
+            host: ubuntu-24.04-arm
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Build, exercise and measure in Alpine
+        shell: bash
+        env:
+          FS001_TARGET: ${{ matrix.target }}
+          FS001_RUNS: ${{ inputs.runs }}
+          FS001_CONTRACT_ONLY: ${{ inputs.contract_only }}
+          FS001_SOAK_MINUTES: ${{ inputs.soak_minutes }}
+          FS001_BASELINE: ${{ inputs.baseline }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fs001" "$RUNNER_TEMP/fs001-fixtures"
+          docker run --rm \
+            --env FS001_TARGET \
+            --env FS001_RUNS \
+            --env FS001_CONTRACT_ONLY \
+            --env FS001_SOAK_MINUTES \
+            --env FS001_BASELINE \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/repo,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/fs001,target=/out" \
+            --mount "type=bind,source=$RUNNER_TEMP/fs001-fixtures,target=/fixtures" \
+            rust:1.99.1-alpine \
+            sh -c '
+              set -eu
+              apk add --no-cache bash build-base ca-certificates curl git ripgrep tar unzip >/dev/null
+              curl -fsSL https://bun.com/install | bash -s "bun-v1.4.2" >/dev/null
+              export PATH=/root/.bun/bin:$PATH
+              mkdir -p /work
+              cd /repo
+              tar --exclude=.git --exclude=node_modules --exclude="*/node_modules" --exclude="*/target" -cf - . | tar -C /work -xf -
+              cd /work
+              bun install --frozen-lockfile --ignore-scripts --filter @opencode/core
+              extra=""
+              if [ "$FS001_CONTRACT_ONLY" = true ]; then extra=--skip-performance; fi
+              case "$FS001_SOAK_MINUTES" in ""|*[!0-9]*) echo "soak_minutes must be a non-negative integer" >&2; exit 1 ;; esac
+              soak_ms=$((FS001_SOAK_MINUTES * 60000))
+              bun packages/core/script/native-path-search/validate-target.ts \
+                --target "$FS001_TARGET" \
+                --out /out \
+                --cargo-target /tmp/fs001-cargo \
+                --fixture-root /fixtures \
+                --ranking-directory /repo \
+                --runs "$FS001_RUNS" \
+                --baseline "$FS001_BASELINE" \
+                --soak-ms "$soak_ms" \
+                $extra
+            '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fs001-${{ matrix.target }}
+          path: ${{ runner.temp }}/fs001
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

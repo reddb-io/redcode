@@ -1,55 +1,35 @@
-# Workflow cost policy
+# Redcode Actions
 
-Requested by the maintainer on 2026-11-05: keep automatic CI small and make
-expensive validation optional. `quick-checks.yml` is the only automatic
-quality workflow. It checks changed whitespace, workflow syntax, root/workspace
-manifests and this trigger policy on one standard Ubuntu runner, with a
-three-minute limit. It does not compile products or run full test suites.
+| Workflow | When it runs | Purpose |
+| --- | --- | --- |
+| `quick-checks.yml` | Push to main/develop, PR, merge queue or manual | Check whitespace, manifests and workflow policy in three minutes or less. |
+| `quality.yml` | Daily at 04:37 UTC (01:37 São Paulo) or manual | Run lint, types, vault coverage, browser journeys, Linux and Windows contracts, service lifecycle and the Windows harness on enabled platforms. |
+| `redcode.yml` | Manual on main | Assemble and verify a candidate. Only `publish=true` versions and publishes it. |
+| `npm-release-recovery.yml` | Manual on main | Verify a public installation, inspect staging or explicitly repack a failed release. |
+| `models-catalog.yml` | Daily at 05:17 UTC or manual | Refresh the models catalog. |
 
-Integration/browser tests, coverage, benchmarks, cross-platform matrices and
-operational deployments are available through `workflow_dispatch`. They are
-not required PR statuses. Recurring validation and watcher schedules are off.
-The models catalog mirror is a scheduled publication covered by its own workflow.
-Existing issue/comment routing remains available; releases only react to
-intentional version tags, release events or an explicit manual action.
-Artifact source/version/checksum and publication checks stay with publication.
+Quality runs independently of publication. The nightly selection matches
+`suite=all`. Full inherited tests, desktop-specific investigations, FS-001
+benchmarks and Claude CLI compatibility remain opt-in. The Claude CLI suite
+uses a local stub API and accepts `claude_version` (default `latest`).
+Run it before raising `ClaudeRuntimeProtocol.minimumVersion`.
 
-## Run an optional workflow
-
-In GitHub Actions, select its workflow, choose **Run workflow**, then select
-the branch and inputs. From the CLI:
+## Manual operations
 
 ```sh
-gh workflow run <file.yml> --repo reddb-io/redcode --ref main
+gh workflow run quality.yml --ref main -f suite=all
+gh workflow run quality.yml --ref main -f suite=unit -f upstream_full=true
+gh workflow run quality.yml --ref main -f suite=claude-cli
+gh workflow run quality.yml --ref main -f suite=fs001 -f contract_only=true
+gh workflow run redcode.yml --ref main -f publish=false
+gh workflow run npm-release-recovery.yml --ref main -f mode=verify -f version=0.94.3
 ```
 
-A workflow using `workflow_call` is a component of its parent operation.
-Run the parent rather than dispatching a component without its required inputs.
-Manual deployment and publication commands retain their existing environment,
-identity and version requirements; this policy does not publish anything itself.
-
-## Available workflows
-
-| File | Events |
-| --- | --- |
-| `claude-cli-contract.yml` | workflow_dispatch |
-| `models-catalog.yml` | schedule, workflow_dispatch |
-| `npm-release-diagnostics.yml` | workflow_dispatch |
-| `npm-release-recovery.yml` | workflow_dispatch |
-| `quality.yml` | workflow_dispatch |
-| `redcode-recover-0872.yml` | workflow_dispatch |
-| `redcode.yml` | workflow_dispatch |
-
-`claude-cli-contract.yml` installs a chosen Claude Code release (latest by default) and runs Redcode's
-Claude harness against it through a local stub API, with no account or model request. Run it when a new
-Claude Code release ships; raise `ClaudeRuntimeProtocol.minimumVersion` only after it passes.
-
-`quality.yml` selects checks, unit, browser, Windows or coverage independently.
-The Windows unit matrix is opt-in. `redcode.yml` is the explicit build/publish
-operation; it no longer waits for those optional suites.
-
-The extra built-binary Design smoke is selected with `run_smoke` on the
-manual release operation. It gates publication only when explicitly selected.
+Use `mode=diagnostics` with a version to inspect npm staging. Only
+`mode=repack` can publish and requires both `source_run` and `repack`.
+A failed public install can be retried without republishing or downloading
+all platform artifacts. The optional `run_smoke` checks the built Linux
+archive before publication when Linux x64 is enabled.
 
 ## Platform switches
 
@@ -77,7 +57,7 @@ The lightweight `Select platforms` job filters matrices before platform runners
 are allocated. Disabled platforms create no build/test runner. All native
 platforms can be disabled; jobs that require their artifacts then skip. Portable
 web packages and platform-independent orchestration keep their existing behavior. The
-three-minute automatic Quick checks policy and manual heavy-suite triggers remain.
+three-minute automatic Quick checks policy and independent nightly and manual quality runs remain.
 
 Example (change only future runs):
 
@@ -104,13 +84,14 @@ remains `reddb-public-linux-x64`.
 The GitHub runner group separately restricts admission to these two workflow
 paths on main. Forks, PR refs, tags and other branches are excluded.
 
-One public job at a time shares the existing two dedicated CI nodes with
-red-ui/red-router and the private CI group; at most two jobs execute in total.
-Each public job has 3 CPU, 12 GiB RAM and an 8 GiB workspace, with no privileged
-container or Docker socket. The explicit setup action installs build tools and
-zstd in each disposable Ubuntu runner before the existing pinned Bun setup.
+Nightly browser journeys also use the public Linux pool. A manual browser
+run uses GitHub-hosted Ubuntu for comparison or when the pool is busy.
+Up to three public jobs share the CI nodes with the private runner group.
+Each public job has 3 CPU, 12 GiB RAM and an 8 GiB workspace, with no
+privileged container or Docker socket. Sidecars reuse preinstalled tools
+when available.
 
-Native desktop builds/tests, browser and service lifecycle checks, the final
+Native desktop builds/tests, service lifecycle checks, the final
 multiplatform assembler, release planning and publishers remain hosted.
 The assembler alone uploaded about 3.45 GB of native packages and 3.11 GB of
 release archives in a qualified run, before desktop inputs and dependencies;

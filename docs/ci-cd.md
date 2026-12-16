@@ -1,53 +1,30 @@
 # Redcode CI/CD
 
-Redcode uses **one workflow**, `.github/workflows/redcode.yml`, owned by
-`reddb-io/redcode`. It publishes `@reddb-io/redcode` and its native packages (with
-embedded Design) to npm, and full and server release archives to GitHub.
-It does not call workflows or consume release versions from another repository.
-
-## Push to main
-
-Every push runs:
-
-- Changesets release-plan validation.
-- Workflow syntax, lint, types and generated-client checks.
-- Redcode product contracts on Linux and Windows.
-- Compiled background-service startup and shutdown checks on both platforms.
-- Secret-handling tests and vault coverage (90% lines and functions, 75% lines per file).
-
-The product contracts are listed in `script/test-redcode.ts` and run from their
-package directories. They cover Redcode behavior changed by the migration rather
-than automatically repeating every inherited upstream suite. No local test run is
-required. They include stop-loss, goal judgment, S1 classification and reviews,
-model recommendations, provider connection, native compaction, subagents and
-Design contracts. Pull requests, if explicitly requested, use the same checks.
-
-The separate check, test, Nix and Storybook workflows have been removed. Their
-product source remains available. Inherited automation archived under
-`.github/upstream-workflows` is inactive.
+Quick checks validate whitespace, workflow policy and manifests on pushes to
+main and develop, pull requests and merge groups. Quality runs independently
+at 04:37 UTC each day (01:37 São Paulo) and on demand. It covers types, lint,
+browser journeys, vault coverage, product contracts and compiled service checks
+on the enabled platforms. See the [workflow guide](../.github/workflows/README.md)
+for worker routing, platform switches and focused test commands.
 
 ## SemVer releases with Changesets
 
 1. Include a `.changeset/*.md` entry for `@reddb-io/redcode` in each user-visible
    change, selecting `patch`, `minor` or `major`.
-2. Dispatch the same workflow on `main` with `publish=true`.
+2. Dispatch `redcode.yml` on `main` with `publish=true`.
 3. Changesets consumes the entries, updates the product manifest and changelog,
    and commits the version directly to `main`. No release branch or Version PR.
-4. Checks and tests validate that exact versioned commit. In parallel, build
-   the RPC sidecars, Desktop apps and optional whiteboard bundle, then Redcode's
-   native packages with embedded Design.
-5. Run the smoke against the exact Linux archive in a fresh home with a scripted
-   provider. It checks the service, tools and token
-   accounting, temporary worktrees, vault isolation from model requests and outputs,
-   and the browser review. Its failure blocks publication.
-6. After lint/types, product contracts, vault coverage, builds and the smoke pass,
-   publish to GitHub and npm in independent jobs of this same workflow. GitHub
-   verifies downloaded assets, checksums, CLI/Design versions and protocol before
-   making the release public. npm publishes every platform package before the main
-   package and verifies anonymous registry availability and an isolated install.
-7. The final release status reports each destination. Both jobs must succeed for
-   the complete release to pass; a blocked npm publication does not hold back
-   verified GitHub binaries.
+4. Build sidecars, native path search, Design, Electron and the Windows Rust
+   desktop in parallel from the selected commit. Assemble the enabled packages,
+   check the archives and validate npm packaging.
+5. Select `run_smoke=true` to require an additional smoke test of the Linux x64
+   archive before publication when that target is enabled.
+6. Publish GitHub archives and npm packages independently. GitHub verifies
+   assets and checksums before making the release public. npm publishes the
+   platform packages before the main package.
+7. A separate read-only job verifies public npm access and the Linux x64 install
+   when enabled. The release summary reports both publishers and verification.
+   Retry a failed verification alone with `npm-release-recovery.yml` in `verify` mode.
 
 ```sh
 # Validate and build the candidate without publishing or changing main:
@@ -66,7 +43,7 @@ Manual dry runs compute the planned version without committing it. Candidate
 builds receive that version through the build environment. Push/PR validation
 uses the current manifest version and never consumes changesets.
 
-Release runs are serialized and cannot cancel each other. Superseded push/PR
+Publishing runs are serialized. Dry runs, previews and worker qualification use separate groups. Superseded push/PR
 checks can be cancelled. Every release job checks out the version job's exact
 SHA, including when `GITHUB_TOKEN` prevents a second push-triggered run.
 
@@ -126,9 +103,9 @@ baseline and optimized binaries. Linux native manifests declare `libc` (`glibc`
 or `musl`), and the npm smoke requires exactly one installed Linux native package.
 All 12 targets still publish for explicit installation and release archives.
 
-Builds, checksum verification, CLI identity/agent checks, service lifecycle and
-published installation checks remain required. Artifact compression is disabled
-for already compressed archives and native binaries.
+The native package artifact uses fast compression and omits temporary npm
+tarballs. The publisher packs each directory again. Already compressed release
+archives are uploaded without additional compression.
 
 Failed compiled-service lifecycle checks print the original error before the
 diagnostic output and upload `service-smoke-linux` or `service-smoke-windows`.
@@ -137,11 +114,11 @@ log when available; no service registration or credential files are uploaded.
 
 ## Optional inherited tests
 
-For an upstream migration investigation, the same workflow can run the full
+For an upstream migration investigation, the quality workflow can run the full
 inherited workspace unit suite instead of the focused product contracts:
 
 ```sh
-gh workflow run redcode.yml --repo reddb-io/redcode --ref main -f publish=false -f upstream_full=true
+gh workflow run quality.yml --repo reddb-io/redcode --ref main -f suite=unit -f upstream_full=true
 ```
 
 This does not enable separate browser, Nix, marketplace or upstream deployment

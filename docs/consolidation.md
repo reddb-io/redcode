@@ -127,7 +127,7 @@ conexões ao mesmo banco. Essa ampliação ainda não foi aplicada.
 
 ## Validação e limites
 
-O job `browser journeys` do workflow `redcode.yml` usa um bundle de produção,
+O job `browser journeys` do workflow `quality.yml` usa um bundle de produção,
 keepers das seis jornadas e um servidor local isolado com `ServerFetch` real para
 arquivamento/restauração após reload. Os demais casos usam respostas controladas;
 não comprovam disponibilidade de provider, Vault externo ou worker remoto.

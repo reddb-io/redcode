@@ -1,11 +1,16 @@
-name: npm release recovery
+name: npm verification & recovery
 
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Verify a public install, inspect staging or recover a failed publication
+        type: choice
+        options: [verify, diagnostics, repack]
+        default: verify
       source_run:
         description: "Verified redcode.yml release run whose native artifacts must be reused"
-        required: true
+        required: false
         type: string
       version:
         description: "Existing stable GitHub release version"
@@ -13,11 +18,11 @@ on:
         type: string
       repack:
         description: "Reserved native package target and packaging revision, e.g. linux-arm64-musl:1"
-        required: true
+        required: false
         type: string
 
 concurrency:
-  group: redcode-npm-recovery
+  group: redcode-npm-${{ inputs.mode }}
   cancel-in-progress: false
 
 permissions:
@@ -25,8 +30,56 @@ permissions:
   actions: read
 
 jobs:
+  verify:
+    if: inputs.mode == 'verify' && github.repository == 'reddb-io/redcode' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      REDCODE_VERSION: ${{ inputs.version }}
+      ENABLE_LINUX_X64: ${{ vars.ENABLE_LINUX_X64 || 'true' }}
+      NODE_AUTH_TOKEN: ""
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - run: bash .github/scripts/verify-npm.sh
+
+  inspect:
+    if: inputs.mode == 'diagnostics' && github.repository == 'reddb-io/redcode' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: red-release
+    env:
+      REDCODE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - name: Install the release's npm version
+        env:
+          NODE_AUTH_TOKEN: ""
+        run: npm install --global npm@11.20.0
+      - name: Inspect release identity and staged versions without publishing
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REDCODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm whoami --registry https://registry.npmjs.org
+          npm stage list '@reddb-io/redcode-linux-arm64-musl'
+          npm stage list '@reddb-io/redcode'
+          npm view "@reddb-io/redcode-linux-arm64-musl@$REDCODE_VERSION" version --prefer-online || true
+          npm view "@reddb-io/redcode@$REDCODE_VERSION" version --prefer-online || true
+
   publish:
-    if: github.repository == 'reddb-io/redcode' && github.ref == 'refs/heads/main'
+    if: inputs.mode == 'repack' && github.repository == 'reddb-io/redcode' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: red-release
@@ -60,7 +113,12 @@ jobs:
           test "$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" --jq .head_sha)" = "$(git rev-parse "v$REDCODE_VERSION^{commit}")"
           test "$(gh release view "v$REDCODE_VERSION" --json isDraft --jq .isDraft)" = 'false'
           gh run view "$SOURCE_RUN" --json jobs > "$RUNNER_TEMP/source-jobs.json"
-          jq -e '.jobs | length >= 20 and all(.conclusion == "success" or .name == "publish (npm)" or .name == "release status")' "$RUNNER_TEMP/source-jobs.json"
+          jq -e '.jobs |
+            any(.name == "build" and .conclusion == "success") and
+            any(.name == "publish (GitHub)" and .conclusion == "success") and
+            all(.conclusion == "success" or .name == "publish (npm)" or .name == "verify (npm)" or
+                .name == "release status" or
+                (.conclusion == "skipped" and (.name == "smoke (built binary)" or .name == "gpui")))' "$RUNNER_TEMP/source-jobs.json"
       - uses: ./.github/actions/setup-bun
         with:
           install-flags: --filter=@reddb-io/redcode
