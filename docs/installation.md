@@ -21,7 +21,7 @@ Design shares Redcode's native executable, so there is no separate native Design
 Full Windows, macOS and Linux glibc desktop archives include Rune and GPUI for x64 and ARM64.
 Use `redcode desktop --rune` or `redcode desktop --native` to choose a client for one launch.
 On macOS, keep both app bundles inside their extracted folders beside the CLI.
-On Linux, GPUI requires the XKB X11 runtime even for headless session checks.
+Both Linux desktop clients are built on Ubuntu 24.04. GPUI requires the XKB X11 runtime even for headless session checks.
 On Ubuntu or Debian, install it with `sudo apt-get install libxkbcommon-x11-0`.
 Extract the Linux archive to a permanent directory and run `redcode desktop --refresh` to register the
 selected client in the applications menu and as the `redcode://` handler. This uses `xdg-mime`.

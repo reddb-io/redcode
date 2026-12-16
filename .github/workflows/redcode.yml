@@ -162,7 +162,7 @@ jobs:
                   "flag": "linux_x64",
                   "row": {
                     "name": "linux-x64",
-                    "host": "ubuntu-latest",
+                    "host": "ubuntu-24.04",
                     "os": "linux",
                     "arch": "x64"
                   }
@@ -564,7 +564,7 @@ jobs:
     name: desktop (${{ matrix.name }})
     strategy:
       fail-fast: false
-      # Build each desktop on its target OS and architecture.
+      # Keep both Linux desktop builds on the same glibc baseline as the archive smoke job.
       matrix: ${{ fromJSON(needs.platforms.outputs.matrix_desktop) }}
     runs-on: ${{ matrix.host }}
     timeout-minutes: 150
@@ -693,6 +693,8 @@ jobs:
       - *linux-desktop-dependencies
       - run: rustup toolchain install 1.100.1 --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ${{ matrix.host }}
       - run: cargo build --locked --release --package redcode-desktop-gpui --bin redcode-desktop
       - name: Package GPUI with its executable permissions
         env:
