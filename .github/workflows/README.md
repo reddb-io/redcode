@@ -77,6 +77,11 @@ platform selector. Builds, tests and publication are all skipped in this mode.
 Reviewed main workflows use `reddb-public-linux-x64` for Linux-hosted Zig
 sidecar cross-compilation, the Design web bundle, lint/typecheck and vault
 coverage. Only `reddb-io/redcode` at `refs/heads/main` selects that runner.
+After the release group admits `redcode.yml@refs/heads/main`, set
+`RELEASE_WORKERS=qualify` to check `redcode-release-linux-x64` with
+`workers_only=true,publish=false`. Set `RELEASE_WORKERS=live` to use that
+queue for published builds. Ordinary builds and nightly checks keep their
+existing routing. Unset the variable to return releases to the public pool.
 For a manual `redcode.yml` release, select `linux_runner: ubuntu-latest` when
 the company runner is unavailable or its queue is blocking publication. This
 uses GitHub-hosted Linux for that run's sidecar and Design jobs; the default

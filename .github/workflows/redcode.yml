@@ -286,6 +286,11 @@ jobs:
     permissions:
       contents: write
     outputs:
+      linux_runner: >-
+        ${{ github.repository == 'reddb-io/redcode' && github.ref == 'refs/heads/main' &&
+            inputs.linux_runner != 'ubuntu-latest' &&
+            ((inputs.publish && vars.RELEASE_WORKERS == 'live' || inputs.workers_only && vars.RELEASE_WORKERS == 'qualify') &&
+            'redcode-release-linux-x64' || 'reddb-public-linux-x64') || 'ubuntu-latest' }}
       version: ${{ steps.prepare.outputs.version || steps.current.outputs.version }}
       sha: ${{ steps.prepare.outputs.sha || steps.current.outputs.sha }}
     steps:
@@ -368,7 +373,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.platforms.outputs.matrix_sidecar) }}
-    runs-on: ${{ github.repository == 'reddb-io/redcode' && github.ref == 'refs/heads/main' && matrix.host == 'ubuntu-latest' && (inputs.linux_runner || 'reddb-public-linux-x64') || matrix.host }}
+    runs-on: ${{ matrix.host == 'ubuntu-latest' && needs.plan.outputs.linux_runner || matrix.host }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -515,7 +520,7 @@ jobs:
   design:
     if: ${{ !inputs.preview_platforms && (github.event_name == 'workflow_dispatch') }}
     needs: plan
-    runs-on: ${{ github.repository == 'reddb-io/redcode' && github.ref == 'refs/heads/main' && (inputs.linux_runner || 'reddb-public-linux-x64') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.plan.outputs.linux_runner || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       REDCODE_DESIGN_APP_VERSION: ${{ needs.plan.outputs.version }}
