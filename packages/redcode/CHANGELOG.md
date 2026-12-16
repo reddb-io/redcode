@@ -1,5 +1,45 @@
 # @reddb-io/redcode
 
+## 0.94.4
+
+### Patch Changes
+
+- Review and apply actions to multiple sessions, create one-time, interval, weekday and MCP event automations, inspect run history and manage worker environments in Agents. Compare daily session counts with token usage or spend. Display worker batch actions in GPUI and keep the Rune Home dashboard stable when telemetry changes.
+- Identify Redcode as a fork of OpenCode in the README and link to the original project from Settings → About on Rune, GPUI and the web.
+- Add Task Planner to Rune and GPUI. Preview distributed assignments, run dependent tasks in isolated worker checkouts, resolve conflicts and review a verified combined commit before applying it.
+- Plan distributed work with a connected model in Rune and GPUI. Review the strategy, let the coordinator adjust worker assignments between waves and request a corrective plan when checks fail.
+- Start on Home without creating a default project or draft. Show Redcode branding in new sessions and on the connection screen. Queue an instruction for multiple agents and retry failed deliveries in Rune. Preview symbol renames across files, then review and save each draft.
+- Open all twelve Agents areas from the Rune navigation rail. Filter sessions, review pending requests, inspect tasks and worktrees, manage automations and worker batches, and track usage and resource consumption. Rune and GPUI now share the area catalog, worker approval rules and revision checks for task integration.
+- Create and edit revisioned project recipes, restore archived Git worktrees, and manage worker-specific memory captures from Agents in Rune and GPUI.
+
+  Use Bun's native heap snapshot writer for DevTools captures and finish saving capture metadata before enabling deletion.
+
+- Make agent actions and status easier to scan in Rune and GPUI. Show explicit Computer Use approvals and let users retry an offline activity feed. Keep browser quotes separate from editable notes and preserve multiline quotes when copying context.
+- Manage Computer Use access from the Rune and GPUI command centers, filter tool activity, and switch Home resource charts between lines and squares. Add a shared Windows browser preview with an isolated profile and explicit annotation sharing.
+- Ship Rune and GPUI together in desktop archives for Windows, macOS and Linux glibc. Both clients handle late service registration, session links and the same idle history thresholds. Windows follows the selected client for projects and drafts. Use `redcode desktop --refresh` to register the selected client on Linux.
+
+  Open Agent Command Center in Rune to inspect runs and respond to pending requests. Search saved files, text, symbols, outlines and diagnostics from the native palette and jump to a matching line.
+
+- Keep Home visible on repeated visits in Rune and GPUI. GPUI opens the dashboard when there is no saved selection, keeps conversations in their tabs and opens connection management from Server. Group project and worktree filters together on Home to make room for connection status in narrow windows.
+
+  Direct desktop feedback and bug reports to Redcode. Update the web and GPUI design system kits and Rune Home tokens to v2026.12.44.
+
+- Answer conditional questions for sessions and workers directly in the Agents Inbox on Rune and GPUI. Explore daily spend, tokens and steps as lines or squares, check provider limits and review recent host CPU and memory trends.
+- Install Rune and GPUI together from the full Windows x64 archive with the new Rust setup program. The package runs without Electron. Setup manages the Start Menu shortcut and `redcode://` links for the current user. Launching a portable Windows desktop no longer replaces the installed link handler.
+- Keep Home, Server, Agents, Settings and Help available in the Rune desktop rail while the session menu opens and closes. Group sessions by project or attention, search existing sessions and start a draft without leaving the workspace. Rune and GPUI share navigation labels, icons and session menu width limits.
+- Preview recently visited tabs with Ctrl+Tab in Electron and GPUI. Release Ctrl to open the destination or press Escape to cancel. Jumping back to the latest message after reading a long conversation frees older pages for later retrieval.
+
+  Fold delegated runs in Agent Command Center while keeping pending child decisions visible. Search and filters reveal matching runs. Distinguish approvals, plan reviews, questions and background waits. Keep keyboard selections visible in Windows contrast themes in Electron.
+
+  Queue Antigravity instructions while a permission or question is open, keep duplicate choice labels readable and expose explicitly bound desktop tools directly to compatible Antigravity versions.
+
+- Open Redcode Desktop with Rune on Windows x64. Use `--rune` or `--native` (GPUI) for a single launch. Rune uses Redcode's local service and a separate window profile.
+- Show session activity, model filters, memory, host health and Computer Use bindings on the Rune Home screen. Share reporting periods and host resource calculations with GPUI. Keep the minimal composer behind New session.
+
+  Fix missing Rune sessions by using the Redcode archive filters for recent sessions, project lists, mentions and archived conversations.
+
+- Keep browser previews in Windows workspace tabs and follow live tool activity across agent runs in Rune and GPUI.
+
 ## 0.94.3
 
 ### Patch Changes
