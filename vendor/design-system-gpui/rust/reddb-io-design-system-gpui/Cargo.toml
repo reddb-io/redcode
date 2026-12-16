@@ -83,6 +83,7 @@ name = "perf_budget"
 required-features = ["test-support"]
 
 [dependencies]
+form_urlencoded = "1"
 getrandom = { version = "0.4", optional = true }
 gpui-kit = "=0.11.0"
 jiff = "1.0"

@@ -166,6 +166,7 @@ export function createSessionTimelineInteraction(session: SessionModel) {
   const resume = () => {
     setState("messageID", undefined)
     pin()
+    timeline.history.returnToLatest()
     scrollToEnd()
     clearMessageHash()
 

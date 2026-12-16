@@ -558,23 +558,24 @@ jobs:
     name: desktop (${{ matrix.name }})
     strategy:
       fail-fast: false
-      # Each app is built on its own OS and architecture, so node-pty and Electron match without cross-compiling.
+      # Build each desktop on its target OS and architecture.
       matrix: ${{ fromJSON(needs.platforms.outputs.matrix_desktop) }}
     runs-on: ${{ matrix.host }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
-        working-directory: packages/desktop
+        working-directory: .
     env:
-      REDCODE_DESKTOP_CHANNEL: prod
-      REDCODE_DESKTOP_ARCH: ${{ matrix.arch }}
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       REDCODE_VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
       - uses: ./.github/actions/setup-bun
+        with:
+          install-flags: --filter='!@reddb-io/redcode-desktop'
       - name: Check out the terminal daemon source
         if: matrix.name == 'windows-x64'
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -618,99 +619,90 @@ jobs:
           path: ${{ runner.temp }}/redcode-pty-target/release/opencode-pty.exe
           if-no-files-found: error
           retention-days: 7
-      - name: Prepare Electron runtime
+      - &linux-desktop-dependencies
+        name: Install Linux graphics and text dependencies
+        if: matrix.os == 'linux'
         run: |
-          set -euo pipefail
-          for attempt in 1 2 3 4 5; do
-            if [ "$attempt" = 4 ]; then
-              export ELECTRON_MIRROR='https://registry.npmmirror.com/-/binary/electron/'
-              echo 'GitHub Electron downloads are unavailable; switching to the checksum-verified fallback mirror.'
-            fi
-            if node -e "require('child_process').execFileSync(process.execPath, [require.resolve('electron/install.js')], {stdio: 'inherit'})"; then
-              exit 0
-            fi
-            if [ "$attempt" = 5 ]; then
-              echo '::error::Electron runtime download failed after 5 attempts.'
-              exit 1
-            fi
-            sleep "$((attempt * 10))"
-          done
-      # The shell is the same everywhere; one platform keeps the matrix fast.
-      - name: Typecheck and test the desktop shell
-        if: matrix.name == 'linux-x64'
-        run: |
-          bun run typecheck
-          bun run test
+          sudo apt-get update
+          sudo apt-get install -y clang cmake pkg-config libasound2-dev libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-randr0-dev libxcb-xinput-dev \
+            libxi-dev libegl1-mesa-dev libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers libssl-dev \
+            libzstd-dev libsqlite3-dev libdbus-1-dev protobuf-compiler libclang-dev
       - name: Test Desktop CLI startup diagnostics on the native OS
         working-directory: packages/cli
         run: bun test test/desktop.test.ts
-      # Releases are not signed yet; electron-builder must not look for certificates or try to publish.
-      - name: Build the unpacked app
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: |
-          bun run build
-          for attempt in 1 2 3 4 5; do
-            if [ "$attempt" = 4 ]; then
-              export ELECTRON_MIRROR='https://registry.npmmirror.com/-/binary/electron/'
-              echo 'GitHub Electron downloads are unavailable; switching to the checksum-verified fallback mirror.'
-            fi
-            if bunx electron-builder --${{ matrix.os }} --${{ matrix.arch }} --dir --publish never --config electron-builder.config.ts; then
-              exit 0
-            fi
-            if [ "$attempt" = 5 ]; then
-              echo '::error::Desktop packaging failed after 5 attempts.'
-              exit 1
-            fi
-            sleep "$((attempt * 10))"
-          done
-      # REDCODE_DESKTOP_DIST/<os>-<arch>/ holds exactly what goes under desktop/ beside redcode: the contents of
-      # electron-builder's *-unpacked folder, or Redcode.app on macOS. upload-artifact drops file modes and
-      # symlinks, so the folder travels as a tar. tar only sees relative names: GNU tar on Windows reads `D:` as a host.
-      - name: Normalize and pack the unpacked app
+      - name: Build Rune and the Windows setup and preview tools
         env:
           NAME: ${{ matrix.name }}
           OS: ${{ matrix.os }}
         run: |
           set -euo pipefail
-          cd dist
-          if [ "$OS" = mac ]; then set -- mac*/Redcode.app; else set -- *-unpacked; fi
-          test "$#" -eq 1
-          test -e "$1"
-          mkdir -p "normalized/$NAME"
-          if [ "$OS" = mac ]; then
-            tar -cf - -C "$(dirname "$1")" Redcode.app | tar -xf - -C "normalized/$NAME"
-            test -x "normalized/$NAME/Redcode.app/Contents/MacOS/Redcode"
-          else
-            tar -cf - -C "$1" . | tar -xf - -C "normalized/$NAME"
-            if [ "$OS" = win ]; then test -f "normalized/$NAME/Redcode.exe"; else test -x "normalized/$NAME/io.reddb.redcode"; fi
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 test --locked --release -p redcode-desktop-link
+          ext=''
+          if [ "$OS" = win ]; then
+            ext='.exe'
+            cargo +1.100.1 test --locked --release -p redcode-desktop-setup
+            cargo +1.100.1 build --locked --release -p redcode-desktop-setup -p redcode-preview
           fi
-          tar -cf "desktop-$NAME.tar" -C normalized "$NAME"
+          bun run sync:rune
+          channel=$(bun -e 'console.log(Bun.TOML.parse(await Bun.file("vendor/opencode-rune/rust-toolchain.toml").text()).toolchain.channel)')
+          rustup toolchain install "$channel" --profile minimal
+          bun run build:rune --release
+          if [ "$NAME" = windows-x64 ]; then bun run smoke:rune --cold-start; fi
+          out=target/desktop-dist
+          mkdir -p "$out/normalized/native/$NAME" "$out/normalized/rune/$NAME"
+          if [ "$OS" = win ]; then
+            cp target/release/redcode-setup.exe target/release/redcode-preview.exe "$out/normalized/native/$NAME/"
+          fi
+          cp "target/release/redcode-rune$ext" target/release/redcode-rune-{LICENSE,THIRD_PARTY_NOTICES.md} "$out/normalized/rune/$NAME/"
+          tar -cf "$out/desktop-$NAME.tar" -C "$out/normalized" "native/$NAME" "rune/$NAME"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-${{ matrix.name }}
-          path: packages/desktop/dist/desktop-${{ matrix.name }}.tar
+          path: target/desktop-dist/desktop-${{ matrix.name }}.tar
           if-no-files-found: error
           retention-days: 7
 
   gpui:
-    if: ${{ !inputs.workers_only && !inputs.preview_platforms && needs.platforms.outputs.windows_x64 == 'true' }}
+    if: ${{ !inputs.workers_only && !inputs.preview_platforms && needs.platforms.outputs.enabled_desktop == 'true' }}
     needs: [plan, platforms]
-    runs-on: windows-2022
-    timeout-minutes: 45
+    name: gpui (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.platforms.outputs.matrix_desktop) }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
     env:
       RUSTUP_TOOLCHAIN: '1.100.1'
+      REDCODE_VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
+      - *linux-desktop-dependencies
       - run: rustup toolchain install 1.100.1 --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --locked --release --package redcode-desktop-gpui --bin redcode-desktop
+      - name: Package GPUI with its executable permissions
+        env:
+          NAME: ${{ matrix.name }}
+          OS: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          ext=''
+          if [ "$OS" = win ]; then ext='.exe'; fi
+          mkdir -p "target/gpui-dist/native/$NAME"
+          cp "target/release/redcode-desktop$ext" "target/gpui-dist/native/$NAME/"
+          tar -cf "target/desktop-gpui-$NAME.tar" -C target/gpui-dist "native/$NAME"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: gpui-windows-x64
-          path: target/release/redcode-desktop.exe
+          name: desktop-gpui-${{ matrix.name }}
+          path: target/desktop-gpui-${{ matrix.name }}.tar
           if-no-files-found: error
           retention-days: 7
 
@@ -720,7 +712,7 @@ jobs:
           needs.plan.result == 'success' && needs.platforms.result == 'success' &&
           needs.sidecar.result == 'success' && needs['path-search'].result == 'success' &&
           needs.design.result == 'success' && needs.desktop.result == 'success' &&
-          (needs.platforms.outputs.windows_x64 == 'false' || needs.gpui.result == 'success') }}
+          needs.gpui.result == 'success' }}
     needs:
       - plan
       - sidecar
@@ -786,7 +778,14 @@ jobs:
           done
           mapfile -t targets < <(jq -r '.include[].name' <<< "$DESKTOP_MATRIX")
           for target in "${targets[@]}"; do
-            test -d "$RUNNER_TEMP/desktop-dist/$target"
+            ext=''
+            if [[ "$target" == windows-* ]]; then
+              ext='.exe'
+              test -f "$RUNNER_TEMP/desktop-dist/native/$target/redcode-setup.exe"
+              test -f "$RUNNER_TEMP/desktop-dist/native/$target/redcode-preview.exe"
+            fi
+            test -f "$RUNNER_TEMP/desktop-dist/native/$target/redcode-desktop$ext"
+            test -f "$RUNNER_TEMP/desktop-dist/rune/$target/redcode-rune$ext"
           done
           echo "REDCODE_DESKTOP_DIST=$RUNNER_TEMP/desktop-dist" >> "$GITHUB_ENV"
         env:
@@ -796,11 +795,6 @@ jobs:
         with:
           name: pty-windows-x64
           path: ${{ runner.temp }}/redcode-pty
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: needs.platforms.outputs.windows_x64 == 'true'
-        with:
-          name: gpui-windows-x64
-          path: ${{ runner.temp }}/desktop-dist/native/windows-x64
       - name: Build Redcode native packages
         working-directory: packages/redcode
         env:
@@ -853,19 +847,30 @@ jobs:
             esac
             case "$archive" in
               *server-*|*musl*)
-                if grep -E '^desktop(-native)?/' <<< "$listing"; then
+                if grep -E '^(desktop(-native|-rune)?/|redcode-(setup|preview)\.exe|redcode-native\.json)' <<< "$listing"; then
                   echo "Unexpected desktop app in $archive" >&2
                   exit 1
                 fi ;;
-              *darwin*) grep -Fx 'desktop/Redcode.app/Contents/MacOS/Redcode' <<< "$listing" ;;
-              *windows-x64*)
-                grep -Fx 'desktop/Redcode.exe' <<< "$listing"
-                grep -Fx 'desktop-native/redcode-desktop.exe' <<< "$listing" ;;
-              *windows*) grep -Fx 'desktop/Redcode.exe' <<< "$listing" ;;
+              *darwin*)
+                grep -Fx 'desktop-rune/Redcode.app/Contents/MacOS/redcode-rune' <<< "$listing"
+                grep -Fx 'desktop-native/Redcode GPUI.app/Contents/MacOS/redcode-desktop' <<< "$listing" ;;
+              *windows*)
+                grep -Fx 'redcode-setup.exe' <<< "$listing"
+                grep -Fx 'redcode-preview.exe' <<< "$listing"
+                grep -Fx 'desktop-native/redcode-desktop.exe' <<< "$listing"
+                grep -Fx 'desktop-rune/redcode-rune.exe' <<< "$listing" ;;
               *)
-                grep -Fx 'desktop/io.reddb.redcode' <<< "$listing"
-                grep -Fx 'desktop/resources/app.asar' <<< "$listing"
-                tar -tzvf "$archive" | grep -E '^-rwx.* desktop/io\.reddb\.redcode$' ;;
+                grep -Fx 'desktop-native/redcode-desktop' <<< "$listing"
+                grep -Fx 'desktop-rune/redcode-rune' <<< "$listing"
+                tar -tzvf "$archive" | grep -E '^-rwx.* desktop-rune/redcode-rune$' ;;
+            esac
+            case "$archive" in
+              *server-*|*musl*) ;;
+              *)
+                if grep -E '(^desktop/|app\.asar$|chrome-sandbox$)' <<< "$listing"; then exit 1; fi
+                grep -Fx 'redcode-native.json' <<< "$listing"
+                grep -Fx 'desktop-rune/redcode-rune-LICENSE' <<< "$listing"
+                grep -Fx 'desktop-rune/redcode-rune-THIRD_PARTY_NOTICES.md' <<< "$listing" ;;
             esac
             if [[ "$archive" == *.zip ]]; then
               grep -Fx 'redcode.exe' <<< "$listing"
@@ -947,8 +952,14 @@ jobs:
         run: |
           set -euo pipefail
           app=$(REDCODE_TEST_HOME="$(mktemp -d)" "$RUNNER_TEMP/redcode/redcode" desktop --path | tail -n 1)
-          test "$app" = "$RUNNER_TEMP/redcode/desktop/io.reddb.redcode"
+          test "$app" = "$RUNNER_TEMP/redcode/desktop-rune/redcode-rune"
           test -x "$app"
+          gpui=$(REDCODE_TEST_HOME="$(mktemp -d)" "$RUNNER_TEMP/redcode/redcode" desktop --native --path | tail -n 1)
+          test "$gpui" = "$RUNNER_TEMP/redcode/desktop-native/redcode-desktop"
+          test -x "$gpui"
+      - name: Check GPUI session discovery with the shipped CLI
+        shell: bash
+        run: REDCODE_TEST_NATIVE_PACKAGE="$RUNNER_TEMP/redcode" bun apps/desktop-rune/smoke.ts --gpui-only
       - name: Install headless Chromium for the Design review
         run: node packages/core/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       # Without --design-bin, Redcode starts its embedded Design entry in a separate process.
@@ -1050,9 +1061,9 @@ jobs:
           test -n "$protocol"
           test "$("$root/cli-native/redcode" __design-app --version)" = "$REDCODE_VERSION"
           test "$("$root/cli-native/redcode" __design-app --protocol)" = "$protocol"
-          test -x "$root/cli-native/desktop/io.reddb.redcode"
+          test -x "$root/cli-native/desktop-rune/redcode-rune"
           app=$(REDCODE_TEST_HOME="$root/home" "$root/cli-native/redcode" desktop --path | tail -n 1)
-          test "$app" = "$root/cli-native/desktop/io.reddb.redcode"
+          test "$app" = "$root/cli-native/desktop-rune/redcode-rune"
           fi
       - name: Publish GitHub Release
         env:

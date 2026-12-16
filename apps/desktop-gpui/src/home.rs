@@ -790,11 +790,9 @@ impl RedcodeDesktop {
             .and_then(|c| c.get("total"))
             .and_then(Value::as_u64);
         let clients_desc = clients_obj.map(|c| {
-            format!(
-                "{} desktop · {} web · {} tui",
-                c.get("desktop").and_then(Value::as_u64).unwrap_or(0),
-                c.get("web").and_then(Value::as_u64).unwrap_or(0),
-                c.get("tui").and_then(Value::as_u64).unwrap_or(0),
+            crate::app_actions::client_summary(
+                clients_total,
+                ["desktop", "web", "tui"].map(|key| c.get(key).and_then(Value::as_u64)),
             )
         });
         let total_db_sessions = sys_root
@@ -903,7 +901,7 @@ impl RedcodeDesktop {
             "Connected Clients",
             clients_total
                 .map(|n| n.to_string())
-                .unwrap_or_else(|| "1".into()),
+                .unwrap_or_else(|| "—".into()),
         );
         if let Some(desc) = clients_desc {
             clients_kpi = clients_kpi.description(desc);
@@ -1194,10 +1192,42 @@ impl RedcodeDesktop {
                 .title("Runtime Resource History (Live 5s)")
                 .series("Host Memory (GiB)", Tone::Info)
                 .series("Server Memory (GiB)", Tone::Success)
+                .series("Desktop Memory (GiB)", Tone::Info)
                 .series("Host CPU (%)", Tone::Warning)
                 .child(gauges_row);
 
-            if self.resource_history.len() > 1 {
+            let squares = self.harness_control.monitor_squares;
+            composite = composite.child(
+                ToggleGroup::new(a, "home-resource-display", "Chart style", [
+                    ToggleOption::new("line", "Lines"),
+                    ToggleOption::new("squares", "Squares"),
+                ]).value(if squares { "squares" } else { "line" })
+                .on_change(cx.listener(|app, value: &SharedString, _, cx| {
+                    app.harness_control.monitor_squares = value.as_ref() == "squares";
+                    cx.notify();
+                })),
+            );
+            if squares && self.resource_history.len() > 1 {
+                use reddb_design_system_gpui::data::Heatmap;
+                let skip = self.resource_history.len().saturating_sub(48);
+                for (index, title) in ["Host RAM", "Server RSS", "Host CPU", "Desktop RSS"].iter().enumerate() {
+                    let series: Vec<_> = self.resource_history.iter().skip(skip)
+                        .map(|pt| match index {
+                            0 => pt.host_mem_gib,
+                            1 => pt.server_mem_gib,
+                            2 => pt.cpu_pct,
+                            _ => (pt.desktop_mem_mib > 0.).then_some(pt.desktop_mem_mib / 1024.),
+                        }).collect();
+                    let peak = if index == 2 { 100.0 } else { series.iter().flatten().copied().fold(0.001, f64::max) };
+                    let rows = (0..6).rev().map(|n| series.iter().map(|v| match v {
+                        None => 0.5,
+                        Some(v) if v / peak > n as f64 / 6.0 => 1.0,
+                        _ => 0.0,
+                    }).collect()).collect();
+                    composite = composite.child(Heatmap::new(a, rows).title(*title));
+                }
+                composite = composite.child(Text::new(a,"Oldest to newest · RAM relative to peak · CPU up to 100% · Gray indicates missing samples").role(TextRole::Caption));
+            } else if self.resource_history.len() > 1 {
                 let host_pts: Vec<TimeSeriesPoint> = self
                     .resource_history
                     .iter()
@@ -1214,6 +1244,9 @@ impl RedcodeDesktop {
                     .map(|pt| TimeSeriesPoint::new(pt.ts_ms, pt.cpu_pct))
                     .collect();
 
+                let desktop_pts: Vec<_> = self.resource_history.iter()
+                    .map(|pt| TimeSeriesPoint::new(pt.ts_ms, (pt.desktop_mem_mib > 0.).then_some(pt.desktop_mem_mib / 1024.)))
+                    .collect();
                 let mem_chart = TimeSeries::new(
                     a,
                     "home-runtime-mem-ts",
@@ -1221,10 +1254,13 @@ impl RedcodeDesktop {
                     [
                         TimeSeriesDataset::new("Host RAM", host_pts).series(SeriesRole::One),
                         TimeSeriesDataset::new("Server RSS", srv_pts).series(SeriesRole::Two),
+                        TimeSeriesDataset::new("Desktop RSS", desktop_pts).series(SeriesRole::Four),
                     ],
                 )
                 .size(ChartSize::Small)
-                .area(true);
+                .monitor(reddb_design_system_gpui::data::MonitorOptions {
+                    unit: "GiB".into(), show_time: true, window: Some(48), ..Default::default()
+                });
 
                 let cpu_chart = TimeSeries::new(
                     a,
@@ -1233,7 +1269,9 @@ impl RedcodeDesktop {
                     [TimeSeriesDataset::new("CPU %", cpu_pts).series(SeriesRole::Three)],
                 )
                 .size(ChartSize::Small)
-                .area(true);
+                .monitor(reddb_design_system_gpui::data::MonitorOptions {
+                    unit: "%".into(), value_domain: Some((0.,100.)), show_time: true, window: Some(48), ..Default::default()
+                });
 
                 composite = composite.child(
                     div()
@@ -1495,7 +1533,7 @@ impl RedcodeDesktop {
                 .description(if has_filters {
                     "Clear the active search query, project scope, or drilldown filter, or start a new session."
                 } else {
-                    "Start a new session or open a project folder to begin working with RedCode."
+                    "Start a new session or open a project folder to begin working with Redcode."
                 })
                 .action(
                     Button::new(a, "home-empty-new-session", "+ New Session")
@@ -1594,18 +1632,6 @@ impl RedcodeDesktop {
                                 if scope_dirs.len() == 1 { "" } else { "s" },
                                 daemon_status,
                             ))
-                            .action(ghost_chip_dropdown(
-                                a,
-                                "home-scope-dd",
-                                None,
-                                Some(RcIcon::Folder),
-                                scope_label,
-                                true,
-                                false,
-                                "Filter dashboard by project",
-                                Anchor::TopLeft,
-                                scope_actions,
-                            ))
                             .action(
                                 Button::new(a, "home-open-folder", "Open Project…")
                                     .variant(ButtonVariant::Secondary)
@@ -1621,18 +1647,7 @@ impl RedcodeDesktop {
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.open_new_session_draft(window, cx);
                                     })),
-                            )
-                            .action(icon_button(
-                                a,
-                                "home-open-settings",
-                                RcIcon::Settings,
-                                "Settings (Ctrl+,)",
-                                false,
-                                false,
-                                cx.listener(|app, _, _, cx| {
-                                    app.toggle_settings_modal(cx);
-                                }),
-                            )),
+                            ),
                     )
                     // Activity section (Period filter + KPIs + Daily Activity BarChart + Top Models BreakdownBar)
                     .child(
@@ -1654,6 +1669,18 @@ impl RedcodeDesktop {
                                             .flex_wrap()
                                             .items_center()
                                             .gap(s.gap_sm())
+                                            .child(ghost_chip_dropdown(
+                                                a,
+                                                "home-scope-dd",
+                                                None,
+                                                Some(RcIcon::Folder),
+                                                truncate_chars(&scope_label, 28),
+                                                true,
+                                                false,
+                                                format!("Filter dashboard by project · {scope_label}"),
+                                                Anchor::TopLeft,
+                                                scope_actions,
+                                            ))
                                             .when_some(wt_actions, |row, items| {
                                                 let wt_lbl = self
                                                     .home_worktree_filter
@@ -1665,10 +1692,10 @@ impl RedcodeDesktop {
                                                     "home-wt-dd",
                                                     None,
                                                     Some(RcIcon::BranchOut),
-                                                    wt_lbl,
+                                                    truncate_chars(&wt_lbl, 28),
                                                     true,
                                                     false,
-                                                    "Filter activity by worktree",
+                                                    format!("Filter activity by worktree · {wt_lbl}"),
                                                     Anchor::TopRight,
                                                     items,
                                                 ))

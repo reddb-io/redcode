@@ -3,7 +3,7 @@ export * as RedcodePackages from "./packages"
 import path from "node:path"
 
 // Each native package carries Redcode (including the Design child entry) and its RPC sidecar.
-// Electron ships only in the full release archives; server archives and npm leave it out.
+// Desktop clients ship only in full release archives.
 // `redcode-package/` is the meta package publish.ts writes, never a platform package. A new kind is one more row in
 // `kinds`.
 
@@ -33,12 +33,11 @@ export function designDist(directory: string) {
 }
 
 /**
- * The unpacked desktop apps the release archives carry: `REDCODE_DESKTOP_DIST`, by default packages/desktop/dist. It
- * holds one `<os>-<arch>` folder per desktop target with exactly what goes under `desktop/` beside redcode: the
- * contents of electron-builder's `linux-unpacked` or `win-unpacked` folder, or the `Redcode.app` bundle on macOS.
+ * REDCODE_DESKTOP_DIST holds native/<os>-<arch> and rune/<os>-<arch>.
+ * Baseline variants share their platform's desktop binaries.
  */
 export function desktopDist(directory: string) {
-  return path.resolve(directory, process.env.REDCODE_DESKTOP_DIST ?? "../desktop/dist")
+  return path.resolve(directory, process.env.REDCODE_DESKTOP_DIST ?? "../../target/desktop-dist")
 }
 
 /** Every platform package in dist, checked to carry its own folder's name and this release's version. */

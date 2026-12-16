@@ -210,6 +210,17 @@ export const Tool = Schema.Struct({
   parent: optional(Schema.String),
 }).annotate({ identifier: "Harness.Tool" })
 export interface Tool extends Schema.Schema.Type<typeof Tool> {}
+/** A bounded, output-free view. The revision changes when a call finishes in place. */
+export const ToolActivity = Schema.Struct({
+  cursor: Schema.String,
+  events: Schema.Array(Schema.Struct({
+    cursor: Schema.Int,
+    runID: Schema.String,
+    driver: Driver,
+    tool: Schema.Struct({ id: Schema.String, name: Schema.String, status: Tool.fields.status }),
+  })),
+}).annotate({ identifier: "Harness.ToolActivity" })
+export interface ToolActivity extends Schema.Schema.Type<typeof ToolActivity> {}
 export const Event = Schema.Struct({
   cursor: Schema.Int,
   // "input" is an instruction delivered to the agent, so the output shows where each turn begins.
@@ -283,6 +294,10 @@ export const RunActivity = Schema.Struct({
   parentSessionID: optional(Schema.String),
   depth: Schema.Int,
   requests: Schema.Int,
+  /** Most urgent local decision, with no question text or permission payload. */
+  decision: optional(Request.fields.kind),
+  descendantDecision: optional(Request.fields.kind),
+  waitingOnTask: optional(Schema.Boolean),
   activeTasks: Schema.Int,
   activeDescendants: Schema.Int,
   working: Schema.Boolean,

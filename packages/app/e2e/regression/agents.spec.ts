@@ -586,8 +586,8 @@ test("command center filters a nested agent and restores unsent instructions bet
       { ...common, id: "root-a", driver: "codex", state: "ready" },
     ],
     activity: [
-      { ...quiet, runID: "root-a", activeDescendants: 1 },
-      { ...quiet, runID: "worker-b", parentRunID: "root-a", depth: 1, requests: 1 },
+      { ...quiet, runID: "root-a", activeDescendants: 1, descendantDecision: "permission" },
+      { ...quiet, runID: "worker-b", parentRunID: "root-a", depth: 1, requests: 1, decision: "permission" },
       { ...quiet, runID: "standalone", working: true },
     ],
   })
@@ -596,11 +596,16 @@ test("command center filters a nested agent and restores unsent instructions bet
   const rows = board.getByRole("listitem")
   const run = (id: string) => rows.filter({ hasText: id })
   await expect(rows).toHaveCount(3)
+  await run("root-a").getByRole("button", { name: "Hide children" }).click()
+  await expect(run("worker-b")).toHaveCount(0)
+  await expect(run("root-a")).toContainText("Child · Approval")
   await board.getByRole("button", { name: /Needs input/ }).click()
   await expect(rows).toHaveCount(2)
+  await expect(run("worker-b")).toContainText("Approval")
   await expect(run("root-a")).toContainText("Parent")
   await expect(run("worker-b")).toContainText("Queued · 2")
   await board.getByRole("button", { name: /^All/ }).click()
+  await run("root-a").getByRole("button", { name: "Show children" }).click()
   await board.getByLabel("Search runs").fill("antigravity worker")
   await expect(rows).toHaveCount(2)
   await run("worker-b").getByRole("button", { name: "Inspect" }).click()

@@ -2,7 +2,7 @@
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { useId, useState } from "react";
 import { Badge, Button, ControlSizeReactContext, Icon, ScrollArea, StatusIndicator, quietControl } from "@reddb-io/design-system/base";
-import { panelWidth, resizePanel } from "../../src/core/sidebar-panel.js";
+import { panelWidth, resizePanel, sidebarToggleIcon } from "../../src/core/sidebar-panel.js";
 import { navigationBadge, navigationMarkerLabel } from "../../src/composites/navigation.behavior.js";
 import { sidebarPanel } from "../../src/composites/sidebar-panel.variants.js";
 function SidebarPanel({ title, titleHidden = false, resizable = false, badge, badgeLabel, badgeTone = "neutral", status, headingLevel = 2, backHref, backLabel = "Back", onDismiss, toolbar, actions, controls, children, footer, className, ...rest }) {
@@ -42,7 +42,7 @@ function SidebarPanel({ title, titleHidden = false, resizable = false, badge, ba
           "aria-expanded": !collapsed,
           "aria-controls": contentId,
           onClick: () => setCollapsed((value) => !value),
-          children: /* @__PURE__ */ jsx("span", { className: styles.tab(), "aria-hidden": "true", children: /* @__PURE__ */ jsx(Icon, { icon: "arrow-left-from-line", size: "sm", className: collapsed ? styles.showIcon() : styles.hideIcon() }) })
+          children: /* @__PURE__ */ jsx("span", { className: styles.tab(), "aria-hidden": "true", children: /* @__PURE__ */ jsx(Icon, { icon: sidebarToggleIcon(!collapsed), size: "sm", className: styles.toggleIcon() }) })
         }
       ),
       !collapsed && /* @__PURE__ */ jsx(

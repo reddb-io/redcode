@@ -1,8 +1,11 @@
 [workspace]
 members = [
   "crates/redcode-client",
+  "crates/redcode-desktop-link",
   "crates/redcode-app",
   "apps/desktop-gpui",
+  "apps/desktop-preview",
+  "apps/desktop-setup",
 ]
 exclude = [
   "packages/core/script/native-path-search",

@@ -191,7 +191,7 @@ function InlineEdit({
     }
   }, [active, formControlled, saveOnBlur, localEditor]);
   const displayText = inlineEditReadValue(value, inputType, emptyLabel, control === "select" ? options ?? [] : void 0, unavailableMessage);
-  const editorSize = presentation === "text" ? "sm" : "md";
+  const editorSize = !formControlled && presentation === "text" ? "sm" : "md";
   const needsColumnWrapper = layout === "row" || Boolean(description);
   const editorControl = /* @__PURE__ */ jsxs("div", { className: styles.field(), children: [
     icon && control === "input" && /* @__PURE__ */ jsx("span", { "aria-hidden": "true", className: styles.inputIcon(), children: /* @__PURE__ */ jsx(Icon, { icon, size: "sm", color: "current", focusable: "false" }) }),

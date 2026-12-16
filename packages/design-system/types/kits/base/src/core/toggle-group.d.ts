@@ -29,5 +29,7 @@ export interface ToggleGroupContract {
     optionClass?: string;
 }
 export { enabledChoiceValue as toggleGroupValue } from "./choices";
+/** Keep the entire focused segment visible without scrolling its ancestors. */
+export declare function revealToggle(list: HTMLElement, index: number): void;
 /** Roving selection skips disabled options, wraps, and respects inline direction. */
 export declare function toggleGroupTarget(options: readonly ToggleGroupOption[], current: number, key: string, rtl?: boolean): number | undefined;

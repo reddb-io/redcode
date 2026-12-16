@@ -8,6 +8,13 @@ const error = [InvalidRequestError, ConsoleForbiddenError]
 const run = { runID: Schema.String }
 export const HarnessGroup = HttpApiGroup.make("server.harness")
   .add(
+    HttpApiEndpoint.get("harness.toolActivity", "/api/harness/tool-activity", {
+      query: { cursor: Schema.optionalKey(Schema.String), runID: Schema.optionalKey(Schema.String) },
+      success: Harness.ToolActivity,
+      error,
+    }).annotateMerge(OpenApi.annotations({ identifier: "harness.toolActivity" })),
+  )
+  .add(
     HttpApiEndpoint.get("harness.delegationResponse", "/api/harness/sessions/:sessionID/delegations/:requestID/response", {
       params: { sessionID: Schema.String, requestID: Schema.String },
       query: { cursor: Schema.optionalKey(Schema.String) },

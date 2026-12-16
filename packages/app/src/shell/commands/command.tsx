@@ -73,7 +73,7 @@ export interface CommandOption {
   /** The keybind also fires while a text field has focus. */
   editable?: boolean
   when?: (event: KeyboardEvent) => boolean
-  onSelect?: (source?: "palette" | "keybind" | "slash", input?: string) => void | Promise<void>
+  onSelect?: (source?: "palette" | "keybind" | "slash", input?: string, event?: KeyboardEvent) => void | Promise<void>
   onHighlight?: () => (() => void) | void
 }
 
@@ -339,7 +339,7 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
       if (!option) return
       event.preventDefault()
       event.stopPropagation()
-      void option.onSelect?.("keybind")
+      void option.onSelect?.("keybind", undefined, event)
     }
 
     onMount(() => {

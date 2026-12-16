@@ -1,0 +1,96 @@
+diff --git a/apps/desktop/src/kernel.rs b/apps/desktop/src/kernel.rs
+--- a/apps/desktop/src/kernel.rs
++++ b/apps/desktop/src/kernel.rs
+@@ -430,5 +430,12 @@
+     b.schedule(stage::INGEST_SERVERS, "launch.poll", |s, _, tx| crate::launch::poll(s, tx))
+         .after(if cfg!(target_arch = "wasm32") { "project_switcher.poll" } else { "dictation.poll" })
+         .per_server(|s, _, tx| { crate::launch::poll(s, tx); false });
++    // A window samples only the foreground server, and only on Home.
++    b.register_slot(&crate::view::home::dashboard::DASH);
++    b.add_visibility("redcode.dashboard.shown", |s, shown, tx| {
++        crate::view::home::dashboard::visibility(s, shown, tx);
++    });
++    b.schedule(stage::INGEST_SERVERS, "redcode.dashboard", |s, _, tx| crate::view::home::dashboard::poll(s, tx))
++        .after("launch.poll");
+     // Known: `launch.trace` observes `rune::marks` emitted by `launch.poll`.
+     b.schedule(stage::INGEST_SERVERS, "launch.trace", |_, _, tx| { crate::launch::trace::poll(tx); false })
+diff --git a/apps/desktop/src/shell/view/home.rs b/apps/desktop/src/shell/view/home.rs
+--- a/apps/desktop/src/shell/view/home.rs
++++ b/apps/desktop/src/shell/view/home.rs
+@@ -4,4 +4,5 @@
+ 
++pub(crate) mod dashboard;
+ pub(crate) mod fold;
+ pub(crate) mod browse;
+ pub(crate) mod list;
+@@ -218,6 +219,7 @@
+     let open = s.kernel.slots.get(&crate::restore::RESTORE).inbox.home_automations;
+-    let groups = s.home_groups(selected);
++    let mut groups = s.home_groups(selected);
++    let snap = list::HomeStatusSnap::of(s);
++    let insights = dashboard::panel(s, p, width, &mut groups, &snap);
+     let nav_ids = std::rc::Rc::new(groups.iter().flat_map(|g| g.shown_ids(open).map(str::to_owned)).collect::<Vec<_>>());
+     let nav_ids_ver = row::nav_ids_version(&nav_ids);
+-    let snap = list::HomeStatusSnap::of(s);
+     // Each row: `ps-3 pe-3`, the 16 pt avatar and `gap-1.5` before its labels.
+@@ -227,5 +229,6 @@
+     let mut header = col().key("home-sessions-header").w_full().pt(tier.pick(24.0, 48.0)).pb(tier.pick(4.0, 12.0)).fill(p.bg_base).sticky_top(0.0);
+-    let home_main = crate::plugin_host::home_main_slots(s, p);
++    let mut home_main = crate::plugin_host::home_main_slots(s, p);
++    if let Some(surface) = insights { home_main.insert(0, surface); }
+     let show_new_btn = !groups.is_empty() && can_create;
+     header = header.child(search::field(s, p, selected, width, window_h, tier == Tier::Narrow, scoped));
+     if show_new_btn && home_main.is_empty() {
+@@ -296,5 +299,6 @@
+     } else if count == 0 && !waiting && !project_loading {
+-        list = list.child(empty(p, can_create));
++        list = list.child(if dashboard::filtered(s) { text("No sessions match these filters.").font(UI).color(p.muted).pt(24.0) }
++                          else { empty(p, can_create) });
+     }
+     // The focused server's list phase (`load-machine.ts`): placeholder rows while it connects, a
+     // notice while it can't be reached, signs us out or is too old, or its list failed.
+diff --git a/crates/opencode-kit/src/client/worker.rs b/crates/opencode-kit/src/client/worker.rs
+--- a/crates/opencode-kit/src/client/worker.rs
++++ b/crates/opencode-kit/src/client/worker.rs
+@@ -32,3 +32,3 @@
+ /// `HOME_SESSION_PAGE_LIMIT = 500`, `order: "desc"`, `parentID: null`). Also passes
+-/// `archived=false` (matching `packages/app/src/shell/titlebar/recent-sessions.tsx:306`):
++/// Redcode uses archived=exclude for its active session index.
+ /// archiving advances `time.updated`, so omitting it lets recently archived sessions crowd
+@@ -35,3 +35,3 @@
+ /// active roots out of the 500-row page; Inbox and Search fetch archived sessions separately.
+-pub const SESSION_INDEX_PATH: &str = "/api/session?parentID=null&archived=false&order=desc&limit=500";
++pub const SESSION_INDEX_PATH: &str = "/api/session?parentID=null&archived=exclude&order=desc&limit=500";
+ 
+diff --git a/features/workspace-tools/src/home_project_sessions.rs b/features/workspace-tools/src/home_project_sessions.rs
+--- a/features/workspace-tools/src/home_project_sessions.rs
++++ b/features/workspace-tools/src/home_project_sessions.rs
+@@ -2,3 +2,3 @@
+ //! `projectSessionsQuery`): quiet projects can be missing from the bounded server-wide
+-//! `/api/session?parentID=null&archived=false&order=desc&limit=500` index, so selecting a project on
++//! `/api/session?parentID=null&archived=exclude&order=desc&limit=500` index, so selecting a project on
+ //! Home queries each checkout directory directly and merges the returned root sessions into the Home list.
+@@ -472,5 +472,5 @@
+     // Matches `projectSessionsQuery` (`packages/app/src/home/sessions/queries.ts:69-84`),
+-    // plus `archived=false` so archived sessions cannot crowd active ones out of the limit.
++    // plus `archived=exclude` so archived sessions cannot crowd active ones out of the limit.
+     format!(
+-        "/api/session?directory={}&parentID=null&archived=false&limit={HOME_SESSION_INDEX_LIMIT}&order=desc",
++        "/api/session?directory={}&parentID=null&archived=exclude&limit={HOME_SESSION_INDEX_LIMIT}&order=desc",
+         percent_encode(dir),
+diff --git a/features/mentions/src/search_runtime.rs b/features/mentions/src/search_runtime.rs
+--- a/features/mentions/src/search_runtime.rs
++++ b/features/mentions/src/search_runtime.rs
+@@ -161,3 +161,3 @@
+                 host.mentions_mut().sessions_fetch.request(word, move |word| {
+-                    let path = format!("/api/session?parentID=null&archived=false&limit=50&search={}", percent_encode(&word));
++                    let path = format!("/api/session?parentID=null&archived=exclude&limit=50&search={}", percent_encode(&word));
+                     let mut listed = server.fetch_sessions(&path).ok();
+diff --git a/apps/desktop/src/session/inbox/model/archived.rs b/apps/desktop/src/session/inbox/model/archived.rs
+--- a/apps/desktop/src/session/inbox/model/archived.rs
++++ b/apps/desktop/src/session/inbox/model/archived.rs
+@@ -97,3 +97,3 @@
+             if rune::task::spawn_background("inbox-archived", move || {
+-                let path = format!("/api/session?parentID=null&archived=true&order=desc&limit={ARCHIVED_LIMIT}");
++                let path = format!("/api/session?parentID=null&archived=only&order=desc&limit={ARCHIVED_LIMIT}");
+                 let result = server.fetch_sessions(&path).map_err(|_| ());

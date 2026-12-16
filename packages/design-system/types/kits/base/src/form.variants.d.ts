@@ -4,15 +4,27 @@ export declare const form: import("tailwind-variants").TVReturnType<{
         false: string;
         true: string;
     };
+    editBar: {
+        true: string;
+        false: string;
+    };
 }, undefined, "grid gap-[var(--reddb-spatial-layout-gap-md)]", {
     dividers: {
         false: string;
         true: string;
     };
+    editBar: {
+        true: string;
+        false: string;
+    };
 }, undefined, import("tailwind-variants").TVReturnType<{
     dividers: {
         false: string;
         true: string;
+    };
+    editBar: {
+        true: string;
+        false: string;
     };
 }, undefined, "grid gap-[var(--reddb-spatial-layout-gap-md)]", unknown, unknown, undefined>>;
 export declare const formFields: import("tailwind-variants").TVReturnType<{

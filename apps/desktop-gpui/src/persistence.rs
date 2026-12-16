@@ -7,10 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-// Match the design system's SidebarPanel dock across desktop renderers.
-pub const SIDEBAR_MIN_WIDTH: f32 = 208.;
-pub const SIDEBAR_DEFAULT_WIDTH: f32 = 272.;
-pub const SIDEBAR_MAX_WIDTH: f32 = 400.;
+pub use crate::desktop_navigation::{SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH};
 
 fn default_true() -> bool {
     true

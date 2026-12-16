@@ -362,6 +362,20 @@ pub fn field_is_visible(
             .and_then(Value::as_str)
         {
             let cur = resolve(fk);
+            // Match the service's field conditions when opening an Inbox form in a session.
+            if let (Some(op), Some(expected)) = (obj.get("op").and_then(Value::as_str), obj.get("value")) {
+                if cur.is_null() || !matches!(op, "eq" | "neq") {
+                    return false;
+                }
+                let equal = match &cur {
+                    Value::Array(items) => items.contains(expected),
+                    Value::String(value) if expected.is_number() => {
+                        value.trim().parse::<f64>().ok() == expected.as_f64()
+                    }
+                    _ => cur == *expected,
+                };
+                return equal == (op == "eq");
+            }
             if let Some(eq) = obj.get("equals").or_else(|| obj.get("eq")).or_else(|| obj.get("value")) {
                 return &cur == eq;
             }
@@ -477,6 +491,24 @@ mod tests {
         assert_eq!(answer.get("dry_run"), Some(&json!(true)));
         assert_eq!(answer.get("replicas"), Some(&json!(8)));
         assert_eq!(answer.get("tags"), Some(&json!(["arm64"])));
+    }
+
+    #[test]
+    fn session_conditions_honor_exclusions_and_selected_items() {
+        let field: FormField = serde_json::from_value(json!({
+            "key":"count", "type":"integer", "when":[
+                {"key":"run","op":"neq","value":false},
+                {"key":"checks","op":"eq","value":"unit"}
+            ]
+        })).unwrap();
+        let mut values = FormDraftValues::default();
+        let overrides = BTreeMap::new();
+        values.multiselects.insert("checks".into(), BTreeSet::from(["unit".into()]));
+        assert!(!field_is_visible(&field, &values, &overrides));
+        values.bools.insert("run".into(), true);
+        assert!(field_is_visible(&field, &values, &overrides));
+        values.bools.insert("run".into(), false);
+        assert!(!field_is_visible(&field, &values, &overrides));
     }
 
     #[test]

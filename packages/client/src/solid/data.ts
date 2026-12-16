@@ -521,10 +521,8 @@ export function createData(config: CreateDataInput) {
     trimHistory(sessionID)
   }
 
-  function trimHistory(sessionID: string) {
-    const preview = suspended.get(sessionID)
-    if (!preview) return
-    const { limit } = preview
+  function trimHistory(sessionID: string, limit = suspended.get(sessionID)?.limit) {
+    if (limit === undefined) return
     if (limit === 0) {
       sync.invalidate(`session.message:${sessionID}`)
       setStore("session", "messageCursor", sessionID, undefined)
@@ -1956,6 +1954,12 @@ export function createData(config: CreateDataInput) {
         sync.invalidate(`session:${sessionID}`)
       },
       message: {
+        /** An explicit jump ends historical reading. Keep a runway for the next upward scroll. */
+        returnToLatest(sessionID: string) {
+          if (suspended.has(sessionID) || messageLoads.has(sessionID)) return
+          if ((store.session.message[sessionID]?.length ?? 0) <= 6 * messagePageLimit) return
+          batch(() => trimHistory(sessionID, 4 * messagePageLimit))
+        },
         suspend(sessionID: string) {
           if (suspended.has(sessionID)) return
           suspended.set(sessionID, { since: Date.now(), limit: recentMessageLimit })

@@ -7,7 +7,8 @@ export async function tmpdir() {
   return {
     path: directory,
     async [Symbol.asyncDispose]() {
-      await rm(directory, { recursive: true, force: true })
+      // Windows may briefly retain the image handle after a desktop fixture exits.
+      await rm(directory, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 })
     },
   }
 }

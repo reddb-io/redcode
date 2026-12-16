@@ -4,8 +4,16 @@ import type { Harness } from "@opencode/schema/harness"
 type Input = Pick<Harness.Run, "id" | "state" | "queued"> & {
   parent?: string
   requests: number
+  decision?: Harness.Request["kind"]
   activeTasks: number
   waitingOnTask: boolean
+}
+
+const urgency = { permission: 0, plan: 1, question: 2, unsupported: 3 }
+
+function urgent(a?: Harness.Request["kind"], b?: Harness.Request["kind"]) {
+  if (!a || !b) return a ?? b
+  return urgency[a] <= urgency[b] ? a : b
 }
 
 /** Keep providers' own run state intact. A ready parent can still have active descendants. */
@@ -43,6 +51,8 @@ export function runForest(inputs: readonly Input[]): Harness.RunActivity[] {
         ...(item.parent?.startsWith("session:") ? { parentSessionID: item.parent.slice(8) } : {}),
         depth: parent ? parent.depth + 1 : 0,
         requests: item.requests,
+        ...(item.decision && { decision: item.decision }),
+        ...(item.waitingOnTask && { waitingOnTask: true }),
         activeTasks: item.activeTasks,
         activeDescendants: 0,
         working,
@@ -53,11 +63,15 @@ export function runForest(inputs: readonly Input[]): Harness.RunActivity[] {
     }
     // Count descendants bottom up, including a child blocked on an approval.
     const totals = new Map<string, number>()
+    const decisions = new Map<string, Harness.Request["kind"]>()
     for (let i = group.length - 1; i >= 0; i--) {
       const row = group[i]
       const count = totals.get(row.runID) ?? 0
-      group[i] = { ...row, activeDescendants: count }
+      const descendantDecision = decisions.get(row.runID)
+      group[i] = { ...row, activeDescendants: count, ...(descendantDecision && { descendantDecision }) }
       if (!row.parentRunID) continue
+      const decision = urgent(row.decision, descendantDecision)
+      if (decision) decisions.set(row.parentRunID, urgent(decisions.get(row.parentRunID), decision) ?? decision)
       const active = row.working || row.requests > 0 || nodes.get(row.runID)?.state === "waiting"
       totals.set(row.parentRunID, (totals.get(row.parentRunID) ?? 0) + count + Number(active))
     }
@@ -75,7 +89,7 @@ export function createRunOverview(db: Database) {
   // Only live work participates in polling. Avoid scanning archived command outputs on every refresh.
   db.exec("CREATE INDEX IF NOT EXISTS harness_queued_by_run ON prompt(run) WHERE status='queued'")
   db.exec("CREATE INDEX IF NOT EXISTS harness_active_by_run ON native_task(run) WHERE " + active)
-  return (source: readonly Harness.Run[], pending: (id: string) => number) => {
+  return (source: readonly Harness.Run[], pending: (id: string) => readonly Pick<Harness.Request, "kind">[]) => {
     if (!source.length) return { runs: [], activity: [] }
     const counts = db
       .query<
@@ -101,15 +115,19 @@ export function createRunOverview(db: Database) {
     const parents = new Map(links.map((row) => [row.child, row.parent]))
     const runs = source.map((run) => ({ ...run, queued: queued.get(run.id) ?? 0 }))
     const activity = runForest(
-      runs.map(({ id, state, queued }) => ({
-        id,
-        state,
-        queued,
-        parent: parents.get(id),
-        requests: pending(id),
-        activeTasks: running.get(id)?.total ?? 0,
-        waitingOnTask: running.get(id)?.required === 1,
-      })),
+      runs.map(({ id, state, queued }) => {
+        const requests = pending(id)
+        return {
+          id,
+          state,
+          queued,
+          parent: parents.get(id),
+          requests: requests.length,
+          decision: requests.reduce<Harness.Request["kind"] | undefined>((best, request) => urgent(best, request.kind), undefined),
+          activeTasks: running.get(id)?.total ?? 0,
+          waitingOnTask: running.get(id)?.required === 1,
+        }
+      }),
     )
     return { runs, activity }
   }

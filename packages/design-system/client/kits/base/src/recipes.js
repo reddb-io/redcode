@@ -62,6 +62,7 @@ export * from "./pagination.variants.js";
 export * from "./phone-mockup.variants.js";
 export * from "./popover.variants.js";
 export * from "./progress.variants.js";
+export * from "./editorial.variants.js";
 export * from "./prose.variants.js";
 export * from "./quiet-control.variants.js";
 export * from "./radial-progress.variants.js";

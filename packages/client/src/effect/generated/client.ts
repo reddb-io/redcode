@@ -510,6 +510,15 @@ import type {
   ServerIntelligenceDiscoverOutput,
   ServerIntelligenceProbeInput,
   ServerIntelligenceProbeOutput,
+  WorkersPlanInput,
+  WorkersPlanOutput,
+  WorkersPlansOutput,
+  WorkersReviewPlanInput,
+  WorkersReviewPlanOutput,
+  WorkersAdvancePlanInput,
+  WorkersAdvancePlanOutput,
+  WorkersPlanWorkspaceInput,
+  WorkersPlanWorkspaceOutput,
   WorkersInviteInput,
   WorkersInviteOutput,
   WorkersRevokeInvitationInput,
@@ -558,6 +567,8 @@ import type {
   WorkerLeaseRenewOutput,
   WorkerLeaseReleaseInput,
   WorkerLeaseReleaseOutput,
+  HarnessToolActivityInput,
+  HarnessToolActivityOutput,
   HarnessDelegationResponseInput,
   HarnessDelegationResponseOutput,
   HarnessDelegationActivityInput,
@@ -3261,6 +3272,50 @@ const adaptGroupServerIntelligence = (raw: RawClient["server.intelligence"]) => 
   probe: EndpointServerIntelligenceProbe(raw),
 })
 
+const EndpointWorkersPlan = (raw: RawClient["server.workers"]) => (input: WorkersPlanInput) =>
+  preserveEffect<WorkersPlanOutput>()(
+    raw["workers.plan"]({
+      payload: {
+        planner: input["planner"],
+        prompt: input["prompt"],
+        directory: input["directory"],
+        workers: input["workers"],
+        check: input["check"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointWorkersPlans = (raw: RawClient["server.workers"]) => () =>
+  preserveEffect<WorkersPlansOutput>()(raw["workers.plans"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointWorkersReviewPlan = (raw: RawClient["server.workers"]) => (input: WorkersReviewPlanInput) =>
+  preserveEffect<WorkersReviewPlanOutput>()(
+    raw["workers.reviewPlan"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointWorkersAdvancePlan = (raw: RawClient["server.workers"]) => (input: WorkersAdvancePlanInput) =>
+  preserveEffect<WorkersAdvancePlanOutput>()(
+    raw["workers.advancePlan"]({
+      params: { id: input["id"] },
+      payload: { revision: input["revision"], action: input["action"], head: input["head"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointWorkersPlanWorkspace = (raw: RawClient["server.workers"]) => (input: WorkersPlanWorkspaceInput) =>
+  preserveEffect<WorkersPlanWorkspaceOutput>()(
+    raw["workers.planWorkspace"]({
+      payload: {
+        plan: input["plan"],
+        task: input["task"],
+        directory: input["directory"],
+        operation: input["operation"],
+        base: input["base"],
+        patch: input["patch"],
+        tree: input["tree"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointWorkersInvite = (raw: RawClient["server.workers"]) => (input: WorkersInviteInput) =>
   preserveEffect<WorkersInviteOutput>()(
     raw["workers.invite"]({ payload: { id: input["id"], tags: input["tags"] } }).pipe(Effect.mapError(mapClientError)),
@@ -3422,6 +3477,11 @@ const EndpointWorkersCollect = (raw: RawClient["server.workers"]) => (input: Wor
   )
 
 const adaptGroupWorkers = (raw: RawClient["server.workers"]) => ({
+  plan: EndpointWorkersPlan(raw),
+  plans: EndpointWorkersPlans(raw),
+  reviewPlan: EndpointWorkersReviewPlan(raw),
+  advancePlan: EndpointWorkersAdvancePlan(raw),
+  planWorkspace: EndpointWorkersPlanWorkspace(raw),
   invite: EndpointWorkersInvite(raw),
   revokeInvitation: EndpointWorkersRevokeInvitation(raw),
   enroll: EndpointWorkersEnroll(raw),
@@ -3497,6 +3557,13 @@ const adaptGroupWorkerLease = (raw: RawClient["server.workerLease"]) => ({
   renew: EndpointWorkerLeaseRenew(raw),
   release: EndpointWorkerLeaseRelease(raw),
 })
+
+const EndpointHarnessToolActivity = (raw: RawClient["server.harness"]) => (input?: HarnessToolActivityInput) =>
+  preserveEffect<HarnessToolActivityOutput>()(
+    raw["harness.toolActivity"]({ query: { cursor: input?.["cursor"], runID: input?.["runID"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
 
 const EndpointHarnessDelegationResponse =
   (raw: RawClient["server.harness"]) => (input: HarnessDelegationResponseInput) =>
@@ -3660,6 +3727,7 @@ const EndpointHarnessClose = (raw: RawClient["server.harness"]) => (input: Harne
   )
 
 const adaptGroupHarness = (raw: RawClient["server.harness"]) => ({
+  toolActivity: EndpointHarnessToolActivity(raw),
   delegationResponse: EndpointHarnessDelegationResponse(raw),
   delegationActivity: EndpointHarnessDelegationActivity(raw),
   reconcile: EndpointHarnessReconcile(raw),

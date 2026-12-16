@@ -24,6 +24,26 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (frame.method === "session/resume") {
     reply(frame.id, {})
   } else if (frame.method === "session/prompt") {
+    if (frame.params.prompt[0].text === "Approve first") {
+      original = frame.id
+      console.log(JSON.stringify({
+        jsonrpc: "2.0", id: "approve", method: "session/request_permission",
+        params: {
+          sessionId: "fixture-session",
+          toolCall: { toolCallId: "read", title: "Read project files?", kind: "read" },
+          options: [
+            { optionId: "allow", name: "Allow once", kind: "allow_once" },
+            { optionId: "deny", name: "Reject", kind: "reject_once" },
+          ],
+        },
+      }))
+      continue
+    }
+    if (frame.params.prompt[0].text === "Follow up") {
+      appendFileSync(process.argv[3], original ? "concurrent\n" : "delivered\n")
+      reply(frame.id, { stopReason: "end_turn" })
+      continue
+    }
     if (recoverable) {
       if (frame.params.prompt[0].text !== "hold") reply(frame.id, { stopReason: "end_turn" })
       continue
@@ -49,6 +69,9 @@ for await (const line of createInterface({ input: process.stdin })) {
         },
       }),
     )
+  } else if (frame.id === "approve" && original) {
+    reply(original, { stopReason: "end_turn" })
+    original = undefined
   } else if (frame.id === "pick" && original) {
     reply(original, { stopReason: frame.result?.outcome?.optionId === "b" ? "end_turn" : "refusal" })
     original = undefined

@@ -1,0 +1,7 @@
+redcode.patch text eol=lf -whitespace
+startup.patch text eol=lf -whitespace
+history.patch text eol=lf -whitespace
+commands.patch text eol=lf -whitespace
+navigation.patch text eol=lf -whitespace
+home.patch text eol=lf -whitespace
+workspace.patch text eol=lf -whitespace

@@ -1,4 +1,5 @@
 import { FileSystem } from "@opencode/core/filesystem"
+import * as Protected from "@opencode/core/filesystem/protected"
 import { Location } from "@opencode/core/location"
 import { LSP } from "@opencode/core/lsp/lsp"
 import { Ripgrep } from "@opencode/core/ripgrep"
@@ -135,6 +136,19 @@ export const editorSearch = (input: EditorSearch) =>
       return unavailable
     const targets = editorTargets(root)
     if (input.kind === "files") {
+      // The fuzzy indexes deliberately return no matches for an empty query.
+      // Populate the opening picker without indexing the entire workspace.
+      if (!query) {
+        const rg = yield* Ripgrep.Service
+        const entries = yield* rg.find({
+          cwd: root,
+          pattern: "*",
+          limit: limit + 1,
+          exclude: Protected.isHome(root) ? [...Protected.names()].map((name) => `${name}/**`) : undefined,
+        })
+        for (const entry of entries) targets.add(entry.path, 1, "")
+        return targets.result()
+      }
       const files = yield* FileSystem.Service
       const result = yield* files.find({ query, type: "file", limit: PositiveInt.make(limit + 1) })
       for (const entry of result) targets.add(entry.path, 1, "")

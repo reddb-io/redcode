@@ -74,18 +74,22 @@ pub fn default_service_paths() -> Vec<PathBuf> {
         paths.push(PathBuf::from(explicit));
     }
     if let Some(home) = home_dir() {
-        paths.push(home.join(".red").join("code").join("state").join("service.json"));
-        let xdg = std::env::var("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| home.join(".local").join("state"));
-        paths.push(xdg.join("opencode").join("service.json"));
+        let name = if std::env::var("REDCODE_DESKTOP_SERVER_CHANNEL").as_deref() == Ok("local") {
+            "service-local.json"
+        } else {
+            "service.json"
+        };
+        let base = home.join(".red").join("code");
+        paths.push(base.join("state").join(name));
+        paths.push(base.join(name));
     }
     paths
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+    std::env::var_os("REDCODE_TEST_HOME").filter(|s| !s.is_empty())
+        .or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }))
+        .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
 }
 

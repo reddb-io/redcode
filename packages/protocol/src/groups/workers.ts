@@ -23,6 +23,52 @@ export function isWorkerEnrollmentRequest(method: string, url: URL) {
 
 export const WorkersGroup = HttpApiGroup.make("server.workers")
   .add(
+    HttpApiEndpoint.post("workers.plan", "/api/workers/plans", {
+      payload: Worker.PlanInput,
+      success: Worker.Plan,
+      error: [InvalidRequestError, ConsoleForbiddenError],
+    }).annotateMerge(OpenApi.annotations({ identifier: "workers.plan", summary: "Preview a distributed coding plan" })),
+  )
+  .add(
+    HttpApiEndpoint.get("workers.plans", "/api/workers/plans", {
+      success: Schema.Array(Worker.Plan),
+      error: [InvalidRequestError, ConsoleForbiddenError],
+    }).annotateMerge(
+      OpenApi.annotations({ identifier: "workers.plans", summary: "List distributed work without patches" }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("workers.reviewPlan", "/api/workers/plans/:id", {
+      params: { id: Worker.Name },
+      success: Worker.Plan,
+      error: [InvalidRequestError, ConsoleForbiddenError],
+    }).annotateMerge(
+      OpenApi.annotations({ identifier: "workers.reviewPlan", summary: "Review a combined candidate and its checks" }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("workers.advancePlan", "/api/workers/plans/:id", {
+      params: { id: Worker.Name },
+      payload: Worker.PlanAction,
+      success: Worker.Plan,
+      error: [InvalidRequestError, ConsoleForbiddenError],
+    }).annotateMerge(
+      OpenApi.annotations({ identifier: "workers.advancePlan", summary: "Advance the reviewed plan revision" }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("workers.planWorkspace", "/api/workers/plan-workspace", {
+      payload: Worker.PlanWorkspace,
+      success: Worker.PlanCheckout,
+      error: [InvalidRequestError, ConsoleForbiddenError],
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "workers.planWorkspace",
+        summary: "Prepare or collect a private worker checkout",
+      }),
+    ),
+  )
+  .add(
     HttpApiEndpoint.get("workers.enrollmentPage", "/auth/worker", {
       success: Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/html" })),
     }).annotateMerge(

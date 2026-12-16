@@ -174,6 +174,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
     string,
     {
       date: string
+      sessions: Set<string>
       steps: number
       tokens: Tokens
       cost: number
@@ -186,6 +187,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
     const date = dateKey(time)
     const current = daily.get(date) ?? {
       date,
+      sessions: new Set<string>(),
       steps: 0,
       tokens: emptyTokens(),
       cost: 0,
@@ -231,8 +233,11 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
           Effect.tap((rows) =>
             Effect.sync(() => {
               rows.forEach((row) => {
-                if (row.parentID === null) sessions.add(row.sessionID)
-                else subagents.add(row.sessionID)
+                const point = bucket(row.timeCreated)
+                if (row.parentID === null) {
+                  sessions.add(row.sessionID)
+                  point?.sessions.add(row.sessionID)
+                } else subagents.add(row.sessionID)
                 if (row.type === "user") {
                   if (row.parentID === null) totals.prompts++
                   return
@@ -247,7 +252,6 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
                   Object.values(tokens.cache).reduce((a, b) => a + b, tokens.input + tokens.output + tokens.reasoning) >
                     0
                 if (accounted) cover(totals.costCoverage, row.costStatus)
-                const point = bucket(row.timeCreated)
                 if (point) {
                   point.steps++
                   addTokens(point.tokens, tokens)
@@ -469,6 +473,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
       if (!daily.has(date))
         daily.set(date, {
           date,
+          sessions: new Set<string>(),
           steps: 0,
           tokens: emptyTokens(),
           cost: 0,
@@ -521,6 +526,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
             .sort((a, b) => a.date.localeCompare(b.date))
             .map((point) => ({
               date: point.date,
+              sessions: point.sessions.size,
               steps: point.steps,
               tokens: point.tokens,
               cost: Money.USD.make(point.cost),

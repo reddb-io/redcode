@@ -30,6 +30,22 @@ async function settled(service: MemoryCaptures, id: string) {
 }
 
 describe("memory diagnostic captures", () => {
+  test("creates a downloadable Bun heap snapshot and removes the artifact", async () => {
+    const service = await setup()
+    const started = await service.start({ kind: "heap", target: { kind: "server" } })
+    const completed = await settled(service, started.id)
+    expect(completed.state).toBe("completed")
+    expect(completed.filename).toBe(`${started.id}.heapsnapshot`)
+    const { file } = service.download(started.id)
+    expect(completed.size).toBeGreaterThan(0)
+    expect(completed.size).toBe(Bun.file(file).size)
+    await service.delete(started.id)
+    expect(await Bun.file(file).exists()).toBe(false)
+    const reopened = await createMemoryCaptures(roots.at(-1)!)
+    services.push(reopened)
+    expect(await reopened.list()).toEqual([])
+  })
+
   test("persists a bounded process sample bundle and removes it", async () => {
     const service = await setup()
     const started = await service.start({

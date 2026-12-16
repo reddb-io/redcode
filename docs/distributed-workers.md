@@ -6,6 +6,65 @@ The desktop's **Agents → Servers & workers** panel and `redcode workers` coord
 
 Each worker arbitrates its own checkout reservations, including requests from different coordinators and registries. Workers keep independent databases; do not share SQLite files between hosts. A worker database is the authority for that worker, rather than a shared Session execution cluster.
 
+## Task Planner
+
+In Rune or GPUI, open **Agents → Servers & workers → Task Planner** on the coordinator.
+Use an updated Redcode server on each machine. This workflow requires direct access to the
+coordinator and worker services. Console-scoped connections cannot start plans.
+
+1. Register two to eight workers with one checkout each. Fetch the same starting commit on every
+   worker. The paths may differ. Choose a clean coordinator checkout on a named branch.
+2. Enter a goal, worker IDs, the absolute checkout path **on the coordinator**, a check and a planner.
+   Choose `git` for a whitespace check or `bun test`, `cargo test`, or `npm test` to also run tests.
+   Only run tests on trusted projects. They execute project code with the coordinator's permissions
+   in a new worktree, without an automatic dependency install.
+   In **Planner**, use `default` for the coordinator's text model, a saved `provider/model`
+   selection for a specific model or `rules` for offline planning. Each worker continues to
+   use its own execution model. A model that requires tool calls cannot provide a plain text plan.
+3. Select **Preview plan**. Check the strategy, specialties, assignments, dependencies, branch and base. Cancel and
+   create a new draft if the split needs adjustment. **Run plan** dispatches the first wave.
+4. Follow individual tasks in the plan and use the existing batch controls and Inbox for worker
+   requests. Closing either client leaves the coordinator running. Reopen the plan to see progress.
+5. In **Agent Review**, inspect the combined diff, worker reports and checks. **Apply reviewed
+   commit** requests a second confirmation and fast-forwards only the original clean branch at
+   the expected base. The operation does not push.
+
+For example, ask the planner to implement a numeric clamp function, cover its edge cases
+independently and document it once the implementation and tests are integrated. Each wave has
+at most one task per selected worker. The initial model proposal allows six waves and 24 tasks.
+Every wave depends on the preceding wave. The server generates identifiers and validates ownership,
+ordering and limits. An invalid proposal gets one retry, then stops without dispatch.
+
+Previewing with a model sends the goal, check name, a limited list of tracked project paths at
+the pinned commit and selected worker IDs, tags and connection status to the chosen provider.
+Subsequent requests include excerpts from worker reports. The project map excludes source bodies.
+Keep confidential material out of prompts, tags and reports. Planning and execution may incur
+separate provider charges.
+
+After a successful wave, the planner may reassign upcoming work among the approved workers.
+It cannot change the approved instructions, dependencies, tools or verification command.
+The decision appears in the plan. If reassignment fails, the original assignments stand.
+When verification fails, **Plan a correction** requests one additional wave for review if
+the plan has room. Confirm the new draft before any additional worker runs.
+
+For deterministic planning, select `rules` and enter
+`Implement add(a, b) || Write tests for add(a, b) -> Document the tested behavior`.
+Use spaces around `||` for parallel work and `->` for dependencies. Newlines and semicolons
+also separate independent tasks. API clients that omit `planner` retain this behavior.
+
+Each task requests one CPU and 128 MiB of available memory through the existing admission queue.
+These are scheduling estimates. Each worker creates a detached worktree, applies the preceding
+waves' changes and verifies the resulting Git tree before dispatch. The coordinator collects
+tracked and non-ignored new files as Git patches, with an 8 MiB transfer limit per patch.
+It merges each wave in a private worktree. Original worker checkouts stay untouched.
+
+Conflicts pause the plan. **Prefer earlier edits** and **Prefer incoming edits** apply Git's
+conflicting-hunk preference across the wave. Structural conflicts may require a revised plan.
+Review the resulting diff even after conflicts are resolved. Failed checks block application.
+Use **Retry checks** after fixing the environment. If the coordinator stopped during verification,
+use **Resume checks**. A failed worker, a changed checkout or a missing base requires investigation
+before starting a new plan. Interrupted or changed worktrees may be retained for recovery.
+
 ## Invite a worker from Desktop
 
 In **Agents → Servers & workers → Invite worker**, choose a new worker name, optional capability tags

@@ -43,6 +43,13 @@ function stopProfile(session: InspectorSession) {
 }
 
 async function heapSnapshot(file: string, signal: AbortSignal) {
+  // Bun's inspector supports CPU profiles but does not implement HeapProfiler.
+  // Produce the same DevTools format without building a second large JS string.
+  if (typeof Bun !== "undefined" && typeof Bun.generateHeapSnapshot === "function") {
+    const bytes = new Uint8Array(Bun.generateHeapSnapshot("v8", "arraybuffer"))
+    await writeFile(file, bytes, { mode: 0o600, signal })
+    return
+  }
   const session = new InspectorSession()
   const output = createWriteStream(file, { mode: 0o600 })
   session.connect()
@@ -188,14 +195,17 @@ export async function createMemoryCaptures(root: string) {
   const timer = setInterval(() => void prune(), 60_000)
   timer.unref?.()
 
-  const run = async (capture: MutableCapture, input: Memory.CaptureStart, controller: AbortController) => {
-    capture.state = "running"
-    capture.startedAt = Date.now()
-    await save(capture)
+  const run = async (started: MutableCapture, input: Memory.CaptureStart, controller: AbortController) => {
+    started.state = "running"
+    started.startedAt = Date.now()
+    // Keep the published entry running until the final manifest is on disk.
+    // Otherwise an immediate delete can race the rename and resurrect the record.
+    const capture = { ...started }
     const extension = input.kind === "heap" ? "heapsnapshot" : input.kind === "cpu" ? "cpuprofile" : "json"
     const filename = `${capture.id}.${extension}`
     const file = path.join(directory, filename)
     try {
+      await save(started)
       if (input.kind === "heap") {
         if (input.target.kind !== "server") throw new Error("Heap snapshots are available only for the Redcode runtime")
         if (controller.signal.aborted) throw new CaptureCancelled()
@@ -207,6 +217,7 @@ export async function createMemoryCaptures(root: string) {
         await processSamples(file, input.target, input.durationMs ?? DEFAULT_DURATION, controller.signal)
       }
       const info = await stat(file)
+      if (controller.signal.aborted) throw new CaptureCancelled()
       capture.state = "completed"
       capture.completedAt = Date.now()
       capture.filename = filename
@@ -218,8 +229,9 @@ export async function createMemoryCaptures(root: string) {
       if (capture.state === "failed")
         capture.error = error instanceof Error ? error.message.slice(0, 2_048) : String(error)
     } finally {
-      running.delete(capture.id)
       await save(capture)
+      captures.set(capture.id, capture)
+      running.delete(capture.id)
     }
   }
 
@@ -242,8 +254,8 @@ export async function createMemoryCaptures(root: string) {
         createdAt,
         expiresAt: createdAt + retention,
       }
-      captures.set(capture.id, capture)
       await save(capture)
+      captures.set(capture.id, capture)
       const controller = new AbortController()
       running.set(capture.id, controller)
       void run(capture, input, controller)

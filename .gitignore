@@ -44,3 +44,5 @@ logs/
 tsconfig.tsbuildinfo
 .red/tmp/
 .red/state/
+/vendor/opencode-rune/
+/vendor/.rune-sync-*/

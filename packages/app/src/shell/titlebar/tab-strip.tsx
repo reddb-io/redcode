@@ -1,4 +1,7 @@
-import { createEffect, createMemo, createResource, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js"
+import { Portal } from "solid-js/web"
+import { makeEventListener } from "@solid-primitives/event-listener"
+import { usePlatform } from "@/runtime/platform/platform"
 import { createStore } from "solid-js/store"
 import { DragDropProvider, PointerSensor } from "@dnd-kit/solid"
 import { isSortable, useSortable } from "@dnd-kit/solid/sortable"
@@ -16,7 +19,7 @@ import { useTabs } from "@/shell/tabs/tabs"
 import { createTabComposerState } from "@/composer/persistence"
 import { base64Encode } from "@opencode/util/encode"
 import { showToast } from "@/shell/notifications/toast"
-import { adjacentTabKey, indexVisibleTabs, mergeVisibleTabOrder } from "./tab-order"
+import { adjacentTabKey, createRecentTabs, indexVisibleTabs, mergeVisibleTabOrder } from "./tab-order"
 import type { SessionInfo } from "@opencode/client/promise"
 
 function SessionTabSlot(props: {
@@ -270,23 +273,73 @@ export function TitlebarTabStrip(props: {
     }),
   )
   const visibleTabIds = () => order().keys
+  const desktop = usePlatform().platform === "desktop"
+  const tabs = useTabs()
+  const recent = createRecentTabs()
+  const current = createMemo(() => (props.currentTab ? tabKey(props.currentTab) : undefined))
+  const [preview, setPreview] = createSignal<ReturnType<typeof recent.step>>()
+
+  function cancel() {
+    recent.cancel()
+    setPreview(undefined)
+  }
+
+  if (desktop) {
+    createEffect(() => {
+      recent.visit(current(), props.tabs.map(tabKey))
+      cancel()
+    })
+    makeEventListener(window, "blur", cancel)
+    makeEventListener(window, "pointerdown", cancel, { capture: true })
+    makeEventListener(window, "keydown", (event) => {
+      if (!preview() || event.key !== "Escape") return
+      event.preventDefault()
+      event.stopPropagation()
+      cancel()
+    }, { capture: true })
+    makeEventListener(window, "keyup", (event) => {
+      if (!preview() || event.key !== "Control" || event.ctrlKey) return
+      const key = recent.finish(current(), visibleTabIds())
+      setPreview(undefined)
+      const tab = props.tabs.find((item) => tabKey(item) === key)
+      if (tab) props.onNavigate(tab)
+    })
+  }
+
+  function step(delta: -1 | 1, event?: KeyboardEvent) {
+    const key = current()
+    if (!key || !event?.ctrlKey || event.key !== "Tab" || !desktop) {
+      cancel()
+      selectAdjacentTab(delta)
+      return
+    }
+    setPreview(recent.step(key, visibleTabIds(), delta))
+  }
+
+  function title(key: string) {
+    const tab = props.tabs.find((item) => tabKey(item) === key)
+    if (tab?.type === "draft") return `Draft · ${tab.directory}`
+    if (!tab) return ""
+    const session = global.serverCtx(tab.server)?.data.session.get(tab.sessionId)
+    return session?.title || tabs.info[key]?.title || tab.sessionId
+  }
 
   command.register("titlebar-tab-cycle", () => [
     {
       id: `tab.prev`,
       category: "tab",
       title: "",
-      keybind: `mod+option+ArrowLeft,ctrl+shift+tab`,
+      keybind: desktop ? "mod+option+ArrowLeft,ctrl+shift+tab" : "mod+option+ArrowLeft",
       hidden: true,
-      onSelect: () => selectAdjacentTab(-1),
+      onSelect: (_, __, event) => step(-1, event),
     },
     {
       id: `tab.next`,
       category: "tab",
       title: "",
-      keybind: `mod+option+ArrowRight,ctrl+tab`,
+      keybind: desktop ? "mod+option+ArrowRight,ctrl+tab" : "mod+option+ArrowRight",
       hidden: true,
-      onSelect: () => selectAdjacentTab(1),
+      onSelect: (_, __, event) => step(1, event),
     },
   ])
 
@@ -424,6 +477,21 @@ export function TitlebarTabStrip(props: {
           </div>
         </DragDropProvider>
       </div>
+      <Show when={preview()}>
+        {(item) => (
+          <Portal>
+            <div
+              role="status"
+              aria-live="polite"
+              class="pointer-events-none fixed top-12 left-1/2 z-50 flex max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-lg bg-v2-background-bg-deep px-4 py-2 text-[13px] leading-4 text-v2-text-text-base shadow-lg"
+            >
+              <span class="shrink-0 tabular-nums text-v2-text-text-faint">{item().number} / {item().total}</span>
+              <span class="truncate">{title(item().key)}</span>
+              <kbd class="shrink-0 text-v2-text-text-faint">Esc</kbd>
+            </div>
+          </Portal>
+        )}
+      </Show>
       <Show when={!vertical()}>
         <div
           data-slot="titlebar-tabs-fade-left"

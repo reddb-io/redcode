@@ -1,3 +1,6 @@
+#[path = "monitor.rs"]
+mod monitor;
+pub use monitor::{CountPlacement, LegendOverflow, MonitorOptions, MonitorView};
 pub use super::plot::ChartCurve;
 use super::plot::{Marks, Range, Trace, axis, drawing, empty};
 use super::{VizPinnedPoint, VizSyncAction, VizSyncStore};
@@ -154,7 +157,7 @@ impl RenderOnce for Sparkline {
                     })
                     .collect();
                 Marks::Traces {
-                    traces: vec![Trace { color, points }],
+                    traces: vec![Trace { color, points, shape: None, dashed: false }],
                     curve: self.curve,
                     area_baseline: matches!(self.variant, SparklineVariant::Area)
                         .then(|| range.fraction(0.)),
@@ -190,7 +193,11 @@ fn time_value_at(points: &[TimeSeriesPoint], timestamp: i64) -> Option<f64> {
 }
 
 /// A named series whose samples share the plot axes with the other datasets.
+#[derive(Clone)]
 pub struct TimeSeriesDataset {
+    icon: Option<crate::IconName>,
+    shape: Option<ChartCurve>,
+    dashed: bool,
     label: SharedString,
     points: Rc<Vec<TimeSeriesPoint>>,
     series: Option<SeriesRole>,
@@ -208,7 +215,28 @@ impl TimeSeriesDataset {
             label: label.into(),
             points: Rc::new(points),
             series: None,
+            icon: None,
+            shape: None,
+            dashed: false,
         }
+    }
+
+    /// Show an icon instead of the series name in compact monitors.
+    pub fn icon(mut self, icon: crate::IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Overrides interpolation for this series.
+    pub fn shape(mut self, shape: ChartCurve) -> Self {
+        self.shape = Some(shape);
+        self
+    }
+
+    /// Draw a dashed stroke independently of interpolation.
+    pub fn dashed(mut self, dashed: bool) -> Self {
+        self.dashed = dashed;
+        self
     }
 
     fn pin_detail(&self, pin: &VizPinnedPoint, current: i64) -> Option<String> {
@@ -245,6 +273,7 @@ type SelectTime = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 /// A native chart for one or more named numeric series over time.
 #[derive(IntoElement)]
 pub struct TimeSeries {
+    monitor: Option<MonitorOptions>,
     appearance: Appearance,
     id: ElementId,
     label: SharedString,
@@ -273,6 +302,7 @@ impl TimeSeries {
             id: id.into(),
             label: label.into(),
             datasets: datasets.into_iter().collect(),
+            monitor: None,
             size: ChartSize::Medium,
             height: None,
             fill_height: false,
@@ -349,6 +379,12 @@ impl TimeSeries {
 }
 
 impl TimeSeries {
+    fn cursor_state(&self, window: &mut Window, cx: &mut App) -> Entity<(gpui_kit::FocusHandle, Option<i64>)> {
+        window.use_keyed_state((self.id.clone(), "time-cursor"), cx, |_, cx| {
+            (cx.focus_handle().tab_index(0).tab_stop(true), None::<i64>)
+        })
+    }
+
     fn sample_cursor(
         &self,
         a: &Appearance,
@@ -356,6 +392,7 @@ impl TimeSeries {
         end: i64,
         window: &mut Window,
         cx: &mut App,
+        cursor_state: Option<Entity<(gpui_kit::FocusHandle, Option<i64>)>>,
     ) -> Option<(AnyElement, SharedString)> {
         let select = self.on_select.clone();
         if !self.interactive && select.is_none() && self.store.is_none() {
@@ -368,9 +405,7 @@ impl TimeSeries {
             .collect();
         times.sort_unstable();
         times.dedup();
-        let state = window.use_keyed_state((self.id.clone(), "time-cursor"), cx, |_, cx| {
-            (cx.focus_handle().tab_index(0).tab_stop(true), None::<i64>)
-        });
+        let state = cursor_state.unwrap_or_else(|| self.cursor_state(window, cx));
         let (focus, local) = state.read(cx).clone();
         let cursor = shared_cursor(self.store.as_ref(), local, cx);
         let index = cursor_index(&times, cursor);
@@ -398,8 +433,13 @@ impl TimeSeries {
 
         let times = Rc::new(times);
         let last_index = times.len() - 1;
+        let live = self.monitor.is_some() && self.store.is_none();
+        let follow = state.clone();
+        let leave = state.clone();
+        let hover_times = times.clone();
         let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let measure = bounds.clone();
+        let hover_bounds = bounds.clone();
         let keys = times.clone();
         // Pointer and keyboard activation must share the same pin and callback.
         let activate: SelectTime = {
@@ -487,7 +527,7 @@ impl TimeSeries {
                     )
                 })
                 .when(
-                    crosshair || (link.is_none() && focus.is_focused(window)),
+                    crosshair || (live && local.is_some()) || (link.is_none() && focus.is_focused(window)),
                     |el| {
                         el.child(
                             div()
@@ -504,6 +544,22 @@ impl TimeSeries {
                 .test_support()
                 .track_focus(&focus)
                 .focus_visible(move |style| style.border_1().border_color(ring))
+                .when(live, |el| el
+                    .on_hover(move |over, window, cx| {
+                        if !*over {
+                            leave.update(cx, |state, _| state.1 = None);
+                            window.refresh();
+                        }
+                    })
+                    .on_mouse_move(move |event, window, cx| {
+                        if let Some(x) = plot_timestamp(hover_bounds.get(), event.position.x, start, end) {
+                            let t = hover_times[nearest_timestamp(&hover_times, x.round() as i64)];
+                            if follow.read(cx).1 != Some(t) {
+                                follow.update(cx, |state, _| state.1 = Some(t));
+                                window.refresh();
+                            }
+                        }
+                    }))
                 .when_some(link.clone(), |el, store| {
                     let leave_store = store.clone();
                     let leave_source = source.clone();
@@ -598,6 +654,12 @@ impl TimeSeries {
                     let index = cursor_index(&keys, cursor);
                     let last = keys.len() - 1;
                     let next = match event.keystroke.key.as_str() {
+                        "escape" if live => {
+                            state.update(cx, |state, _| state.1 = None);
+                            window.refresh();
+                            cx.stop_propagation();
+                            return;
+                        }
                         "escape" if key_link.is_some() => {
                             drag_escape.update(cx, |pos, _| *pos = None);
                             window.refresh();
@@ -643,6 +705,9 @@ impl TimeSeries {
 
 impl RenderOnce for TimeSeries {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(options) = self.monitor.take() {
+            return self.render_monitor(options, window, cx);
+        }
         let sync = self.store.as_ref().map(|store| store.read(cx).snapshot());
         let viewport = sync.and_then(|state| state.brush_range);
         if let Some(state) = sync.filter(|state| state.brush_range.is_some()) {
@@ -713,13 +778,15 @@ impl RenderOnce for TimeSeries {
                     .child(a.text(TextRole::Caption).child(dataset.label.clone()))
             }),
         );
-        let (interaction, reading) = self.sample_cursor(a, start, end, window, cx).unzip();
+        let (interaction, reading) = self.sample_cursor(a, start, end, window, cx, None).unzip();
         let traces = self
             .datasets
             .into_iter()
             .enumerate()
             .map(|(index, dataset)| Trace {
                 color: color(index, dataset.series),
+                shape: dataset.shape,
+                dashed: dataset.dashed,
                 points: dataset
                     .points
                     .iter()

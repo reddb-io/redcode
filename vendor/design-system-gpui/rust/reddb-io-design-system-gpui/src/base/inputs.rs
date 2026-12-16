@@ -70,7 +70,7 @@ impl RenderOnce for Input {
             .px(inset)
             .py_0()
             .font_family(a.sans_family())
-            .text_size(a.text_size(TextRole::Body))
+            .text_size(a.text_size(a.field_role()))
             .bg(a.palette().canvas.gpui())
             .border_color(border.gpui())
             .rounded(a.radius());
@@ -184,9 +184,15 @@ pub struct Form {
 }
 
 impl Form {
+    /// Build fields under the form context even when the parent is a sidebar.
+    pub fn fields<E: IntoElement>(self, build: impl FnOnce(&Appearance) -> E) -> Self {
+        let fields = build(&self.appearance);
+        self.child(fields)
+    }
+
     pub fn new(appearance: &Appearance) -> Self {
         Self {
-            appearance: appearance.clone(),
+            appearance: appearance.form_controls(),
             id: None,
             edit_mode: None,
             editing: false,
@@ -346,13 +352,13 @@ impl RenderOnce for Form {
             if self.editing {
                 let mut cancel = Button::new(a, (base_id.clone(), "cancel"), "Cancel")
                     .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Sm);
+                    .size(ControlSize::Md);
                 if let Some(handler) = self.on_cancel {
                     cancel = cancel.on_click(move |ev, win, cx| handler(ev, win, cx));
                 }
                 let mut save = Button::new(a, (base_id, "save"), "Save changes")
                     .variant(ButtonVariant::Primary)
-                    .size(ControlSize::Sm);
+                    .size(ControlSize::Md);
                 if let Some(handler) = self.on_save {
                     save = save.on_click(move |ev, win, cx| handler(ev, win, cx));
                 }
@@ -361,7 +367,7 @@ impl RenderOnce for Form {
                 let mut edit = Button::new(a, (base_id, "edit"), "Edit")
                     .icon(Icon::default().path("reddb/icons/pencil.svg"))
                     .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm);
+                    .size(ControlSize::Md);
                 if let Some(handler) = self.on_edit {
                     edit = edit.on_click(move |ev, win, cx| handler(ev, win, cx));
                 }

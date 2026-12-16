@@ -24,9 +24,9 @@ use crate::icons::{
     icon_button_with_count,
 };
 use crate::state::{
-    AgentsView, ConnectionState, InspectorTab, Page, SettingsSection, SidebarMode,
+    ConnectionState, InspectorTab, Page, SettingsSection, SidebarMode,
     compute_context_percent, directory_basename, format_relative_age, monogram,
-    online_worker_count, session_display_title, summarize_todos, truncate_chars, visible_session_tabs,
+    session_display_title, summarize_todos, truncate_chars, visible_session_tabs,
 };
 use crate::timeline_view::{canonical_entry_matches, render_canonical_timeline_entry};
 use std::sync::Arc;
@@ -55,7 +55,12 @@ impl Render for RedcodeDesktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let perf_t0 = live_perf::is_enabled().then(std::time::Instant::now);
         self.track_window_bounds(window);
+        if self.browser_tabs.current().is_some() && self.browser_origin != self.page {
+            self.browser_tabs.leave();
+            self.notify_titlebar(cx);
+        }
         let a = self.skin.clone();
+        self.sync_tool_watch(window, cx);
         let palette_actions = if self.palette_open {
             self.build_palette_actions(cx)
         } else {
@@ -110,15 +115,32 @@ impl Render for RedcodeDesktop {
                 app.reopen_closed_tab(window, cx);
             }))
             .on_action(cx.listener(|app, _: &CloseActiveTab, window, cx| {
+                if let Some(id) = app.browser_tabs.current() {
+                    app.browser_tabs.close(id);
+                    app.notify_titlebar(cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some(sid) = app.selected_session_id.clone() {
                     app.close_tab(&sid, window, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &NextTab, window, cx| {
-                app.cycle_tab(1, window, cx);
+                app.preview_recent_tab(1, window, cx);
             }))
             .on_action(cx.listener(|app, _: &PrevTab, window, cx| {
-                app.cycle_tab(-1, window, cx);
+                app.preview_recent_tab(-1, window, cx);
+            }))
+            .on_modifiers_changed(cx.listener(|app, event: &ModifiersChangedEvent, window, cx| {
+                if !event.modifiers.control {
+                    app.finish_recent_tab(window, cx);
+                }
+            }))
+            .capture_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && app.tab_memory.recent.cancel() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
             }))
             .on_action(cx.listener(|app, _: &NavigateBack, window, cx| {
                 app.navigate_back(window, cx);
@@ -366,6 +388,18 @@ impl Render for RedcodeDesktop {
             .when(self.context_menu.is_some(), |root| {
                 root.child(self.render_context_menu_overlay(&a, cx))
             })
+            .when_some(self.tab_memory.recent.preview(), |root, (id, index, count)| {
+                let title = self.sessions.iter().find(|s| s.id == id)
+                    .map(session_display_title).unwrap_or_default();
+                root.child(
+                    div().absolute().top(px(48.)).left_0().w_full().flex().justify_center()
+                        .child(div().max_w(relative(0.9)).overflow_hidden()
+                            .rounded(a.panel_radius()).bg(a.palette().raised.gpui())
+                            .border_1().border_color(a.palette().border.gpui())
+                            .px(a.spatial().gap_md()).py(a.spatial().gap_sm())
+                            .child(Text::new(&a, format!("{index} / {count}   {title}   ·   Esc"))))
+                )
+            })
             .when(!self.toast_queue.is_empty(), |root| {
                 root.child(self.render_toast_overlay(&a, cx))
             });
@@ -410,13 +444,47 @@ impl RedcodeDesktop {
             .gap(px(2.))
             .overflow_hidden();
 
+        let browsers = self.browser_tabs.ids().collect::<Vec<_>>();
+        if let Some(&last) = browsers.last() {
+            let id = if browsers.contains(&self.browser_last) { self.browser_last } else { last };
+            let selected = self.browser_tabs.current() == Some(id);
+            let name = if browsers.len() == 1 { "Browser".to_string() } else { format!("Browser {id}") };
+            tab_strip = tab_strip.child(
+                Button::new(a, "workspace-browser", name)
+                    .size(ControlSize::Sm)
+                    .variant(if selected { ButtonVariant::Secondary } else { ButtonVariant::Ghost })
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.browser_tabs.select(id);
+                        app.browser_origin = app.page;
+                        app.notify_titlebar(cx);
+                        cx.notify();
+                    })),
+            );
+            if browsers.len() > 1 {
+                let next = browsers[(browsers.iter().position(|n| *n==id).unwrap()+1) % browsers.len()];
+                tab_strip = tab_strip.child(icon_button(a, "workspace-next", RcIcon::ChevronRight,
+                    "Next browser tab", false, false, cx.listener(move |app, _, _, cx| {
+                        app.browser_last = next;
+                        app.browser_origin = app.page;
+                        app.browser_tabs.select(next);
+                        app.notify_titlebar(cx);
+                        cx.notify();
+                    })));
+            }
+            tab_strip = tab_strip.child(icon_button(a, "workspace-close", RcIcon::Close,
+                "Close browser tab", false, false, cx.listener(move |app, _, _, cx| {
+                    app.browser_tabs.close(id);
+                    app.notify_titlebar(cx);
+                    cx.notify();
+                })));
+        }
         for (idx, session) in visible_session_tabs(&self.open_tabs, &self.sessions)
             .into_iter()
             .enumerate()
         {
             let id = &session.id;
             let active =
-                self.page == Page::Threads && self.selected_session_id.as_deref() == Some(id.as_str());
+                self.browser_tabs.current().is_none() && self.page == Page::Threads && self.selected_session_id.as_deref() == Some(id.as_str());
             let busy = self.active_sessions.contains(id)
                 || (self.selected_session_id.as_deref() == Some(id.as_str())
                     && self.active_session.sending);
@@ -585,6 +653,8 @@ impl RedcodeDesktop {
         let weak_closed = cx.entity().downgrade();
 
         tab_strip = tab_strip
+            .child(icon_button(a, "tb-new-browser", RcIcon::Globe, "New browser tab", false, false,
+                cx.listener(|app, _, _, cx| app.new_browser_tab(None,cx))))
             .child(icon_button(
                 a,
                 "tb-new-session",
@@ -786,43 +856,44 @@ impl RedcodeDesktop {
     }
 
     fn render_primary_rail(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        const HOME: usize = 0;
-        const SERVER: usize = 1;
-        const AGENTS: usize = 2;
-        const SETTINGS: usize = 3;
-        const HELP: usize = 4;
+        use crate::desktop_navigation::{AGENTS, HELP, HOME, LABELS, SERVER, SETTINGS, SUPPORT_URL};
         let selected = match self.page {
-            Page::Home | Page::Threads | Page::NewSession => HOME,
-            Page::Workers => SERVER,
-            Page::Harnesses => AGENTS,
-            Page::Connection => match self.settings_section {
-                SettingsSection::Shortcuts | SettingsSection::About => HELP,
+            _ if self.browser_tabs.current().is_some() => None,
+            Page::Home => Some(HOME),
+            Page::Threads | Page::NewSession => None,
+            Page::Workers | Page::Harnesses => Some(AGENTS),
+            Page::Connection => Some(match self.settings_section {
+                SettingsSection::Servers => SERVER,
                 _ => SETTINGS,
-            },
+            }),
         };
-        let destination = |id, label: &'static str, icon: RcIcon, count: usize, detail: &str| {
-            let item = SidebarRailItem::new(id, label, icon.render(a.spatial().icon_size_lg()));
+        let destination = |id: usize, icon: RcIcon, count: usize, detail: &str| {
+            let item = SidebarRailItem::new(id, LABELS[id], icon.render(a.spatial().icon_size_lg()));
             if count == 0 { item } else { item.badge(count, format!("{count} {detail}")) }
         };
         let pending = self.active_session.permissions.len() + self.active_session.forms.len();
-        let online = self.workers.as_ref().map_or(0, online_worker_count);
         let items = vec![
-            destination(HOME, "Home", RcIcon::Home, pending, "pending requests"),
-            destination(SERVER, "Server", RcIcon::Server, online, "online workers"),
-            destination(AGENTS, "Agents", RcIcon::Activity, self.active_sessions.len(), "running agents"),
-            destination(SETTINGS, "Settings", RcIcon::Settings, 0, ""),
-            destination(HELP, "Help", RcIcon::Help, 0, ""),
+            destination(HOME, RcIcon::Home, pending, "pending requests"),
+            destination(SERVER, RcIcon::Server, 0, ""),
+            destination(AGENTS, RcIcon::Activity, self.active_sessions.len(), "running agents"),
+            destination(SETTINGS, RcIcon::Settings, 0, ""),
+            destination(HELP, RcIcon::Help, 0, ""),
         ];
         let weak = cx.entity().downgrade();
-        self.primary_rail.render(a, items, Some(selected), move |id, window, cx| {
+        self.primary_rail.render(a, items, selected, move |id, window, cx| {
             let _ = weak.update(cx, |app, cx| {
+                if id == HELP {
+                    cx.open_url(SUPPORT_URL);
+                    return;
+                }
+                if id != HOME {
+                    app.browser_tabs.leave();
+                }
                 match id {
-                    HOME if app.page == Page::Threads => app.open_home_page(window, cx),
-                    HOME if app.selected_session_id.is_some() => app.page = Page::Threads,
-                    HOME => app.open_new_session_draft(window, cx),
+                    HOME => app.open_home_page(window, cx),
                     SERVER => {
-                        app.page = Page::Workers;
-                        app.select_agents_view(AgentsView::Servers, window, cx);
+                        app.page = Page::Connection;
+                        app.select_settings_section(SettingsSection::Servers, window, cx);
                     }
                     AGENTS => {
                         app.page = Page::Harnesses;
@@ -830,14 +901,10 @@ impl RedcodeDesktop {
                     }
                     SETTINGS => {
                         app.page = Page::Connection;
-                        if matches!(app.settings_section, SettingsSection::Shortcuts | SettingsSection::About) {
+                        if app.settings_section == SettingsSection::Servers {
                             app.settings_section = SettingsSection::General;
                         }
                         app.load_settings_section_data(app.settings_section, window, cx);
-                    }
-                    HELP => {
-                        app.page = Page::Connection;
-                        app.select_settings_section(SettingsSection::Shortcuts, window, cx);
                     }
                     _ => return,
                 }
@@ -885,7 +952,17 @@ impl RedcodeDesktop {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let sessions = matches!(self.page, Page::Home | Page::Threads | Page::NewSession);
-        let content = match self.page {
+        let content = if let Some(tab) = self.browser_tabs.surface() {
+            let blocked = self.palette_open || self.settings_modal_open || self.context_menu.is_some();
+            div().size_full().bg(a.palette().canvas.gpui())
+                .child(Text::new(a, "Opening browser…").role(TextRole::Caption))
+                .on_prepaint(move |bounds, window, _| {
+                    if blocked { tab.hide(); return; }
+                    let view = window.viewport_size();
+                    tab.place([bounds.origin.x.into(),bounds.origin.y.into(),bounds.size.width.into(),bounds.size.height.into()],
+                        [view.width.into(),view.height.into()]);
+                }).into_any_element()
+        } else { match self.page {
             Page::Home => self.render_home_dashboard(a, cx),
             Page::NewSession => self.render_new_session_page(a, cx),
             Page::Workers | Page::Harnesses => self.render_agents_hub_page(a, cx),
@@ -1009,7 +1086,7 @@ impl RedcodeDesktop {
                         .into_any_element()
                 }
             }
-        };
+        }};
         let mut frame = self.workspace.frame(a);
         if sessions && self.sidebar_open {
             let weak = cx.entity().downgrade();

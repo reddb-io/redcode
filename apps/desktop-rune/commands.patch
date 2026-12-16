@@ -1,0 +1,19 @@
+diff --git a/apps/desktop/src/shell/commands/mod.rs b/apps/desktop/src/shell/commands/mod.rs
+--- a/apps/desktop/src/shell/commands/mod.rs
++++ b/apps/desktop/src/shell/commands/mod.rs
+@@ -8,6 +8,7 @@
+ //! window commands register in [`register_shell_commands`]. Titles and descriptions are catalog
+ //! keys, read in the current language as the list is made.
+ 
++pub(crate) mod redcode;
+ pub mod order;
+ pub mod type_to_compose;
+ 
+@@ -265,6 +266,7 @@
+ 
+ /// Registers core shell, navigation, tab, zoom, and window commands into `b`.
+ pub fn register_shell_commands(b: &mut KernelBuilder<App>) {
++    redcode::register(b);
+     // `session.new` has no keybind of its own; it runs `tab.new` (`use-session-commands.tsx:446-451`).
+     b.add_command(
+         CommandEntry::<App>::from_key("session.new", opencode_i18n::key!("command.session.new"), order::NEW, |s, tx| s.new_session(tx))

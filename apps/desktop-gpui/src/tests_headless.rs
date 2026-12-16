@@ -21,6 +21,58 @@ use reddb_design_system_gpui::{Appearance, Density, Scheme};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+#[test]
+fn home_survives_session_refresh_and_repeated_navigation() {
+    let (mut app, handle, entity) = open_headless_desktop();
+    app.update_window(handle, |_, window, cx| {
+        entity.update(cx, |desktop, cx| {
+            desktop.detached = true;
+            desktop.goal_dialog_open = false;
+            let id = desktop.sessions[0].id.clone();
+            desktop.open_tabs = vec![id.clone()];
+            desktop.selected_session_id = Some(id.clone());
+            desktop.page = Page::Threads;
+            assert_eq!(desktop.reconcile_session_tabs(), Some(id.clone()));
+            for page in [Page::Threads, Page::Harnesses, Page::Connection] {
+                desktop.page = page;
+                desktop.open_home_page(window, cx);
+                desktop.open_home_page(window, cx);
+                assert_eq!(desktop.page, Page::Home);
+                assert_eq!(desktop.reconcile_session_tabs(), None);
+                assert_eq!(desktop.open_tabs, [id.clone()]);
+                assert_eq!(desktop.selected_session_id.as_ref(), Some(&id));
+                assert_eq!(desktop.window_preferences().selected_session_id, None);
+            }
+            desktop.open_tabs.push(desktop.sessions[1].id.clone());
+            desktop.close_tab(&id, window, cx);
+            assert_eq!(desktop.page, Page::Home);
+            assert_eq!(desktop.selected_session_id, None);
+            assert_eq!(desktop.open_tabs.len(), 1);
+            desktop.open_tabs.clear();
+            desktop.page = Page::NewSession;
+            desktop.open_home_page(window, cx);
+            assert_eq!(desktop.reconcile_session_tabs(), None);
+            assert!(desktop.open_tabs.is_empty());
+            assert_eq!(desktop.page, Page::Home);
+            desktop.page = Page::Threads;
+            desktop.selected_session_id = Some("missing".into());
+            assert_eq!(desktop.reconcile_session_tabs(), None);
+            assert_eq!(desktop.page, Page::Home);
+        });
+        window.resize(size(px(960.), px(680.)));
+        window.render_frame(cx);
+        window.click(("rail-destination", 1usize), cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).settings_section, SettingsSection::Servers);
+        for _ in 0..2 {
+            window.click(("rail-destination", 0usize), cx);
+            window.render_frame(cx);
+            assert_eq!(entity.read(cx).page, Page::Home);
+        }
+    })
+    .expect("render Home after navigation");
+}
+
 pub(crate) fn open_headless_desktop() -> (
     HeadlessAppContext,
     gpui::AnyWindowHandle,
@@ -106,7 +158,14 @@ pub(crate) fn open_headless_desktop() -> (
                 share: None,
                 parent_id: Some("ses_root".into()),
             };
+            assert_eq!(desktop.page, Page::Home);
+            assert!(desktop.open_tabs.is_empty());
             desktop.sessions = vec![parent, child];
+            assert_eq!(desktop.reconcile_session_tabs(), None);
+            assert_eq!(desktop.page, Page::Home);
+            assert!(desktop.open_tabs.is_empty());
+            // The remaining fixtures exercise an explicitly opened conversation.
+            desktop.page = Page::Threads;
             desktop.open_tabs = vec!["ses_root".into()];
             desktop.selected_session_id = Some("ses_root".into());
             desktop.active_session.messages = vec![

@@ -8,16 +8,20 @@ const idle = { state: "ready", queued: 0, requests: 0, activeTasks: 0, waitingOn
 test("the command center prioritizes waiting families and counts work below a ready coordinator", () => {
   const rows = runForest([
     { ...idle, id: "other" },
-    { ...idle, id: "worker", parent: "coordinator", state: "waiting", requests: 2 },
+    { ...idle, id: "worker", parent: "coordinator", state: "waiting", requests: 2, decision: "permission" },
     { ...idle, id: "independent", state: "running" },
     { ...idle, id: "coordinator", parent: "parent" },
     { ...idle, id: "parent", parent: "session:local" },
-    { ...idle, id: "second", parent: "parent", activeTasks: 2, waitingOnTask: true },
+    { ...idle, id: "second", parent: "parent", activeTasks: 2, waitingOnTask: true, requests: 1, decision: "question" },
   ])
   expect(rows.map((row) => row.runID)).toEqual(["parent", "coordinator", "worker", "second", "independent", "other"])
   expect(rows[0]).toMatchObject({ parentSessionID: "local", depth: 0, activeDescendants: 2, working: false })
   expect(rows[1]).toMatchObject({ parentRunID: "parent", depth: 1, activeDescendants: 1 })
   expect(rows[2]).toMatchObject({ parentRunID: "coordinator", depth: 2, requests: 2 })
+  expect(rows[0]?.descendantDecision).toBe("permission")
+  expect(rows[1]?.descendantDecision).toBe("permission")
+  expect(rows[0]?.decision).toBeUndefined()
+  expect(rows[3]?.waitingOnTask).toBeTrue()
 })
 
 test("missing parents and cycles keep each run reachable once", () => {
@@ -53,7 +57,10 @@ test("list data excludes task output and counts only queued prompts and awaited 
     )
   }
   const runs = ["a", "b", "c"].map((id) => ({ id, state: "ready" })) as Harness.Run[]
-  const result = overview(runs, (id) => (id === "a" ? 1 : 0))
+  const result = overview(runs, (id) => (id === "a" ? [{ kind: "question" }] : []))
+  expect(result.activity[0]?.decision).toBe("question")
+  expect(result.activity[0]?.waitingOnTask).toBeUndefined()
+  expect(result.activity[2]?.waitingOnTask).toBeTrue()
   expect(result.runs.map((r) => r.queued)).toEqual([1, 0, 0])
   expect(result.activity.map((r) => [r.runID, r.activeTasks, r.working, r.requests])).toEqual([
     ["a", 1, false, 1],

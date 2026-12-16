@@ -396,7 +396,9 @@ antigo antes de gravar os novos dados.
 
 Use app::SettingsOverview with keyed sections and app::SettingsSection for the disclosure, count and actions. Store closed keys in the owner and use SettingsOverview::toggle_sections for filtered views. Pass a persistent data::DataTable and per-column SummaryPriority values to data::SummaryTable::new. Call resize with measured content width before rendering. Use Always for identity, Medium for status and Wide for secondary details.
 
-Compose app::SidebarDock around app::FilterPanel and the workspace. Retain the last expanded width, focus handle and selected item in the view. Supply the search element and footer separately. Use CategoryFilter::interactive with empty checked values for unrestricted groups and InspectorPanel for selected details. Use ToggleOption::icon with a readable label for view choices.
+Compose app::SidebarDock around app::FilterPanel and the workspace. Retain the last expanded width, focus handle and selected item in the view. Use FilterPanel::with_controls to build the search field and categories under the local caption role. FilterPanel::search accepts the host's InputState. Chain active_filters before navigation to hide the criteria with their panel. Use results for the fixed count and reset. Keep query, selection and URL updates in the owner. See [network_activity](examples/network_activity.rs).
+
+PageHeading::action_with, Form::fields and Drawer::actions_with provide standard controls even under compact parents. TableCell factories receive small controls. DataTable uses body text for records and caption for headings. Pass the same parent Appearance to Toolbar and its commands. Use ButtonVariant for emphasis.  Use CategoryFilter::interactive with empty checked values for unrestricted groups and InspectorPanel for selected details. Use ToggleOption::icon with a readable label for view choices.
 
 ## Barra expansível e preferências rápidas
 
@@ -418,3 +420,54 @@ As preferências usam `Navbar::actions` e `Popover::trigger_icon` alinhado ao fi
 | Configurações e formulários | `SettingsOverview`, `SettingsSection`, `FormEditMode`, `InlineEdit` e `ToggleOption::icon` | Mantenha os valores salvos até Editar e agrupe as ações por seção. |
 
 O exemplo de barra usa uma aplicação local. Os componentes de painel e dados acima exigem os Kits App e Data na sincronização.
+
+## Device filtering and monitoring
+
+With the Application and Data kits in a development delivery, run `cargo run --example network_activity`. Use `cargo test --features test-support --example network_activity` to exercise real GPUI controls in a headless window. The production code bundle excludes examples.
+
+Use `SidebarNavigation::section`, `FilterPanel::navigation` with `FilterPlacement::Below` or `Replace`, and `CategoryFilter::grouped(true)`. The owner controls visibility and selected values. Call `DataTable::set_facet_filter` with an empty vector to remove one restriction. Keep the selected row in the visible result before composing `InspectorPanel`.
+
+`ListingSchema::read_query` and `write_query` operate on the query portion of a URL. Keep the path and fragment in the host. `Listing` uses the same JSON fields as the web codec. Normalize a deserialized listing against the schema before applying it.
+
+The monitor header keeps a single row and pins the title. Use `MonitorOptions::title_icon`, `count_icon` and `TimeSeriesDataset::icon` with bundled `IconName` values. `LegendOverflow::Scroll` lets the legend scroll. `LegendOverflow::Truncate` shortens individual entries. Hover a measurement for its full label and inspect all values through the shared cursor.
+
+Configure `TimeSeries::monitor(MonitorOptions { ..Default::default() })` with `MonitorView::Sparkline`, `Inspector` or `Activity`. Provide counts as a map keyed by epoch milliseconds. `CountPlacement` supports Overlay, Separate, Only and Off. Each `TimeSeriesDataset` accepts `shape(ChartCurve::Step)`, Linear or Smooth, and `dashed(true)`. Give each device its own stable chart id. Use `show_pause`, `show_time` and `show_age` as needed. With an explicit replay clock, advance `now` even while the view is paused. Otherwise the native clock refreshes elapsed seconds.
+
+## Texto de documentação
+
+O `Prose` organiza os blocos. Monte uma frase com `Highlight::paragraph`,
+`highlight` e `plain` para que o texto quebre naturalmente. `variant` e `tone`
+valem para o último trecho destacado. Cada bloco interativo precisa de um
+identificador estável e único.
+
+```rust
+use reddb_design_system_gpui::{
+    base::{Appearance, Blockquote, Callout, Highlight, HighlightVariant, Prose, Tone},
+    gpui::{IntoElement, ParentElement as _},
+};
+
+fn guide(a: &Appearance) -> impl IntoElement {
+    Prose::new(a)
+        .child(Highlight::paragraph(a, "Antes de continuar, ")
+            .highlight("confirme a região").plain("."))
+        .child(Highlight::paragraph(a, "A busca encontrou ")
+            .highlight("São Paulo").variant(HighlightVariant::Mark).plain(" duas vezes."))
+        .child(Callout::new(a, "park", "Procure red-sa-east-oci-01 em red-sa-east.")
+            .tone(Tone::Success).title("Confira o parque"))
+        .child(Blockquote::new(a, "review", "Restauramos a cópia em um ambiente isolado.")
+            .tone(Tone::Info).attribution("Equipe de plataforma · Exemplo"))
+        .child(Callout::new(a, "why", "O original continua disponível durante a comparação.")
+            .collapsible(true).filled(false).title("Por que usar outra cópia?"))
+        .child(Highlight::paragraph(a, "Excluir a cópia ")
+            .highlight("apaga os dados dela").variant(HighlightVariant::Strong)
+            .tone(Tone::Danger).plain("."))
+}
+```
+
+Atribua a fonte com `.attribution(...)` e a URL com `.cite(...)`. Use
+`.title(...)` para traduzir a nota. Os tons `Neutral`, `Success`, `Info`,
+`Warning` e `Danger` correspondem a nota, dica, informação importante, aviso
+e cuidado. Você pode desligar o ícone, a barra ou o fundo individualmente
+com `.icon(false)`, `.rule(false)` ou `.filled(false)`. Deixe avisos essenciais
+visíveis. Para detalhes opcionais, `.collapsible(true)` mantém o estado local.
+Para controlá-lo na aplicação, combine `.open(...)` e `.on_open_change(...)`.

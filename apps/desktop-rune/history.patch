@@ -1,0 +1,128 @@
+diff --git a/apps/desktop/src/session/pages/cold_pack/inspect.rs b/apps/desktop/src/session/pages/cold_pack/inspect.rs
+index a1d9ee7..534e53d 100644
+--- a/apps/desktop/src/session/pages/cold_pack/inspect.rs
++++ b/apps/desktop/src/session/pages/cold_pack/inspect.rs
+@@ -267,7 +267,11 @@ impl<'a> ColdPackInspector<'a> {
+         if self.active_id == Some(sid) {
+             return (TranscriptPackClass::Foreground, 0, None);
+         }
+-        if t.messages.len() <= BG_HEAVY_KEEP_TAIL {
++        #[cfg(not(target_arch = "wasm32"))]
++        let minimum = super::retention::MINIMUM;
++        #[cfg(target_arch = "wasm32")]
++        let minimum = BG_HEAVY_KEEP_TAIL;
++        if t.messages.len() <= minimum {
+             return (TranscriptPackClass::BgIneligible(IneligibleReason::BelowMinMessages), 0, None);
+         }
+         // Never pack a transcript displayed in another window (it may be scrolled up there).
+@@ -295,18 +299,27 @@ impl<'a> ColdPackInspector<'a> {
+         let app = self.app;
+         let pages = Tracked::untracked(&app.pages);
+         let ends = Tracked::untracked(&app.timeline_fx.ends);
+-        let normal_floor = BG_KEEP_TAIL.max(live_min_keep);
++        let tab_idle = pages.cold_pack.borrow().idle.get(sid).copied();
++        #[cfg(not(target_arch = "wasm32"))]
++        let budget = match tab_idle {
++            Some(TabIdle::Cooling { since, .. }) => super::retention::idle_window(now.saturating_duration_since(since).as_secs()).0,
++            _ => BG_KEEP_TAIL,
++        };
++        #[cfg(target_arch = "wasm32")]
++        let budget = BG_KEEP_TAIL;
++        let normal_floor = budget.max(live_min_keep);
+         let Some(mut normal_keep) = background_keep_tail(ends, sid, &t.messages, normal_floor) else {
+             return (TranscriptPackClass::BgIneligible(IneligibleReason::NoAnchor), 0, None);
+         };
+         if let Some(todo_keep) = t.unfinished_todo_keep_tail(normal_keep) {
+             normal_keep = normal_keep.max(todo_keep);
+         }
+-        let normal_pick = (t.messages.len() > normal_keep.saturating_add(BG_MIN_PACK_EXTRA))
++        let extra = if cfg!(target_arch = "wasm32") { BG_MIN_PACK_EXTRA } else { 0 };
++        let normal_pick = (t.messages.len() > normal_keep.saturating_add(extra))
+             .then(|| t.packable_turn_prefix(normal_keep).map(|avail| (avail, normal_keep)))
+             .flatten();
+         let chosen = normal_pick.or_else(|| {
+-            let heavy_floor = BG_HEAVY_KEEP_TAIL.max(live_min_keep);
++            let heavy_floor = BG_HEAVY_KEEP_TAIL.min(budget).max(live_min_keep);
+             let mut heavy_keep = background_keep_tail(ends, sid, &t.messages, heavy_floor)?;
+             if let Some(todo_keep) = t.unfinished_todo_keep_tail(heavy_keep) {
+                 heavy_keep = heavy_keep.max(todo_keep);
+@@ -330,7 +343,6 @@ impl<'a> ColdPackInspector<'a> {
+         if t.has_unsettled_work(0..check_end) {
+             return (TranscriptPackClass::BgIneligible(IneligibleReason::UnsettledWork), keep_tail, None);
+         }
+-        let tab_idle = pages.cold_pack.borrow().idle.get(sid).copied();
+         match tab_idle {
+             Some(TabIdle::Cooling { since, grace_until }) => {
+                 let mut due = since + BG_IDLE;
+diff --git a/apps/desktop/src/session/pages/cold_pack.rs b/apps/desktop/src/session/pages/cold_pack.rs
+index 0e870c5..876acd5 100644
+--- a/apps/desktop/src/session/pages/cold_pack.rs
++++ b/apps/desktop/src/session/pages/cold_pack.rs
+@@ -2,7 +2,7 @@
+ //! transcript chunks (`opencode_kit::model::cold_chunks`).
+ //!
+ //! **Instant tab switching invariant:** Every open tab keeps its hot window (`Transcript::messages`,
+-//! default `BG_KEEP_TAIL = 24` messages, tightening to `BG_HEAVY_KEEP_TAIL = 16` when the packable
++//! default `BG_KEEP_TAIL = 15` messages, tightening to `BG_HEAVY_KEEP_TAIL = 10` when the packable
+ //! complete-turn prefix retains `>= 64 KiB`, always snapped to a `Message::User` turn boundary plus
+ //! the full newest turn, any latest unfinished `todowrite` plan, and any saved scroll-anchor turn)
+ //! **uncompressed in RAM**, so switching between open tabs is `0.00 ms` with zero decompression
+@@ -10,7 +10,7 @@
+ //!
+ //! **Off-UI compression & parked-server cooling:**
+ //! - Both active-server background tabs and **parked-server** transcripts follow the same
+-//!   background policy (`BG_KEEP_TAIL = 24`, tightening to `BG_HEAVY_KEEP_TAIL = 16` when the
++//!   background policy (`BG_KEEP_TAIL = 15`, tightening to `BG_HEAVY_KEEP_TAIL = 10` when the
+ //!   packable complete-turn prefix retains `>= 64 KiB`, always preserving the full newest turn,
+ //!   unfinished todos, and saved scroll anchors) so switching back to a parked server remains
+ //!   `0.00 ms`.
+@@ -32,7 +32,7 @@
+ //! after 30 s; only `wasm32` hibernates background tabs for grow-only linear memory and mobile
+ //! Safari Jetsam safety). `cold_pack` is the primary memory reducer for all open tabs across
+ //! active and parked servers, compressing completed off-screen turns off-UI into zstd cold chunks
+-//! while retaining the hot tail (`BG_KEEP_TAIL = 24`), saved scroll anchors, and unfinished work.
++//! while retaining the hot tail (`BG_KEEP_TAIL = 15`), saved scroll anchors, and unfinished work.
+ //! Uses a single per-server keyed wake (`cold_pack_wake_key`) with zero perpetual idle polling.
+ 
+ #![forbid(unsafe_code)]
+@@ -40,6 +40,8 @@
+ mod driver;
+ mod inspect;
+ mod near_top;
++#[cfg(not(target_arch = "wasm32"))]
++mod retention;
+ 
+ pub(crate) use self::driver::ParkedFingerprint;
+ pub(super) use self::driver::Driver;
+@@ -71,12 +73,12 @@ use crate::{App, Route};
+ 
+ /// Hot message window kept uncompressed on idle background tabs (`0.00 ms` instant tab switch).
+ #[cfg(not(target_arch = "wasm32"))]
+-pub(crate) const BG_KEEP_TAIL: usize = 24;
++pub(crate) const BG_KEEP_TAIL: usize = retention::RECENT;
+ #[cfg(target_arch = "wasm32")]
+ pub(crate) const BG_KEEP_TAIL: usize = 12;
+ /// Tighter hot tail allowed on idle background tabs when the packable prefix retains `>= 64 KiB`.
+ #[cfg(not(target_arch = "wasm32"))]
+-const BG_HEAVY_KEEP_TAIL: usize = 16;
++const BG_HEAVY_KEEP_TAIL: usize = 10;
+ #[cfg(target_arch = "wasm32")]
+ const BG_HEAVY_KEEP_TAIL: usize = 8;
+ /// Packable older-turn retained-byte threshold enabling [`BG_HEAVY_KEEP_TAIL`] on background tabs.
+@@ -687,6 +689,16 @@ impl App {
+                 }
+                 continue;
+             }
++            // Re-arm the existing per-server wake only when a smaller budget
++            // could release memory. Never add an idle polling loop.
++            #[cfg(not(target_arch = "wasm32"))]
++            if t.messages.len() > retention::MINIMUM
++                && let Some(TabIdle::Cooling { since, .. }) =
++                    Tracked::untracked(&self.pages).cold_pack.borrow().idle.get(sid).copied()
++                && let Some(seconds) = retention::idle_window(now.saturating_duration_since(since).as_secs()).1
++            {
++                next_due = min_instant(next_due, Some(since + Duration::from_secs(seconds)));
++            }
+             let (class, keep_tail, due) = inspector.evaluate(sid, t, now);
+             match class {
+                 TranscriptPackClass::BgEligibleReady { avail } => {

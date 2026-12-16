@@ -22,8 +22,8 @@ use reddb_design_system_gpui::{
     app::{PageHeading, PropertyPanel, SettingsRow, SidebarNavigation},
     base::{
         Alert, Badge, Button, ButtonVariant, Card, CodeBlock, Disclosure, Divider, DropdownMenu,
-        EmptyState, Eyebrow, Heading, Kbd, KbdSize, MenuAction, StatusIndicator, Switch, Text,
-        Tone,
+        EmptyState, Eyebrow, Heading, Kbd, KbdSize, Link, MenuAction, StatusIndicator, Switch,
+        Text, Tone,
     },
     gpui::{
         component::{
@@ -3435,11 +3435,19 @@ impl RedcodeDesktop {
             .flex()
             .flex_col()
             .gap(s.gap_md())
-            .child(PageHeading::new(a, "About RedCode Desktop (Rust / GPUI)").eyebrow("SETTINGS"))
+            .child(PageHeading::new(a, "About Redcode Desktop (Rust / GPUI)").eyebrow("SETTINGS"))
+            .child(Link::new(
+                a,
+                "about-opencode",
+                redcode_app::runtime::i18n::en::lookup("settings.about.redcode.upstream")
+                    .unwrap_or("OpenCode"),
+                "https://github.com/anomalyco/opencode",
+                |url, _, _, cx| cx.open_url(url),
+            ))
             .child(
                 PropertyPanel::new(a)
                     .title("Runtime & Licensing")
-                    .property("Application", "RedCode Desktop Native")
+                    .property("Application", "Redcode Desktop Native")
                     .property("GUI Extensions", "18 built-in")
                     .property("Agents Views", "12 built-in")
                     .property("Settings Pages", "16 built-in")

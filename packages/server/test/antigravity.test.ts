@@ -223,7 +223,7 @@ describe("antigravity ACP runtime adapter", () => {
     const tasks = createHarnessTasks(db)
     const overview = createRunOverview(db)
     const run = makeRun({ nativeID: "session", state: "ready" })
-    const row = () => overview([run], () => 0).activity[0]
+    const row = () => overview([run], () => []).activity[0]
     const observe = (update: Frame, sessionId = "session") =>
       tasks.observe(run, { method: "session/update", params: { sessionId, update } })
     const started = {
@@ -253,6 +253,41 @@ describe("antigravity ACP runtime adapter", () => {
     expect(extractAntigravityAuthorizationUrl(`${ANTIGRAVITY_AUTH_STDOUT_PREFIX}${url}`)).toBe(url)
     expect(extractAntigravityAuthorizationUrl(`${ANTIGRAVITY_AUTH_STDOUT_PREFIX}javascript:alert(1)`)).toBeUndefined()
     expect(extractAntigravityAuthorizationUrl("random log line")).toBeUndefined()
+  })
+
+  test("only a bound desktop bridge is declared eager on supported agy sessions and resumes", async () => {
+    for (const [version, bound, eager] of [["1.5.25", true, false], ["1.5.26", false, false], ["1.5.26", true, true]] as const) {
+      const calls: Frame[] = []
+      const run = makeRun({ id: crypto.randomUUID(), model: undefined })
+      const wire: Wire = {
+        pid: 1,
+        available: () => true,
+        send: () => {},
+        close: async () => {},
+        request: async (method, params) => {
+          if (method === "initialize") return {
+            agentInfo: { version },
+            agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } },
+          }
+          calls.push(params)
+          return { sessionId: "agy" }
+        },
+      }
+      const input = {
+        run, wire, directory: run.directory, appVersion: "0.94.3",
+        mcpServers: [{ name: "docs" }, { name: "redcode_computer_use", type: "http" }],
+        computerUse: bound ? { tools: [], call: async () => {}, close: async () => {} } : undefined,
+      }
+      try {
+        await AntigravityAgentRuntime.initialize(input)
+        await AntigravityAgentRuntime.open(input)
+        await AntigravityAgentRuntime.open({ ...input, run: { ...run, nativeID: "agy" } })
+        const expected = eager ? { antigravity: { eagerMcpServers: ["redcode_computer_use"] } } : undefined
+        expect(calls.map((params) => params._meta)).toEqual([expected, expected])
+      } finally {
+        AntigravityAgentRuntime.cleanup?.(run.id)
+      }
+    }
   })
 
   test("initializes with systemPrompt.append meta, selects model/mode, and handles interaction_* questions + security warnings", async () => {
@@ -391,8 +426,16 @@ describe("antigravity ACP runtime adapter", () => {
         },
       }
       expect(() => choose({ interaction_choice_1: "Yes" })).toThrow("Choose one")
+      choose({ interaction_choice_1: "2. Yes" })
+      expect(sent.at(-1)?.result).toEqual({ outcome: { outcome: "selected", optionId: "b" } })
       choose({ interaction_choice_1: "b" })
       expect(sent.at(-1)?.result).toEqual({ outcome: { outcome: "selected", optionId: "b" } })
+      item.frame.params = {
+        ...object(item.frame.params),
+        options: [{ optionId: "1", name: "2" }, { optionId: "2", name: "3" }],
+      }
+      choose({ interaction_choice_1: "2" })
+      expect(sent.at(-1)?.result).toEqual({ outcome: { outcome: "selected", optionId: "1" } })
     }
 
     // Enriched ACP approval cards extract real command, cwd, file path, and agy.security.warning

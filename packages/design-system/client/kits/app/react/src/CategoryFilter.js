@@ -5,8 +5,8 @@ import { Checkbox, Fieldset, Icon, quietControl, useControllableValue, useNative
 import { categoryValues } from "../../src/core/category-filter.js";
 import { categoryFilter } from "../../src/composites/category-filter.variants.js";
 function CategoryFilter(props) {
-  const { legend, collapsible = false, defaultCollapsed = false, options, value, name, disabled = false, className, listClass, optionClass, onValueChange, ref, ...rest } = props;
-  const [active, setActive, resetActive] = useControllableValue(props.value, value ?? [], onValueChange), root = useRef(null), initial = useRef(value ?? []), styles = categoryFilter({ collapsible });
+  const { legend, grouped = false, collapsible = false, defaultCollapsed = false, options, value, name, disabled = false, className, listClass, optionClass, onValueChange, ref, ...rest } = props;
+  const [active, setActive, resetActive] = useControllableValue(props.value, value ?? [], onValueChange), root = useRef(null), initial = useRef(value ?? []), styles = categoryFilter({ collapsible, grouped });
   const listId = useId();
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const selected = options.filter((option) => active.includes(option.value)).length;

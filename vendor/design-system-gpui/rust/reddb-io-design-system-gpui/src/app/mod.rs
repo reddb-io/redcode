@@ -5,7 +5,7 @@ mod application_workspace;
 mod collection_tests;
 mod sidebar;
 mod settings;
-pub use settings::{FilterPanel, InspectorPanel, SettingsOverview, SettingsSection, SidebarDock};
+pub use settings::{FilterPlacement, FilterPanel, InspectorPanel, SettingsOverview, SettingsSection, SidebarDock};
 mod split_view;
 mod toolbar;
 mod workspace_tabs;

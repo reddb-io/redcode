@@ -1190,12 +1190,10 @@ test.describe("pages open before slow data", () => {
       "href",
       "https://github.com/reddb-io/redcode",
     )
-    await expect(
-      settings.getByRole("link", {
-        name: "Based on OpenCode, an open-source project by Anomaly Innovations, Inc.",
-        exact: true,
-      }),
-    ).toHaveAttribute("href", "https://github.com/anomalyco/opencode")
+    const upstream = settings.getByRole("link", { name: "A fork of OpenCode", exact: true })
+    await expect(upstream).toBeVisible()
+    await expect(upstream).toHaveAttribute("href", "https://github.com/anomalyco/opencode")
+    await expect(settings.getByText("OpenCode is an open-source project by Anomaly Innovations, Inc.")).toBeVisible()
     await settings.getByRole("button", { name: "Third-party notices", exact: true }).click()
     await expect(page.getByRole("dialog", { name: "Third-party notices", exact: true })).toBeVisible()
     await page

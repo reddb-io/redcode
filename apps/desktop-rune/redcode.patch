@@ -1,0 +1,837 @@
+diff --git a/apps/desktop/build.rs b/apps/desktop/build.rs
+index 0c51394..1200b5a 100644
+--- a/apps/desktop/build.rs
++++ b/apps/desktop/build.rs
+@@ -95,7 +95,7 @@ fn main() {
+     let dir = std::path::PathBuf::from(env("CARGO_MANIFEST_DIR").unwrap_or_default());
+     let icon = dir.join(if env("OPENCODE_RUNE_BUILD_CHANNEL").as_deref() == Some("stable") { "assets/icon-prod/icon.ico" } else { "assets/icon-dev/icon.ico" });
+     let manifest = dir.join("assets/windows/app.manifest");
+-    let resources = win_install::resources::Resources::new(&icon, &manifest, win_install::EXE, &version).names(&title, &title, win_install::PUBLISHER);
++    let resources = win_install::resources::Resources::new(&icon, &manifest, "redcode-rune.exe", &version).names(&title, &title, "Redcode");
+     if let Err(e) = win_install::resources::embed(&resources) {
+         panic!("{e}");
+     }
+diff --git a/apps/desktop/src/shell/appearance/language.rs b/apps/desktop/src/shell/appearance/language.rs
+index 5df58c7..4af2508 100644
+--- a/apps/desktop/src/shell/appearance/language.rs
++++ b/apps/desktop/src/shell/appearance/language.rs
+@@ -1,7 +1,4 @@
+-//! The display language, as Desktop's language provider has it (`runtime/i18n/language.tsx`):
+-//! Settings › Preferences › Language picks one of Desktop's locales (`opencode_i18n::locales`),
+-//! and until one is picked the system's preferred languages choose (`detectLocale`). A pick
+-//! switches every window at once: each rebuilds its memoized rows on its next poll.
++//! Redcode uses English for all desktop UI.
+ 
+ use rune::Tx;
+ 
+@@ -11,53 +8,16 @@ use crate::App;
+ #[derive(Debug, Default)]
+ pub struct Applied(Option<usize>);
+ 
+-/// Makes the saved language current, else `--language <id>`, else the system's; a headless run
+-/// with neither stays in English, so captures don't follow the machine they run on.
+ pub fn apply(s: &mut App) {
+-    if let Some(id) = crate::arg("--language") {
+-        s.settings.language = Some(id);
+-    }
+-    let id = match &s.settings.language {
+-        Some(id) => id.as_str(),
+-        None if crate::headless() => "en",
+-        None => opencode_i18n::detect(),
+-    };
+-    opencode_i18n::set_locale(id);
++    opencode_i18n::set_locale("en");
+     s.appearance_state.language.0 = Some(opencode_i18n::I18N.locale());
+     rune::set_labels(label);
+     sync_runtime_locale();
+ }
+ 
+-/// Settings' Language row: saves `id` and switches to it, the macOS menu bar included.
+-pub fn set(s: &mut App, id: &str) {
+-    if opencode_i18n::locales().iter().all(|l| l.id() != id) {
+-        return;
+-    }
+-    let id = id.to_owned();
+-    if opencode_i18n::set_locale(&id) {
+-        sync_runtime_locale();
+-        crate::menubar::refresh();
+-        crate::windows::wake_all_windows();
+-    }
+-    s.change_settings(|x| x.language = Some(id));
+-}
++pub fn set(_: &mut App, _: &str) {}
+ 
+-/// Applies a live `s.settings.language` change (including `None` resetting to the system locale),
+-/// refreshing runtime labels, the menu bar, memoized views, and waking sibling windows.
+-pub fn sync_setting(s: &mut App, tx: &mut Tx) {
+-    let id = match &s.settings.language {
+-        Some(id) => id.as_str(),
+-        None if crate::headless() => "en",
+-        None => opencode_i18n::detect(),
+-    };
+-    let changed = opencode_i18n::set_locale(id);
+-    sync_runtime_locale();
+-    crate::menubar::refresh();
+-    let _ = poll(s, tx);
+-    if changed {
+-        crate::windows::wake_all_windows();
+-    }
+-}
++pub fn sync_setting(_: &mut App, _: &mut Tx) {}
+ 
+ fn sync_runtime_locale() {
+     text_language();
+diff --git a/apps/desktop/src/workspace/lifecycle/launch/boot.rs b/apps/desktop/src/workspace/lifecycle/launch/boot.rs
+index c0f3779..287fcc9 100644
+--- a/apps/desktop/src/workspace/lifecycle/launch/boot.rs
++++ b/apps/desktop/src/workspace/lifecycle/launch/boot.rs
+@@ -572,7 +572,7 @@ pub(super) fn spawn_probe_waking(s: &App, beta_tabs: bool, fallback_fixture: boo
+                 // without reading `service.json` when no bundled CLI version is required.
+                 if crate::servers::sidecar::bundled_probe_version().is_none() {
+                     let mut plain = Server::anonymous(opencode_kit::client::DEFAULT_SERVER);
+-                    if let Some(pw) = std::env::var_os("OPENCODE_SERVER_PASSWORD")
++                    if let Some(pw) = std::env::var_os("REDCODE_SERVER_PASSWORD")
+                         .and_then(|v| v.into_string().ok())
+                         .filter(|p| !p.is_empty())
+                     {
+diff --git a/apps/desktop/src/workspace/servers/mod.rs b/apps/desktop/src/workspace/servers/mod.rs
+index b0d52e9..d054288 100644
+--- a/apps/desktop/src/workspace/servers/mod.rs
++++ b/apps/desktop/src/workspace/servers/mod.rs
+@@ -26,7 +26,7 @@ use serde_json::Value;
+ 
+ use crate::App;
+ 
+-/// Whether launch targeted an explicit server (`--server` or `OPENCODE_SERVER_URL`).
++/// Whether launch targeted an explicit server (`--server` or `REDCODE_SERVER_URL`).
+ pub fn has_explicit_server() -> bool {
+     static EXPLICIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+     *EXPLICIT.get_or_init(|| {
+@@ -35,7 +35,7 @@ pub fn has_explicit_server() -> bool {
+         }
+         #[cfg(not(target_arch = "wasm32"))]
+         {
+-            std::env::var_os("OPENCODE_SERVER_URL")
++            std::env::var_os("REDCODE_SERVER_URL")
+                 .and_then(|v| v.into_string().ok())
+                 .is_some_and(|v| !v.trim().is_empty())
+         }
+@@ -77,7 +77,7 @@ fn init_boot_marker() {
+ }
+ 
+ /// Whether this run uses the controllable local "This computer" server slot (native desktop
+-/// without an explicit `--server` / `OPENCODE_SERVER_URL`, `--fixture`, or `--demo`).
++/// without an explicit `--server` / `REDCODE_SERVER_URL`, `--fixture`, or `--demo`).
+ pub fn has_local_server_slot() -> bool {
+     #[cfg(target_arch = "wasm32")]
+     {
+diff --git a/apps/desktop/src/workspace/servers/sidecar/cli.rs b/apps/desktop/src/workspace/servers/sidecar/cli.rs
+index d2f65d0..d7cef9d 100644
+--- a/apps/desktop/src/workspace/servers/sidecar/cli.rs
++++ b/apps/desktop/src/workspace/servers/sidecar/cli.rs
+@@ -1,12 +1,4 @@
+-//! Resolves, stages, and cleans up the opencode CLI executable used to run
+-//! opencode serve --service (packages/desktop/src/main/service/desktop-cli.ts,
+-//! desktop-cli-state.ts, cli-version.ts, cli-stages.ts).
+-//!
+-//! When a bundled opencode-cli is shipped alongside the app, it is resolved, version-checked,
+-//! and atomically staged into <data>/cli/<version>-<arch>/ identically to official Desktop.
+-//! Until release packaging bundles opencode-cli, resolution falls back cleanly to the user's
+-//! installed opencode binary (on PATH / login-shell PATH, ~/.opencode/bin,
+-//! ~/.bun/bin, ~/.local/bin) or official OpenCode Desktop's staged/bundled CLI.
++//! Resolve only Redcode installations. Never borrow an OpenCode binary or its staged CLI.
+ 
+ #![forbid(unsafe_code)]
+ 
+@@ -21,7 +13,7 @@ use opencode_servers::sidecar::ConnectMode;
+ 
+ /// Canonical internal error returned when no OpenCode CLI executable can be resolved.
+ pub(super) const ERR_CLI_NOT_FOUND: &str =
+-    "OpenCode CLI executable not found. Install OpenCode or run opencode serve --service.";
++    "Redcode CLI executable not found. Start this app with redcode desktop --rune.";
+ 
+ /// The first --version after an update can take several seconds while antivirus scans it
+ /// (desktop-cli.ts:17).
+@@ -35,7 +27,7 @@ pub(super) struct ResolvedCli {
+     /// Set only when we staged a bundled binary into <data>/cli/<stage>/, so clean_stages
+     /// never touches external/official-Desktop directories.
+     pub(super) staged_binary: Option<PathBuf>,
+-    /// True when resolved from a bundled binary or OPENCODE_DESKTOP_CLI_DEV.
++    /// True when resolved from a bundled binary or REDCODE_DESKTOP_CLI_DEV.
+     pub(super) bundled: bool,
+ }
+ 
+@@ -103,22 +95,22 @@ pub(super) fn resolve_fast(env: &BTreeMap<String, String>, isolated: bool) -> Op
+     {
+         return Some(cli.command.clone());
+     }
+-    if !packaged()
+-        && let Some(dev_dir) = env.get("OPENCODE_DESKTOP_CLI_DEV").map(String::as_str).filter(|s| !s.is_empty())
++    if !env.contains_key("REDCODE_DESKTOP_CLI")
++        && let Some(dev_dir) = env.get("REDCODE_DESKTOP_CLI_DEV").map(String::as_str).filter(|s| !s.is_empty())
+     {
+         return Some(vec![
+             "bun".into(),
+             "run".into(),
+             "--cwd".into(),
+             dev_dir.into(),
+-            "--define=OPENCODE_VERSION=process.env.OPENCODE_VERSION".into(),
++            r#"--define=OPENCODE_ARTIFACT="redcode""#.into(),
+             "src/index.ts".into(),
+         ]);
+     }
+     if let Some(bundled) = find_bundled_cli(isolated) {
+         return Some(vec![bundled.to_string_lossy().into_owned()]);
+     }
+-    find_system_or_official_cli(env)
++    find_redcode_cli(env)
+ }
+ 
+ /// Fast non-spawning CLI version lookup for `Server.Version()`: returns the cached resolved
+@@ -160,15 +152,15 @@ fn packaged() -> bool {
+ }
+ 
+ fn executable_name() -> &'static str {
+-    if cfg!(windows) { "opencode-cli.exe" } else { "opencode-cli" }
++    if cfg!(windows) { "redcode-cli.exe" } else { "redcode-cli" }
+ }
+ 
+ fn dev_executable_name() -> &'static str {
+-    if cfg!(windows) { "opencode-cli-dev.exe" } else { "opencode-cli-dev" }
++    if cfg!(windows) { "redcode-cli-dev.exe" } else { "redcode-cli-dev" }
+ }
+ 
+ fn cli_binary_name() -> &'static str {
+-    if cfg!(windows) { "opencode.exe" } else { "opencode" }
++    if cfg!(windows) { "redcode.exe" } else { "redcode" }
+ }
+ 
+ fn current_arch() -> &'static str {
+@@ -255,14 +247,10 @@ pub(super) fn clean_stages(staged_binary: &Path, keep: &[String]) {
+ 
+ fn resolve_uncached(env: &BTreeMap<String, String>, isolated: bool) -> Result<ResolvedCli, String> {
+     // 1. Development CLI override (desktop-cli.ts:55-68).
+-    if !packaged()
+-        && let Some(dev_dir) = env.get("OPENCODE_DESKTOP_CLI_DEV").map(String::as_str).filter(|s| !s.is_empty())
++    if !env.contains_key("REDCODE_DESKTOP_CLI")
++        && let Some(dev_dir) = env.get("REDCODE_DESKTOP_CLI_DEV").map(String::as_str).filter(|s| !s.is_empty())
+     {
+-        let version = env
+-            .get("OPENCODE_VERSION")
+-            .cloned()
+-            .filter(|s| !s.is_empty())
+-            .unwrap_or_else(|| "local".into());
++        let version = "local".to_owned();
+         return Ok(ResolvedCli {
+             version: Some(version),
+             command: vec![
+@@ -270,7 +258,7 @@ fn resolve_uncached(env: &BTreeMap<String, String>, isolated: bool) -> Result<Re
+                 "run".into(),
+                 "--cwd".into(),
+                 dev_dir.into(),
+-                "--define=OPENCODE_VERSION=process.env.OPENCODE_VERSION".into(),
++                r#"--define=OPENCODE_ARTIFACT="redcode""#.into(),
+                 "src/index.ts".into(),
+             ],
+             staged_binary: None,
+@@ -295,8 +283,8 @@ fn resolve_uncached(env: &BTreeMap<String, String>, isolated: bool) -> Result<Re
+         });
+     }
+ 
+-    // 3. System-installed opencode CLI or official OpenCode Desktop's CLI.
+-    if let Some(command) = find_system_or_official_cli(env) {
++    // 3. The launching installation or a standalone Redcode CLI.
++    if let Some(command) = find_redcode_cli(env) {
+         return Ok(ResolvedCli { version: None, command, staged_binary: None, bundled: false });
+     }
+ 
+@@ -305,31 +293,14 @@ fn resolve_uncached(env: &BTreeMap<String, String>, isolated: bool) -> Result<Re
+ 
+ fn find_bundled_cli(isolated: bool) -> Option<PathBuf> {
+     let exe = std::env::current_exe().ok()?;
+-    let exe_dir = exe.parent()?;
++    let dir = exe.parent()?;
+     let name = if !packaged() && isolated { dev_executable_name() } else { executable_name() };
+-    let mut candidates = Vec::new();
+-    #[cfg(target_os = "macos")]
+-    if let Some(contents) = exe_dir.parent() {
+-        candidates.push(contents.join("Resources").join(name));
+-    }
+-    candidates.push(exe_dir.join(name));
+-    #[cfg(target_os = "linux")]
+-    if let Some(prefix) = exe_dir.parent() {
+-        if let Some(stem) = exe.file_stem().and_then(|s| s.to_str()) {
+-            candidates.push(prefix.join("share").join(stem).join(name));
+-        }
+-        if build_channel() == "stable" {
+-            candidates.push(prefix.join("share").join("opencode").join(name));
+-        } else {
+-            candidates.push(prefix.join("share").join("opencode-dev").join(name));
+-        }
+-        candidates.push(prefix.join("share").join("opencode-rune").join(name));
+-    }
+-    candidates.into_iter().find(|p| p.is_file())
++    let binary = dir.join(name);
++    binary.is_file().then_some(binary)
+ }
+ 
+ fn read_bundled_version_file(bundled: &Path) -> Option<String> {
+-    let text = std::fs::read_to_string(bundled.parent()?.join("opencode-cli.version")).ok()?;
++    let text = std::fs::read_to_string(bundled.parent()?.join("redcode-cli.version")).ok()?;
+     let trimmed = text.trim();
+     (!trimmed.is_empty()).then(|| trimmed.to_owned())
+ }
+@@ -355,7 +326,7 @@ fn run_version(binary: &Path) -> Result<String, String> {
+     let mut stdout = child.stdout.take();
+     let (tx, rx) = mpsc::channel();
+     std::thread::Builder::new()
+-        .name("opencode-cli-ver".into())
++        .name("redcode-cli-ver".into())
+         .spawn(move || {
+             let mut buf = Vec::new();
+             if let Some(ref mut out) = stdout {
+@@ -419,45 +390,24 @@ fn stage_cli(source: &Path, version: &str) -> Result<PathBuf, String> {
+ 
+ /// Looks up the user's installed opencode CLI (resolved PATH, standard install dirs, then
+ /// official OpenCode Desktop's staged/bundled CLI).
+-fn find_system_or_official_cli(env: &BTreeMap<String, String>) -> Option<Vec<String>> {
+-    let current_exe = std::env::current_exe().ok().and_then(|p| std::fs::canonicalize(p).ok());
+-    let current_exe = current_exe.as_deref();
+-    // 1. Search PATH (using the login-shell PATH loaded on Unix).
+-    if let Some(path_var) = env.get("PATH").or_else(|| env.get("Path"))
+-        && let Some(cmd) = search_path(path_var, current_exe)
++fn find_redcode_cli(env: &BTreeMap<String, String>) -> Option<Vec<String>> {
++    let current = std::env::current_exe().ok()?;
++    if let Some(path) = env.get("REDCODE_DESKTOP_CLI").filter(|v| !v.is_empty()) {
++        let path = Path::new(path);
++        return (path.is_absolute() && path.is_file() && !is_desktop_self_or_packaged_gui(path, Some(&current)))
++            .then(|| command_for_path(path));
++    }
++    // A full archive has desktop-rune/redcode-rune beside its parent CLI.
++    if let Some(dir) = current.parent().filter(|d| d.ends_with("desktop-rune"))
++        && let Some(root) = dir.parent()
+     {
+-        return Some(cmd);
+-    }
+-
+-    // 2. Standard user install locations.
+-    let bin_name = cli_binary_name();
+-    let mut candidates = Vec::new();
+-    if let Some(home) = rune::dirs::home_from(|k| std::env::var_os(k)) {
+-        candidates.push(home.join(".opencode").join("bin").join(bin_name));
+-        candidates.push(home.join(".bun").join("bin").join(bin_name));
+-        candidates.push(home.join(".local").join("bin").join(bin_name));
+-    }
+-    #[cfg(target_os = "macos")]
+-    {
+-        candidates.push(PathBuf::from("/opt/homebrew/bin/opencode"));
+-        candidates.push(PathBuf::from("/usr/local/bin/opencode"));
+-    }
+-    #[cfg(target_os = "linux")]
+-    {
+-        candidates.push(PathBuf::from("/usr/local/bin/opencode"));
+-        candidates.push(PathBuf::from("/usr/bin/opencode"));
+-    }
+-    if let Some(found) = candidates.into_iter().find(|p| p.is_file() && !is_desktop_self_or_packaged_gui(p, current_exe)) {
+-        return Some(command_for_path(&found));
+-    }
+-
+-    // 3. Official OpenCode Desktop's staged CLI (<official_userData>/cli/<newest>/opencode-cli).
+-    if let Some(staged) = find_official_staged_cli() {
+-        return Some(command_for_path(&staged));
++        let cli = root.join(cli_binary_name());
++        if cli.is_file() {
++            return Some(command_for_path(&cli));
++        }
+     }
+-
+-    // 4. Official OpenCode Desktop's bundled app resources.
+-    find_official_app_cli().map(|p| command_for_path(&p))
++    let paths = env.get("PATH").or_else(|| env.get("Path"))?;
++    search_path(paths, Some(&current))
+ }
+ 
+ /// The desktop app's own executable, or the packaged desktop's `<prefix>/bin/opencode` (the Linux
+@@ -473,12 +423,12 @@ fn is_desktop_self_or_packaged_gui(path: &Path, current_exe: Option<&Path>) -> b
+     }
+     #[cfg(target_os = "linux")]
+     for p in [Some(path), canonical.as_deref()].into_iter().flatten() {
+-        if let Some(slug) = p.file_name().and_then(|n| n.to_str()).filter(|n| matches!(*n, "opencode" | "opencode-dev" | "opencode-dev-local"))
++        if let Some(slug) = p.file_name().and_then(|n| n.to_str()).filter(|n| matches!(*n, "redcode" | "opencode-dev" | "opencode-dev-local"))
+             && let Some(bin) = p.parent().filter(|b| b.file_name().is_some_and(|n| n == "bin"))
+             && let Some(prefix) = bin.parent()
+         {
+             let share = prefix.join("share").join(slug);
+-            if share.join("apparmor-profile").is_file() || share.join("opencode-cli").is_file() {
++            if share.join("apparmor-profile").is_file() || share.join("redcode-cli").is_file() {
+                 return true;
+             }
+         }
+@@ -496,7 +446,7 @@ fn search_path(path_var: &str, current_exe: Option<&Path>) -> Option<Vec<String>
+         }
+         #[cfg(windows)]
+         if fallback_cmd.is_none() {
+-            for ext in ["opencode.cmd", "opencode.bat"] {
++            for ext in ["redcode.cmd", "redcode.bat"] {
+                 let candidate = dir.join(ext);
+                 if candidate.is_file() {
+                     fallback_cmd = Some(candidate);
+@@ -522,46 +472,3 @@ fn command_for_path(path: &Path) -> Vec<String> {
+     }
+     vec![s]
+ }
+-
+-fn find_official_staged_cli() -> Option<PathBuf> {
+-    let exe_name = executable_name();
+-    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+-    for dir in crate::dirs::official() {
+-        let cli_root = dir.join("cli");
+-        let Ok(entries) = std::fs::read_dir(&cli_root) else { continue };
+-        for entry in entries.flatten() {
+-            let candidate = entry.path().join(exe_name);
+-            let Ok(meta) = std::fs::metadata(&candidate) else { continue };
+-            if !meta.is_file() {
+-                continue;
+-            }
+-            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+-            if best.as_ref().is_none_or(|(prev, _)| modified > *prev) {
+-                best = Some((modified, candidate));
+-            }
+-        }
+-    }
+-    best.map(|(_, path)| path)
+-}
+-
+-fn find_official_app_cli() -> Option<PathBuf> {
+-    let mut candidates: Vec<PathBuf> = Vec::new();
+-    #[cfg(target_os = "macos")]
+-    for app in ["OpenCode.app", "OpenCode Beta.app", "OpenCode Dev.app"] {
+-        candidates.push(PathBuf::from("/Applications").join(app).join("Contents/Resources/opencode-cli"));
+-        if let Some(home) = rune::dirs::home_from(|k| std::env::var_os(k)) {
+-            candidates.push(home.join("Applications").join(app).join("Contents/Resources/opencode-cli"));
+-        }
+-    }
+-    #[cfg(windows)]
+-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+-        for app in ["OpenCode", "OpenCode Beta", "OpenCode Dev"] {
+-            candidates.push(local.join("Programs").join(app).join("resources").join("opencode-cli.exe"));
+-        }
+-    }
+-    #[cfg(target_os = "linux")]
+-    for dir in ["/opt/OpenCode", "/opt/OpenCode Beta", "/opt/OpenCode Dev"] {
+-        candidates.push(PathBuf::from(dir).join("resources").join("opencode-cli"));
+-    }
+-    candidates.into_iter().find(|p| p.is_file())
+-}
+diff --git a/apps/desktop/src/workspace/servers/sidecar/mod.rs b/apps/desktop/src/workspace/servers/sidecar/mod.rs
+index c1416bc..d8f400c 100644
+--- a/apps/desktop/src/workspace/servers/sidecar/mod.rs
++++ b/apps/desktop/src/workspace/servers/sidecar/mod.rs
+@@ -673,23 +673,21 @@ fn probe_initial() -> Option<ConnectedService> {
+ fn server_flags() -> (bool, bool) {
+     let packaged = !cfg!(debug_assertions);
+     let flag = |k: &str| std::env::var_os(k).is_some_and(|v| v == "1");
+-    let reuse = !packaged && flag("OPENCODE_DESKTOP_REUSE_SERVER");
+-    let isolated = !packaged && !reuse && flag("OPENCODE_DESKTOP_ISOLATED_SERVER");
++    let reuse = !packaged && flag("REDCODE_DESKTOP_REUSE_SERVER");
++    let isolated = !packaged && !reuse && flag("REDCODE_DESKTOP_ISOLATED_SERVER");
+     (reuse, isolated)
+ }
+ 
+ fn registration_file(reuse: bool, isolated: bool, env: Option<&BTreeMap<String, String>>) -> Option<PathBuf> {
+     let var = |k: &str| shell_env::lookup_env(env, k);
+     if reuse {
+-        if let Some(custom) = var("OPENCODE_DESKTOP_REUSE_SERVICE_FILE").filter(|v| !v.is_empty()) {
++        if let Some(custom) = var("REDCODE_DESKTOP_REUSE_SERVICE_FILE").filter(|v| !v.is_empty()) {
+             return Some(PathBuf::from(custom));
+         }
+-        return service::state_dir_with(var).map(|d| d.join("opencode").join("service.json"));
++        return service::state_dir_with(var).map(|d| d.join("service.json"));
+     }
+     let state = if isolated { crate::dirs::data()? } else { service::state_dir_with(var)? };
+-    let local = var("OPENCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|v| v == "local");
+-    let name = if local { "service-local.json" } else { "service.json" };
+-    Some(state.join("opencode").join(name))
++    Some(state.join(opencode_kit::local_service::registration_name(var)))
+ }
+ 
+ /// BackgroundService.ensure (packages/desktop/src/main/service/background-service.ts:52-156).
+diff --git a/apps/desktop/src/workspace/servers/sidecar/service.rs b/apps/desktop/src/workspace/servers/sidecar/service.rs
+index 21ccaf3..f9cefad 100644
+--- a/apps/desktop/src/workspace/servers/sidecar/service.rs
++++ b/apps/desktop/src/workspace/servers/sidecar/service.rs
+@@ -103,14 +103,8 @@ pub(super) struct EnsureOptions<'a> {
+     pub(super) on_retry: &'a dyn Fn(RetryNotice),
+ }
+ 
+-/// Resolves `<XDG_STATE_HOME || <home>/.local/state>` from `var`
+-/// (`packages/client/src/service-probe.ts:39-41`).
+ pub(super) fn state_dir_with(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+-    if let Some(xdg) = var("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
+-        return Some(PathBuf::from(xdg));
+-    }
+-    let home = rune::dirs::home_from(var)?;
+-    Some(home.join(".local").join("state"))
++    Some(opencode_kit::local_service::redcode_home(var)?.join("state"))
+ }
+ 
+ /// Cap on poll sleep while waiting in `SpawnClock::Cooldown` (`25ms -> 50ms -> 100ms -> 200ms -> 250ms`).
+diff --git a/apps/desktop/src/workspace/servers/sidecar/shell_env.rs b/apps/desktop/src/workspace/servers/sidecar/shell_env.rs
+index 84d4e43..4bfd879 100644
+--- a/apps/desktop/src/workspace/servers/sidecar/shell_env.rs
++++ b/apps/desktop/src/workspace/servers/sidecar/shell_env.rs
+@@ -148,17 +148,8 @@ fn apply_loopback_no_proxy(env: &mut BTreeMap<String, String>) {
+     env.insert("no_proxy".into(), joined);
+ }
+ 
+-/// Resolves the CLI's config directory (`packages/desktop/src/main/service/service-options.ts:50-52`,
+-/// `opencode#70010`): `OPENCODE_CONFIG_DIR`, else `<XDG_CONFIG_HOME || <home>/.config>/opencode`.
+ fn config_dir_with(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+-    if let Some(custom) = var("OPENCODE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+-        return Some(PathBuf::from(custom));
+-    }
+-    let base = var("XDG_CONFIG_HOME")
+-        .filter(|v| !v.is_empty())
+-        .map(PathBuf::from)
+-        .or_else(|| rune::dirs::home_from(&var).map(|home| home.join(".config")))?;
+-    Some(base.join("opencode"))
++    opencode_kit::local_service::redcode_home(var)
+ }
+ 
+ #[derive(serde::Deserialize)]
+diff --git a/apps/desktop/src/workspace/system/dirs.rs b/apps/desktop/src/workspace/system/dirs.rs
+index da25ff4..325bc8d 100644
+--- a/apps/desktop/src/workspace/system/dirs.rs
++++ b/apps/desktop/src/workspace/system/dirs.rs
+@@ -30,8 +30,8 @@ use rune::dirs::AppDirs;
+ 
+ use crate::App;
+ 
+-const APP_ID: &str = "rune-opencode";
+-const DEBUG_APP_ID: &str = "rune-opencode.debug";
++const APP_ID: &str = "redcode-rune";
++const DEBUG_APP_ID: &str = "redcode-rune.debug";
+ 
+ /// The app's folders, for code that removes them (`install`).
+ pub(crate) fn app() -> Option<&'static AppDirs> {
+@@ -98,7 +98,7 @@ pub fn cache() -> Option<PathBuf> {
+ pub fn logs() -> Option<PathBuf> {
+     let app = app()?;
+     #[cfg(target_os = "macos")]
+-    let logs = app.sibling(&format!("opencode-rune{}", app.id().strip_prefix(APP_ID).unwrap_or_default())).logs().to_owned();
++    let logs = app.sibling(&format!("redcode-rune{}", app.id().strip_prefix(APP_ID).unwrap_or_default())).logs().to_owned();
+     #[cfg(not(target_os = "macos"))]
+     let logs = app.logs().to_owned();
+     Some(logs)
+@@ -114,46 +114,19 @@ pub fn motion_log() -> Option<PathBuf> {
+ /// macOS (`ai.opencode.desktop` on stable, `ai.opencode.desktop.dev` on dev, beta its own), the
+ /// app's cache folder elsewhere.
+ pub fn updates() -> Option<PathBuf> {
+-    let app = app()?;
+-    #[cfg(target_os = "macos")]
+-    let cache = {
+-        let bundle = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
+-            Some("beta") => "anomaly.opencode-rune.beta",
+-            _ => opencode_feature_updater::mac::TEAM_BUNDLE_ID,
+-        };
+-        app.sibling(bundle).cache().join("Updates")
+-    };
+-    #[cfg(not(target_os = "macos"))]
+-    let cache = app.cache().join("Updates");
+-    Some(cache)
++    Some(app()?.cache().join("Updates"))
+ }
+ 
+-/// OpenCode Desktop's Electron `userData` folders in deterministic channel priority order
+-/// (`packages/desktop/src/main/identity.ts:12-31`):
+-/// - `stable` release: strictly production (`ai.opencode.desktop`) — never cross-imports beta/dev.
+-/// - `beta` release: strictly Beta (`ai.opencode.desktop.beta`).
+-/// - `dev` / PR / debug / `RUNE_DIRS_ROOT`: Dev first (`ai.opencode.desktop.dev`), falling back
+-///   to production (`ai.opencode.desktop`) only when Dev is confirmed absent (also matches
+-///   `perf/launch.bench.ts`, which places its fixture under `config/ai.opencode.desktop`).
++/// Never import another product's profile.
+ pub fn official() -> Vec<PathBuf> {
+-    let Some(app) = app() else { return Vec::new() };
+-    let names: &[&str] = if app.is_rooted() || cfg!(debug_assertions) {
+-        &["ai.opencode.desktop.dev", "ai.opencode.desktop"]
+-    } else {
+-        match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
+-            Some("stable") => &["ai.opencode.desktop"],
+-            Some("beta") => &["ai.opencode.desktop.beta"],
+-            _ => &["ai.opencode.desktop.dev", "ai.opencode.desktop"],
+-        }
+-    };
+-    names.iter().map(|n| app.sibling(n).config().to_owned()).collect()
++    Vec::new()
+ }
+ 
+ /// The browser and office engines' folders (installed versions, profiles, sockets), shared
+ /// with every Rune app: beside this app's, so `RUNE_DIRS_ROOT` moves them too.
+ #[cfg(not(target_arch = "wasm32"))]
+ pub fn engine() -> Option<AppDirs> {
+-    Some(app()?.sibling("co.anomaly.opencode"))
++    Some(app()?.sibling("io.reddb.redcode.engines"))
+ }
+ 
+ /// The folder the Hex dictation app writes its endpoint file to.
+diff --git a/crates/opencode-i18n/src/lib.rs b/crates/opencode-i18n/src/lib.rs
+index bf287c9..fb906fd 100644
+--- a/crates/opencode-i18n/src/lib.rs
++++ b/crates/opencode-i18n/src/lib.rs
+@@ -162,8 +162,7 @@ pub fn detect() -> &'static str {
+ /// what Desktop's `Intl` calls without a locale (`toLocaleTimeString(undefined)`) format in,
+ /// whatever language is chosen.
+ pub fn system_locale() -> usize {
+-    let languages = rune_i18n::system_languages();
+-    I18N.negotiate(languages.iter().map(String::as_str))
++    I18N.find_locale("en").unwrap_or_default()
+ }
+ 
+ /// Which way a locale's text and the whole window run.
+diff --git a/crates/opencode-kit/src/client.rs b/crates/opencode-kit/src/client.rs
+index dbd1a2d..0c12e33 100644
+--- a/crates/opencode-kit/src/client.rs
++++ b/crates/opencode-kit/src/client.rs
+@@ -1,7 +1,7 @@
+ //! The OpenCode server connection: GETs on a worker thread, writes (prompts, replies, stop, new
+ //! session) on another, `/api/event` on a third, all waking the window when data lands.
+ //!
+-//! The password comes from `OPENCODE_SERVER_PASSWORD`, the local OpenCode `service.json`,
++//! The password comes from `REDCODE_SERVER_PASSWORD`, the local OpenCode `service.json`,
+ //! or a connect link (`Server::with_password`, pairing.rs), and only ever goes into the
+ //! Authorization header.
+ 
+@@ -78,15 +78,15 @@ pub use voice::{
+ pub use wire::{DeltaKind, EventLocation, FlagsOutcome, Incoming, PartLifecycleKind, PreparedToolEvent, Request, StreamDelta, StreamPartLifecycle, StreamStep, StreamUsageUpdated, Ticket, TicketKind, Write};
+ pub use worker::{SESSION_INDEX_LIMIT, SESSION_INDEX_PATH, connect, connect_with_idle};
+ 
+-pub const DEFAULT_SERVER: &str = "http://127.0.0.1:4096";
++pub const DEFAULT_SERVER: &str = "http://127.0.0.1:35555";
+ 
+-/// The server to use when no `--server` was passed: `OPENCODE_SERVER_URL` when set (a Mac that
++/// The server to use when no `--server` was passed: `REDCODE_SERVER_URL` when set (a Mac that
+ /// reaches another Mac's server through a tunnel sets it with `launchctl setenv`, so opening the
+ /// app from Spotlight or a launcher still finds it), else [`DEFAULT_SERVER`].
+ pub fn default_server() -> String {
+     // Public standalone client API; opencode-kit has no app config.rs layer.
+     #[allow(clippy::disallowed_methods)]
+-    server_or_default(std::env::var("OPENCODE_SERVER_URL").ok())
++    server_or_default(std::env::var("REDCODE_SERVER_URL").ok())
+ }
+ 
+ fn server_or_default(env: Option<String>) -> String {
+@@ -201,7 +201,7 @@ impl Server {
+         let clean = base.trim_end_matches('/').to_owned();
+         // Public standalone client API; opencode-kit has no app config.rs layer.
+         #[allow(clippy::disallowed_methods)]
+-        let password = std::env::var("OPENCODE_SERVER_PASSWORD")
++        let password = std::env::var("REDCODE_SERVER_PASSWORD")
+             .ok()
+             .or_else(|| crate::local_service::password_for_base(&clean));
+         let auth = password
+diff --git a/crates/opencode-kit/src/local_service.rs b/crates/opencode-kit/src/local_service.rs
+index 68181ee..ce1e04d 100644
+--- a/crates/opencode-kit/src/local_service.rs
++++ b/crates/opencode-kit/src/local_service.rs
+@@ -1,11 +1,4 @@
+-//! Discovers the local OpenCode background service when `OPENCODE_SERVER_PASSWORD` is unset, where
+-//! OpenCode's own clients look (`@opencode/client` `service-probe.ts`, Desktop's
+-//! `background-service.ts`): the service's registration `<state>/opencode/service.json` (`url`,
+-//! `password`), with `<state>` = `XDG_STATE_HOME`, else `<home>/.local/state` on every platform
+-//! and `<home>` = `USERPROFILE` on Windows; `service-local.json` there for Desktop's local channel
+-//! (`OPENCODE_DESKTOP_SERVER_CHANNEL=local`). The CLI's own config (`hostname`, `port`,
+-//! `password` in `OPENCODE_CONFIG_DIR`, else `<config>/opencode/service.json`) comes after, for a
+-//! service that hasn't registered.
++//! Resolve the Redcode service registration and its loopback credentials.
+ 
+ use std::ffi::OsString;
+ use std::path::{Path, PathBuf};
+@@ -59,21 +52,27 @@ pub fn parse_service_json(text: &str) -> Option<LocalService> {
+     Some(LocalService { base: format!("http://{host}:{port}"), port, password })
+ }
+ 
+-/// The files to try, in order, from an environment lookup (see the module docs).
++/// Match Redcode's CLI and desktop service/registration.ts, independent of XDG.
++pub fn redcode_home(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
++    let home = var("REDCODE_TEST_HOME")
++        .filter(|v| !v.is_empty())
++        .map(PathBuf::from)
++        .or_else(|| rune_core::dirs::home_from(&var))?;
++    Some(home.join(".red").join("code"))
++}
++
++pub fn registration_name(var: impl Fn(&str) -> Option<OsString>) -> &'static str {
++    if var("REDCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|c| c == "local") {
++        "service-local.json"
++    } else {
++        "service.json"
++    }
++}
++
+ fn candidate_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+-    let set = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+-    let home = rune_core::dirs::home_from(&var);
+-    let xdg = |k: &str, fallback: &[&str]| set(k).or_else(|| Some(fallback.iter().fold(home.clone()?, |p, part| p.join(part))));
+-    let local = var("OPENCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|c| c == "local");
+-    let registration = if local { "service-local.json" } else { "service.json" };
+-    [
+-        xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("opencode").join(registration)),
+-        set("OPENCODE_CONFIG_DIR").map(|d| d.join("service.json")),
+-        xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("opencode").join("service.json")),
+-    ]
+-    .into_iter()
+-    .flatten()
+-    .collect()
++    let Some(home) = redcode_home(&var) else { return Vec::new() };
++    let file = registration_name(var);
++    vec![home.join("state").join(file), home.join(file)]
+ }
+ 
+ pub fn read_local_service_from(paths: &[PathBuf]) -> Option<LocalService> {
+@@ -166,7 +165,7 @@ fn discover_with_service(default: &Server, explicit_env_url: bool, svc: Option<L
+     // Official Desktop resolves its own server from `<state>/opencode/service.json`
+     // (`packages/desktop/src/main/service/background-service.ts:48-86,130-153`,
+     // `packages/client/src/service-probe.ts:39-90`), never preferring an unauthenticated or 401
+-    // server on `:4096` ahead of a registered service that answers with its credentials.
++    // server on `:35555` ahead of a registered service that answers with its credentials.
+     let reg = svc.as_ref().map(|s| candidate_for_service(s, default.media_refs));
+     // Each address is tried once. Where nothing listens a try costs its whole 250 ms on Windows
+     // (`Server::reachable`), and each address was tried twice here and once more by the caller:
+@@ -195,7 +194,7 @@ fn discover_with_service(default: &Server, explicit_env_url: bool, svc: Option<L
+ }
+ 
+ /// The background service `service.json` registers, as a server to talk to, with nothing asked
+-/// of it: none when `OPENCODE_SERVER_URL` names the server, or no registration is there. A
++/// of it: none when `REDCODE_SERVER_URL` names the server, or no registration is there. A
+ /// launch reads from it at once; whether it is OpenCode's is what its answers say, and one
+ /// that fails them is looked for again the long way ([`discover_local_server`]).
+ #[cfg(not(target_arch = "wasm32"))]
+@@ -208,7 +207,7 @@ pub fn registered(default: &Server) -> Option<Server> {
+ 
+ /// Resolves the app's own local OpenCode server when `--server` was not passed: prefers a
+ /// registered background service in `service.json` when it answers `/api/info`, falls back to
+-/// `http://127.0.0.1:4096` (with `OPENCODE_SERVER_PASSWORD` if set) only when no registration
++/// `http://127.0.0.1:35555` (with `REDCODE_SERVER_PASSWORD` if set) only when no registration
+ /// answers, and re-reads `service.json` even if an earlier probe moved to another port.
+ pub fn discover_local_server(default: &Server) -> Server {
+     discover_local_reach(default, None).0
+@@ -234,13 +233,13 @@ pub fn discover_local_reach(default: &Server, registered_up: Option<bool>) -> (S
+     }
+ }
+ 
+-/// Whether a non-empty `OPENCODE_SERVER_URL` names the server, read once at launch: every launch
++/// Whether a non-empty `REDCODE_SERVER_URL` names the server, read once at launch: every launch
+ /// and health discovery pass asks. A value that isn't Unicode names none (as `env::var` read it).
+ #[cfg(not(target_arch = "wasm32"))]
+ fn explicit_env_url() -> bool {
+     static EXPLICIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+     *EXPLICIT.get_or_init(|| {
+-        std::env::var_os("OPENCODE_SERVER_URL")
++        std::env::var_os("REDCODE_SERVER_URL")
+             .is_some_and(|v| v.to_str().is_some_and(|v| !v.trim().is_empty()))
+     })
+ }
+diff --git a/crates/session-view/src/composer/view.rs b/crates/session-view/src/composer/view.rs
+index 9938500..0ca8cfb 100644
+--- a/crates/session-view/src/composer/view.rs
++++ b/crates/session-view/src/composer/view.rs
+@@ -167,11 +167,11 @@ struct PromptFieldSpec<'a> {
+ #[inline(never)]
+ fn prompt_field_face(p: &Pal, spec: PromptFieldSpec<'_>) -> El {
+     let mut prompt =
+-        prompt_dir(crate::style::field(spec.edit, spec.prompt_font), spec.shell).key("prompt");
++        prompt_dir(crate::style::field(spec.edit, spec.prompt_font), spec.shell)
++            .key("prompt")
++            .label_static(opencode_i18n::t!("ui.promptInput.label"));
+     if spec.assistive {
+-        prompt = prompt
+-            .label_static(opencode_i18n::t!("ui.promptInput.label"))
+-            .active_descendant(spec.active_option.unwrap_or_default());
++        prompt = prompt.active_descendant(spec.active_option.unwrap_or_default());
+     }
+     prompt
+         // `ps-4 pt-4 pb-2`, and 12 less the gutter at the end
+diff --git a/features/settings/src/lib.rs b/features/settings/src/lib.rs
+index 8e648d9..938e925 100644
+--- a/features/settings/src/lib.rs
++++ b/features/settings/src/lib.rs
+@@ -340,7 +340,6 @@ impl Settings {
+         m.insert("tabGrouping".into(), json!(self.tab_grouping.name()));
+         m.insert("sharedSidePanel".into(), json!(self.shared_side_panel));
+         m.insert("terminal".into(), json!({ "optionAsMeta": self.terminal_option_meta, "marks": self.terminal_marks, "leaderKey": self.terminal_leader_key }));
+-        m.insert("language".into(), json!(self.language));
+         m.insert("workspaces".into(), json!({ "startIn": self.start_in.name(), "worktree": self.worktree.name(), "lastUsed": self.last_used }));
+         m.insert("followUpBehavior".into(), json!(self.follow_up.name()));
+         m.insert("questionSubmitKey".into(), json!(self.question_submit.name()));
+@@ -419,7 +418,7 @@ impl Settings {
+             terminal_option_meta: v["terminal"]["optionAsMeta"].as_bool().unwrap_or(false),
+             terminal_marks: strings(&v["terminal"]["marks"]),
+             terminal_leader_key: parse_leader_key(v["terminal"]["leaderKey"].as_str()),
+-            language: v["language"].as_str().filter(|l| opencode_i18n::locales().iter().any(|locale| locale.id() == *l)).map(str::to_owned),
++            language: None,
+             start_in: StartIn::parse(v["workspaces"]["startIn"].as_str()),
+             worktree: match v["workspaces"]["worktree"].as_str() {
+                 Some(name) => Worktree::parse(Some(name)),
+diff --git a/features/settings/src/pages/general.rs b/features/settings/src/pages/general.rs
+index a06a463..e6d3330 100644
+--- a/features/settings/src/pages/general.rs
++++ b/features/settings/src/pages/general.rs
+@@ -27,10 +27,6 @@ fn is_macos(_: &Settings, _: &dyn SettingsHost) -> bool {
+     cfg!(target_os = "macos")
+ }
+ 
+-fn current_locale(_: &dyn SettingsHost) -> &str {
+-    opencode_i18n::locale().id()
+-}
+-
+ /// New sessions start in: Default directory names the folder the server reports (`GET /api/location`).
+ fn start_in_description(st: &Settings, s: &dyn SettingsHost) -> Cow<'static, str> {
+     match (st.start_in, s.server_directory()) {
+@@ -145,16 +141,6 @@ pub(crate) const PROTO_PREFERENCES: &[PreferenceRow] = &[
+ 
+ /// Primary General section switch and choice rows in rendered order.
+ pub(crate) const MAIN_PREFERENCES: &[PreferenceRow] = &[
+-    gen_select(
+-        "settings-language",
+-        "settings-language-select",
+-        key!("settings.general.row.language.title"),
+-        RowDescription::Static(key!("settings.general.row.language.description")),
+-        |_| opencode_i18n::locales().iter().map(|l| (l.id().to_owned(), l.label().to_owned())).collect(),
+-        ChoiceCurrent::Borrowed(current_locale),
+-        ChoiceWrite::Host(|s, id, _| s.set_language(id)),
+-    )
+-    .omit_search_description(),
+     gen_choice::<StartIn>("settings-new-session-start", "settings-new-session-start-select", key!("rune.settings.newSession.startIn.title"), RowDescription::Dynamic(start_in_description), |s| s.start_in.name(), |x, id| x.start_in = StartIn::parse(Some(id)))
+         .search_description(key!("rune.settings.newSession.startIn.description"))
+         .keywords("new session start project default directory folder"),
+diff --git a/features/updater/src/host.rs b/features/updater/src/host.rs
+index 718b123..bcbcb2b 100644
+--- a/features/updater/src/host.rs
++++ b/features/updater/src/host.rs
+@@ -203,7 +203,7 @@ fn decide_now(rooted: bool, harness_writes: bool) -> Decision {
+ }
+ 
+ pub fn is_suppressed() -> bool {
+-    !start_decision().allowed()
++    true // The Redcode archive owns updates. Never apply the OpenCode feed.
+ }
+ 
+ pub(crate) fn disabled_view() -> StateView {
+@@ -235,7 +235,7 @@ pub fn poll_owed(s: &mut dyn UpdaterHost) {
+     let Some(holds_profile) = opencode_storage::holds_profile() else {
+         return;
+     };
+-    let allowed = start_decision().allowed();
++    let allowed = !is_suppressed();
+     if matches!(
+         step(
+             &mut s.updater_mut().state,
+@@ -252,7 +252,7 @@ pub fn poll_owed(s: &mut dyn UpdaterHost) {
+ 
+ pub fn start_if_packaged(s: &mut dyn UpdaterHost) {
+     let decision = start_decision();
+-    let allowed = decision.allowed();
++    let allowed = !is_suppressed();
+     if !allowed {
+         log_suppressed_once(decision);
+         return;

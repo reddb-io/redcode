@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod agents_hub;
+#[path = "../../shared/desktop_navigation.rs"]
+mod desktop_navigation;
 mod harness_control;
 mod app;
 mod app_actions;
@@ -19,6 +21,8 @@ mod markdown;
 mod new_session;
 mod persistence;
 mod qrcode;
+#[path = "../../shared/retention.rs"]
+mod retention;
 mod settings;
 mod settings_deep;
 mod state;
@@ -303,8 +307,8 @@ pub fn apply_keybindings(custom: &BTreeMap<String, String>, cx: &mut App) {
             || Box::new(ReopenClosedTab),
         ),
         ("close_tab", &["ctrl-w", "cmd-w"], || Box::new(CloseActiveTab)),
-        ("next_tab", &["ctrl-tab"], || Box::new(NextTab)),
-        ("prev_tab", &["ctrl-shift-tab"], || Box::new(PrevTab)),
+        ("next_tab", &["ctrl-tab", "ctrl-alt-right"], || Box::new(NextTab)),
+        ("prev_tab", &["ctrl-shift-tab", "ctrl-alt-left"], || Box::new(PrevTab)),
         ("nav_back", &["alt-left", "cmd-["], || Box::new(NavigateBack)),
         ("nav_forward", &["alt-right", "cmd-]"], || Box::new(NavigateForward)),
         ("open_project", &["ctrl-o", "cmd-o"], || Box::new(OpenProjectFolder)),
@@ -451,6 +455,10 @@ fn main() -> Result<()> {
         );
     }
     let bare_ds_test = has_cli_flag("--bare-ds-test");
+    let pending_link = std::env::args().skip(1)
+        .find(|s| s.get(..10).is_some_and(|prefix| prefix.eq_ignore_ascii_case("redcode://")))
+        .map(|s| redcode_desktop_link::parse(&s).ok_or_else(|| anyhow::anyhow!("Invalid Redcode link")))
+        .transpose()?;
     let endpoint = resolve_initial_endpoint(parse_cli_url());
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
@@ -460,6 +468,21 @@ fn main() -> Result<()> {
             .enable_all()
             .build()?,
     );
+    // A read-only check of the packaged client, using the same service probe as the window.
+    if has_cli_flag("--check-session") {
+        let Some(redcode_desktop_link::Link::Session(id)) = pending_link else {
+            anyhow::bail!("Expected a Redcode session link");
+        };
+        return runtime.block_on(async move {
+            let endpoint = daemon::wait_for_service(None, std::time::Duration::from_secs(45))
+                .await.map_err(anyhow::Error::msg)?;
+            let client = redcode_client::RedcodeClient::new(endpoint);
+            let session = client.session_info(&id).await.map_err(|e| anyhow::anyhow!("{e}"))?
+                .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
+            println!("{}", session.id);
+            Ok(())
+        });
+    }
     let prefs = runtime.block_on(load_prefs_async());
     let initial_scheme = prefs.parsed_scheme();
     let initial_density = prefs.parsed_density();
@@ -528,7 +551,11 @@ fn main() -> Result<()> {
                 },
                 cx,
                 |window, cx| {
-                    cx.new(|cx| RedcodeDesktop::new(skin, runtime, endpoint, prefs, window, cx))
+                    cx.new(|cx| {
+                        let mut app = RedcodeDesktop::new(skin, runtime, endpoint, prefs, window, cx);
+                        app.pending_link = pending_link;
+                        app
+                    })
                 },
             ) {
                 eprintln!("Could not open Redcode Desktop (GPUI): {error}");

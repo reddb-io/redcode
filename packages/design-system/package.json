@@ -322,6 +322,10 @@
       "types": "./types/kits/base/react/src/Badge.d.ts",
       "default": "./client/kits/base/react/src/Badge.js"
     },
+    "./base/Blockquote": {
+      "types": "./types/kits/base/react/src/Blockquote.d.ts",
+      "default": "./client/kits/base/react/src/Blockquote.js"
+    },
     "./base/Breadcrumbs": {
       "types": "./types/kits/base/react/src/Breadcrumbs.d.ts",
       "default": "./client/kits/base/react/src/Breadcrumbs.js"
@@ -341,6 +345,10 @@
     "./base/Calendar": {
       "types": "./types/kits/base/react/src/Calendar.d.ts",
       "default": "./client/kits/base/react/src/Calendar.js"
+    },
+    "./base/Callout": {
+      "types": "./types/kits/base/react/src/Callout.d.ts",
+      "default": "./client/kits/base/react/src/Callout.js"
     },
     "./base/Card": {
       "types": "./types/kits/base/react/src/Card.d.ts",
@@ -469,6 +477,10 @@
     "./base/Heading": {
       "types": "./types/kits/base/react/src/Heading.d.ts",
       "default": "./client/kits/base/react/src/Heading.js"
+    },
+    "./base/Highlight": {
+      "types": "./types/kits/base/react/src/Highlight.d.ts",
+      "default": "./client/kits/base/react/src/Highlight.js"
     },
     "./base/Icon": {
       "types": "./types/kits/base/react/src/Icon.d.ts",
@@ -1250,6 +1262,10 @@
     "./contracts/diff": {
       "types": "./types/kits/app/src/composites/diff.variants.d.ts",
       "default": "./client/kits/app/src/composites/diff.variants.js"
+    },
+    "./contracts/filter-panel": {
+      "types": "./types/kits/app/src/composites/filter-panel.variants.d.ts",
+      "default": "./client/kits/app/src/composites/filter-panel.variants.js"
     },
     "./contracts/filter": {
       "types": "./types/kits/app/src/composites/filter.variants.d.ts",

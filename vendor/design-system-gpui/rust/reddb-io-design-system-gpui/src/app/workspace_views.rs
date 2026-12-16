@@ -145,6 +145,7 @@ impl RenderOnce for Filter {
 /// Faceted category filter list showing option labels, counts, and selection state.
 #[derive(IntoElement)]
 pub struct CategoryFilter {
+    grouped: bool,
     appearance: Appearance,
     title: SharedString,
     categories: Vec<(SharedString, usize, bool)>,
@@ -157,8 +158,15 @@ impl CategoryFilter {
             appearance: appearance.clone(),
             title: title.into(),
             categories: Vec::new(),
+            grouped: false,
             options: None,
         }
+    }
+
+    /// Use a compact uppercase heading and a rule beside the nested options.
+    pub fn grouped(mut self, grouped: bool) -> Self {
+        self.grouped = grouped;
+        self
     }
 
     /// Controlled disclosure and checkbox activation. None toggles the group.
@@ -185,6 +193,10 @@ impl RenderOnce for CategoryFilter {
                 format!("{} {}/{}", self.title, checked, self.categories.len())
             };
             let mut body = div().flex().flex_col().gap(s.gap_sm());
+            let title = if self.grouped {
+                body = body.border_l_1().border_color(a.palette().border.gpui()).pl(s.inset_sm());
+                title.to_uppercase()
+            } else { title };
             for (idx, (label, count, active)) in self.categories.into_iter().enumerate() {
                 let select = change.clone();
                 body = body.child(Checkbox::new(a, (id.clone(), idx.to_string()), format!("{label} ({count})"),
@@ -216,7 +228,7 @@ impl RenderOnce for CategoryFilter {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .child(Text::new(a, label).role(TextRole::Body).medium(active))
+                    .child(Text::new(a, label).role(a.field_role()).medium(active))
                     .child(Badge::new(a, ("cat-filter", idx), count.to_string())),
             );
         }

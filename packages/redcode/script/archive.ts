@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 // Packs full and server archives per target with Redcode (including Design) and its RPC sidecar.
-// Full archives also carry the desktop app under `desktop/` outside musl: the native packages in dist/, the desktop app straight
+// Full archives also carry the desktop clients outside musl. These come
 // from REDCODE_DESKTOP_DIST (only archives carry it, npm does not), plus the whiteboard bundle the design app downloads
 // from the same release. Windows archives are zip; the others are tar.gz, which keeps file modes and symlinks (the
 // macOS app bundle has both).
@@ -9,12 +9,13 @@
 import { BlobReader, TextReader, ZipWriter } from "@zip.js/zip.js"
 import { createHash } from "node:crypto"
 import { constants, createReadStream, createWriteStream } from "node:fs"
-import { chmod, copyFile, cp, lstat, mkdir, readdir, readlink, rm } from "node:fs/promises"
+import { chmod, copyFile, lstat, mkdir, readdir, readlink, rm } from "node:fs/promises"
 import path from "node:path"
 import { Writable } from "node:stream"
 import { Script } from "@opencode/script"
 import { create } from "tar"
 import { RedcodePackages } from "./packages"
+import { checkNative, stageNative } from "./native-desktop"
 
 const directory = path.resolve(import.meta.dir, "..")
 const dist = path.resolve(directory, process.argv.find((arg) => arg.startsWith("--dist="))?.slice(7) ?? "dist")
@@ -34,9 +35,7 @@ for (const item of cli) {
   }
   const desktop = RedcodePackages.desktopTarget(item.target)
   if (!desktop || apps.has(desktop)) continue
-  const built = path.join(desktops, desktop)
-  const entries = await readdir(built).catch(() => [])
-  if (entries.length === 0) throw new Error(`Missing desktop app for ${desktop}: ${built}`)
+  await checkNative(desktops, desktop)
   apps.add(desktop)
 }
 await mkdir(output, { recursive: true })
@@ -60,23 +59,7 @@ const archives = await Promise.all(
           await copyFile(path.join(bin, name), path.join(stage, name), constants.COPYFILE_FICLONE)
           if (!windows && binaries.includes(name)) await chmod(path.join(stage, name), 0o755)
         }
-        if (desktop)
-          await cp(path.join(desktops, desktop), path.join(stage, "desktop"), {
-            recursive: true,
-            verbatimSymlinks: true,
-            mode: constants.COPYFILE_FICLONE,
-          })
-        if (desktop === "windows-x64") {
-          const native = path.join(desktops, "native", desktop, "redcode-desktop.exe")
-          if (await Bun.file(native).exists()) {
-            await mkdir(path.join(stage, "desktop-native"))
-            await copyFile(
-              native,
-              path.join(stage, "desktop-native", "redcode-desktop.exe"),
-              constants.COPYFILE_FICLONE,
-            )
-          }
-        }
+        if (desktop) await stageNative(desktops, stage, item.target, Script.version, names)
         const files = await archiveEntries(stage)
         if (windows) await zip(stage, path.join(output, archive), files)
         if (!windows)

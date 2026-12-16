@@ -240,7 +240,7 @@ impl RedcodeDesktop {
         self.notify_sidebar(cx);
     }
 
-    fn pin_selected(&mut self, ids: &BTreeSet<String>, cx: &mut Context<Self>) {
+    pub(crate) fn pin_selected(&mut self, ids: &BTreeSet<String>, cx: &mut Context<Self>) {
         if self.selection.busy {
             return;
         }

@@ -748,21 +748,21 @@ mod tests {
         let mut report: Report =
             serde_json::from_str(include_str!("fixtures/admin-operations.json")).unwrap();
         let query = Query {
-            parks: vec!["East".into()],
+            parks: vec!["red-na-east-oci-01".into()],
             ..Query::default()
         };
         report.days.truncate(1);
-        report.days[0].parks.retain(|p| p.park != "East");
+        report.days[0].parks.retain(|p| p.park != "red-na-east-oci-01");
         assert!(report.daily_rows(&query).is_empty());
         assert!(report.activity_by_park(&query).is_empty());
         assert_eq!(report.rows(&query.parks).len(), 3);
         report.days[0].parks.push(ParkActivity {
-            park: "East".into(),
+            park: "red-na-east-oci-01".into(),
             created: 0,
             retired: 0,
         });
         assert_eq!(report.daily_rows(&query).len(), 1);
-        assert_eq!(report.activity_by_park(&query), vec![("East", 0)]);
+        assert_eq!(report.activity_by_park(&query), vec![("red-na-east-oci-01", 0)]);
     }
 
     #[derive(Deserialize)]
@@ -975,7 +975,7 @@ mod tests {
         step("restored period", |w, cx| w.click("restore-period", cx));
         step("eastern peak", |w, cx| w.click("peak", cx));
         step("peak across parks", |w, cx| {
-            w.within("park").within("choices").click("East", cx)
+            w.within("park").within("choices").click("red-na-east-oci-01", cx)
         });
         step("other park on peak day", |w, cx| {
             let mut inventory = w.within("inventory");
@@ -998,7 +998,7 @@ mod tests {
             w.within("period").click("clean", cx)
         });
         step("all", |w, cx| {
-            w.within("park").within("choices").click("West", cx)
+            w.within("park").within("choices").click("red-sa-east-oci-01", cx)
         });
         step("eastern history", |w, cx| w.click("inspect-park", cx));
         step("only inventory", |w, cx| {
@@ -1149,11 +1149,11 @@ mod tests {
         for (action, total, rows, days, first) in [
             (None, 48, 5, 6, (8, 1)),
             (Some(("period", "last_3d")), 23, 5, 3, (6, 1)),
-            (Some(("park", "East")), 12, 3, 3, (2, 1)),
+            (Some(("park", "red-na-east-oci-01")), 12, 3, 3, (2, 1)),
             (Some(("period", "clean")), 27, 3, 6, (6, 1)),
-            (Some(("park", "West")), 48, 5, 6, (8, 1)),
-            (Some(("park", "remove East")), 21, 2, 6, (2, 0)),
-            (Some(("park", "remove West")), 48, 5, 6, (8, 1)),
+            (Some(("park", "red-sa-east-oci-01")), 48, 5, 6, (8, 1)),
+            (Some(("park", "remove red-na-east-oci-01")), 21, 2, 6, (2, 0)),
+            (Some(("park", "remove red-sa-east-oci-01")), 48, 5, 6, (8, 1)),
         ] {
             app.update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
@@ -1165,7 +1165,7 @@ mod tests {
                                 .within("choices")
                                 .click(remove.trim_start_matches("remove ").to_owned(), cx);
                         }
-                        "East" | "West" => {
+                        "red-na-east-oci-01" | "red-sa-east-oci-01" => {
                             window.within(field).click("open", cx);
                             window.render_frame(cx);
                             window.press("ctrl-a", cx);
@@ -1183,7 +1183,7 @@ mod tests {
             })
             .unwrap();
             app.run_until_parked();
-            if matches!(action, Some(("park", "East" | "West"))) {
+            if matches!(action, Some(("park", "red-na-east-oci-01" | "red-sa-east-oci-01"))) {
                 app.advance_clock(std::time::Duration::from_secs(1));
                 app.update_window(handle, |_, window, cx| {
                     window.render_frame(cx);
@@ -1212,7 +1212,7 @@ mod tests {
                 assert_eq!(window.try_find_by_label("billing").is_some(), rows != 2);
                 assert_eq!(window.try_find_by_label("events").is_some(), rows != 3);
                 let applied = v.filters.applied();
-                for name in ["East", "West"] {
+                for name in ["red-na-east-oci-01", "red-sa-east-oci-01"] {
                     assert_eq!(
                         window
                             .within("park")

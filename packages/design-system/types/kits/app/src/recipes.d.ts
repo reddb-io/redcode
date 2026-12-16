@@ -46,3 +46,4 @@ export * from "./change-review.variants";
 export * from "./error-boundary.variants";
 export * from "./shortcut-help.variants";
 export * from "./composites/settings.variants";
+export * from "./composites/filter-panel.variants";

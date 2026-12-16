@@ -29,6 +29,11 @@ export const WorkersHandler = HttpApiBuilder.group(Api, "server.workers", (handl
     const scoped = <A>(run: (scope: ServerAccess.Principal | undefined) => Promise<A>) =>
       Effect.flatMap(ServerAccess.Current, (scope) => call(() => run(scope)))
     return handlers
+      .handle("workers.plan", (ctx) => scoped((scope) => workers.plan(ctx.payload, scope)))
+      .handle("workers.plans", () => scoped((scope) => workers.plans(scope)))
+      .handle("workers.reviewPlan", (ctx) => scoped((scope) => workers.reviewPlan(ctx.params.id, scope)))
+      .handle("workers.advancePlan", (ctx) => scoped((scope) => workers.advancePlan(ctx.params.id, ctx.payload, scope)))
+      .handle("workers.planWorkspace", (ctx) => scoped((scope) => workers.planWorkspace(ctx.payload, scope)))
       .handle("workers.enrollmentPage", () =>
         Effect.succeed(
           HttpServerResponse.text(workerEnrollmentPage, {
@@ -98,9 +103,7 @@ export const WorkersHandler = HttpApiBuilder.group(Api, "server.workers", (handl
             Effect.raceFirst(
               drain,
               socket
-                .runRaw((data) =>
-                  Effect.sync(() => workers.tunnel.handleMessage(auth.workerID, connectionID, data)),
-                )
+                .runRaw((data) => Effect.sync(() => workers.tunnel.handleMessage(auth.workerID, connectionID, data)))
                 .pipe(Effect.catch(() => Effect.void)),
             ),
             Effect.sync(() => workers.tunnel.detach(auth.workerID, connectionID)),

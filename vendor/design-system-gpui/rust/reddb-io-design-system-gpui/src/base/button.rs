@@ -477,15 +477,15 @@ impl RenderOnce for IconButton {
                     .absolute()
                     .top(px(1.))
                     .right(px(1.))
-                    .px(px(3.))
-                    .h(px(13.))
-                    .min_w(px(13.))
+                    .px(s.gap_sm())
+                    .h(a.text_line_height(TextRole::Caption))
+                    .min_w(a.text_line_height(TextRole::Caption))
                     .rounded_full()
                     .bg(palette.primary.gpui())
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(9.))
+                    .text_size(a.text_size(TextRole::Caption))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.on_primary.gpui())
                     .child(text),
@@ -552,6 +552,15 @@ mod tests {
             let appearance = Appearance::initialize(cx, Scheme::Light);
             for density in Density::ALL {
                 let a = appearance.region(Some(density));
+                let filters = a.filter_controls();
+                assert_eq!(filters.control_height(None), a.spatial().control_height_sm());
+                assert_eq!(filters.text_size(filters.field_role()), px(12.));
+                assert_eq!(label_size(&filters), px(12.));
+                assert_eq!(filters.label_glyph().size, a.caption_glyph().size);
+                assert_eq!(filters.label_glyph().gap, a.caption_glyph().gap);
+                assert_eq!(label_size(&filters.form_controls()), px(14.));
+                assert_eq!(filters.form_controls().control_height(None), a.spatial().control_height_md());
+                assert_eq!(a.text_size(a.field_role()), px(14.));
                 for (size, expected) in [
                     (button::Size::Sm, a.caption_glyph()),
                     (button::Size::Md, a.label_glyph()),

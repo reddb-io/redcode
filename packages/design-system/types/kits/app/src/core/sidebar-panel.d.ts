@@ -1,3 +1,5 @@
+/** Point toward the next action. Only right-to-left layouts mirror the glyph. */
+export declare function sidebarToggleIcon(expanded: boolean): "arrow-left-from-line" | "arrow-right-from-line";
 export declare const panelWidth: {
     readonly min: 208;
     readonly initial: 272;

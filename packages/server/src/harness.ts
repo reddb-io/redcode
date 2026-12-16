@@ -209,6 +209,7 @@ export async function createHarnesses(
   if (!eventColumns.some((column) => column.name === "tool"))
     db.exec("ALTER TABLE event ADD COLUMN call TEXT; ALTER TABLE event ADD COLUMN tool TEXT")
   db.exec(`CREATE INDEX IF NOT EXISTS event_call ON event(run,call) WHERE call IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS event_tool_cursor ON event(cursor) WHERE call IS NOT NULL;
     CREATE TABLE IF NOT EXISTS todo (run TEXT PRIMARY KEY, data TEXT NOT NULL)`)
   if (!providerColumns.some((column) => column.name === "configured"))
     db.exec("ALTER TABLE provider_instance ADD COLUMN configured INTEGER NOT NULL DEFAULT 0")
@@ -260,6 +261,28 @@ export async function createHarnesses(
   const loginWires = new Map<string, { id: string; close: () => Promise<void> }>()
   // Only notify a host client watching this particular parent. Coalesce synchronous adapter changes.
   const watchers = new Map<string, Set<() => void>>()
+  const toolWatchers = new Set<(runID?: string) => void>()
+  const toolChanged = (id: string) => {
+    if (toolWatchers.size) toolWatchers.forEach((wake) => wake(id))
+  }
+  // Project at the database boundary. The UI never needs the tool payload, title or diff.
+  const toolSnapshot = (id?: string): Harness.ToolActivity => {
+    const rows = db.query<{
+      cursor: number
+      runID: string
+      driver: Harness.Driver
+      call: string
+      name: string
+      status: Harness.Tool["status"]
+    }, string[]>(`SELECT e.cursor, e.run AS runID, json_extract(r.data,'$.driver') AS driver,
+      e.call, json_extract(e.tool,'$.name') AS name, json_extract(e.tool,'$.status') AS status
+      FROM event e JOIN run r ON r.id=e.run WHERE e.call IS NOT NULL ${id ? "AND e.run=?" : ""}
+      ORDER BY e.cursor DESC LIMIT 80`).all(...(id ? [id] : []))
+    const events = rows.reverse().map(({ cursor, runID, driver, call, name, status }) => ({
+      cursor, runID, driver, tool: { id: call, name, status },
+    }))
+    return { cursor: createHash("sha256").update(JSON.stringify(events)).digest("hex"), events }
+  }
   const dirtyChildren = new Set<string>()
   const activityChanged = (child: string) => {
     if (!watchers.size || dirtyChildren.has(child) || lifetime.closed) return
@@ -320,14 +343,17 @@ export async function createHarnesses(
       ...(diff ? { diff } : {}),
     }
     db.query("UPDATE event SET tool=? WHERE run=? AND call=?").run(JSON.stringify(tool), id, call)
+    toolChanged(id)
   }
   // A call still running when its process ends never reports a result, like the run's native tasks.
-  const abandonTools = (id: string, status: "failed" | "stopped" = "failed") =>
-    db
+  const abandonTools = (id: string, status: "failed" | "stopped" = "failed") => {
+    const result = db
       .query(
         "UPDATE event SET tool=json_set(tool,'$.status',?) WHERE run=? AND call IS NOT NULL AND json_extract(tool,'$.status')='running'",
       )
       .run(status, id)
+    if (result.changes) toolChanged(id)
+  }
   const todos = (id: string) => {
     const row = db.query<{ data: string }, [string]>("SELECT data FROM todo WHERE run=?").get(id)
     return row ? Schema.decodeUnknownSync(StoredTodos)(row.data) : []
@@ -753,7 +779,7 @@ export async function createHarnesses(
   const board = () =>
     overview(
       runs().map((run) => ({ ...run, wait: live.get(run.id)?.wait })),
-      (id) => live.get(id)?.pending.size ?? 0,
+      requests,
     )
   const frame = (id: string, value: Frame) => {
     if (lifetime.closed) return
@@ -834,6 +860,7 @@ export async function createHarnesses(
               ...(runtimeEvent.parent ? { parent: runtimeEvent.parent } : {}),
             }),
           )
+          toolChanged(id)
           return
         }
         if (runtimeEvent.type === "tool.result") {
@@ -1274,6 +1301,31 @@ export async function createHarnesses(
     return { children, cursor: createHash("sha256").update(JSON.stringify(children)).digest("hex") }
   }
   const service = {
+    async toolActivity(id: string | undefined, cursor: string | undefined, signal: AbortSignal) {
+      signal.throwIfAborted()
+      if (id !== undefined) read(id)
+      const snapshot = toolSnapshot(id)
+      if (snapshot.cursor !== cursor || lifetime.closed) return snapshot
+      return new Promise<Harness.ToolActivity>((resolve, reject) => {
+        const cleanup = () => {
+          clearTimeout(timer)
+          toolWatchers.delete(wake)
+          signal.removeEventListener("abort", abort)
+        }
+        const abort = () => {
+          cleanup()
+          reject(signal.reason)
+        }
+        const wake = (changed?: string) => {
+          if (changed && id && changed !== id) return
+          cleanup()
+          resolve(lifetime.closed ? snapshot : toolSnapshot(id))
+        }
+        const timer = setTimeout(wake, 6000)
+        signal.addEventListener("abort", abort, { once: true })
+        toolWatchers.add(wake)
+      })
+    },
     async delegationActivity(sessionID: string, cursor: string | undefined, signal: AbortSignal) {
       signal.throwIfAborted()
       const parent = "session:" + sessionID
@@ -1732,8 +1784,13 @@ export async function createHarnesses(
         // credentials before delivery, and interrupt has already cancelled the old queue.
         if (run.state === "interrupted") update(id, { state: "ready", detail: undefined })
         await drain(id)
-      } else if (!busy || (input.delivery === "steer" && !requests(id).some((item) => item.kind === "question")))
+      } else {
+        // agy rejects a concurrent session/prompt while any reverse request is open.
+        // Leave the durable entry for drain() after the turn, including delegated prompts.
+        if (busy && input.delivery !== "steer") return
+        if (busy && (run.driver === "antigravity" ? connection.pending.size > 0 : requests(id).some((item) => item.kind === "question"))) return
         await deliver(id, input, busy)
+      }
     },
     async interrupt(id: string) {
       const run = read(id)
@@ -1918,6 +1975,7 @@ export async function createHarnesses(
         agentRuntime(read(id).driver).cleanup?.(id)
       })
       lifetime.closed = true
+      toolWatchers.forEach((wake) => wake())
       watchers.forEach((listeners) => listeners.forEach((listener) => listener()))
       if (recoveryTimer) clearTimeout(recoveryTimer)
       const stopping = delegation.stop()

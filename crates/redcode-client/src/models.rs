@@ -490,6 +490,12 @@ pub struct HarnessRunActivity {
     pub parent_session_id: Option<String>,
     pub depth: usize,
     pub requests: usize,
+    #[serde(default)]
+    pub decision: Option<String>,
+    #[serde(default)]
+    pub descendant_decision: Option<String>,
+    #[serde(default)]
+    pub waiting_on_task: bool,
     pub active_tasks: usize,
     pub active_descendants: usize,
     pub working: bool,
@@ -591,6 +597,8 @@ pub struct WorkerBatch {
     pub id: String,
     pub created_at: String,
     pub observing: bool,
+    #[serde(default)]
+    pub report: Value,
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -1136,9 +1144,9 @@ pub struct AutomationInfo {
     pub id: String,
     #[serde(default, rename = "sessionID")]
     pub session_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias="title")]
     pub name: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with="automation_schedule")]
     pub schedule: Option<String>,
     #[serde(default)]
     pub prompt: Option<String>,
@@ -1148,11 +1156,21 @@ pub struct AutomationInfo {
     pub enabled: Option<bool>,
 }
 
+fn automation_schedule<'de,D:serde::Deserializer<'de>>(input:D)->Result<Option<String>,D::Error>{
+    let raw=Value::deserialize(input)?;
+    Ok(match &raw {
+        Value::String(s)=>Some(s.clone()),
+        Value::Object(_)=>Some(crate::agents_operations::schedule_label(&serde_json::json!({"schedule":raw}))),
+        _=>None,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeInfo {
     #[serde(default)]
     pub id: Option<String>,
+    #[serde(alias = "directory")]
     pub path: String,
     #[serde(default)]
     pub branch: Option<String>,
@@ -1255,7 +1273,7 @@ pub struct ProjectInfo {
     pub id: String,
     #[serde(default)]
     pub name: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "canonical")]
     pub worktree: Option<String>,
     #[serde(default)]
     pub directory: Option<String>,

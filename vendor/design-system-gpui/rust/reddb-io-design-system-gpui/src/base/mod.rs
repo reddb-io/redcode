@@ -13,6 +13,7 @@ mod description_list;
 mod dialog;
 mod disclosure;
 mod divider;
+mod editorial;
 mod empty_state;
 mod expandable_toolbar;
 pub(crate) mod feedback;
@@ -67,6 +68,7 @@ pub use disclosure::Disclosure;
 pub use expandable_toolbar::{ExpandableToolbar, ToolbarAction, ToolbarDirection, ToolbarMode, ToolbarRadius};
 pub use divider::{Divider, DividerOrientation};
 pub use empty_state::{EmptyState, EmptyStateSize};
+pub use editorial::{Blockquote, Callout, Highlight, HighlightVariant};
 pub use feedback::{Alert, Badge, BadgeVariant};
 pub use field::{Field, FieldLayout};
 pub use fieldset::{Fieldset, FieldsetContext};
@@ -91,6 +93,9 @@ pub use steps::{StepItem, StepLabels, StepState, Steps};
 pub use toggle::{ToggleButton, ToggleGroup, ToggleOption};
 
 pub(crate) fn label_size(appearance: &Appearance) -> gpui_kit::Pixels {
+    if appearance.filter_controls {
+        return appearance.text_size(TextRole::Caption);
+    }
     appearance.system.tokens.typography().label.map_or_else(
         || appearance.text_size(TextRole::Body),
         |size| gpui_kit::px(size * appearance.density_type_scale()),

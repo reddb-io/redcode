@@ -2,7 +2,7 @@ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { chartWindowPoints } from "../../src/core/chart-time.js";
 import { TIME_TICK_CENTER_PX, VALUE_TICK_GAP_PX, timeSeriesSamples } from "../../src/time-series.js";
 import { useId } from "react";
-import { area, line, curveLinear, curveMonotoneX } from "d3-shape";
+import { area, line, curveLinear, curveMonotoneX, curveStepAfter } from "d3-shape";
 import { scaleLinear } from "d3-scale";
 import {
   timeSeriesAreas,
@@ -73,12 +73,13 @@ function TimeSeriesPlot({
           /* @__PURE__ */ jsxs("g", { clipPath: `url(#${id})`, children: [
             plotDatasets.map((dataset) => {
               const sample = dataset.data.length === 1 ? dataset.data[0] : void 0;
-              const path = line().defined((point) => Number.isFinite(point.y)).x((point) => x(+point.x)).y((point) => y(point.y)).curve(interpolation)(dataset.data);
-              const fill = variant === "area" ? area().defined((point) => Number.isFinite(point.y)).x((point) => x(+point.x)).y0(y(0)).y1((point) => y(point.y)).curve(interpolation)(dataset.data) : null;
+              const shape = dataset.shape === "step" ? curveStepAfter : dataset.shape === "smooth" ? curveMonotoneX : dataset.shape === "linear" ? curveLinear : interpolation;
+              const path = line().defined((point) => Number.isFinite(point.y)).x((point) => x(+point.x)).y((point) => y(point.y)).curve(shape)(dataset.data);
+              const fill = variant === "area" ? area().defined((point) => Number.isFinite(point.y)).x((point) => x(+point.x)).y0(y(0)).y1((point) => y(point.y)).curve(shape)(dataset.data) : null;
               const band = areas.find((series) => series.id === dataset.id)?.data ?? [];
               const stackedFill = variant === "stacked-area" ? area().defined((point) => point.defined).x((point) => x(point.x)).y0((point) => y(point.y)).y1((point) => y(point.y1)).curve(interpolation)(band) : null;
               const stackedLine = variant === "stacked-area" ? line().defined((point) => point.defined).x((point) => x(point.x)).y((point) => y(point.y1)).curve(interpolation)(band) : null;
-              return /* @__PURE__ */ jsx("g", { "data-chart-line": dataset.id, children: variant === "bar" ? (bars.find((series) => series.id === dataset.id)?.data ?? []).map((bar, index) => /* @__PURE__ */ jsx(
+              return /* @__PURE__ */ jsx("g", { "data-chart-line": dataset.id, strokeDasharray: dataset.dashed ? "4 3" : void 0, children: variant === "bar" ? (bars.find((series) => series.id === dataset.id)?.data ?? []).map((bar, index) => /* @__PURE__ */ jsx(
                 "rect",
                 {
                   "data-chart-column": true,

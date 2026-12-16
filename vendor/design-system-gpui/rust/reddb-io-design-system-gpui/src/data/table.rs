@@ -1037,8 +1037,7 @@ impl DataTable {
                     .map(|&column| {
                         let value = self.rows[row][column].clone();
                         TableCell::new(value.clone(), move |a| {
-                            a.text(TextRole::Caption)
-                                .font_family(a.mono_family())
+                            a.text(TextRole::Body)
                                 .truncate()
                                 .child(value.clone())
                         })

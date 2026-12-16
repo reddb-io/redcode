@@ -2,15 +2,14 @@ export * as DesktopApp from "./desktop-app"
 
 import { execFile, spawn } from "node:child_process"
 import { existsSync, realpathSync, statSync } from "node:fs"
-import { mkdir, open } from "node:fs/promises"
+import { mkdir, open, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
 import { Option, Schema } from "effect"
 
 /**
- * Where Redcode Desktop comes from. It ships in the same `vX.Y.Z` release archive as redcode (which mise installs),
- * unpacked in a `desktop/` folder next to the binary. npm installs only the CLI and the design app: the desktop is too
- * large for the registry. There is none for musl.
+ * Full archives include desktop-rune/ and desktop-native/ on supported desktop targets.
+ * npm, server and musl distributions omit desktop clients.
  */
 
 declare const REDCODE_TARGET: string | undefined
@@ -36,16 +35,78 @@ export interface Located {
 }
 
 /** Only look beside the installed CLI or in the checkout running this command, never in the user's project. */
-export function native(options: Options): Located | undefined {
-  const name = options.target.startsWith("windows-") ? "redcode-desktop.exe" : "redcode-desktop"
-  const override = options.env.REDCODE_DESKTOP_NATIVE_APP?.trim()
+export function native(options: Options, engine: "native" | "rune" = "native"): Located | undefined {
+  const base = engine === "rune" ? "redcode-rune" : "redcode-desktop"
+  const name = options.target.startsWith("windows-") ? base + ".exe" : base
+  const override = options.env[engine === "rune" ? "REDCODE_DESKTOP_RUNE_APP" : "REDCODE_DESKTOP_NATIVE_APP"]?.trim()
+  const bundle = engine === "rune" ? "Redcode.app" : "Redcode GPUI.app"
+  const mac = !override && !options.source && options.target.startsWith("darwin-")
   const app = override
     ? path.resolve(override)
     : options.source
       ? path.resolve(options.source, "../../target/release", name)
-      : path.join(path.dirname(options.executable), "desktop-native", name)
-  if (!statSync(app, { throwIfNoEntry: false })?.isFile()) return
-  return { source: override ? "environment" : options.source ? "checkout" : "archive", app, executable: app }
+      : path.join(path.dirname(options.executable), "desktop-" + engine, mac ? bundle : name)
+  const executable = mac ? path.join(app, "Contents", "MacOS", name) : app
+  if (!statSync(executable, { throwIfNoEntry: false })?.isFile()) return
+  return { source: override ? "environment" : options.source ? "checkout" : "archive", app, executable }
+}
+
+/** Installed archives own a native setup executable. Never look in the caller's working directory. */
+export function nativeArchive(options: Options) {
+  return !options.source && existsSync(path.join(path.dirname(options.executable), "redcode-native.json"))
+}
+
+/** Escape the executable as one argument in a freedesktop Exec field. */
+export function linuxLauncher(executable: string) {
+  if (!path.isAbsolute(executable) || /[\r\n\0]/.test(executable)) throw new Error("Invalid desktop executable")
+  const argument = executable
+    .replace(/["`$\\]/g, (c) => "\\" + c)
+    .replaceAll("\\", "\\\\")
+    .replaceAll("%", "%%")
+  return [
+    "[Desktop Entry]",
+    "Type=Application",
+    "Name=Redcode",
+    'Exec="' + argument + '" %u',
+    "Terminal=false",
+    "Categories=Development;IDE;",
+    "MimeType=x-scheme-handler/redcode;",
+    "",
+  ].join("\n")
+}
+
+/** Only an explicit refresh installs a URL handler for a portable Linux archive. */
+export async function registerLinux(options: Options, located: Located) {
+  if (!options.target.startsWith("linux-") || located.source !== "archive" || !nativeArchive(options)) return
+  const data = options.env.XDG_DATA_HOME || (options.env.HOME && path.join(options.env.HOME, ".local/share"))
+  if (!data || !path.isAbsolute(data)) throw new Error("Redcode Desktop requires a user data directory.")
+  const dir = path.join(data, "applications")
+  const name = "io.reddb.redcode.native.desktop"
+  await mkdir(dir, { recursive: true })
+  await writeFile(path.join(dir, name), linuxLauncher(located.executable))
+  await promisify(execFile)("xdg-mime", ["default", name, "x-scheme-handler/redcode"], { env: options.env })
+}
+
+export function setup(options: Options) {
+  if (!nativeArchive(options) || !/^windows-(x64(-baseline)?|arm64)$/.test(options.target)) return
+  return path.join(path.dirname(options.executable), "redcode-setup.exe")
+}
+
+export async function installNative(options: Options, installer: string, engine: "native" | "rune", refresh: boolean) {
+  const local = options.env.LOCALAPPDATA
+  if (!local) throw new Error("Redcode Setup requires LOCALAPPDATA.")
+  const { stdout } = await promisify(execFile)(installer, [refresh ? "--install" : "--prepare"], {
+    windowsHide: true,
+    env: options.env,
+  })
+  const folder = path.resolve(stdout.trim())
+  const expected = path.resolve(local, "Programs", "Redcode Native")
+  if (path.dirname(folder).toLowerCase() !== expected.toLowerCase())
+    throw new Error("Redcode Setup returned an unexpected installation directory.")
+  const cli = path.join(folder, "redcode.exe")
+  const located = native({ ...options, env: {}, executable: cli }, engine)
+  if (!located || !existsSync(cli)) throw new Error("Redcode Setup did not install the requested client.")
+  return { located, cli }
 }
 
 /** The desktop app of this redcode, first match wins: `REDCODE_DESKTOP_APP`, or the `desktop/` folder beside redcode. */
@@ -118,25 +179,35 @@ export function pointer(state: string) {
   return path.join(state, "desktop.json")
 }
 
-export type Engine = "electron" | "native"
+export type Engine = "rune" | "electron" | "native"
+
+function isEngine(value: unknown): value is Engine {
+  return value === "native" || value === "electron" || value === "rune"
+}
 
 const decodePointer = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 
 export function readPointer(text: string) {
   const fields = Option.getOrUndefined(decodePointer(text))
-  const engine: Engine | undefined =
-    fields?.engine === "native" || fields?.engine === "electron" ? fields.engine : undefined
+  const engine = isEngine(fields?.engine) ? fields.engine : undefined
   return { fields, engine }
 }
 
-export function engine(flags: { native: boolean; electron: boolean }, env: Options["env"], saved?: Engine): Engine {
-  if (flags.native && flags.electron) throw new Error("Choose either --native or --electron.")
+export function engine(
+  flags: { native: boolean; electron: boolean; rune?: boolean },
+  env: Options["env"],
+  saved?: Engine,
+  runeAvailable = false,
+): Engine {
+  if ([flags.native, flags.electron, flags.rune].filter(Boolean).length > 1)
+    throw new Error("Choose only one of --rune, --native or --electron.")
+  if (flags.rune) return "rune"
   if (flags.native) return "native"
   if (flags.electron) return "electron"
   const value = env.REDCODE_DESKTOP_ENGINE?.trim()
-  if (!value) return saved ?? "electron"
-  if (value === "native" || value === "electron") return value
-  throw new Error("REDCODE_DESKTOP_ENGINE must be native or electron.")
+  if (!value) return saved ?? (runeAvailable && !env.REDCODE_DESKTOP_APP?.trim() ? "rune" : "electron")
+  if (isEngine(value)) return value
+  throw new Error("REDCODE_DESKTOP_ENGINE must be rune, native or electron.")
 }
 
 /** Keep Electron's last prepared installation separate from the user's preferred engine. */

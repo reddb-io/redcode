@@ -27,46 +27,77 @@ export default Runtime.handler(
     const current = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""))
     const saved = DesktopApp.readPointer(current)
     const preference = Option.getOrUndefined(input.defaultEngine)
-    if (preference && (input.native || input.electron || input.path || input.refresh))
-      return yield* Effect.fail(new Error("Use --default native or --default electron on its own."))
-    const engine =
+    if (preference && (input.rune || input.native || input.electron || input.path || input.refresh))
+      return yield* Effect.fail(new Error("Use --default rune, --default native or --default electron on its own."))
+    const rune = yield* Effect.try({ try: () => DesktopApp.native(options, "rune"), catch: (cause) => cause })
+    const installer = DesktopApp.setup(options)
+    const archive = DesktopApp.nativeArchive(options)
+    const requested =
       preference ??
       (yield* Effect.try({
-        try: () => DesktopApp.engine(input, process.env, saved.engine),
+        try: () => DesktopApp.engine(input, process.env, saved.engine, !!rune),
         catch: (cause) => cause,
       }))
+    // Keep a previous Electron choice intact for older installations.
+    const unavailable = archive && requested === "electron" && !process.env.REDCODE_DESKTOP_APP?.trim()
+    if (unavailable && (preference || input.electron || process.env.REDCODE_DESKTOP_ENGINE?.trim()))
+      return yield* Effect.fail(new Error("This native archive includes Rune and GPUI. Use --rune or --native."))
+    const engine = unavailable ? "rune" : requested
     const native =
       engine === "native"
         ? yield* Effect.try({ try: () => DesktopApp.native(options), catch: (cause) => cause })
-        : undefined
+        : engine === "rune"
+          ? rune
+          : undefined
+    const name = engine === "rune" ? "Rune Desktop" : "Native Rust Desktop (Beta)"
     const missing =
-      "Native Rust Desktop (Beta) is missing. Install a full Windows x64 archive or set REDCODE_DESKTOP_NATIVE_APP."
+      engine === "rune"
+        ? "Rune Desktop is missing. Run bun run build:rune in a checkout or set REDCODE_DESKTOP_RUNE_APP."
+        : "Native Rust Desktop (Beta) is missing. Install a full Windows x64 archive or set REDCODE_DESKTOP_NATIVE_APP."
     if (preference) {
-      if (preference === "native" && !native) return yield* Effect.fail(new Error(missing))
+      if (preference !== "electron" && !native) return yield* Effect.fail(new Error(missing))
       yield* fs.makeDirectory(path.dirname(file), { recursive: true })
       yield* fs.writeFileString(file, JSON.stringify({ ...saved.fields, engine: preference }, null, 2))
       process.stdout.write(`Default desktop: ${preference}` + EOL)
       return
     }
-    // A beta launch must not run Electron's installer or change its CLI pointer.
     if (native) {
-      if (input.path || input.refresh) {
-        process.stdout.write((input.path ? native.app : `Redcode Desktop is ready: ${native.app}`) + EOL)
+      if (input.path) {
+        process.stdout.write(native.app + EOL)
+        return
+      }
+      const installed =
+        installer && native.source === "archive" && engine !== "electron"
+          ? yield* Effect.tryPromise(() => DesktopApp.installNative(options, installer, engine, input.refresh))
+          : { located: native, cli: originalCli }
+      if (input.refresh) {
+        yield* Effect.tryPromise(() => DesktopApp.registerLinux(options, installed.located))
+        process.stdout.write(`Redcode Desktop is ready: ${installed.located.app}` + EOL)
         return
       }
       const failure = yield* Effect.tryPromise({
         try: async () =>
-          DesktopApp.launch(native, {
-            cli: originalCli,
-            env: await DesktopApp.environment(process.env, target),
-            log: path.join(global.log, "desktop-native-launch.log"),
+          DesktopApp.launch(installed.located, {
+            cli: installed.cli,
+            env: {
+              ...(await DesktopApp.environment(process.env, target)),
+              ...(engine === "rune" && options.source && !originalCli && !process.env.REDCODE_DESKTOP_CLI
+                ? {
+                    REDCODE_DESKTOP_CLI_DEV: path.resolve(options.source, "../cli"),
+                    REDCODE_DESKTOP_SERVER_CHANNEL: "local",
+                  }
+                : {}),
+            },
+            log: path.join(global.log, "desktop-" + engine + "-launch.log"),
           }),
         catch: (cause) => cause,
       }).pipe(Effect.match({ onSuccess: () => undefined, onFailure: (cause) => String(cause) }))
       if (failure === undefined) return
-      log.warn(`Native Rust Desktop (Beta) failed to start. Falling back to Electron. ${failure}`)
-    } else if (engine === "native") {
-      if (input.native && (input.path || input.refresh)) return yield* Effect.fail(new Error(missing))
+      if (archive || input.rune) return yield* Effect.fail(new Error(failure))
+      log.warn(`${name} failed to start. Falling back to Electron. ${failure}`)
+    } else if (engine !== "electron") {
+      if (archive || input.rune || (input.native && (input.path || input.refresh)))
+        return yield* Effect.fail(new Error(missing))
       process.stderr.write(`${missing} Falling back to Electron.` + EOL)
     }
     const original = yield* Effect.try({

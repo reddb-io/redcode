@@ -2,6 +2,22 @@
 //! data & streaming foundation for a native Rust / GPUI Desktop client.
 
 pub mod client;
+#[path = "../../../apps/shared/agents_protocol.rs"]
+pub mod agents_protocol;
+#[path = "../../../apps/shared/agents_forms.rs"]
+pub mod agents_forms;
+#[path = "../../../apps/shared/agents_history.rs"]
+pub mod agents_history;
+#[path = "../../../apps/shared/agents_operations.rs"]
+pub mod agents_operations;
+#[path = "../../../apps/shared/agents_workspace.rs"]
+pub mod agents_workspace;
+#[path = "../../../apps/shared/agent_plans.rs"]
+pub mod agent_plans;
+#[path = "../../../apps/shared/computer_use.rs"]
+pub mod computer_use;
+#[path = "../../../apps/shared/browser_tabs.rs"]
+pub mod browser_tabs;
 pub mod models;
 pub mod pty;
 pub mod service;

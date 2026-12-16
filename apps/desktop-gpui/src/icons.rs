@@ -95,11 +95,11 @@ pub enum RcIcon {
 impl RcIcon {
     pub fn svg_bytes(self) -> &'static [u8] {
         match self {
-            Self::Home => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square" stroke-linejoin="miter"><path d="M2.5 7.25L8 2.5L13.5 7.25V13.5H9.75V9.5H6.25V13.5H2.5V7.25Z"/></svg>"#,
-            Self::Server => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke-width="1.4"><rect x="3.35" y="1.93" width="13.3" height="16.14" stroke="currentColor"/><rect x="3.35" y="11.93" width="13.3" height="6.14" stroke="currentColor"/><rect x="12.85" y="14.28" width="1.43" height="1.43" fill="currentColor"/><rect x="10" y="14.28" width="1.43" height="1.43" fill="currentColor"/></svg>"#,
-            Self::Activity => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square" stroke-linejoin="miter"><path d="M1.5 8H4.2L6.2 3L9.6 13L11.8 8H14.5"/></svg>"#,
-            Self::Settings => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M8 1.33L14 4.67V11.33L8 14.67L2 11.33V4.67L8 1.33Z"/><circle cx="8" cy="8" r="2"/></svg>"#,
-            Self::Help => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M6.33 6.33V5H9.67V7L8 8V9.67M8.27 11.68H7.72"/><circle cx="8" cy="8" r="6.44"/></svg>"#,
+            Self::Home => include_bytes!("../../shared/navigation-icons/home.svg"),
+            Self::Server => include_bytes!("../../shared/navigation-icons/server.svg"),
+            Self::Activity => include_bytes!("../../shared/navigation-icons/activity.svg"),
+            Self::Settings => include_bytes!("../../shared/navigation-icons/settings.svg"),
+            Self::Help => include_bytes!("../../shared/navigation-icons/help.svg"),
             Self::LayoutLeft => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><rect x="2.9" y="2.9" width="14.2" height="14.2"/><path d="M7.9 2.9V17.1"/></svg>"#,
             Self::LayoutLeftFull => br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke-width="1.4" stroke-linecap="square"><rect x="2.9" y="2.9" width="5" height="14.2" fill="currentColor" fill-opacity="0.35"/><rect x="2.9" y="2.9" width="14.2" height="14.2" stroke="currentColor"/><path d="M7.9 2.9V17.1" stroke="currentColor"/></svg>"#,
             Self::ArrowLeft => br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M2.44 8H13.56M6.22 4.22L2.44 8L6.22 11.78"/></svg>"#,

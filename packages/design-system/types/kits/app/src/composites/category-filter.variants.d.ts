@@ -12,6 +12,14 @@ export interface CategoryFilterOption {
 }
 /** Token-only arrangement around canonical Base Fieldset and Checkbox contracts. */
 export declare const categoryFilter: import("tailwind-variants").TVReturnType<{
+    grouped: {
+        true: {
+            trigger: string;
+            count: string;
+            indicator: string;
+            list: string;
+        };
+    };
     collapsible: {
         true: {
             root: string;
@@ -28,6 +36,14 @@ export declare const categoryFilter: import("tailwind-variants").TVReturnType<{
     trigger: string;
     indicator: string;
 }, undefined, {
+    grouped: {
+        true: {
+            trigger: string;
+            count: string;
+            indicator: string;
+            list: string;
+        };
+    };
     collapsible: {
         true: {
             root: string;
@@ -44,6 +60,14 @@ export declare const categoryFilter: import("tailwind-variants").TVReturnType<{
     trigger: string;
     indicator: string;
 }, import("tailwind-variants").TVReturnType<{
+    grouped: {
+        true: {
+            trigger: string;
+            count: string;
+            indicator: string;
+            list: string;
+        };
+    };
     collapsible: {
         true: {
             root: string;

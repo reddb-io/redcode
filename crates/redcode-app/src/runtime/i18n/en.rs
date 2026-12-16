@@ -3170,13 +3170,10 @@ pub const DICT: &[(&str, &str)] = &[
     ("settings.about.description", "Redcode, the coding agent from reddb.io"),
     (
         "settings.about.trademark",
-        "Based on OpenCode, an open-source project by Anomaly Innovations, Inc.",
+        "OpenCode is an open-source project by Anomaly Innovations, Inc.",
     ),
     ("settings.about.redcode.description", "Redcode is developed by reddb.io."),
-    (
-        "settings.about.redcode.upstream",
-        "Based on OpenCode, an open-source project by Anomaly Innovations, Inc.",
-    ),
+    ("settings.about.redcode.upstream", "A fork of OpenCode"),
     ("settings.about.redcode.copyright", "© reddb.io"),
     ("settings.about.typeset", "Typeset in Space Grotesk and JetBrains Mono"),
     ("settings.about.notices.title", "Third-party notices"),

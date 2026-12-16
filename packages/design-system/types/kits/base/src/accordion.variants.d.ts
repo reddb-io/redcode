@@ -11,9 +11,9 @@ export declare const accordion: import("tailwind-variants").TVReturnType<{
             label?: import("tailwind-variants").ClassValue;
             content?: import("tailwind-variants").ClassValue;
             root?: import("tailwind-variants").ClassValue;
-            item?: import("tailwind-variants").ClassValue;
-            indicator?: import("tailwind-variants").ClassValue;
             trigger?: import("tailwind-variants").ClassValue;
+            indicator?: import("tailwind-variants").ClassValue;
+            item?: import("tailwind-variants").ClassValue;
         };
     };
 } | {
@@ -23,9 +23,9 @@ export declare const accordion: import("tailwind-variants").TVReturnType<{
             label?: import("tailwind-variants").ClassValue;
             content?: import("tailwind-variants").ClassValue;
             root?: import("tailwind-variants").ClassValue;
-            item?: import("tailwind-variants").ClassValue;
-            indicator?: import("tailwind-variants").ClassValue;
             trigger?: import("tailwind-variants").ClassValue;
+            indicator?: import("tailwind-variants").ClassValue;
+            item?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {
@@ -43,9 +43,9 @@ export declare const accordion: import("tailwind-variants").TVReturnType<{
             label?: import("tailwind-variants").ClassValue;
             content?: import("tailwind-variants").ClassValue;
             root?: import("tailwind-variants").ClassValue;
-            item?: import("tailwind-variants").ClassValue;
-            indicator?: import("tailwind-variants").ClassValue;
             trigger?: import("tailwind-variants").ClassValue;
+            indicator?: import("tailwind-variants").ClassValue;
+            item?: import("tailwind-variants").ClassValue;
         };
     };
 } | {}, {

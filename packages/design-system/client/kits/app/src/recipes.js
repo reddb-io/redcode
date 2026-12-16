@@ -46,3 +46,4 @@ export * from "./change-review.variants.js";
 export * from "./error-boundary.variants.js";
 export * from "./shortcut-help.variants.js";
 export * from "./composites/settings.variants.js";
+export * from "./composites/filter-panel.variants.js";

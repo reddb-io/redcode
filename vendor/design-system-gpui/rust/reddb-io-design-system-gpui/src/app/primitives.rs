@@ -40,6 +40,12 @@ impl PageHeading {
         self
     }
 
+    /// Build commands at the standard page size even inside a compact shell.
+    pub fn action_with<E: IntoElement>(self, build: impl FnOnce(&Appearance) -> E) -> Self {
+        let controls = self.appearance.form_controls();
+        self.action(build(&controls))
+    }
+
     pub fn action(mut self, element: impl IntoElement) -> Self {
         self.actions.push(element.into_any_element());
         self

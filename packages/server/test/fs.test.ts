@@ -198,6 +198,7 @@ it.live(
         const matches = await search("text", "a[z]")
         expect(matches.status).toBe("ready")
         expect(matches.items).toEqual([{ path: "search-me.ts", line: 2, label: "let v = 'a[Z]'" }])
+        expect((await search("files", "")).items).toEqual([{ path: "search-me.ts", line: 1, label: "" }])
         expect((await search("files", "search-me")).items[0]?.path).toBe("search-me.ts")
         expect((await search("text", "")).items).toEqual([])
         expect((await search("outline", "", "../other.ts")).status).toBe("unavailable")

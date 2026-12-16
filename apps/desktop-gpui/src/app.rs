@@ -1,5 +1,6 @@
 //! Interactive GPUI root view state, persistent workspace preferences, and async daemon bridge.
 
+mod deep_link;
 mod session_tabs;
 mod thread_history;
 mod session_selection;
@@ -27,7 +28,7 @@ use redcode_app::util::connection_failure::{
 };
 use redcode_client::{
     AgentInfo, AutomationInfo, BranchInfo, CommandInfo, CredentialInfo, Endpoint, FormInfo,
-    FsEntry, HarnessSnapshot, McpServerInfo, McpToolInfo, MemoryCaptureInfo, ModelInfo, ModelRef,
+    FsEntry, HarnessSnapshot, McpServerInfo, McpToolInfo, ModelInfo, ModelRef,
     PermissionReply, PermissionRequest, ProjectInfo, PromptAttachment, PromptDelivery,
     ProviderInfo, RedcodeClient, ReferenceInfo, SavedPermissionInfo, SessionInfo, SessionMessage,
     SkillInfo, WorkerInvitation, WorkerSnapshot, WorktreeInfo,
@@ -453,6 +454,7 @@ pub struct RedcodeDesktop {
     pub popup_dismissed_text: Option<String>,
     pub starting_daemon: bool,
     pub auto_spawn_attempted: bool,
+    pub(crate) pending_link: Option<redcode_desktop_link::Link>,
     pub auto_spawn_daemon: bool,
     pub quit_daemon_on_exit: bool,
     pub pinned_sessions: BTreeSet<String>,
@@ -492,7 +494,8 @@ pub struct RedcodeDesktop {
     pub worktrees: Vec<WorktreeInfo>,
     pub host_resources: Option<Value>,
     pub memory_snapshot: Option<Value>,
-    pub memory_captures: Vec<MemoryCaptureInfo>,
+    pub memory_captures: Option<Vec<Value>>,
+    pub(crate) workspace_ui: crate::agents_hub::workspaces::State,
     pub task_graph: Option<Value>,
     pub providers: Vec<ProviderInfo>,
     pub integrations: Option<Value>,
@@ -529,6 +532,11 @@ pub struct RedcodeDesktop {
     pub automation_name_input: Entity<InputState>,
     pub automation_schedule_input: Entity<InputState>,
     pub automation_prompt_input: Entity<InputState>,
+    pub(crate) agent_ops: crate::agents_hub::fleet::State,
+    pub(crate) batch_ui: crate::agents_hub::batches::State,
+    pub(crate) plan_ui: crate::agents_hub::plans::State,
+    pub(crate) batch_text: Entity<InputState>,
+    pub(crate) schedule_extra: [Entity<InputState>;3],
     pub worktree_name_input: Entity<InputState>,
     pub outputs_card_expanded: bool,
     pub minimized_forms: BTreeSet<String>,
@@ -584,6 +592,9 @@ pub struct RedcodeDesktop {
     pub file_preview_source_mode: bool,
     pub exec_graph_raw_open: bool,
     pub browser_url_input: Entity<InputState>,
+    pub browser_tabs: redcode_client::browser_tabs::Tabs,
+    pub browser_origin: Page,
+    pub browser_last: usize,
     pub browser_history: Vec<String>,
     pub browser_history_cursor: Option<usize>,
     pub browser_note_input: Entity<InputState>,
@@ -614,6 +625,13 @@ pub struct RedcodeDesktop {
     pub worktree_inspect_result: Option<(String, Value)>,
     pub worktree_checkpoint_msg: Entity<InputState>,
     pub workers_attention_items: Option<Value>,
+    pub(crate) inbox_drafts: BTreeMap<String, crate::agents_hub::inbox::AnswerDraft>,
+    pub(crate) inbox_request: u64,
+    pub(crate) usage_request: u64,
+    pub(crate) usage_days: u32,
+    pub(crate) usage_page: usize,
+    pub(crate) usage_history: Option<Value>,
+    pub(crate) history_squares: bool,
     // Wave 11 — Deep Settings forms & provider controls
     pub usage_url_input: Entity<InputState>,
     pub usage_queue_input: Entity<InputState>,
@@ -663,6 +681,12 @@ impl RedcodeDesktop {
         cx: &mut Context<Self>,
     ) -> Self {
         prefs.select_tab_scope(&endpoint.url);
+        cx.observe_window_activation(window, |app, window, cx| {
+            if !window.is_window_active() && app.tab_memory.recent.cancel() {
+                cx.notify();
+            }
+        })
+        .detach();
         let initial_url = endpoint.url.clone();
         let initial_password = endpoint.password.clone().unwrap_or_default();
         let default_dir = std::env::current_dir()
@@ -743,11 +767,8 @@ impl RedcodeDesktop {
         let automation_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Automation name (e.g. PR Reviewer)")
         });
-        let automation_schedule_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value("*/15 * * * *")
-                .placeholder("Cron schedule (e.g. */15 * * * *)")
-        });
+        let automation_schedule_input = cx.new(|cx| InputState::new(window, cx).default_value("15"));
+        let schedule_extra=["","", "Optional process name"].map(|hint|cx.new(|cx|InputState::new(window,cx).placeholder(hint)));
         let automation_prompt_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Prompt to execute on schedule…")
         });
@@ -1080,10 +1101,7 @@ impl RedcodeDesktop {
         let thread_list_view =
             cx.new(|cx| crate::views_sub::ThreadListView::new(desktop_handle.clone(), cx));
         let jump_to_latest_view = cx.new(|_| {
-            crate::views_sub::JumpToLatestView::new(
-                desktop_handle.downgrade(),
-                timeline_list_state.clone(),
-            )
+            crate::views_sub::JumpToLatestView::new(desktop_handle.downgrade())
         });
         {
             let scrolled_flag = Arc::clone(&timeline_scrolled_up);
@@ -1123,7 +1141,11 @@ impl RedcodeDesktop {
             inspector_divider: cx.focus_handle(),
             terminal_focus: cx.focus_handle(),
             shortcut_recorder_focus: cx.focus_handle(),
-            page: Page::Threads,
+            page: if prefs.selected_session_id.is_some() {
+                Page::Threads
+            } else {
+                Page::Home
+            },
             sidebar_open: prefs.sidebar_open,
             sidebar_width: px(prefs.sidebar_width.clamp(
                 crate::persistence::SIDEBAR_MIN_WIDTH,
@@ -1231,6 +1253,7 @@ impl RedcodeDesktop {
             popup_dismissed_text: None,
             starting_daemon: false,
             auto_spawn_attempted: false,
+            pending_link: None,
             auto_spawn_daemon: prefs.auto_spawn_daemon,
             quit_daemon_on_exit: prefs.quit_daemon_on_exit,
             pinned_sessions: prefs.pinned_sessions.into_iter().collect(),
@@ -1269,7 +1292,8 @@ impl RedcodeDesktop {
             worktrees: Vec::new(),
             host_resources: None,
             memory_snapshot: None,
-            memory_captures: Vec::new(),
+            memory_captures: None,
+            workspace_ui: Default::default(),
             task_graph: None,
             providers: Vec::new(),
             integrations: None,
@@ -1305,6 +1329,11 @@ impl RedcodeDesktop {
             automation_name_input,
             automation_schedule_input,
             automation_prompt_input,
+            agent_ops: Default::default(),
+            batch_ui:Default::default(),
+            plan_ui:Default::default(),
+            batch_text:cx.new(|cx|InputState::new(window,cx).placeholder("Instruction for the selected workers")),
+            schedule_extra,
             worktree_name_input,
             outputs_card_expanded: false,
             minimized_forms: BTreeSet::new(),
@@ -1377,6 +1406,9 @@ impl RedcodeDesktop {
             file_preview_source_mode: false,
             exec_graph_raw_open: false,
             browser_url_input,
+            browser_tabs: Default::default(),
+            browser_origin: Page::Home,
+            browser_last: 0,
             browser_history: vec![endpoint.url.clone()],
             browser_history_cursor: Some(0),
             browser_note_input,
@@ -1407,6 +1439,13 @@ impl RedcodeDesktop {
             worktree_inspect_result: None,
             worktree_checkpoint_msg,
             workers_attention_items: None,
+            inbox_drafts: BTreeMap::new(),
+            inbox_request: 0,
+            usage_request: 0,
+            usage_days: 0,
+            usage_page: 0,
+            usage_history: None,
+            history_squares: false,
             usage_url_input,
             usage_queue_input,
             usage_secret_input,
@@ -1489,7 +1528,12 @@ impl RedcodeDesktop {
                 .map(|t| t.id().to_owned())
                 .collect(),
             open_tabs: self.open_tabs.clone(),
-            selected_session_id: self.selected_session_id.clone(),
+            // Preserve the open tabs while remembering that Home was in front.
+            selected_session_id: if self.page == Page::Home {
+                None
+            } else {
+                self.selected_session_id.clone()
+            },
             tab_scope: Some(session_tabs::tab_scope(&self.client.endpoint().url)),
             parked_tabs: self.tab_memory.parked_tabs.clone(),
             auto_approve: self.auto_approve,
@@ -2184,7 +2228,9 @@ impl RedcodeDesktop {
                     .get(pos)
                     .or_else(|| pos.checked_sub(1).and_then(|i| self.open_tabs.get(i)))
                     .cloned();
-                if let Some(next_id) = next {
+                if self.page == Page::Threads && self.browser_tabs.current().is_none()
+                    && let Some(next_id) = next
+                {
                     self.select_session(next_id, window, cx);
                     return;
                 }
@@ -2233,17 +2279,21 @@ impl RedcodeDesktop {
             return;
         }
         self.starting_daemon = true;
-        self.status_banner = Some("Starting local `redcode serve --service` on :35555…".into());
+        self.status_banner = Some("Connecting to the local Redcode service…".into());
+        let generation = self.generation;
         cx.notify();
 
         let task = self
             .runtime
-            .spawn(async move { start_and_wait_local_daemon(Duration::from_secs(10)).await });
+            .spawn(async move { start_and_wait_local_daemon(Duration::from_secs(45)).await });
 
         cx.spawn_in(window, async move |owner, cx| {
             let result = task.await;
             let _ = owner.update_in(cx, |app, window, cx| {
                 app.starting_daemon = false;
+                if generation != app.generation {
+                    return;
+                }
                 match result {
                     Ok(Ok(endpoint)) => {
                         let url = endpoint.url.clone();
@@ -2296,6 +2346,30 @@ impl RedcodeDesktop {
         self.nav_history.clear();
         self.nav_cursor = None;
         self.generation += 1;
+        self.usage_history = None;
+        self.usage_page = 0;
+        self.agent_ops=Default::default();
+        self.batch_ui=Default::default();
+        self.plan_ui=Default::default();
+        self.workspace_ui = Default::default();
+        self.project_envs = None;
+        self.memory_captures = None;
+        self.memory_snapshot = None;
+        self.worktree_inspect_result = None;
+        self.worktrees.clear();
+        self.batch_text.update(cx,|input,cx|input.set_value("",window,cx));
+        self.automations.clear();
+        self.worker_envs=None;
+        self.automation_name_input.update(cx,|field,cx|field.set_value("",window,cx));
+        self.automation_prompt_input.update(cx,|field,cx|field.set_value("",window,cx));
+        self.automation_schedule_input.update(cx,|field,cx|field.set_value("15",window,cx));
+        for field in &self.schedule_extra{field.update(cx,|input,cx|input.set_value("",window,cx));}
+        self.inbox_drafts.clear();
+        self.workers_attention_items = None;
+        self.global_permissions.clear();
+        self.global_forms.clear();
+        self.resource_history.clear();
+        self.home_telemetry_task = None;
         self.client = RedcodeClient::new(endpoint);
         self.connection = ConnectionState::Connecting;
         self.sse_connected = false;
@@ -2328,6 +2402,7 @@ impl RedcodeDesktop {
         self.harnesses = None;
         self.harness_inspected_run = None;
         self.harness_control = Default::default();
+        self.browser_tabs = Default::default();
         self.harness_run_search.update(cx, |field, cx| field.set_value("", window, cx));
         self.harness_shared_input.update(cx, |field, cx| field.set_value("", window, cx));
         self.harness_followup_input.update(cx, |field, cx| field.set_value("", window, cx));
@@ -2362,7 +2437,7 @@ impl RedcodeDesktop {
                 client.list_workers(),
                 client.list_harnesses(),
             );
-            let sessions = sessions.unwrap_or_default();
+            let sessions = sessions.ok();
             let active = active.unwrap_or_default();
             let workers = workers.ok();
             let harnesses = harnesses.ok();
@@ -2379,8 +2454,11 @@ impl RedcodeDesktop {
                     Ok(Ok((info, sessions, active, workers, harnesses))) => {
                         app.connection = ConnectionState::Connected(info);
                         app.auto_spawn_attempted = false;
+                        let listed = sessions.is_some();
                         if app.tab_memory.list_epoch == list_epoch {
-                            app.sessions = sessions;
+                            if let Some(sessions) = sessions {
+                                app.sessions = sessions;
+                            }
                             app.active_sessions = active.into_keys().collect();
                         } else {
                             app.refresh_sessions_list(window, cx);
@@ -2394,6 +2472,14 @@ impl RedcodeDesktop {
                         app.sync_keep_awake();
                         app.status_banner = None;
                         app.sync_elapsed_tick(window, cx);
+                        if let Some(link) = app.pending_link.take()
+                            && app.tab_memory.load_epoch == load_epoch
+                            && !matches!(link, redcode_desktop_link::Link::NewWindow)
+                        {
+                            app.apply_link(link, window, cx);
+                            cx.notify();
+                            return;
+                        }
 
                         // A refresh requested before navigation must not reopen a tab
                         // or replace a new, unsent conversation.
@@ -2406,29 +2492,15 @@ impl RedcodeDesktop {
                             return;
                         }
 
-                        // Prune persisted tabs that no longer exist on the server.
-                        app.open_tabs
-                            .retain(|id| app.sessions.iter().any(|s| &s.id == id));
-                        if app.open_tabs.is_empty() {
-                            for s in app.sessions.iter().take(5) {
-                                app.open_tabs.push(s.id.clone());
-                            }
-                        }
-
-                        let target = app.selected_session_id.clone()
-                            .filter(|id| app.sessions.iter().any(|s| &s.id == id))
-                            .or_else(|| app.open_tabs.first().cloned())
-                            .or_else(|| app.sessions.first().map(|s| s.id.clone()));
-                        if let Some(id) = target {
+                        if listed && let Some(id) = app.reconcile_session_tabs() {
                             app.select_session(id, window, cx);
-                        } else {
+                        } else if app.page == Page::Home {
                             let dir = app.active_directory(cx);
                             if !dir.is_empty() {
                                 app.load_catalog_for_directory(dir, window, cx);
                             }
-                        }
-                        if app.page == Page::Home {
                             app.load_home_data(window, cx);
+                            app.ensure_home_telemetry_poll(window, cx);
                         }
                     }
                     Ok(Err(err)) => {
@@ -2492,6 +2564,7 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.browser_tabs.leave();
         if self.selected_session_id.as_deref() != Some(session_id.as_str()) {
             self.leave_thread(window, cx);
             self.restore_composer(Some(&session_id), window, cx);
@@ -2515,6 +2588,7 @@ impl RedcodeDesktop {
         if self.selected_session_id.as_deref() != Some(&session_id) {
             self.active_session.messages = self.tab_memory.history.resume(&session_id);
         }
+        self.tab_memory.recent.visit(&session_id, &self.open_tabs);
         self.selected_session_id = Some(session_id.clone());
         self.active_session.loading = true;
         self.page = Page::Threads;
@@ -3808,16 +3882,15 @@ impl RedcodeDesktop {
         let client = self.client.clone();
         let dir = self.active_directory(cx);
         let generation = self.generation;
-        let task = self.runtime.spawn(async move {
-            let forms = client.list_all_forms().await.unwrap_or_default();
-            let perms = client.list_all_permissions(&dir).await.unwrap_or_default();
-            (forms, perms)
-        });
+        let task = self.runtime.spawn(async move { client.pending_requests(&dir).await });
         cx.spawn_in(window, async move |owner, cx| {
-            if let Ok((forms, perms)) = task.await {
+            if let Ok((forms, perms, partial)) = task.await {
                 let _ = owner.update_in(cx, |app, window, cx| {
                     if app.generation != generation {
                         return;
+                    }
+                    if partial {
+                        app.status_banner = Some("Some Inbox locations are unavailable.".into());
                     }
                     app.sync_form_drafts(&forms, window, cx);
                     app.global_forms = forms;

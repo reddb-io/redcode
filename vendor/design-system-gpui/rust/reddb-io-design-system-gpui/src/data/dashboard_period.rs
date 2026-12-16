@@ -426,7 +426,7 @@ impl Render for DashboardPeriodFilter {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = &self.appearance;
         let summary = self.summary();
-        let row = a.spacing().row();
+        let row = a.control_height(None);
         let trigger = Button::new("input")
             .ghost()
             .with_size(Size::Size(row))
@@ -443,10 +443,10 @@ impl Render for DashboardPeriodFilter {
                     .items_center()
                     .justify_between()
                     .gap(a.small_gap())
-                    .child(a.text(TextRole::Body).truncate().child(summary))
+                    .child(a.text(a.field_role()).truncate().child(summary))
                     .child(
                         Icon::new(gpui_kit::assets::IconName::Calendar)
-                            .with_size(a.text_size(TextRole::Body))
+                            .with_size(a.text_size(a.field_role()))
                             .flex_shrink_0(),
                     ),
             )
@@ -494,6 +494,9 @@ impl Render for DashboardPeriodFilter {
                     }
                 }),
             );
+        // The calendar starts a new control region, just like a web portal.
+        let calendar = a.form_controls();
+        let a = &calendar;
         let mut options = CalendarOptions::default();
         options.first_weekday = jiff::civil::Weekday::Monday;
         options.initial_month = match self.selected {

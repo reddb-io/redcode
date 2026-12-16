@@ -3,6 +3,18 @@
 @import "@opencode/ui/styles/tokens";
 @import "tw-animate-css";
 
+/* Windows contrast themes replace surface fills, including keyboard selection. */
+@media (forced-colors: active) {
+  [data-titlebar-tab][data-active="true"],
+  [data-action="navigation-session"][aria-current="page"],
+  [data-action="navigation-session"][aria-pressed="true"],
+  .command-palette-row[aria-selected="true"],
+  [data-suggestion-id][data-active] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
 [data-titlebar-brand] .titlebar-brand-letter { fill: #fff; }
 [data-color-scheme="dark"] [data-titlebar-brand] .titlebar-brand-letter { fill: #07080a; }
 

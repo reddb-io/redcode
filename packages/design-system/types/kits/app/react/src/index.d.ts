@@ -26,6 +26,7 @@ export { Incentive, type IncentiveProps } from "./Incentive";
 export { Filter, type FilterProps } from "./Filter";
 export { TaskList, type TaskListProps } from "./TaskList";
 export { SidebarPanel, type SidebarPanelProps } from "./SidebarPanel";
+export { sidebarToggleIcon } from "../../src/core/sidebar-panel";
 export { StoreNavigation, type StoreNavigationProps } from "./StoreNavigation";
 export { CategoryPreview, type CategoryPreviewProps } from "./CategoryPreview";
 export { ProductFeature, type ProductFeatureProps } from "./ProductFeature";
@@ -81,4 +82,4 @@ export { SettingsOverview, type SettingsOverviewProps } from "./SettingsOverview
 export { FilterPanel, type FilterPanelProps } from "./FilterPanel";
 export { InspectorPanel, type InspectorPanelProps } from "./InspectorPanel";
 export { matchesSetting, toggleSections } from "../../src/core/settings";
-export type { FilterGroup } from "../../src/core/contracts/filterpanel";
+export type { FilterCriterion, FilterGroup } from "../../src/core/contracts/filterpanel";

@@ -13,6 +13,11 @@ export { LoadingIndicator, type LoadingIndicatorProps, } from "./LoadingIndicato
 export { TONES, FEEDBACK_TONES, type Tone } from "../../src/tone";
 export { AspectRatio, type AspectRatioProps } from "./AspectRatio";
 export { Skeleton, type SkeletonProps } from "./Skeleton";
+export { Blockquote, type BlockquoteProps } from "./Blockquote";
+export { Callout, type CalloutProps } from "./Callout";
+export { Highlight, type HighlightProps } from "./Highlight";
+export type { BlockquoteContract, CalloutContract, HighlightContract, HighlightVariant } from "../../src/core/contracts/editorial";
+export { blockquote, callout, highlight } from "../../src/editorial.variants";
 export { Prose, type ProseProps } from "./Prose";
 export { ExpandableToolbar, type ExpandableToolbarProps } from "./ExpandableToolbar";
 export type { ExpandableToolbarContract, ToolbarAction, ToolbarSide } from "../../src/core/expandable-toolbar";

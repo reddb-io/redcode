@@ -433,7 +433,19 @@ pub struct Drawer {
 impl Drawer {
     /// Places the supplied dialog configuration on the chosen edge.
     pub fn new(dialog: Dialog, side: DrawerSide) -> Self {
+        let mut dialog = dialog;
+        dialog.appearance = dialog.appearance.form_controls();
         Self { dialog, side }
+    }
+
+    /// Build footer commands with the drawer's own standard size and close handle.
+    pub fn actions_with<E: IntoElement>(
+        mut self,
+        build: impl FnOnce(&Appearance, DialogPanel, &mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        let a = self.dialog.appearance.clone();
+        self.dialog = self.dialog.actions(move |panel, window, cx| build(&a, panel, window, cx));
+        self
     }
 }
 

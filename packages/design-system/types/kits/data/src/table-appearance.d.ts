@@ -3,6 +3,8 @@ import type { TableColumnAlign, TableDividers } from "./table";
 export declare const dataTableClasses: {
     sort: string;
     root: string;
+    toolButton: string;
+    columnsTrigger: string;
     tools: string;
     bulkBar: string;
     bulkBarFloating: string;

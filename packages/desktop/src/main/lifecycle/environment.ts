@@ -1,6 +1,6 @@
 import http from "node:http"
 import { getCACertificates, setDefaultCACertificates } from "node:tls"
-import { app, shell } from "electron"
+import { app } from "electron"
 import { Effect, Path } from "effect"
 import { APP_ID, APP_NAME, DEEP_LINK_SCHEME } from "../constants"
 import { DesktopPaths } from "../paths"
@@ -60,17 +60,19 @@ export const prepareDesktop = Effect.gen(function* () {
   const paths = yield* DesktopPaths.resolve
 
   // The launcher a packaged app registers is what setAsDefaultProtocolClient names on Linux, so it comes first.
-  if (app.isPackaged && process.env.REDCODE_DESKTOP_DISABLE_PROTOCOL_REGISTRATION !== "1")
+  const register = ShellIntegration.shouldRegister(
+    process.platform,
+    process.env.REDCODE_DESKTOP_DISABLE_PROTOCOL_REGISTRATION,
+  )
+  if (app.isPackaged && register)
     yield* ShellIntegration.register({
       app,
-      shell,
       store: getStore(),
       appId: APP_ID,
       name: APP_NAME,
       scheme: DEEP_LINK_SCHEME,
     })
-  if (process.env.REDCODE_DESKTOP_DISABLE_PROTOCOL_REGISTRATION !== "1")
-    app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME)
+  if (register) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME)
   const runFork = Effect.runForkWith(yield* Effect.context())
   setProtocolReporter((level, message, data) =>
     runFork(scoped("protocol", level === "error" ? Effect.logError(message, data) : Effect.logWarning(message, data))),

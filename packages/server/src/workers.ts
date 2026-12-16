@@ -1,6 +1,11 @@
 export * as Workers from "./workers"
 
 import { Credential } from "@opencode/core/credential"
+import { Generate } from "@opencode/core/generate"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { Location } from "@opencode/core/location"
+import { AbsolutePath } from "@opencode/schema/schema"
+import { Model } from "@opencode/schema/model"
 import { Integration } from "@opencode/schema/integration"
 import { Worker } from "@opencode/schema/worker"
 import { Global } from "@opencode/util/global"
@@ -13,6 +18,8 @@ import path from "node:path"
 import type { OpenCodeClient } from "@opencode/client/promise"
 import { realpath } from "node:fs/promises"
 import { WorkerPool } from "./worker-pool"
+import { createPlans } from "./worker-plans"
+import { workspace } from "./worker-plan-git"
 import { createWorkerTunnelHub, type WorkerTunnelHub } from "./worker-tunnel"
 import { InfrastructureAccess } from "./infrastructure-access"
 import { ServerAccess } from "@opencode/protocol/server-access"
@@ -23,6 +30,11 @@ import { HostResources } from "@opencode/schema/host-resources"
 import { Memory } from "@opencode/schema/memory"
 
 export interface Interface {
+  readonly plan: (input: Worker.PlanInput, scope?: ServerAccess.Principal) => Promise<Worker.Plan>
+  readonly plans: (scope?: ServerAccess.Principal) => Promise<readonly Worker.Plan[]>
+  readonly reviewPlan: (id: string, scope?: ServerAccess.Principal) => Promise<Worker.Plan>
+  readonly advancePlan: (id: string, action: Worker.PlanAction, scope?: ServerAccess.Principal) => Promise<Worker.Plan>
+  readonly planWorkspace: (input: Worker.PlanWorkspace, scope?: ServerAccess.Principal) => Promise<Worker.PlanCheckout>
   readonly invite: (input: Worker.InvitationRequest, scope?: ServerAccess.Principal) => Promise<Worker.Invitation>
   readonly revokeInvitation: (code: string, scope?: ServerAccess.Principal) => Promise<void>
   readonly enroll: (input: Worker.Enrollment) => Promise<Worker.Status>
@@ -98,6 +110,7 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
     Effect.gen(function* () {
       const global = yield* Global.Service
       const credential = yield* Credential.Service
+      const locations = yield* LocationServiceMap.Service
       const infrastructure = yield* Effect.provide(
         InfrastructureAccess.Service,
         InfrastructureAccess.layer(accessOptions),
@@ -250,7 +263,9 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
         const others = (await all()).filter((item) => item.id !== excludeBatchID && !terminal(item.report))
         for (const item of others) {
           if (!item.report) continue
-          const registry = await WorkerPool.readConfig(path.join(folder(item.id), "registry.json")).catch(() => undefined)
+          const registry = await WorkerPool.readConfig(path.join(folder(item.id), "registry.json")).catch(
+            () => undefined,
+          )
           for (const entry of item.report.tasks) {
             if (entry.state === "queued" || ["succeeded", "failed", "interrupted"].includes(entry.state)) continue
             const worker = registry?.workers.find((candidate) => candidate.id === entry.worker)
@@ -449,7 +464,73 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
         connections.set(worker.id, status)
         return status
       }
+      const trusted = (scope?: ServerAccess.Principal) => {
+        ready()
+        if (scope) throw denied()
+      }
+      const planner = createPlans(root, {
+        status: (id) => connections.get(id)?.connection,
+        generate: async (directory, selection, prompt, signal) => {
+          const request = Effect.gen(function* () {
+            const generator = yield* Generate.Service
+            return yield* generator.text({
+              prompt,
+              model: selection === "default" ? undefined : Model.Ref.parse(selection),
+            })
+          }).pipe(Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory) }))))
+          return Effect.runPromise(request, { signal }).catch(() => {
+            throw new Error("Planning failed. Choose a connected text model on the coordinator and try again.")
+          })
+        },
+        registry: () => WorkerPool.readConfig(config),
+        workspace: async (worker, request, signal) => {
+          const client = WorkerPool.client(worker, await environment(), local?.client, tunnelFetch)
+          return client.workers.planWorkspace(request, { signal })
+        },
+        accepted: (id) => Bun.file(path.join(folder(id), "batch.json")).exists(),
+        batch,
+        write,
+        signal: abort.signal,
+        submit: (id, registry, manifest) =>
+          mutate(async () => {
+            // The deterministic wave ID and last-written batch file are the admission receipt.
+            if (await Bun.file(path.join(folder(id), "batch.json")).exists()) return
+            await mkdir(folder(id), { recursive: true, mode: 0o700 })
+            await write(path.join(folder(id), "registry.json"), registry)
+            await write(path.join(folder(id), "manifest.json"), manifest)
+            await write(path.join(folder(id), "batch.json"), { id, createdAt: new Date().toISOString(), manifest })
+          }),
+      })
+      if (!state.error)
+        for (const queue of ["running", "planning"] as const)
+          yield* io(() => planner.tick(queue)).pipe(
+            Effect.uninterruptible,
+            Effect.catch(() => Effect.void),
+            Effect.delay("1 second"),
+            Effect.forever,
+            Effect.forkScoped,
+          )
       return Service.of({
+        plan: (input, scope) => {
+          trusted(scope)
+          return planner.create(input)
+        },
+        plans: (scope) => {
+          trusted(scope)
+          return planner.list()
+        },
+        reviewPlan: (id, scope) => {
+          trusted(scope)
+          return planner.review(id)
+        },
+        advancePlan: (id, action, scope) => {
+          trusted(scope)
+          return planner.advance(id, action)
+        },
+        planWorkspace: (input, scope) => {
+          trusted(scope)
+          return workspace(root, input)
+        },
         control: async (id, control, scope) => {
           ready()
           await authorizedBatch(id, scope)
@@ -595,7 +676,9 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
             }
             if ((await WorkerPool.readConfig(config)).workers.some((worker) => worker.id === invitation.id))
               throw new Error("This worker ID is already registered")
-            const directories = Schema.decodeUnknownSync(Worker.TunnelRegistration.fields.directories)(value.directories)
+            const directories = Schema.decodeUnknownSync(Worker.TunnelRegistration.fields.directories)(
+              value.directories,
+            )
             const token = randomBytes(32).toString("base64url")
             const stored = await run(
               credential.create({
@@ -625,11 +708,7 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
           if (!worker || worker.kind !== "tunnel")
             throw new UnauthorizedError({ message: "Tunnel worker is not registered" })
           const stored = await run(credential.get(Credential.ID.make(worker.tokenEnv)))
-          if (
-            !stored ||
-            stored.integrationID !== `redcode-worker-tunnel:${worker.id}` ||
-            stored.value.type !== "key"
-          )
+          if (!stored || stored.integrationID !== `redcode-worker-tunnel:${worker.id}` || stored.value.type !== "key")
             throw new UnauthorizedError({ message: "Tunnel worker credential is invalid" })
           const actual = Buffer.from(token)
           const expected = Buffer.from(stored.value.key)
@@ -645,8 +724,7 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
             const busy = activeBatches.some(
               (item) =>
                 item.report?.tasks.some(
-                  (entry) =>
-                    entry.worker === id && !["succeeded", "failed", "interrupted"].includes(entry.state),
+                  (entry) => entry.worker === id && !["succeeded", "failed", "interrupted"].includes(entry.state),
                 ) || item.manifest.tasks.some((task) => task.worker === id),
             )
             if (busy) throw new Error("Wait for active tasks assigned to this worker to finish before removing it")
@@ -792,7 +870,11 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
 }
 
 export const configured = (directory?: string, access?: InfrastructureAccess.Options, local?: LocalConnection) =>
-  makeGlobalNode({ service: Service, layer: layer(directory, access, local), deps: [Global.node, Credential.node] })
+  makeGlobalNode({
+    service: Service,
+    layer: layer(directory, access, local),
+    deps: [Global.node, Credential.node, LocationServiceMap.node],
+  })
 export const node = configured()
 
 async function write(file: string, value: unknown) {

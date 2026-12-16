@@ -1,9 +1,17 @@
 import { describe, expect, test } from "bun:test"
-import { desktopEntry, stale } from "./shell-integration"
+import { desktopEntry, shouldRegister, stale } from "./shell-integration"
 
 const current = { app: "/opt/redcode/desktop/io.reddb.redcode", version: "1.2.3" }
 
 describe("shell integration", () => {
+  test("leaves the Windows shortcut and redcode:// under installer control", () => {
+    expect(shouldRegister("win32")).toBe(false)
+    expect(shouldRegister("win32", "0")).toBe(false)
+    expect(shouldRegister("linux")).toBe(true)
+    expect(shouldRegister("darwin")).toBe(true)
+    expect(shouldRegister("linux", "1")).toBe(false)
+  })
+
   test.each([
     { name: "a first launch", stored: undefined, expected: true },
     { name: "a malformed record", stored: { app: current.app }, expected: true },

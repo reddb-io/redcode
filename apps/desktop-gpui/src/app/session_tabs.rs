@@ -49,6 +49,7 @@ struct Position {
 
 #[derive(Default)]
 pub(crate) struct TabMemory {
+    pub(crate) recent: RecentTabs,
     pub(super) history: super::thread_history::ThreadHistory,
     pub(super) parked_tabs: BTreeMap<String, SavedTabs>,
     pub(super) load_epoch: u64,
@@ -82,6 +83,7 @@ impl TabMemory {
             draft.uploads.retain(|item| item.error.is_some());
         }
         self.positions.clear();
+        self.recent = RecentTabs::default();
         self.history = Default::default();
         self.sidebar.take();
         self.pending.take();
@@ -90,6 +92,133 @@ impl TabMemory {
             (std::mem::take(drafts), std::mem::take(&mut self.untitled)),
         );
         (*drafts, self.untitled) = self.hosts.remove(new).unwrap_or_default();
+    }
+}
+
+/// Visits belong to one window and host. Cycling only changes the preview.
+#[derive(Default)]
+pub(crate) struct RecentTabs {
+    visits: Vec<String>,
+    cycle: Vec<String>,
+    index: usize,
+}
+
+impl RecentTabs {
+    pub(super) fn visit(&mut self, id: &str, open: &[String]) {
+        self.cancel();
+        self.visits.retain(|key| key != id && open.contains(key));
+        self.visits.insert(0, id.to_owned());
+    }
+
+    pub(crate) fn cancel(&mut self) -> bool {
+        self.index = 0;
+        let active = !self.cycle.is_empty();
+        self.cycle.clear();
+        active
+    }
+
+    fn step(&mut self, current: &str, visible: &[String], delta: isize) {
+        if self.cycle.is_empty() {
+            if visible.len() < 2 || !visible.iter().any(|key| key == current) {
+                return;
+            }
+            self.cycle.push(current.to_owned());
+            for key in self.visits.iter().chain(visible) {
+                if visible.contains(key) && !self.cycle.contains(key) {
+                    self.cycle.push(key.clone());
+                }
+            }
+        }
+        self.index = (self.index as isize + delta).rem_euclid(self.cycle.len() as isize) as usize;
+    }
+
+    pub(crate) fn preview(&self) -> Option<(&str, usize, usize)> {
+        Some((
+            self.cycle.get(self.index)?,
+            self.index + 1,
+            self.cycle.len(),
+        ))
+    }
+
+    fn finish(&mut self, current: Option<&str>, open: &[String]) -> Option<String> {
+        let target = self
+            .cycle
+            .get(self.index)
+            .filter(|key| {
+                self.cycle.first().map(String::as_str) == current
+                    && Some(key.as_str()) != current
+                    && open.contains(key)
+            })
+            .cloned();
+        self.cancel();
+        target
+    }
+}
+
+impl RedcodeDesktop {
+    pub(crate) fn preview_recent_tab(
+        &mut self,
+        delta: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mods = window.modifiers();
+        if !mods.control || mods.alt || self.selected_session_id.is_none() {
+            self.tab_memory.recent.cancel();
+            self.cycle_tab(delta, window, cx);
+            return;
+        }
+        let visible = crate::state::visible_session_tabs(&self.open_tabs, &self.sessions)
+            .into_iter()
+            .map(|session| session.id.clone())
+            .collect::<Vec<_>>();
+        if let Some(current) = self.selected_session_id.as_deref() {
+            self.tab_memory.recent.step(current, &visible, delta);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn finish_recent_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_memory.recent.preview().is_none() {
+            return;
+        }
+        let target = self
+            .tab_memory
+            .recent
+            .finish(self.selected_session_id.as_deref(), &self.open_tabs);
+        if let Some(id) = target
+            && window.is_window_active()
+            && self.sessions.iter().any(|session| session.id == id)
+        {
+            self.select_session(id, window, cx);
+        } else {
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use super::RecentTabs;
+
+    #[test]
+    fn tab_cycle_previews_never_reorder_visits_or_reopen_a_closed_tab() {
+        let mut recent = RecentTabs::default();
+        let open = ["a", "b", "c", "d"].map(String::from);
+        for key in ["d", "b", "c", "a"] {
+            recent.visit(key, &open);
+        }
+        recent.step("a", &open, 1);
+        assert_eq!(recent.preview(), Some(("c", 2, 4)));
+        recent.step("a", &open, 1);
+        assert_eq!(recent.preview(), Some(("b", 3, 4)));
+        recent.cancel();
+        assert_eq!(recent.finish(Some("a"), &open), None);
+        recent.step("a", &open, -1);
+        assert_eq!(recent.preview(), Some(("d", 4, 4)));
+        assert_eq!(recent.finish(Some("a"), &open[..3]), None);
+        recent.step("a", &open, 1);
+        assert_eq!(recent.finish(Some("a"), &open).as_deref(), Some("c"));
     }
 }
 
@@ -169,6 +298,23 @@ impl RedcodeDesktop {
                 position.y + px((first as f32 - next as f32) * height),
             ));
         }
+    }
+
+    /// Restore a saved selection only while the conversation is still in front.
+    /// A server's recent history is independent of this window's open tabs.
+    pub(crate) fn reconcile_session_tabs(&mut self) -> Option<String> {
+        self.open_tabs.retain(|id| self.sessions.iter().any(|s| &s.id == id));
+        if self.page != Page::Threads || self.browser_tabs.current().is_some() {
+            return None;
+        }
+        if let Some(id) = &self.selected_session_id
+            && self.sessions.iter().any(|s| &s.id == id)
+        {
+            return Some(id.clone());
+        }
+        self.selected_session_id = None;
+        self.page = Page::Home;
+        None
     }
 
     pub(crate) fn leave_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {

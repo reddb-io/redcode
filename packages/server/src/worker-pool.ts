@@ -1051,7 +1051,7 @@ export function placement(worker: Worker.Registration) {
   return address(worker.url)
 }
 
-function client(
+export function client(
   worker: Worker.Registration,
   environment: Readonly<Record<string, string | undefined>>,
   local?: () => OpenCodeClient,

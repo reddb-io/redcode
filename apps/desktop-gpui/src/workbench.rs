@@ -2778,6 +2778,15 @@ impl RedcodeDesktop {
                                 "URL",
                             )))
                             .child(
+                                Button::new(a, "btn-preview-browser-ui", "Preview")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ControlSize::Sm)
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        let url = app.browser_url_input.read(cx).value().to_string();
+                                        app.new_browser_tab(Some(url.trim()), cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new(a, "btn-open-browser-ui", "Open ↗")
                                     .variant(ButtonVariant::Primary)
                                     .size(ControlSize::Sm)

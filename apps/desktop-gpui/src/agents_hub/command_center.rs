@@ -10,13 +10,37 @@ const FILTERS: [&str; 5] = ["All", "Working", "Needs input", "Queued", "Problems
 const PAGE: usize = 40;
 
 fn can_queue(run: &HarnessRun) -> bool {
-    matches!(run.state.as_str(), "ready" | "running" | "waiting")
+    crate::harness_control::eligible(&run.state)
 }
 
 struct Row<'a> {
     run: &'a HarnessRun,
     activity: Option<&'a HarnessRunActivity>,
     context: bool,
+    expandable: bool,
+}
+
+fn decision_label(kind: &str) -> &'static str {
+    match kind {
+        "permission" => "Approval",
+        "question" => "Question",
+        "plan" => "Plan review",
+        _ => "Unsupported request",
+    }
+}
+
+fn fold_children(visible: &mut Vec<Row<'_>>, folded: &std::collections::BTreeSet<String>) {
+    let mut hidden = HashSet::new();
+    visible.retain(|row| {
+        let nested = row
+            .activity
+            .and_then(|a| a.parent_run_id.as_ref())
+            .is_some_and(|parent| hidden.contains(parent));
+        if nested || folded.contains(&row.run.id) {
+            hidden.insert(row.run.id.clone());
+        }
+        !nested
+    });
 }
 
 fn rows<'a>(
@@ -87,6 +111,7 @@ fn rows<'a>(
             run,
             activity,
             context,
+            expandable: filter == 0 && query.trim().is_empty() && parents.contains(run.id.as_str()),
         });
     }
     visible.reverse();
@@ -101,7 +126,11 @@ impl RedcodeDesktop {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let filter = self.harness_control.filter;
-        let (counts, visible) = rows(snapshot, filter, &self.harness_run_search.read(cx).value());
+        let query = self.harness_run_search.read(cx).value();
+        let (counts, mut visible) = rows(snapshot, filter, &query);
+        if filter == 0 && query.trim().is_empty() {
+            fold_children(&mut visible, &self.harness_control.folded);
+        }
         let gap = a.spatial().gap_sm();
         let mut buttons = div().flex().flex_wrap().gap(gap);
         for (idx, label) in FILTERS.iter().enumerate() {
@@ -227,6 +256,7 @@ impl RedcodeDesktop {
             run,
             activity,
             context,
+            expandable,
         } in visible.iter().take(limit)
         {
             let id = run.id.clone();
@@ -242,7 +272,22 @@ impl RedcodeDesktop {
                 "waiting" | "interrupted" => Tone::Warning,
                 _ => Tone::Info,
             };
+            let folded = *expandable && self.harness_control.folded.contains(&id);
+            let toggle_id = id.clone();
+            let label = activity
+                .and_then(|a| a.decision.as_deref())
+                .map(decision_label)
+                .unwrap_or_else(|| {
+                    if run.state == "ready" && activity.is_some_and(|a| a.waiting_on_task) {
+                        "Waiting on tasks"
+                    } else {
+                        run.state.as_str()
+                    }
+                });
             let mut meta = Vec::new();
+            if folded && let Some(kind) = activity.and_then(|a| a.descendant_decision.as_deref()) {
+                meta.push(format!("Child · {}", decision_label(kind)));
+            }
             if *context {
                 meta.push("Parent".to_string());
             }
@@ -303,7 +348,30 @@ impl RedcodeDesktop {
                                 d.child(Text::new(a, meta.join("    ")).role(TextRole::Caption))
                             }),
                     )
-                    .child(Pill::new(a, run.state.clone()).tone(tone))
+                    .when(*expandable, |row| {
+                        row.child(
+                            Button::new(
+                                a,
+                                SharedString::from(format!("toggle-children-{id}")),
+                                if folded {
+                                    "Show children"
+                                } else {
+                                    "Hide children"
+                                },
+                            )
+                            .size(ControlSize::Sm)
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(cx.listener(
+                                move |app, _, _, cx| {
+                                    if !app.harness_control.folded.remove(&toggle_id) {
+                                        app.harness_control.folded.insert(toggle_id.clone());
+                                    }
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                    })
+                    .child(Pill::new(a, label.to_owned()).tone(tone))
                     .child(
                         Checkbox::new(
                             a,
@@ -410,7 +478,7 @@ impl RedcodeDesktop {
         cx.notify();
         let task = self.runtime.spawn(async move {
             let mut errors = std::collections::BTreeMap::new();
-            for group in jobs.chunks(4) {
+            for group in jobs.chunks(crate::harness_control::PARALLEL_SENDS) {
                 let mut pending = Vec::new();
                 for (run, id) in group {
                     if !allowed.contains(run) {
@@ -698,7 +766,7 @@ impl RedcodeDesktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{HarnessSnapshot, rows};
+    use super::{HarnessSnapshot, fold_children, rows};
     use crate::state::{AgentsView, Page};
     use reddb_design_system_gpui::gpui::test::TestWindowExt as _;
     use serde_json::json;
@@ -717,7 +785,7 @@ mod tests {
                 {"id":"root-a","driver":"codex","directory":"D:/example","state":"ready"}
             ],
             "activity":[
-                {"runID":"root-a","depth":0,"activeDescendants":1,"requests":0,"activeTasks":0,"working":false},
+                {"runID":"root-a","depth":0,"activeDescendants":1,"descendantDecision":"permission","requests":0,"activeTasks":0,"working":false},
                 {"runID":"worker-b","parentRunID":"root-a","depth":1,"activeDescendants":0,"requests":1,"activeTasks":0,"working":false},
                 {"runID":"standalone","depth":0,"activeDescendants":0,"requests":0,"activeTasks":1,"working":true}
             ]
@@ -727,6 +795,19 @@ mod tests {
     #[test]
     fn filtered_delegations_keep_their_ancestors_and_older_hosts_still_open() {
         let mut snap = sample();
+        let (_, mut all) = rows(&snap, 0, "");
+        assert!(all[0].expandable);
+        fold_children(&mut all, &["root-a".to_string()].into());
+        assert_eq!(
+            all.iter()
+                .map(|row| row.run.id.as_str())
+                .collect::<Vec<_>>(),
+            ["root-a", "standalone"]
+        );
+        assert_eq!(
+            all[0].activity.unwrap().descendant_decision.as_deref(),
+            Some("permission")
+        );
         let (counts, items) = rows(&snap, 2, "worker antigravity");
         assert_eq!(counts, [3, 1, 1, 1, 0]);
         assert_eq!(items.len(), 2);

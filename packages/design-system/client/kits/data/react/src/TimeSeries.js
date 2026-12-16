@@ -1,5 +1,6 @@
 "use client";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { Monitor } from "./Monitor.js";
 import { Skeleton } from "@reddb-io/design-system/base";
 import { tokenColor } from "@reddb-io/design-system/base/recipes";
 import {
@@ -52,40 +53,58 @@ const importPlot = () => import("./TimeSeriesPlot.js");
 const loadPlot = () => pending ??= importPlot();
 function TimeSeries(props) {
   const {
-    data,
-    timeRange,
-    activeX: suppliedActiveX,
-    onActiveXChange,
-    onSelect,
-    onBrushChange,
     label = "Time series",
     variant = "line",
     curve = "smooth",
     presentation = "full",
     layout = "roomy",
     readout = "auto",
-    size,
-    hiddenSeries: initialHiddenSeries = [],
-    onHiddenSeriesChange,
+    hiddenSeries = [],
     format = (value) => formatChartNumber(value),
+    strokeWidth = 2,
+    series = 1,
+    loading = "lazy",
+    directLabels = false,
+    className = ""
+  } = props;
+  const defaults = { label, variant, curve, presentation, layout, readout, hiddenSeries, format, strokeWidth, series, loading, directLabels, className };
+  return props.monitor ? /* @__PURE__ */ jsx(Monitor, { ...props, ...defaults, monitor: props.monitor }) : /* @__PURE__ */ jsx(StandardTimeSeries, { ...props, ...defaults, controlledHidden: props.hiddenSeries });
+}
+function StandardTimeSeries(props) {
+  const {
+    data,
+    timeRange,
+    activeX: suppliedActiveX,
+    onActiveXChange,
+    onSelect,
+    onBrushChange,
+    label,
+    variant,
+    curve,
+    presentation,
+    layout,
+    readout,
+    size,
+    hiddenSeries: initialHiddenSeries,
+    format,
     formatX,
     valueDomain,
     interactive,
-    strokeWidth = 2,
-    series = 1,
+    strokeWidth,
+    series,
     color,
     palette,
     width,
     height,
-    loading = "lazy",
+    loading,
     referenceLines,
     thresholdBands,
     annotations,
     comparisonData,
-    directLabels = false,
+    directLabels,
     brushable,
     pinnable,
-    className = ""
+    className
   } = props;
   const sync = useVizSync();
   const syncSnap = useVizSyncSnapshot(sync);
@@ -105,7 +124,7 @@ function TimeSeries(props) {
   const effectivePinned = sync ? syncSnap.pinnedPoint : localPinned;
   const effectiveTimeRange = timeRange ?? (sync ? syncSnap.brushRange : localBrush) ?? void 0;
   const [hiddenSeries, setHiddenSeries] = useControllableValue(
-    props.hiddenSeries,
+    props.controlledHidden,
     initialHiddenSeries,
     props.onHiddenSeriesChange
   );

@@ -205,6 +205,7 @@ pub struct Appearance {
     chrome: Chrome,
     surface: Surface,
     control_size: ControlSize,
+    filter_controls: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -306,6 +307,7 @@ impl Appearance {
             chrome: Chrome::Default,
             surface: Surface::Base,
             control_size: ControlSize::Md,
+            filter_controls: false,
         };
         appearance.apply_theme(cx);
         cx.set_global(InstalledAppearance(appearance.clone()));
@@ -406,6 +408,20 @@ impl Appearance {
             control_size,
             ..self.clone()
         }
+    }
+
+    /// Filter fields share the caption role and small geometry in every density.
+    pub fn filter_controls(&self) -> Self {
+        Self { control_size: ControlSize::Sm, filter_controls: true, ..self.clone() }
+    }
+
+    /// Start a standard form or page action group inside a compact region.
+    pub fn form_controls(&self) -> Self {
+        Self { control_size: ControlSize::Md, filter_controls: false, ..self.clone() }
+    }
+
+    pub(crate) fn field_role(&self) -> TextRole {
+        if self.filter_controls { TextRole::Caption } else { TextRole::Body }
     }
 
     pub fn control_size(&self) -> ControlSize {

@@ -4,7 +4,7 @@ import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Fieldset } from "./Fieldset.js";
 import { ToggleButton } from "./ToggleButton.js";
 import { toggleGroup } from "../../src/toggle-group.variants.js";
-import { toggleGroupTarget, toggleGroupValue } from "../../src/core/toggle-group.js";
+import { revealToggle, toggleGroupTarget, toggleGroupValue } from "../../src/core/toggle-group.js";
 import { resolveControlSize } from "../../src/core/control-size.js";
 import { afterFormReset, associatedForm } from "../../src/core/native-controls.js";
 import { useControlSizeContext } from "./control-size-context.js";
@@ -45,7 +45,7 @@ function ToggleGroup({ legend, options, value, defaultValue, name, disabled = fa
           if (next === void 0) return;
           event.preventDefault();
           choose(next);
-          list.current?.querySelectorAll("button")[next]?.focus();
+          if (list.current) revealToggle(list.current, next);
         },
         title: optionContent ? option.label : void 0,
         children: optionContent?.(option)

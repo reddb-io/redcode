@@ -33,21 +33,41 @@ const main = Effect.gen(function* () {
     const index = request.messages.findLastIndex(
       (message) =>
         message.role === "user" &&
-        message.content.some((part) => part.type === "text" && part.text.includes("[worker-task:")),
+        message.content.some(
+          (part) =>
+            part.type === "text" &&
+            (part.text.includes("[worker-task:") || part.text.includes("Your assignment (step_")),
+        ),
     )
     const text =
       request.messages[index]?.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n") ?? ""
-    const task = /\[worker-task:([a-zA-Z0-9_-]+)\]/.exec(text)?.[1]
+    const step = /Your assignment \((step_\d+)\)/.exec(text)?.[1]
+    const task = step ?? /\[worker-task:([a-zA-Z0-9_-]+)\]/.exec(text)?.[1]
     if (!task) return TestLLM.text("Docker fixture requires a [worker-task:ID] prompt", "fixture")
     const results = request.messages
       .slice(index + 1)
       .flatMap((message) => message.content)
       .filter((part) => part.type === "tool-result")
+    const output =
+      step === "step_1"
+        ? { path: "add.ts", content: "export const add = (a: number, b: number) => a + b\n" }
+        : step === "step_2"
+          ? {
+              path: "add.test.ts",
+              content:
+                'import { expect, test } from "bun:test"\nimport { add } from "./add"\ntest("sum", () => expect(add(2, 3)).toBe(5))\n',
+            }
+          : step === "step_3"
+            ? { path: "usage.md", content: "Call add(2, 3) to return 5.\n" }
+            : { path: `output/${task}.txt`, content: `${id} completed ${task}\n` }
     const response = !results.some((part) => part.name === "write")
-      ? TestLLM.tool(`write_${task}`, "write", { path: `output/${task}.txt`, content: `${id} completed ${task}\n` })
+      ? TestLLM.tool(`write_${task}`, "write", output)
       : !results.some((part) => part.name === "shell")
         ? TestLLM.tool(`shell_${task}`, "shell", {
-            command: "uname -s && git status --short",
+            command:
+              step === "step_3"
+                ? "test -f add.ts && test -f add.test.ts && bun test"
+                : "uname -s && git status --short",
             description: "Verify Linux and Git in the worker checkout",
           })
         : TestLLM.text(`${id} completed ${task} on Linux`, task)

@@ -18,7 +18,7 @@ const dialog = tv({
   defaultVariants: { size: "md" }
 });
 const dialogClose = tv({
-  base: "absolute top-[var(--reddb-spatial-inset-sm)] right-[var(--reddb-spatial-inset-sm)]"
+  base: "absolute top-[var(--reddb-spatial-inset-sm)] right-[var(--reddb-spatial-inset-sm)] w-[var(--reddb-spatial-control-height-sm)] px-0"
 });
 const DIALOG_SIZES = ["sm", "md", "lg", "xl"];
 export {

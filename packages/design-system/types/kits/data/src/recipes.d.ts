@@ -1,4 +1,5 @@
 export * from "./chart.variants";
+export * from "./monitor.variants";
 export * from "./geo-map.variants";
 export * from "./kpi-card.variants";
 export * from "./operational.variants";

@@ -14,6 +14,14 @@ Native GPU-accelerated desktop client for Redcode powered by `@reddb-io/design-s
   - **Goals** show live progress and the turn budget for the selected conversation. Start a goal from the inspector or with `/goal`. Pause, resume or remove it in the inspector.
   - **Server & Appearance:** Local daemon discovery (`:35555`), one-click **Start Local Daemon** (`redcode serve --service`), custom remote URL + password, Light/Dark scheme toggle, and live global **Density** (`Tiny | Compact | Comfortable | Spacious`) and **Motion** (`Calm | Tactile | Expressive | Playful`) controls from `@reddb-io/design-system`.
 
+### Project and worker operations
+
+In **Agents → Project Envs**, create a Commands or Compose recipe, or edit the current revision. Enter Vault names for bindings. Saving and running are separate actions. Stop active environments before editing a recipe.
+
+In **Git Worktrees**, inspect a clean managed checkout to archive the reviewed commit. **Restore** creates a new checkout from an archive and runs project setup. The archived reference remains available.
+
+In **Workers & Batches**, open **Memory** on a worker to view process RSS, sample a process or capture the runtime. Cancel pending or running captures, download completed files to Downloads and delete finished captures. **Server memory** returns to the coordinator.
+
 ## Running locally
 
 ```powershell

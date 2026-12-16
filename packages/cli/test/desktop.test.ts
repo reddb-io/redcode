@@ -33,9 +33,26 @@ async function files(root: string, ...names: string[]) {
 }
 
 describe("redcode desktop", () => {
-  test("uses Electron by default and honors one-time choices before environment and saved settings", () => {
+  test("keeps a Linux URI separate from paths with spaces and literal percent signs", () => {
+    const exe = path.resolve("Test path", "100%", "redcode-rune")
+    const entry = DesktopApp.linuxLauncher(exe)
+    expect(entry).toContain("100%%")
+    expect(entry).toContain('redcode-rune" %u\n')
+    expect(entry).toContain("MimeType=x-scheme-handler/redcode;")
+    expect(() => DesktopApp.linuxLauncher(exe + "\nExec=oops")).toThrow()
+  })
+
+  test("prefers an available Rune build without overriding explicit or saved choices", () => {
     const none = { native: false, electron: false }
     const env = { REDCODE_DESKTOP_ENGINE: "native" }
+    expect(DesktopApp.engine(none, {}, undefined, true)).toBe("rune")
+    expect(DesktopApp.engine(none, { REDCODE_DESKTOP_APP: "/custom" }, undefined, true)).toBe("electron")
+    expect(DesktopApp.engine(none, {}, "electron", true)).toBe("electron")
+    expect(DesktopApp.engine(none, {}, "native", true)).toBe("native")
+    expect(DesktopApp.engine(none, { REDCODE_DESKTOP_ENGINE: "rune" }, "native")).toBe("rune")
+    expect(DesktopApp.engine({ ...none, rune: true }, env, "electron")).toBe("rune")
+    expect(() => DesktopApp.engine({ ...none, rune: true, native: true }, {})).toThrow("--rune")
+    expect(() => DesktopApp.engine({ ...none, rune: true, electron: true }, {})).toThrow("--rune")
     expect(DesktopApp.engine(none, {})).toBe("electron")
     expect(DesktopApp.engine(none, {}, "native")).toBe("native")
     expect(DesktopApp.engine(none, env, "electron")).toBe("native")
@@ -45,14 +62,79 @@ describe("redcode desktop", () => {
     expect(() => DesktopApp.engine(none, { REDCODE_DESKTOP_ENGINE: "unknown" })).toThrow("REDCODE_DESKTOP_ENGINE")
   })
 
-  test("preserves a native preference when the Electron installation pointer is refreshed", () => {
+  test.each(["native", "rune"] as const)("preserves a %s preference when Electron is refreshed", (engine) => {
     const previous = DesktopApp.record({ version: "1", app: "/app", cli: "/cli" })
     expect(DesktopApp.readPointer(previous).engine).toBeUndefined()
     expect(DesktopApp.readPointer("not json").engine).toBeUndefined()
     expect(DesktopApp.readPointer('{"engine":"unexpected"}').engine).toBeUndefined()
-    const record = DesktopApp.record({ version: "2", app: "/app", cli: "/cli", engine: "native" })
-    expect(DesktopApp.readPointer(record).engine).toBe("native")
+    const record = DesktopApp.record({ version: "2", app: "/app", cli: "/cli", engine })
+    expect(DesktopApp.readPointer(record).engine).toBe(engine)
     expect(DesktopApp.readPointer(record).fields).toMatchObject({ app: "/app", cli: "/cli", version: "2" })
+  })
+
+  test("only runs setup beside a packaged Windows CLI with a native manifest", async () => {
+    await using root = await tmpdir()
+    const config = options(root.path, { target: "windows-x64" })
+    expect(DesktopApp.setup(config)).toBeUndefined()
+    await files(root.path, "redcode-native.json")
+    const setup = path.join(root.path, "redcode-setup.exe")
+    expect(DesktopApp.setup(config)).toBe(setup)
+    expect(DesktopApp.setup({ ...config, target: "windows-x64-baseline" })).toBe(setup)
+    expect(DesktopApp.setup({ ...config, target: "windows-arm64" })).toBe(setup)
+    expect(DesktopApp.setup({ ...config, target: "linux-arm64" })).toBeUndefined()
+    expect(DesktopApp.setup({ ...config, source: root.path })).toBeUndefined()
+    expect(DesktopApp.setup({ ...config, executable: path.join(root.path, "other", "redcode.exe") })).toBeUndefined()
+  })
+
+  test("launches each macOS client through its own bundle executable", async () => {
+    await using root = await tmpdir()
+    const config = options(root.path, { target: "darwin-arm64" })
+    for (const [engine, bundle, name] of [
+      ["rune", "Redcode.app", "redcode-rune"],
+      ["native", "Redcode GPUI.app", "redcode-desktop"],
+    ] as const) {
+      const app = path.join(root.path, "desktop-" + engine, bundle)
+      await files(app, "Contents/MacOS/" + name)
+      expect(DesktopApp.native(config, engine)).toEqual({
+        app,
+        executable: path.join(app, "Contents/MacOS", name),
+        source: "archive",
+      })
+    }
+  })
+
+  test("uses both installed clients and their own CLI, refusing incomplete or unexpected setup paths", async () => {
+    await using root = await tmpdir()
+    const folder = path.join(root.path, "Programs", "Redcode Native", "preview")
+    const config = options(root.path, {
+      target: "windows-x64",
+      env: { ...process.env, LOCALAPPDATA: root.path, REDCODE_DESKTOP_FIXTURE_SESSION: folder },
+    })
+    await expect(DesktopApp.installNative(config, app, "rune", false)).rejects.toThrow("requested client")
+    await files(folder, "redcode.exe", "desktop-rune/redcode-rune.exe", "desktop-native/redcode-desktop.exe")
+    const rune = await DesktopApp.installNative(config, app, "rune", false)
+    const gpui = await DesktopApp.installNative(config, app, "native", true)
+    expect(rune.cli).toBe(path.join(folder, "redcode.exe"))
+    expect(gpui.cli).toBe(rune.cli)
+    expect(rune.located.app).toBe(path.join(folder, "desktop-rune", "redcode-rune.exe"))
+    expect(gpui.located.app).toBe(path.join(folder, "desktop-native", "redcode-desktop.exe"))
+    const env = { ...config.env, REDCODE_DESKTOP_FIXTURE_SESSION: root.path }
+    await expect(DesktopApp.installNative({ ...config, env }, app, "native", true)).rejects.toThrow("unexpected")
+  })
+
+  test("keeps Rune, GPUI and Electron installations independent", async () => {
+    await using root = await tmpdir()
+    const config = options(root.path, { target: "windows-x64" })
+    await files(root.path, "desktop-native/redcode-desktop.exe", "desktop/Redcode.exe")
+    expect(DesktopApp.native(config, "rune")).toBeUndefined()
+    await files(root.path, "desktop-rune/redcode-rune.exe", "target/release/redcode-rune.exe")
+    const archive = path.join(root.path, "desktop-rune", "redcode-rune.exe")
+    expect(DesktopApp.native(config, "rune")).toEqual({ source: "archive", app: archive, executable: archive })
+    const source = path.join(root.path, "packages", "desktop")
+    expect(DesktopApp.native({ ...config, source }, "rune")?.app).toBe(
+      path.join(root.path, "target", "release", "redcode-rune.exe"),
+    )
+    expect(DesktopApp.native({ ...config, env: { REDCODE_DESKTOP_RUNE_APP: root.path } }, "rune")).toBeUndefined()
   })
 
   test.each([
@@ -105,6 +187,7 @@ describe("redcode desktop", () => {
             DISPLAY: ":7",
             REDCODE_DESKTOP_ENGINE: "",
             REDCODE_DESKTOP_NATIVE_APP: apps.native,
+            REDCODE_DESKTOP_RUNE_APP: app,
             REDCODE_DESKTOP_APP: apps.electron,
             REDCODE_DESKTOP_FIXTURE_MODE: "handoff",
             REDCODE_DESKTOP_FIXTURE_STATE: state,
@@ -122,6 +205,10 @@ describe("redcode desktop", () => {
       return out.trim()
     }
     expect(await run(["--path"])).toBe(app)
+    await run(["--default", "rune"])
+    expect(await run(["--rune", "--path"])).toBe(app)
+    expect(await run(["--native", "--path"])).toBe(native)
+    expect(await run(["--path"], { native, electron: native })).toBe(app)
     await run(["--default", "native"])
     expect(await run(["--electron", "--path"])).toBe(app)
     expect(await run(["--path"])).toBe(native)

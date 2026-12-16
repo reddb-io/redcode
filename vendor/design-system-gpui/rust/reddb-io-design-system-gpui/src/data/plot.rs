@@ -64,6 +64,8 @@ pub(super) fn number(value: f64) -> String {
 }
 
 pub(super) struct Trace {
+    pub shape: Option<ChartCurve>,
+    pub dashed: bool,
     pub color: Hsla,
     pub points: Vec<Option<(f32, f32)>>,
 }
@@ -76,6 +78,8 @@ pub enum ChartCurve {
     Smooth,
     /// Straight segments between samples.
     Linear,
+    /// Hold the current value until the next measurement.
+    Step,
 }
 
 pub(super) enum Marks {
@@ -141,7 +145,8 @@ pub(super) fn drawing(
                                 points,
                                 area_baseline.map(|y| project(plot, 0., y).y),
                                 trace.color,
-                                curve,
+                                trace.shape.unwrap_or(curve),
+                                trace.dashed,
                             );
                         }
                     }
@@ -200,6 +205,7 @@ fn paint_trace(
     baseline: Option<Pixels>,
     color: Hsla,
     curve: ChartCurve,
+    dashed: bool,
 ) {
     let Some(first) = points.next() else { return };
     let Some(second) = points.next() else {
@@ -213,6 +219,9 @@ fn paint_trace(
         return;
     };
     let mut line = PathBuilder::stroke(px(2.));
+    if dashed {
+        line = line.dash_array(&[px(4.), px(3.)]);
+    }
     let mut area = baseline.map(|y| {
         let mut path = PathBuilder::fill();
         path.move_to(point(first.x, y));
@@ -228,12 +237,15 @@ fn paint_trace(
     while let Some(current) = points.next() {
         let controls = match curve {
             ChartCurve::Smooth => curve_controls(previous, last, current, points.peek().copied()),
-            ChartCurve::Linear => None,
+            ChartCurve::Linear | ChartCurve::Step => None,
         };
         for path in std::iter::once(&mut line).chain(area.as_mut()) {
             if let Some((a, b)) = controls {
                 path.cubic_bezier_to(current, a, b);
             } else {
+                if curve == ChartCurve::Step {
+                    path.line_to(point(current.x, last.y));
+                }
                 path.line_to(current);
             }
         }

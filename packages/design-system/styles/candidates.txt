@@ -5,6 +5,7 @@
 !beforeHas
 !children
 !compact
+!contained
 !determinate
 !dirty
 !disabled
@@ -27,6 +28,7 @@
 !label
 !maximized
 !moreOpen
+!navigation
 !onenqueue
 !paused
 !pre
@@ -40,6 +42,7 @@
 !saving
 !session
 !showActions
+!showActive
 !stacked
 !stats
 !status
@@ -145,6 +148,8 @@
 --reddb-duration-normal
 --reddb-easing-emphasized
 --reddb-easing-spring
+--reddb-editable-text-md
+--reddb-editable-text-sm
 --reddb-glyph-gap
 --reddb-glyph-size
 --reddb-layer-dock
@@ -258,7 +263,9 @@
 -scale-x-100
 -score
 -segment
+-side
 -start
+-start-[max(4ch,var(--reddb-spatial-inset-md))]
 -status
 -suggestions
 -title
@@ -471,6 +478,7 @@
 [&_tbody]:auto-rows-[var(--week-height)]
 [&_tbody]:grid
 [--chart-layout-rows:6]
+[--color-primary:var(--reddb-color-series-1)]
 [--color-primary:var(--reddb-composition-accent,var(--reddb-color-series-1))]
 [--color-primary:var(--reddb-composition-accent,var(--reddb-color-series-2))]
 [--color-primary:var(--reddb-composition-accent,var(--reddb-color-series-3))]
@@ -523,6 +531,9 @@
 [--reddb-spatial-layout-gap-sm:var(--reddb-spacing-4)]
 [--reddb-spatial-section-gap:var(--reddb-spacing-16)]
 [--reddb-spatial-section-inset:var(--reddb-spacing-12)]
+[--reddb-type-label-font-size:var(--reddb-type-caption-font-size)]
+[--reddb-type-label-glyph-gap:var(--reddb-type-caption-glyph-gap)]
+[--reddb-type-label-glyph-size:var(--reddb-type-caption-glyph-size)]
 [--reveal-x:0px]
 [--reveal-x:calc(-1*var(--reddb-spatial-inset-lg))]
 [--reveal-x:var(--reddb-spatial-inset-lg)]
@@ -770,6 +781,7 @@ active:translate-y-0
 activeChanges
 activeConsumers
 activeContext
+activeCount
 activeDocument
 activeElement
 activeExpanded
@@ -821,6 +833,7 @@ addPair
 added
 adding
 addition
+additional
 address
 adds
 adjacency
@@ -868,6 +881,7 @@ agent
 aggregate
 aggregated
 aggregation
+ago
 agree
 agrees
 ahead
@@ -1089,6 +1103,7 @@ arrives
 arrow
 arrow-key
 arrow-left-from-line
+arrow-right-from-line
 art
 art-directed
 article
@@ -1128,6 +1143,7 @@ asterisk
 async
 async/wait
 at
+atomically
 attached
 attempt
 attribute
@@ -1380,6 +1396,7 @@ blank
 blob
 block
 blocked
+blockquote
 blocks
 blue
 blur
@@ -1420,8 +1437,10 @@ border-feedback-danger-border/50
 border-feedback-danger-foreground
 border-feedback-info-border
 border-feedback-info-border/50
+border-feedback-info-foreground
 border-feedback-success-border
 border-feedback-success-border/50
+border-feedback-success-foreground
 border-feedback-warning-border
 border-feedback-warning-border/50
 border-feedback-warning-foreground
@@ -1441,6 +1460,7 @@ border-r-2
 border-s
 border-s-0
 border-s-2
+border-s-control-edge
 border-s-primary
 border-separate
 border-spacing-y-0.5
@@ -1482,6 +1502,7 @@ bounds
 bow
 box
 box-border
+box-decoration-clone
 box-sizing
 boxElements
 boxes
@@ -1595,6 +1616,7 @@ caller-validated
 callers
 calling
 callout
+calloutHeading
 callouts
 calls
 calm
@@ -1772,6 +1794,7 @@ circle
 circles
 circular
 circularChart
+cite
 civil
 claims
 clamp
@@ -1902,6 +1925,7 @@ column
 column-header
 columnAxis
 columnFilteredRows
+columnGap
 columnKey
 columnMode
 columnOffset
@@ -1910,6 +1934,7 @@ columnVisibility
 columnWidth
 columnheader
 columns
+columnsTrigger
 com
 combined
 combines
@@ -1921,6 +1946,7 @@ comfortable
 command
 commandPalette
 commands
+commandsBelow
 comment
 commit
 commits
@@ -2097,6 +2123,7 @@ controlledChanges
 controlledExpanded
 controlledFacets
 controlledFilters
+controlledHidden
 controlledLabel
 controlledMode
 controlledPage
@@ -2148,7 +2175,9 @@ costs
 could
 count
 countByDepth
+countIcon
 countId
+countLabel
 countTickCount
 countTicks
 countdown
@@ -2184,10 +2213,13 @@ createWorkspaceExecution
 createWorkspaceSession
 created
 creation
+credit
 creeps
 crescent-shaped
 crisp
 crit
+criteria
+criterion
 critical
 crop
 cross
@@ -2240,7 +2272,9 @@ cursor-row-resize
 cursorPosition
 curvature
 curve
+curveLinear
 curveMonotoneX
+curveStepAfter
 curves
 custom
 custom-property
@@ -2282,6 +2316,7 @@ dashboardTracks
 dashboards
 dashed
 data
+data-[clipped]:block
 data-[command-menubar]:items-center
 data-[command-toolbar]:items-center
 data-[disabled]:cursor-not-allowed
@@ -2349,6 +2384,7 @@ data-avatar-image
 data-avoid-collisions
 data-background-media-scrim
 data-badge
+data-blockquote
 data-bottom-navigation
 data-breadcrumbs
 data-breakdown-bar
@@ -2366,6 +2402,7 @@ data-calendar-heading
 data-calendar-month-title
 data-calendar-months
 data-calendar-nav
+data-callout
 data-candle
 data-card
 data-card-body
@@ -2457,6 +2494,7 @@ data-circular-chart
 data-circular-empty
 data-circular-legend
 data-circular-plot
+data-clipped
 data-code-block
 data-code-block-copied-label
 data-code-block-copy
@@ -2532,6 +2570,7 @@ data-description-list
 data-developer-panel
 data-developer-request-summary
 data-developer-toolbar
+data-devices
 data-dialog-body
 data-dialog-close
 data-dialog-description
@@ -2592,6 +2631,10 @@ data-field-invalid
 data-field-layout
 data-fieldset-invalid
 data-filter
+data-filter-controls
+data-filter-groups
+data-filter-tags
+data-filter-trigger
 data-flame-frame
 data-flame-matches
 data-flame-minimap
@@ -2634,6 +2677,7 @@ data-hex-bytes
 data-hex-offset
 data-hex-row
 data-hex-viewer
+data-highlight
 data-highlighted
 data-histogram-bin
 data-histogram-highlight
@@ -2713,7 +2757,11 @@ data-metric-strip
 data-metric-value
 data-mobile-presentation
 data-mode
+data-monitor
+data-monitor-legend
+data-monitor-title
 data-month-index
+data-more
 data-motion
 data-multi-column-layout
 data-multiple
@@ -3147,7 +3195,13 @@ declared
 declares
 decoding
 decoration
+decoration-2
 decoration-current
+decoration-feedback-danger-foreground
+decoration-feedback-info-foreground
+decoration-feedback-success-foreground
+decoration-feedback-warning-foreground
+decoration-ink-muted
 decoration-wavy
 decorative
 decoratively
@@ -3270,6 +3324,7 @@ developerRequestStatusTone
 development
 deviation
 device
+devices
 diagram
 diagramRanks
 dialog
@@ -3510,6 +3565,7 @@ edgeVisits
 edges
 edgesIn
 edit
+editBar
 editLabel
 editMode
 editVisibility
@@ -3848,6 +3904,7 @@ filename
 files
 filesystem
 fill
+fill-ink-muted
 fill-none
 fillColor
 fillOpacity
@@ -3858,7 +3915,10 @@ filter
 filterByFacets
 filterField
 filterInput
+filterLabel
+filterPanel
 filterRows
+filterSummary
 filterable
 filterableColumns
 filterableFields
@@ -3896,6 +3956,7 @@ fit
 fit-to-content
 fitCount
 fitLabel
+fitLegend
 fits
 fitted
 fitting
@@ -4076,6 +4137,7 @@ formatY
 formatted
 formattedValue
 formatter
+formatters
 formatting
 former
 formerly
@@ -4192,6 +4254,7 @@ geometric
 geometry
 geometryCache
 get
+getAll
 getEditing
 getMode
 getSaving
@@ -4460,6 +4523,7 @@ headers
 heading
 headingLevel
 headingRow
+headings
 headless
 headline
 headroom
@@ -4507,6 +4571,7 @@ highest
 highlight
 highlightElement
 highlightQuery
+highlightTone
 highlighted
 highlightedEdges
 highlightedNodes
@@ -4785,6 +4850,7 @@ inputStyle
 inputSuffix
 inputType
 inputValue
+inputs
 insert
 inserted
 inserting
@@ -4880,6 +4946,7 @@ invoker
 invokes
 invoking
 io
+irregular
 is
 isComposing
 isConnected
@@ -5141,6 +5208,7 @@ legendClass
 legendContent
 legendItem
 legendMatch
+legendOverflow
 legible
 legitimate
 leiden
@@ -5281,6 +5349,7 @@ m141
 m145
 m146
 m149
+m15
 m151
 m155
 m159
@@ -5387,6 +5456,8 @@ max-h-72
 max-h-[100dvh]
 max-h-[12lh]
 max-h-[25%]
+max-h-[25dvh]
+max-h-[34dvh]
 max-h-[50dvh]
 max-h-[min(100dvh,var(--bits-floating-available-height,var(--available-height,100dvh)))]
 max-h-[min(70dvh,var(--bits-combobox-content-available-height))]
@@ -5416,6 +5487,7 @@ max-w-7xl
 max-w-[10ch]
 max-w-[14ch]
 max-w-[24ch]
+max-w-[60%]
 max-w-[8ch]
 max-w-[calc(100%-var(--reddb-spatial-inset-sm)*2)]
 max-w-[calc(100%_-_2*var(--reddb-spatial-inset-md))]
@@ -5506,7 +5578,9 @@ md:pb-0
 md:pointer-events-none
 md:w-0
 me-[var(--reddb-glyph-gap)]
+me-[var(--reddb-spatial-gap-md)]
 me-[var(--reddb-spatial-gap-sm)]
+me-[var(--reddb-spatial-inset-sm)]
 me-[var(--reddb-spatial-target-min)]
 mean
 meaning
@@ -5681,6 +5755,8 @@ module
 moment
 mon
 monday
+monitor
+monitorStyles
 mono
 monochrome
 monotone
@@ -5728,6 +5804,7 @@ mount
 mountSceneEngine
 mounted
 mounts
+mouse
 mousedown
 move
 moveX
@@ -5737,6 +5814,7 @@ movement
 moves
 moving
 ms
+ms-[max(4ch,var(--reddb-spatial-inset-md))]
 ms-[var(--reddb-spatial-gap-sm)]
 ms-[var(--reddb-spatial-inset-md)]
 ms-auto
@@ -5805,6 +5883,7 @@ navigationItems
 navigationLabel
 navigationMarkerLabel
 navigationMenu
+navigationSections
 near
 nearby
 nearest
@@ -5935,6 +6014,8 @@ normalizedBrush
 normalizedSuggestions
 normally
 not
+not-first:ms-[var(--reddb-spatial-gap-sm)]
+not-first:mt-[var(--reddb-spatial-inset-sm)]
 not-italic
 notation
 notch
@@ -6393,6 +6474,7 @@ patternUnits
 pause
 pause/resume
 pauseFollowLabel
+pauseLabels
 paused
 pauses
 payload
@@ -6413,7 +6495,9 @@ pe-[max(var(--reddb-spatial-inset-md),var(--reddb-spatial-target-min)/2)]
 pe-[var(--reddb-spatial-control-height-lg)]
 pe-[var(--reddb-spatial-control-height-md)]
 pe-[var(--reddb-spatial-control-height-sm)]
+pe-[var(--reddb-spatial-gap-md)]
 pe-[var(--reddb-spatial-inset-sm)]
+peak
 peak/trough
 peer
 peer-[:enabled:hover:checked]:bg-primary-active
@@ -6458,6 +6542,7 @@ per-layout
 per-recipe
 per-role
 per-row
+per-sample
 perRow
 perceivable
 percent
@@ -6510,6 +6595,7 @@ pinnedStart
 pinning
 pins
 pipeline
+pitch
 pivot
 pivotCount
 pivotIndex
@@ -6561,6 +6647,8 @@ pointer
 pointer-coarse:w-[var(--reddb-spatial-target-min)]
 pointer-events-auto
 pointer-events-none
+pointer-fine:[--reddb-editable-text-md:var(--reddb-type-caption-font-size)]
+pointer-fine:[--reddb-editable-text-sm:var(--reddb-type-caption-font-size)]
 pointer-target
 pointer/keyboard
 pointerCoords
@@ -6786,6 +6874,7 @@ px-1
 px-1.5
 px-2
 px-2.5
+px-[0.15em]
 px-[var(--reddb-spatial-gap-md)]
 px-[var(--reddb-spatial-gap-sm)]
 px-[var(--reddb-spatial-inset-lg)]
@@ -7056,6 +7145,7 @@ remounts
 removable
 removal
 remove
+removeLabel
 removed
 removes
 removing
@@ -7154,7 +7244,6 @@ resizable
 resize
 resize-none
 resize-y
-resizePanel
 resizedHeight
 resizes
 resolution
@@ -7192,6 +7281,7 @@ restored
 restores
 restricted
 result
+resultLabel
 results
 resume
 resumes
@@ -7471,6 +7561,7 @@ searchChoices
 searchCommands
 searchEl
 searchEmpty
+searchLabel
 searchOptions
 searchPlaceholder
 searchQuery
@@ -7717,6 +7808,7 @@ setMore
 setMoreOpen
 setNames
 setNodeMargin
+setNow
 setOffset
 setOpen
 setOpenToolbarMenu
@@ -7766,6 +7858,7 @@ setState
 setSurface
 setSuspended
 setTab
+setTerm
 setText
 setTier
 setTimes
@@ -7827,6 +7920,8 @@ shortest
 should
 show
 showActions
+showActive
+showAge
 showAxes
 showBar
 showClose
@@ -7839,10 +7934,12 @@ showLabel
 showLabels
 showMarkers
 showModal
+showPause
 showRailLabels
 showScaleToggle
 showStatsFooter
 showStatus
+showTime
 showTotals
 showUnchanged
 shown
@@ -7867,6 +7964,7 @@ sidebarPanel
 sidebarRail
 sidebarRailItem
 sidebarRailSizing
+sidebarToggleIcon
 sides
 sight
 sigma
@@ -7959,6 +8057,7 @@ slotFn
 slotX
 slotY
 slots
+slotsData
 slug
 sm
 sm:gap-[var(--reddb-spatial-gap-lg)]
@@ -8399,6 +8498,7 @@ tabsOwner
 tabular
 tactile
 tag
+tagLabel
 tagName
 tags
 tail
@@ -8606,9 +8706,11 @@ tiny
 title
 titleFallback
 titleHidden
+titleIcon
 titleId
 titleLines
 titleRow
+titleText
 titles
 to
 toCalendarDate
@@ -8624,6 +8726,7 @@ toggleButton
 toggleGroup
 toggleGroupTarget
 toggleGroupValue
+toggleIcon
 toggleSections
 toggleable
 toggled
@@ -8647,6 +8750,7 @@ tones
 too
 tool
 toolActivity
+toolButton
 toolbar
 toolbarItem
 toolbarLabel
@@ -8701,6 +8805,7 @@ trackHeight
 trackPath
 tracked
 tracking
+tracking-normal
 tracking-wide
 tracks
 trades
@@ -8836,6 +8941,7 @@ uncontrolled
 undefined
 under
 underline
+underline-offset-2
 underline-offset-4
 underline-offset-[calc(var(--reddb-spatial-gap-sm)/2)]
 underline-offset-[var(--reddb-spatial-gap-sm)]
@@ -8845,6 +8951,7 @@ unfilled
 unfinished
 unicode
 uniform
+uniformly
 unique
 uniqueEntities
 unit
@@ -8976,6 +9083,7 @@ vectorColumn
 vectorEffect
 vectors
 vendorable
+verb
 verification
 verified
 versions
@@ -9084,6 +9192,7 @@ w-px
 wait
 waited
 waiting
+wall
 wallboard
 wallboard/NOC
 wallboards

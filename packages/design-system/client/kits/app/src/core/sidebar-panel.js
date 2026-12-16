@@ -1,3 +1,6 @@
+function sidebarToggleIcon(expanded) {
+  return expanded ? "arrow-left-from-line" : "arrow-right-from-line";
+}
 const panelWidth = { min: 208, initial: 272, max: 400, step: 8 };
 function resizePanel(commit) {
   let drag;
@@ -29,5 +32,6 @@ function resizePanel(commit) {
 }
 export {
   panelWidth,
-  resizePanel
+  resizePanel,
+  sidebarToggleIcon
 };

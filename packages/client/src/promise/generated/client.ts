@@ -508,6 +508,15 @@ import type {
   ServerIntelligenceDiscoverOutput,
   ServerIntelligenceProbeInput,
   ServerIntelligenceProbeOutput,
+  WorkersPlanInput,
+  WorkersPlanOutput,
+  WorkersPlansOutput,
+  WorkersReviewPlanInput,
+  WorkersReviewPlanOutput,
+  WorkersAdvancePlanInput,
+  WorkersAdvancePlanOutput,
+  WorkersPlanWorkspaceInput,
+  WorkersPlanWorkspaceOutput,
   WorkersInviteInput,
   WorkersInviteOutput,
   WorkersRevokeInvitationInput,
@@ -556,6 +565,8 @@ import type {
   WorkerLeaseRenewOutput,
   WorkerLeaseReleaseInput,
   WorkerLeaseReleaseOutput,
+  HarnessToolActivityInput,
+  HarnessToolActivityOutput,
   HarnessDelegationResponseInput,
   HarnessDelegationResponseOutput,
   HarnessDelegationActivityInput,
@@ -4370,6 +4381,78 @@ export function make(options: ClientOptions) {
         ),
     },
     workers: {
+      plan: (input: WorkersPlanInput, requestOptions?: RequestOptions) =>
+        request<WorkersPlanOutput>(
+          {
+            method: "POST",
+            path: `/api/workers/plans`,
+            body: {
+              planner: input["planner"],
+              prompt: input["prompt"],
+              directory: input["directory"],
+              workers: input["workers"],
+              check: input["check"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      plans: (requestOptions?: RequestOptions) =>
+        request<WorkersPlansOutput>(
+          {
+            method: "GET",
+            path: `/api/workers/plans`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      reviewPlan: (input: WorkersReviewPlanInput, requestOptions?: RequestOptions) =>
+        request<WorkersReviewPlanOutput>(
+          {
+            method: "GET",
+            path: `/api/workers/plans/${encodeURIComponent(input.id)}`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      advancePlan: (input: WorkersAdvancePlanInput, requestOptions?: RequestOptions) =>
+        request<WorkersAdvancePlanOutput>(
+          {
+            method: "POST",
+            path: `/api/workers/plans/${encodeURIComponent(input.id)}`,
+            body: { revision: input["revision"], action: input["action"], head: input["head"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      planWorkspace: (input: WorkersPlanWorkspaceInput, requestOptions?: RequestOptions) =>
+        request<WorkersPlanWorkspaceOutput>(
+          {
+            method: "POST",
+            path: `/api/workers/plan-workspace`,
+            body: {
+              plan: input["plan"],
+              task: input["task"],
+              directory: input["directory"],
+              operation: input["operation"],
+              base: input["base"],
+              patch: input["patch"],
+              tree: input["tree"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
       invite: (input: WorkersInviteInput, requestOptions?: RequestOptions) =>
         request<WorkersInviteOutput>(
           {
@@ -4715,6 +4798,18 @@ export function make(options: ClientOptions) {
         ),
     },
     harness: {
+      toolActivity: (input?: HarnessToolActivityInput, requestOptions?: RequestOptions) =>
+        request<HarnessToolActivityOutput>(
+          {
+            method: "GET",
+            path: `/api/harness/tool-activity`,
+            query: { cursor: input?.["cursor"], runID: input?.["runID"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
       delegationResponse: (input: HarnessDelegationResponseInput, requestOptions?: RequestOptions) =>
         request<HarnessDelegationResponseOutput>(
           {

@@ -7,13 +7,19 @@ type ResumeInput = {
   sessionId: string
   cwd: string
   mcpServers: Frame[]
+  meta?: Frame
   capabilities?: { resumeSession: boolean; loadSession: boolean }
   loading: Set<string>
 }
 
 /** Fall back only on JSON-RPC method-not-found. A failed connection may have already resumed the session. */
 export async function resumeSession(input: ResumeInput) {
-  const params = { sessionId: input.sessionId, cwd: input.cwd, mcpServers: input.mcpServers }
+  const params = {
+    sessionId: input.sessionId,
+    cwd: input.cwd,
+    mcpServers: input.mcpServers,
+    ...(input.meta && { _meta: input.meta }),
+  }
   const identity = (result: Frame) => ({
     nativeID: input.sessionId,
     effectiveModel: string(object(result.models).currentModelId) || undefined,

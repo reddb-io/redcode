@@ -119,15 +119,13 @@ impl Render for ThreadListView {
 /// (`false <-> true`), avoiding per-wheel-tick notifications during continuous scrolling.
 pub struct JumpToLatestView {
     desktop: WeakEntity<RedcodeDesktop>,
-    list_state: ListState,
     scrolled_up: bool,
 }
 
 impl JumpToLatestView {
-    pub fn new(desktop: WeakEntity<RedcodeDesktop>, list_state: ListState) -> Self {
+    pub fn new(desktop: WeakEntity<RedcodeDesktop>) -> Self {
         Self {
             desktop,
-            list_state,
             scrolled_up: false,
         }
     }
@@ -149,7 +147,6 @@ impl Render for JumpToLatestView {
             return div().into_any_element();
         };
         let a = desktop.read(cx).skin.clone();
-        let list_state = self.list_state.clone();
         let weak_self = cx.entity().downgrade();
         div()
             .absolute()
@@ -163,8 +160,7 @@ impl Render for JumpToLatestView {
                     .variant(ButtonVariant::Secondary)
                     .size(ControlSize::Sm)
                     .on_click(move |_, _, cx| {
-                        list_state.set_follow_mode(FollowMode::Tail);
-                        list_state.scroll_to_end();
+                        desktop.update(cx, |app, cx| app.return_to_latest(cx));
                         let _ = weak_self.update(cx, |v, cx| v.set_scrolled_up(false, cx));
                     }),
             )

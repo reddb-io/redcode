@@ -1060,6 +1060,7 @@ export type SessionStatsOutput = {
   readonly series?:
     | ReadonlyArray<{
         readonly date: string
+        readonly sessions?: number | undefined
         readonly steps: number
         readonly tokens: {
           readonly input: number
@@ -8166,6 +8167,50 @@ export interface ServerIntelligenceApi<E = never> {
   readonly probe: ServerIntelligenceProbeOperation<E>
 }
 
+export type WorkersPlanInput = {
+  readonly planner?: string | undefined
+  readonly prompt: string
+  readonly directory: string
+  readonly workers: ReadonlyArray<Worker.Name>
+  readonly check: "git" | "bun test" | "cargo test" | "npm test"
+}
+export type WorkersPlanOutput = Worker.Plan
+export type WorkersPlanOperation<E = never> = (input: WorkersPlanInput) => Effect.Effect<WorkersPlanOutput, E>
+
+export type WorkersPlansOutput = ReadonlyArray<Worker.Plan>
+export type WorkersPlansOperation<E = never> = () => Effect.Effect<WorkersPlansOutput, E>
+
+export type WorkersReviewPlanInput = { readonly id: Worker.Name }
+export type WorkersReviewPlanOutput = Worker.Plan
+export type WorkersReviewPlanOperation<E = never> = (
+  input: WorkersReviewPlanInput,
+) => Effect.Effect<WorkersReviewPlanOutput, E>
+
+export type WorkersAdvancePlanInput = {
+  readonly id: Worker.Name
+  readonly revision: number
+  readonly action: "run" | "apply" | "cancel" | "ours" | "theirs" | "verify" | "repair"
+  readonly head: string
+}
+export type WorkersAdvancePlanOutput = Worker.Plan
+export type WorkersAdvancePlanOperation<E = never> = (
+  input: WorkersAdvancePlanInput,
+) => Effect.Effect<WorkersAdvancePlanOutput, E>
+
+export type WorkersPlanWorkspaceInput = {
+  readonly plan: Worker.Name
+  readonly task: Worker.Name
+  readonly directory: string
+  readonly operation: "prepare" | "collect" | "discard"
+  readonly base: string
+  readonly patch?: string | undefined
+  readonly tree: string
+}
+export type WorkersPlanWorkspaceOutput = Worker.PlanCheckout
+export type WorkersPlanWorkspaceOperation<E = never> = (
+  input: WorkersPlanWorkspaceInput,
+) => Effect.Effect<WorkersPlanWorkspaceOutput, E>
+
 export type WorkersInviteInput = { readonly id: Worker.Name; readonly tags: ReadonlyArray<string> }
 export type WorkersInviteOutput = Worker.Invitation
 export type WorkersInviteOperation<E = never> = (input: WorkersInviteInput) => Effect.Effect<WorkersInviteOutput, E>
@@ -8361,6 +8406,11 @@ export type WorkersCollectOutput = Worker.Artifact
 export type WorkersCollectOperation<E = never> = (input: WorkersCollectInput) => Effect.Effect<WorkersCollectOutput, E>
 
 export interface WorkersApi<E = never> {
+  readonly plan: WorkersPlanOperation<E>
+  readonly plans: WorkersPlansOperation<E>
+  readonly reviewPlan: WorkersReviewPlanOperation<E>
+  readonly advancePlan: WorkersAdvancePlanOperation<E>
+  readonly planWorkspace: WorkersPlanWorkspaceOperation<E>
   readonly invite: WorkersInviteOperation<E>
   readonly revokeInvitation: WorkersRevokeInvitationOperation<E>
   readonly enroll: WorkersEnrollOperation<E>
@@ -8433,6 +8483,12 @@ export interface WorkerLeaseApi<E = never> {
   readonly renew: WorkerLeaseRenewOperation<E>
   readonly release: WorkerLeaseReleaseOperation<E>
 }
+
+export type HarnessToolActivityInput = { readonly cursor?: string; readonly runID?: string }
+export type HarnessToolActivityOutput = Harness.ToolActivity
+export type HarnessToolActivityOperation<E = never> = (
+  input?: HarnessToolActivityInput,
+) => Effect.Effect<HarnessToolActivityOutput, E>
 
 export type HarnessDelegationResponseInput = {
   readonly sessionID: string
@@ -8580,6 +8636,7 @@ export type HarnessCloseOutput = void
 export type HarnessCloseOperation<E = never> = (input: HarnessCloseInput) => Effect.Effect<HarnessCloseOutput, E>
 
 export interface HarnessApi<E = never> {
+  readonly toolActivity: HarnessToolActivityOperation<E>
   readonly delegationResponse: HarnessDelegationResponseOperation<E>
   readonly delegationActivity: HarnessDelegationActivityOperation<E>
   readonly reconcile: HarnessReconcileOperation<E>

@@ -36,7 +36,8 @@ fn resolve_daemon_binary() -> Result<PathBuf, String> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        for d in [Some(dir), dir.parent()].into_iter().flatten() {
+        let bundle = dir.ancestors().nth(3).filter(|p| p.ends_with("desktop-native"));
+        for d in [Some(dir), dir.parent(), bundle.and_then(|p| p.parent())].into_iter().flatten() {
             for name in names {
                 let sibling = d.join(name);
                 if sibling.is_file() {
@@ -145,11 +146,13 @@ pub fn spawn_local_daemon() -> Result<(), String> {
 }
 
 async fn probe_local_daemon() -> Option<Endpoint> {
-    let candidate = discover_local_service()
-        .map(|(_, reg)| Endpoint::from_registration(&reg))
-        .unwrap_or_else(|| Endpoint::new("http://127.0.0.1:35555", None));
+    let (_, reg) = discover_local_service()?;
+    let candidate = Endpoint::from_registration(&reg);
+    if !crate::app_actions::is_local_endpoint_url(&candidate.url) {
+        return None;
+    }
     let client = RedcodeClient::new(candidate.clone());
-    if client.server_info().await.is_ok() {
+    if matches!(tokio::time::timeout(Duration::from_secs(4), client.server_info()).await, Ok(Ok(_))) {
         Some(candidate)
     } else {
         None
@@ -158,25 +161,37 @@ async fn probe_local_daemon() -> Option<Endpoint> {
 
 /// Spawns the local daemon and polls `service.json` + `/api/info` until ready or `timeout` elapses.
 pub async fn start_and_wait_local_daemon(timeout: Duration) -> Result<Endpoint, String> {
-    let mut child = spawn_local_daemon_child()?;
+    if let Some(ready) = probe_local_daemon().await {
+        return Ok(ready);
+    }
+    wait_for_service(Some(spawn_local_daemon_child()?), timeout).await
+}
+
+/// The CLI can exit before its detached service accepts authenticated requests.
+/// Re-read the registration on every probe so a port change is picked up.
+pub async fn wait_for_service(mut child: Option<Child>, timeout: Duration) -> Result<Endpoint, String> {
     let deadline = Instant::now() + timeout;
+    let mut pause = Duration::from_millis(100);
+    let mut failure = None;
     while Instant::now() < deadline {
-        if let Ok(Some(status)) = child.try_wait() {
-            if status.success()
-                && let Some(ready) = probe_local_daemon().await
-            {
-                return Ok(ready);
+        if let Some(process) = &mut child
+            && let Some(status) = process.try_wait().map_err(|err| err.to_string())?
+        {
+            if !status.success() {
+                failure = Some(format!("Redcode service launcher exited with {status}."));
             }
-            return Err(format!(
-                "`redcode serve --service` exited early ({status})."
-            ));
+            child = None;
         }
         if let Some(ready) = probe_local_daemon().await {
             return Ok(ready);
         }
-        tokio::time::sleep(Duration::from_millis(350)).await;
+        if let Some(message) = failure {
+            return Err(message);
+        }
+        tokio::time::sleep(pause.min(deadline.saturating_duration_since(Instant::now()))).await;
+        pause = (pause * 2).min(Duration::from_millis(750));
     }
-    Err("Timed out waiting for `redcode serve --service` to become ready on :35555.".into())
+    Err("Timed out waiting for the registered Redcode service.".into())
 }
 
 /// Formats combined stdout/stderr text into bounded display lines for `data::TerminalSession`.

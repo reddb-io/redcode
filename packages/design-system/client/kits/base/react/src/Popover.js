@@ -8,7 +8,7 @@ import { popover } from "../../src/popover.variants.js";
 import { usePortalAppearance, useValue } from "./state.js";
 import { floatingLayer } from "../../src/popover.variants.js";
 function Popover(props) {
-  const { triggerId, trapFocus = true, triggerLabel, contentLabel, open = false, disabled = false, variant = "secondary", size = "md", side = "bottom", align = "start", sideOffset = 8, collisionPadding = 8, trigger, children, className, triggerClass, onOpenChange } = props;
+  const { triggerId, trapFocus = true, triggerLabel, contentLabel, open = false, disabled = false, variant = "secondary", size, side = "bottom", align = "start", sideOffset = 8, collisionPadding = 8, trigger, children, className, triggerClass, onOpenChange } = props;
   const [active, setActive] = useValue(props.open, open, onOpenChange), anchor = useRef(null), portal = usePortalAppearance(anchor, active);
   const bindSurface = useCallback((node) => node ? trapScopeTab(node) : void 0, []);
   return /* @__PURE__ */ jsxs(Managed.Root, { open: active, onOpenChange: setActive, modal: trapFocus ? "trap-focus" : false, children: [

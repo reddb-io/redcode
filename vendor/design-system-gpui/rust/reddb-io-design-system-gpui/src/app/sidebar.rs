@@ -109,13 +109,8 @@ impl SidebarRail {
         let gutter = item_inset * 2. + px(1.);
         // In Tiny density, keep the same outer rail column width (~48px) while shrinking
         // horizontal padding (`gap_sm`) so icon-only tiles fill the column cleanly.
-        // In Compact density, use sleek RedCode proportions (~62px rail, ~56×52px tiles,
-        // scaled caption label) matching the Web compact rail.
-        let label_size = if compact {
-            a.text_size(TextRole::Caption) * 0.85
-        } else {
-            a.text_size(TextRole::Caption)
-        };
+        // Match the two-line caption on the web rail.
+        let label_size = a.text_size(TextRole::Caption);
         let label_line_height = if compact {
             label_size * 1.15
         } else {
@@ -129,7 +124,7 @@ impl SidebarRail {
         let tile_width = if tiny {
             tiny_tile_w
         } else if compact {
-            (sp.control_height_md() * 2. + sp.gap_md() - gutter).max(sp.control_height_md() * 1.75)
+            (sp.control_height_md() * 2. + sp.inset_sm() * 2. - gutter).max(sp.control_height_md() * 1.75)
         } else {
             (self.width - gutter).max(sp.control_height_md() * 2.)
         };
@@ -164,7 +159,7 @@ impl SidebarRail {
                     } else {
                         format!("{}, {visible} ({detail})", item.label).into()
                     };
-                    let badge_font = a.text_size(TextRole::Caption) * 0.82;
+                    let badge_font = a.text_size(TextRole::Caption);
                     let height = (badge_font * 1.35).max(px(14.));
                     let offset = if tiny { px(-2.) } else { px(2.) };
                     div()
@@ -207,7 +202,7 @@ impl SidebarRail {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .when(!tiny, |el| el.gap(item_inset).px(item_inset).py(s.gap()))
+                    .when(!tiny, |el| el.gap(item_inset).px(item_inset).py(if compact { item_inset } else { s.gap() }))
                     .rounded(a.radius())
                     .border_2()
                     .border_color(transparent_black())
@@ -301,11 +296,11 @@ impl SidebarRail {
 
 /// Context panel with a header, controls, a bounded body and an optional footer.
 pub struct SidebarPanel {
-    id: ElementId,
-    label: SharedString,
+    pub(super) id: ElementId,
+    pub(super) label: SharedString,
     header: Option<AnyElement>,
-    controls: Option<AnyElement>,
-    body: AnyElement,
+    pub(super) controls: Option<AnyElement>,
+    pub(super) body: AnyElement,
     footer: Option<AnyElement>,
     virtualized: bool,
 }

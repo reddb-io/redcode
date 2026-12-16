@@ -1029,24 +1029,47 @@ impl RedcodeClient {
         let body: Value = self
             .send_json(self.request(Method::GET, "/api/automations"))
             .await?;
-        let arr = body.get("data").cloned().unwrap_or(body);
-        Ok(serde_json::from_value(arr).unwrap_or_default())
+        let arr = body.get("data").unwrap_or(&body);
+        let Some(rows)=arr.as_array()else{return Err(ClientError::Status{status:502,body:"Missing automation list.".into()})};
+        rows.iter().map(|row|{
+            let mut auto:AutomationInfo=serde_json::from_value(row.clone()).map_err(|_|ClientError::Status{status:502,body:"Invalid automation.".into()})?;
+            let mut label=crate::agents_operations::schedule_label(row);
+            if row["nextAt"].as_u64().is_some(){label.push_str(&format!(" · Next {}",crate::agents_operations::timestamp(&row["nextAt"])));}
+            auto.schedule=Some(label);
+            Ok(auto)
+        }).collect()
     }
 
     pub async fn create_automation(
         &self,
         session_id: &str,
-        name: &str,
-        schedule: &str,
-        prompt: &str,
+        body: Value,
     ) -> Result<Value, ClientError> {
-        let path = format!("/api/session/{session_id}/automation");
-        self.send_json(self.request(Method::POST, &path).json(&json!({
-            "name": name,
-            "schedule": schedule,
-            "prompt": prompt
-        })))
-        .await
+        let suffix=if body["condition"].is_object(){"/conditional"}else{""};
+        let path = format!("/api/session/{session_id}/automation{suffix}");
+        self.send_json_or_empty(self.request(Method::POST, &path).json(&body)).await
+    }
+
+    pub async fn automation_history(&self,session:&str,id:&str)->Result<Vec<Value>,ClientError>{
+        let path=format!("/api/session/{session}/automation/{id}/history");
+        let result:DataEnvelope<Vec<Value>>=self.send_json(self.request(Method::GET,&path)).await?;
+        Ok(result.data.into_iter().filter(|r|r["automationID"]==id).collect())
+    }
+
+    pub async fn fleet_batch(&self,action:crate::agents_operations::Bulk,ids:&[String])->std::collections::BTreeSet<String>{
+        use crate::agents_operations::{Bulk,eligible};
+        let mut done=std::collections::BTreeSet::new();
+        let Ok(rows)=self.send_json::<Value>(self.request(Method::GET,"/api/session?archived=exclude&limit=500")).await else{return done;};
+        let Ok(active)=self.send_json::<Value>(self.request(Method::GET,"/api/session/active")).await else{return done;};
+        let attention=if action==Bulk::Archive{self.list_global_attention().await.unwrap_or(Value::Null)}else{Value::Null};
+        for id in eligible(action,ids,&rows,&active,&attention){
+            let success=match action{
+                Bulk::Archive=>self.archive_session(&id,true).await.is_ok(),
+                Bulk::Interrupt=>self.interrupt_session(&id).await.unwrap_or(false),
+            };
+            if success{done.insert(id);}
+        }
+        done
     }
 
     pub async fn run_automation(
@@ -1055,16 +1078,9 @@ impl RedcodeClient {
         automation_id: &str,
     ) -> Result<(), ClientError> {
         let path = format!("/api/session/{session_id}/automation/{automation_id}/run");
-        let run_id = format!(
-            "run_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0)
-        );
         self.send_empty(
             self.request(Method::POST, &path)
-                .json(&json!({ "id": run_id })),
+                .json(&crate::agents_operations::run()),
         )
         .await
     }
@@ -1072,6 +1088,46 @@ impl RedcodeClient {
     pub async fn list_global_attention(&self) -> Result<Value, ClientError> {
         self.send_json(self.request(Method::GET, "/api/attention"))
             .await
+    }
+
+    pub async fn pending_requests(&self, directory: &str) -> (Vec<FormInfo>, Vec<PermissionRequest>, bool) {
+        let (forms, permissions, partial, _) = self.inbox_requests(directory).await;
+        (forms, permissions, partial)
+    }
+
+    pub async fn inbox_requests(&self, directory: &str) -> (Vec<FormInfo>, Vec<PermissionRequest>, bool, BTreeMap<String, crate::agents_forms::Question>) {
+        let mut questions = BTreeMap::new();
+        let Ok(response) = self.list_global_attention().await else {
+            // Older servers only provide location-scoped lists.
+            let forms = self.list_all_forms().await.unwrap_or_default();
+            let permissions = self.list_all_permissions(directory).await.unwrap_or_default();
+            return (forms, permissions, true, questions);
+        };
+        let mut partial = response["unavailable"].as_array().is_some_and(|items| !items.is_empty())
+            || !response["data"].is_array();
+        let mut forms = Vec::new();
+        let mut permissions = Vec::new();
+        for entry in response["data"].as_array().into_iter().flatten() {
+            let Some(session) = entry["session"]["id"].as_str() else { partial = true; continue };
+            for value in entry["forms"].as_array().into_iter().flatten() {
+                match serde_json::from_value::<FormInfo>(value.clone()) {
+                    Ok(form) if form.session_id == session => {
+                        if let Some(question) = crate::agents_forms::Question::parse(value) {
+                            questions.insert(json!([session, form.id]).to_string(), question);
+                        }
+                        forms.push(form);
+                    }
+                    _ => partial = true,
+                }
+            }
+            for value in entry["permissions"].as_array().into_iter().flatten() {
+                match serde_json::from_value::<PermissionRequest>(value.clone()) {
+                    Ok(permission) if permission.session_id == session => permissions.push(permission),
+                    _ => partial = true,
+                }
+            }
+        }
+        (forms, permissions, partial, questions)
     }
 
     pub async fn list_all_forms(&self) -> Result<Vec<FormInfo>, ClientError> {
@@ -1143,6 +1199,11 @@ impl RedcodeClient {
         self.send_json(req).await
     }
 
+    pub async fn agents_history(&self, days: u32) -> Result<Value, ClientError> {
+        let path = crate::agents_history::stats_path(days);
+        self.send_json(self.request(Method::GET, &path)).await
+    }
+
     async fn resolve_project_id(&self, project_id_or_dir: &str) -> Option<String> {
         let trimmed = project_id_or_dir.trim();
         if trimmed.is_empty() {
@@ -1168,6 +1229,40 @@ impl RedcodeClient {
         None
     }
 
+    pub async fn worktree_project(&self, dir: &str) -> Option<(String, String)> {
+        if dir.trim().is_empty() {
+            return None;
+        }
+        let normalize = |path: &str| {
+            if path.contains('\\') || path.as_bytes().get(1) == Some(&b':') {
+                path.replace('\\', "/").trim_end_matches('/').to_lowercase()
+            } else {
+                path.trim_end_matches('/').to_owned()
+            }
+        };
+        let path = normalize(dir);
+        let projects = self.list_projects().await.ok()?;
+        let roots = projects
+            .into_iter()
+            .filter(|p| p.id != "global")
+            .filter_map(|p| Some((p.id, p.worktree.or(p.directory)?)))
+            .collect::<Vec<_>>();
+        if let Some(pair) = roots
+            .iter()
+            .filter(|(_, root)| {
+                let root = normalize(root);
+                path == root || path.starts_with(&format!("{root}/"))
+            })
+            .max_by_key(|(_, root)| root.len())
+        {
+            return Some(pair.clone());
+        }
+        // Managed checkouts can live outside the canonical project directory.
+        let snapshot = self.list_project_environments_for(dir).await.ok()?;
+        let id = snapshot.get("data").unwrap_or(&snapshot)["projectID"].as_str()?;
+        roots.into_iter().find(|(p, _)| p == id)
+    }
+
     pub async fn list_worktrees(&self, directory_or_project_id: &str) -> Result<Vec<WorktreeInfo>, ClientError> {
         let Some(project_id) = self.resolve_project_id(directory_or_project_id).await else {
             return Ok(Vec::new());
@@ -1185,8 +1280,47 @@ impl RedcodeClient {
                     .query(&[("projectID", project_id)]),
             )
             .await?;
-        let arr = body.get("data").cloned().unwrap_or(body);
-        Ok(serde_json::from_value(arr).unwrap_or_default())
+        let mut arr = body.get("data").cloned().unwrap_or(body);
+        if let Some(items) = arr.as_array_mut() {
+            for item in items {
+                if item["primary"].is_null() && item.is_object() {
+                    item["primary"] = json!(
+                        item["type"] == "root"
+                            || (item["type"].is_null() && item["strategy"].is_null())
+                    );
+                }
+            }
+        }
+        Ok(serde_json::from_value(arr)?)
+    }
+
+    pub async fn worktree_archives(&self, project: &str) -> Result<Vec<Value>, ClientError> {
+        let body: Value = self
+            .send_json(
+                self.request(Method::GET, "/api/worktree/archives")
+                    .query(&[("projectID", project)]),
+            )
+            .await?;
+        Ok(serde_json::from_value(
+            body.get("data").cloned().unwrap_or(body),
+        )?)
+    }
+
+    pub async fn restore_worktree(
+        &self,
+        project: &str,
+        root: &str,
+        archive: &Value,
+    ) -> Result<Value, ClientError> {
+        let payload =
+            crate::agents_workspace::restore(project, root, archive).ok_or_else(|| {
+                ClientError::Status {
+                    status: 400,
+                    body: "Select an archived worktree in this project.".into(),
+                }
+            })?;
+        self.send_json(self.request(Method::POST, "/api/worktree").json(&payload))
+            .await
     }
 
     pub async fn create_worktree(
@@ -1243,6 +1377,16 @@ impl RedcodeClient {
         self.send_json(self.request(Method::GET, "/api/worker-environments"))
             .await
     }
+    pub async fn control_environment(&self,id:&str,op:crate::agents_operations::EnvironmentAction)->Result<Value,ClientError>{
+        let snapshot=self.list_worker_environments().await?;
+        let allowed=snapshot["available"]==true && snapshot["environments"].as_array().into_iter().flatten().any(|env|{
+            env["id"]==id && crate::agents_operations::EnvironmentAction::targets(env).any(|action|action==op)
+        });
+        if !allowed{return Err(ClientError::Status{status:409,body:"Environment state changed. Refresh to retry.".into()});}
+        let req=self.request(Method::POST,&op.path(id));
+        let req=if op==crate::agents_operations::EnvironmentAction::Register{req.json(&json!({}))}else{req};
+        self.send_json_or_empty(req).await
+    }
 
     pub async fn remove_worker(&self, worker_id: &str) -> Result<(), ClientError> {
         let path = format!("/api/workers/{worker_id}");
@@ -1262,6 +1406,57 @@ impl RedcodeClient {
     pub async fn memory_snapshot(&self) -> Result<Value, ClientError> {
         self.send_json(self.request(Method::GET, "/api/memory"))
             .await
+    }
+
+    pub async fn execution_memory(
+        &self,
+        worker: Option<&str>,
+    ) -> (Option<Value>, Option<Vec<Value>>) {
+        let Some(base) = crate::agents_workspace::memory_path(worker) else {
+            return (None, None);
+        };
+        let load = |path: &str| self.send_json::<Value>(self.request(Method::GET, path));
+        let snapshot = load(&base)
+            .await
+            .ok()
+            .map(|mut v| v.get_mut("data").map(Value::take).unwrap_or(v));
+        let captures = load(&format!("{base}/captures"))
+            .await
+            .ok()
+            .and_then(|mut v| {
+                serde_json::from_value(v.get_mut("data").map(Value::take).unwrap_or(v)).ok()
+            });
+        (snapshot, captures)
+    }
+
+    pub async fn capture_action(
+        &self,
+        op: crate::agents_workspace::Capture,
+        kind: &str,
+    ) -> Result<String, String> {
+        let label = op.label;
+        if op.method == "GET" {
+            let response = self
+                .request(Method::GET, &op.path)
+                .send()
+                .await
+                .and_then(|r| r.error_for_status())
+                .map_err(|_| "Capture download failed.")?;
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|_| "Incomplete capture download.")?;
+            let path = crate::agents_workspace::save_capture(&op.path, kind, &bytes)?;
+            return Ok(format!("Saved to {}", path.display()));
+        }
+        let request = match op.payload {
+            Some(payload) => self.request(Method::POST, &op.path).json(&payload),
+            None => self.request(Method::DELETE, &op.path),
+        };
+        self.send_json_or_empty(request)
+            .await
+            .map_err(|_| format!("{label} failed. Refresh the selected target."))?;
+        Ok(format!("{label} request accepted."))
     }
 
     pub async fn list_memory_captures(&self) -> Result<Vec<MemoryCaptureInfo>, ClientError> {
@@ -1412,6 +1607,31 @@ impl RedcodeClient {
             .await
     }
 
+    pub async fn tool_activity(&self, path: &str) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::GET, path).timeout(std::time::Duration::from_secs(10)))
+            .await
+    }
+
+    pub async fn computer_use_action(
+        &self,
+        host: &crate::computer_use::Device,
+        action: &crate::computer_use::Operation,
+    ) -> Result<Value, &'static str> {
+        let fresh = self.list_agent_tools().await.map_err(|_| "Host unavailable. Refresh and try again.")?;
+        let (path, body) = host.prepare(&fresh, action)?;
+        let mut request = self.request(Method::POST, path);
+        if let Some(body) = body { request = request.json(&body); }
+        self.send_json(request).await.map_err(|_| "Action unconfirmed. Refresh the host and runs before retrying.")
+    }
+
+    pub async fn revoke_computer_use(&self, binding: &crate::computer_use::Binding) -> Result<(), &'static str> {
+        if !crate::computer_use::safe_id(&binding.run) { return Err("Invalid run ID."); }
+        let response: Value = self.send_json(self.request(Method::DELETE, &binding.path())).await
+            .map_err(|_| "Revocation unconfirmed. Refresh the run before retrying.")?;
+        if !binding.revoked(&response) { return Err("The service did not confirm revocation."); }
+        Ok(())
+    }
+
     pub async fn list_credentials(&self) -> Result<Vec<CredentialInfo>, ClientError> {
         let body: Value = self
             .send_json(self.request(Method::GET, "/api/credential"))
@@ -1518,6 +1738,23 @@ impl RedcodeClient {
 
     pub async fn list_workers(&self) -> Result<WorkerSnapshot, ClientError> {
         self.send_json(self.request(Method::GET, "/api/workers")).await
+    }
+
+    pub async fn list_plans(&self) -> Result<Vec<Value>, ClientError> {
+        self.send_json(self.request(Method::GET, "/api/workers/plans")).await
+    }
+
+    pub async fn worker_plan(&self, id: Option<&str>, body: Option<Value>) -> Result<Value, ClientError> {
+        let path = match id {
+            Some(id) if crate::agents_operations::id_ok(id) => format!("/api/workers/plans/{id}"),
+            None if body.is_some() => "/api/workers/plans".to_owned(),
+            _ => return Err(ClientError::Status {status:400, body:"Invalid plan ID.".into()}),
+        };
+        let request = match body {
+            Some(payload) => self.request(Method::POST, &path).json(&payload),
+            None => self.request(Method::GET, &path),
+        };
+        self.send_json(request).await
     }
 
     pub async fn invite_worker(
@@ -2284,10 +2521,11 @@ impl RedcodeClient {
         &self,
         project_id: &str,
         directory: &str,
+        head: &str,
     ) -> Result<Value, ClientError> {
         self.send_json_or_empty(
             self.request(Method::POST, "/api/worktree/archive")
-                .json(&json!({ "projectID": project_id, "directory": directory })),
+                .json(&json!({ "projectID": project_id, "directory": directory,"head":head })),
         )
         .await
     }
@@ -2342,23 +2580,31 @@ impl RedcodeClient {
         &self,
         session_id: &str,
         task_id: &str,
+        revision: u64,
         target_worktree: &str,
     ) -> Result<Value, ClientError> {
+        let project = self.resolve_project_id(target_worktree).await.ok_or_else(|| {
+            ClientError::Status { status: 400, body: "Select a project checkout.".into() }
+        })?;
+        let inspection = self.inspect_worktree(&project, target_worktree, target_worktree).await?;
+        let snapshot = inspection.get("data").unwrap_or(&inspection);
+        let payload = crate::agents_protocol::prepare(revision, snapshot)
+            .filter(|_| snapshot["directory"] == target_worktree)
+            .ok_or_else(|| ClientError::Status {
+                status: 409, body: "Select a clean target with a known revision.".into()
+            })?;
         let path = format!("/api/session/{session_id}/todo/{task_id}/integration");
-        self.send_json(
-            self.request(Method::POST, &path)
-                .json(&json!({ "targetWorktree": target_worktree })),
-        )
-        .await
+        self.send_json(self.request(Method::POST, &path).json(&payload)).await
     }
 
     pub async fn apply_todo_integration(
         &self,
         session_id: &str,
         task_id: &str,
+        payload: Value,
     ) -> Result<Value, ClientError> {
         let path = format!("/api/session/{session_id}/todo/{task_id}/integration/apply");
-        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+        self.send_json(self.request(Method::POST, &path).json(&payload))
             .await
     }
 
@@ -2446,14 +2692,65 @@ impl RedcodeClient {
         Ok(bytes.to_vec())
     }
 
-    pub async fn workers_attention(&self) -> Result<Value, ClientError> {
-        self.send_json(self.request(Method::GET, "/api/workers/attention"))
-            .await
+    pub async fn workers_attention(&self) -> Result<(Value, BTreeMap<String, crate::agents_forms::Question>), ClientError> {
+        let mut schemas = BTreeMap::new();
+        let snapshot: Value = self.send_json(self.request(Method::GET, "/api/workers")).await?;
+        let mut rows = Vec::new();
+        let mut questions = Vec::new();
+        let mut unavailable = false;
+        for batch in crate::agents_protocol::pending_batches(&snapshot) {
+            let path = format!("/api/workers/batches/{batch}/attention");
+            let Ok(inbox) = self.send_json::<Value>(self.request(Method::GET, &path)).await else {
+                unavailable = true;
+                continue;
+            };
+            unavailable |= inbox["unavailable"].as_array().is_some_and(|v| !v.is_empty());
+            for row in inbox["data"].as_array().into_iter().flatten() {
+                let task = row["task"]["id"].as_str().unwrap_or_default();
+                let attention = &row["attention"];
+                for form in attention["forms"].as_array().into_iter().flatten() {
+                    let Some(id) = form["id"].as_str() else { continue };
+                    if task.is_empty() || id.is_empty() || form["sessionID"].as_str().is_none()
+                        || form["sessionID"] != attention["session"]["id"] {
+                        unavailable = true;
+                        continue;
+                    }
+                    let key = json!([batch, task, id, form["sessionID"]]).to_string();
+                    if let Some(question) = crate::agents_forms::Question::parse(form) {
+                        schemas.insert(key.clone(), question);
+                    }
+                    questions.push(json!({
+                        "batch": batch, "task": task, "id": id, "title": form["title"], "key": key
+                    }));
+                }
+                for request in attention["permissions"].as_array().into_iter().flatten() {
+                    let Some(id) = request["id"].as_str() else { continue };
+                    if request["sessionID"].as_str().is_none() || request["sessionID"] != attention["session"]["id"] {
+                        continue;
+                    }
+                    let Some(allow) = crate::agents_protocol::worker_answer(batch, task, id, "once") else { continue };
+                    let Some(deny) = crate::agents_protocol::worker_answer(batch, task, id, "reject") else { continue };
+                    let action = request["action"].as_str().unwrap_or_default();
+                    let resources = request["resources"].as_array().into_iter().flatten()
+                        .filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+                    if resources.is_empty() || action.is_empty() { continue }
+                    rows.push(json!({
+                        "id":id, "batch":batch, "allow":allow, "deny":deny,
+                        "title":format!("{batch} · {task} · {action} · {resources}")
+                    }));
+                }
+            }
+        }
+        Ok((json!({"data":rows,"questions":questions,"unavailable":unavailable}), schemas))
     }
 
-    pub async fn workers_answer(&self, payload: Value) -> Result<Value, ClientError> {
+    pub async fn workers_answer(&self, batch: &str, payload: Value) -> Result<Value, ClientError> {
+        if !crate::computer_use::safe_id(batch) {
+            return Err(ClientError::Status { status: 400, body: "Invalid worker batch.".into() });
+        }
+        let path = format!("/api/workers/batches/{batch}/answer");
         self.send_json_or_empty(
-            self.request(Method::POST, "/api/workers/answer")
+            self.request(Method::POST, &path)
                 .json(&payload),
         )
         .await
@@ -2470,6 +2767,14 @@ impl RedcodeClient {
                 .json(&payload),
         )
         .await
+    }
+
+    pub async fn worker_batch_action(&self, batch:&str, action:&str, payload:Value)->Result<Value,ClientError>{
+        if !crate::agents_operations::id_ok(batch)||!matches!(action,"control"|"collect"|"recover"){
+            return Err(ClientError::Status{status:400,body:"Invalid worker action.".into()});
+        }
+        let path=format!("/api/workers/batches/{batch}/{action}");
+        self.send_json_or_empty(self.request(Method::POST,&path).json(&payload)).await
     }
 
     pub async fn install_harness(&self, provider_instance_id: &str) -> Result<Value, ClientError> {
@@ -2514,11 +2819,11 @@ impl RedcodeClient {
     pub async fn save_project_environments_recipes(
         &self,
         directory: &str,
-        payload: Value,
+        mut payload: Value,
     ) -> Result<Value, ClientError> {
+        payload["directory"] = json!(directory);
         self.send_json_or_empty(
             self.request(Method::PUT, "/api/project-environments/recipes")
-                .query(&[("directory", directory)])
                 .json(&payload),
         )
         .await
@@ -2527,11 +2832,11 @@ impl RedcodeClient {
     pub async fn run_project_environment(
         &self,
         directory: &str,
-        payload: Value,
+        mut payload: Value,
     ) -> Result<Value, ClientError> {
+        payload["directory"] = json!(directory);
         self.send_json_or_empty(
             self.request(Method::POST, "/api/project-environments/run")
-                .query(&[("directory", directory)])
                 .json(&payload),
         )
         .await

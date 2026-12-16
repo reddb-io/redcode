@@ -1272,6 +1272,8 @@ export type ConnectionCheckRequest1 = {
 
 export type WorkerName = string
 
+export type WorkerPlanCheckout = { directory: string; patch?: string }
+
 export type WorkerState =
   | "queued"
   | "dispatching"
@@ -1317,9 +1319,9 @@ export type WorkerRecoveryReason =
 
 export type WorkerResources = { cpu: number; memoryBytes: number; maxCpuUtilization?: number }
 
-export type HarnessDelegationResponse = { text: string; next?: string }
-
 export type HarnessDriver = "claude" | "codex" | "acp" | "antigravity"
+
+export type HarnessDelegationResponse = { text: string; next?: string }
 
 export type HarnessState =
   | "starting"
@@ -1343,6 +1345,9 @@ export type HarnessRunActivity = {
   parentSessionID?: string
   depth: number
   requests: number
+  decision?: "permission" | "plan" | "question" | "unsupported"
+  descendantDecision?: "permission" | "plan" | "question" | "unsupported"
+  waitingOnTask?: boolean
   activeTasks: number
   activeDescendants: number
   working: boolean
@@ -3304,6 +3309,20 @@ export type WorkerEnvironmentInfo = {
   error?: string
 }
 
+export type WorkerPlanTask = {
+  id: WorkerName
+  specialty?: string
+  instruction: string
+  worker: WorkerName
+  wave: number
+  dependsOn: Array<WorkerName>
+  state: string
+  batch?: WorkerName
+  sessionID?: string
+  detail?: string
+  result?: string
+}
+
 export type WorkerRemoteRegistration = {
   id: WorkerName
   url: string
@@ -3349,6 +3368,16 @@ export type WorkerLeaseResult =
   | { state: "held"; lease: WorkerLeaseInfo }
   | { state: "released"; lease: WorkerLeaseInfo }
   | { state: "busy" }
+
+export type HarnessToolActivity = {
+  cursor: string
+  events: Array<{
+    cursor: number
+    runID: string
+    driver: HarnessDriver
+    tool: { id: string; name: string; status: "running" | "succeeded" | "failed" | "stopped" }
+  }>
+}
 
 export type HarnessProvider = {
   id?: string
@@ -3935,6 +3964,28 @@ export type WorkerEnvironmentSnapshot = {
   available: boolean
   engine: string
   environments: Array<WorkerEnvironmentInfo>
+}
+
+export type WorkerPlan = {
+  planner?: string
+  prompt: string
+  directory: string
+  workers: Array<WorkerName>
+  check: "git" | "bun test" | "cargo test" | "npm test"
+  decisions?: Array<string>
+  repair?: boolean
+  id: WorkerName
+  createdAt: string
+  base: string
+  branch: string
+  revision: number
+  state: "planning" | "draft" | "running" | "conflict" | "verifying" | "review" | "failed" | "applied" | "cancelled"
+  tasks: Array<WorkerPlanTask>
+  head?: string
+  summary: string
+  conflicts: Array<string>
+  verification?: string
+  changes?: string
 }
 
 export type WorkerRegistration = WorkerLocalRegistration | WorkerTunnelRegistration | WorkerRemoteRegistration
@@ -4619,6 +4670,7 @@ export type ModelPerformanceSnapshot = {
 
 export type SessionStatsDaily = {
   date: string
+  sessions?: number
   steps: number
   tokens: TokenUsageInfo
   cost: MoneyUSD
@@ -13864,6 +13916,141 @@ export type ServerIntelligenceProbeInput = {
 
 export type ServerIntelligenceProbeOutput = IntelligenceCheck
 
+export type WorkersPlanInput = {
+  readonly planner?: {
+    readonly planner?: string
+    readonly prompt: string
+    readonly directory: string
+    readonly workers: ReadonlyArray<string>
+    readonly check: "git" | "bun test" | "cargo test" | "npm test"
+  }["planner"]
+  readonly prompt: {
+    readonly planner?: string
+    readonly prompt: string
+    readonly directory: string
+    readonly workers: ReadonlyArray<string>
+    readonly check: "git" | "bun test" | "cargo test" | "npm test"
+  }["prompt"]
+  readonly directory: {
+    readonly planner?: string
+    readonly prompt: string
+    readonly directory: string
+    readonly workers: ReadonlyArray<string>
+    readonly check: "git" | "bun test" | "cargo test" | "npm test"
+  }["directory"]
+  readonly workers: {
+    readonly planner?: string
+    readonly prompt: string
+    readonly directory: string
+    readonly workers: ReadonlyArray<string>
+    readonly check: "git" | "bun test" | "cargo test" | "npm test"
+  }["workers"]
+  readonly check: {
+    readonly planner?: string
+    readonly prompt: string
+    readonly directory: string
+    readonly workers: ReadonlyArray<string>
+    readonly check: "git" | "bun test" | "cargo test" | "npm test"
+  }["check"]
+}
+
+export type WorkersPlanOutput = WorkerPlan
+
+export type WorkersPlansOutput = Array<WorkerPlan>
+
+export type WorkersReviewPlanInput = { readonly id: { readonly id: string }["id"] }
+
+export type WorkersReviewPlanOutput = WorkerPlan
+
+export type WorkersAdvancePlanInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly revision: {
+    readonly revision: number
+    readonly action: "run" | "apply" | "cancel" | "ours" | "theirs" | "verify" | "repair"
+    readonly head: string
+  }["revision"]
+  readonly action: {
+    readonly revision: number
+    readonly action: "run" | "apply" | "cancel" | "ours" | "theirs" | "verify" | "repair"
+    readonly head: string
+  }["action"]
+  readonly head: {
+    readonly revision: number
+    readonly action: "run" | "apply" | "cancel" | "ours" | "theirs" | "verify" | "repair"
+    readonly head: string
+  }["head"]
+}
+
+export type WorkersAdvancePlanOutput = WorkerPlan
+
+export type WorkersPlanWorkspaceInput = {
+  readonly plan: {
+    readonly plan: string
+    readonly task: string
+    readonly directory: string
+    readonly operation: "prepare" | "collect" | "discard"
+    readonly base: string
+    readonly patch?: string
+    readonly tree: string
+  }["plan"]
+  readonly task: {
+    readonly plan: string
+    readonly task: string
+    readonly directory: string
+    readonly operation: "prepare" | "collect" | "discard"
+    readonly base: string
+    readonly patch?: string
+    readonly tree: string
+  }["task"]
+  readonly directory: {
+    readonly plan: string
+    readonly task: string
+    readonly directory: string
+    readonly operation: "prepare" | "collect" | "discard"
+    readonly base: string
+    readonly patch?: string
+    readonly tree: string
+  }["directory"]
+  readonly operation: {
+    readonly plan: string
+    readonly task: string
+    readonly directory: string
+    readonly operation: "prepare" | "collect" | "discard"
+    readonly base: string
+    readonly patch?: string
+    readonly tree: string
+  }["operation"]
+  readonly base: {
+    readonly plan: string
+    readonly task: string
+    readonly directory: string
+    readonly operation: "prepare" | "collect" | "discard"
+    readonly base: string
+    readonly patch?: string
+    readonly tree: string
+  }["base"]
+  readonly patch?: {
+    readonly plan: string
+    readonly task: string
+    readonly directory: string
+    readonly operation: "prepare" | "collect" | "discard"
+    readonly base: string
+    readonly patch?: string
+    readonly tree: string
+  }["patch"]
+  readonly tree: {
+    readonly plan: string
+    readonly task: string
+    readonly directory: string
+    readonly operation: "prepare" | "collect" | "discard"
+    readonly base: string
+    readonly patch?: string
+    readonly tree: string
+  }["tree"]
+}
+
+export type WorkersPlanWorkspaceOutput = WorkerPlanCheckout
+
 export type WorkersInviteInput = {
   readonly id: { readonly id: string; readonly tags: ReadonlyArray<string> }["id"]
   readonly tags: { readonly id: string; readonly tags: ReadonlyArray<string> }["tags"]
@@ -14440,6 +14627,13 @@ export type WorkerLeaseReleaseInput = {
 }
 
 export type WorkerLeaseReleaseOutput = void
+
+export type HarnessToolActivityInput = {
+  readonly cursor?: { readonly cursor?: string; readonly runID?: string }["cursor"]
+  readonly runID?: { readonly cursor?: string; readonly runID?: string }["runID"]
+}
+
+export type HarnessToolActivityOutput = HarnessToolActivity
 
 export type HarnessDelegationResponseInput = {
   readonly sessionID: { readonly sessionID: string; readonly requestID: string }["sessionID"]

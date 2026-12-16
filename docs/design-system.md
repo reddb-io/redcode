@@ -9,8 +9,14 @@ host's density when one is set; otherwise it uses tiny on narrow viewports and
 compact on wider ones. Editable text and toolbar controls retain the DS touch
 floor on devices with a coarse pointer.
 
-Both desktop deliveries pin `v2026.12.38`. Electron uses the official compiled
-React distribution and GPUI uses the source kit. Settings and the migrated shell surfaces consume native
+The web and GPUI kits pin `v2026.12.44`. The web shell uses the official compiled
+React distribution and GPUI uses the source kit. Rune Home uses native Rune
+controls with spacing, typography and series colors generated from the same GPUI
+tokens. [The generator](../apps/desktop-rune/home.ts) checks that the web receipt
+has the same revision. GPUI uses the kit's compact rail dimensions and caption
+sizes. Home places project and worktree selectors together in the wrapping
+activity filters, keeping the connection summary clear of those controls.
+Settings and the migrated web shell surfaces consume native
 React controls through canonical Base, App and Data imports. Shared service adapters
 retain the existing router, persistence, server subscriptions and extension owners.
 See [React GUI migration](react-gui-migration.md) for the current boundary and
@@ -363,6 +369,8 @@ does not move that pin. The tables distinguish integrated adapters from the
 opportunities that still require product work.
 
 ### Desktop
+
+The [native Computer Use integration](evaluations/native-computer-use-2026-12-15.md#design-system-coverage-and-requests) maps the GPUI, Rune and browser controls to the vendored kit and tracks gaps in access prompts, action history, compact charts and the Rune adapter.
 
 Desktop renders the shared application through
 [`DesktopApp`](../packages/desktop/src/renderer/desktop-app.tsx). Most UI adoption

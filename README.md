@@ -8,7 +8,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=for-the-badge&labelColor=0d1117" alt="License"></a>
 </p>
 
-<strong>An open-source AI coding assistant for your projects.</strong><br>
+<strong>Redcode is an open-source AI coding assistant and a fork of <a href="https://github.com/anomalyco/opencode">OpenCode</a>.</strong><br>
 Open a project, describe the work and review the changes.
 
 <p><a href="#desktop">Desktop</a> · <a href="#cli--tui">CLI</a> · <a href="#session-modes">Modes</a> · <a href="#features">Features</a> · <a href="#infrastructure">Servers & workers</a> · <a href="#console">Console</a></p>
@@ -24,6 +24,15 @@ Choose the interface you prefer. Both work with your project's files and the mod
 ### Desktop
 
 **The visual app:** conversations, sessions, subagents and Design review in one workspace.
+
+On desktop, hold **Ctrl+Tab** to preview recently visited tabs. **Ctrl+Shift+Tab** cycles
+backwards. Release Ctrl to open the selected conversation, or press **Esc** to cancel.
+Use **Ctrl+Alt+Left/Right** on Windows to follow the tab strip instead. After reading a long
+history, **Jump to latest** releases older pages. Scroll up to load them again.
+
+In **Agent Command Center**, choose **Hide children** to fold a run. The parent still shows
+the most urgent pending decision below it. Search or choose **Needs input** to reveal matching
+children and their parents without changing which runs you folded.
 
 Group the sidemenu **By attention** to see requests and ongoing work, or **By project** to browse
 the project tree. **Delivery** beside the conversation follows its objective, agent lineage,
@@ -95,20 +104,27 @@ redcode desktop
 Or download a **full native archive** from [Releases](https://github.com/reddb-io/redcode/releases).
 Open your project and use **Connect provider** to add a model.
 
-Electron is the default desktop. Full Windows x64 archives that include the **Rust desktop beta**
-let you try it with `redcode desktop --native`. Both clients use the same Redcode service.
-Use `redcode desktop --electron` for a one-time return to Electron.
+Full desktop archives for Windows, macOS and Linux glibc ship **Rune** and **GPUI**.
+Windows includes a [per-user Rust installer](apps/desktop-setup/README.md). Extract the complete
+archive before starting `redcode desktop`. Rune opens by default.
+Both clients use the Redcode service and keep separate window layouts. Rune is a preview.
+GPUI still has Redcode-specific tools that have not moved to Rune yet.
 
 | Command | Result |
 | --- | --- |
-| `redcode desktop --native --path` | Check the beta executable without starting it. |
-| `redcode desktop --default native` | Save the installed beta as the default without opening it. |
-| `redcode desktop --default electron` | Restore Electron as the default. |
+| `redcode desktop --rune` | Open the Rust desktop built with Rune. |
+| `redcode desktop --rune --path` | Check the Rune executable without starting it. |
+| `redcode desktop --default rune` | Save the installed Rune client as the default. |
+| `redcode desktop --native` | Open the GPUI beta. |
+| `redcode desktop --default native` | Save the installed GPUI beta as the default. |
+| `redcode desktop --refresh` | Install or repair Windows registration, or register the selected Linux launcher. |
 
-A one-time flag takes precedence over `REDCODE_DESKTOP_ENGINE` (`native` or `electron`) and the
-saved preference. If the beta is missing or exits with an error during startup, the launcher
-warns you and tries Electron. Developers can point `REDCODE_DESKTOP_NATIVE_APP` at a separate
-Rust executable or build it from the checkout with `cargo build --release -p redcode-desktop-gpui`.
+A one-time flag takes precedence over `REDCODE_DESKTOP_ENGINE` and the saved preference.
+Native archives never fall back to Electron. They leave an older Electron preference
+intact for compatible installations. `--electron` remains available with a separate Electron build.
+Developers can [build Rune](apps/desktop-rune/README.md) with `bun run build:rune` or build
+GPUI with `cargo build --release -p redcode-desktop-gpui`. To use an external build, set
+`REDCODE_DESKTOP_RUNE_APP` or `REDCODE_DESKTOP_NATIVE_APP` respectively.
 
 Model providers require a saved connection or explicit configuration. Environment variables alone
 do not activate or configure them. User-declared references such as `{env:MY_API_KEY}` remain
@@ -363,6 +379,10 @@ pinned offers and MCP tools. TUI `/connect` manages provider connections; `/dual
 through **Agents → Servers & workers** or `redcode workers`. Each worker owns its checkout, sessions and
 provider configuration. [Connect workers to a coordinator](#add-workers-to-the-coordinator).
 
+In Rune and GPUI, open [Task Planner](docs/distributed-workers.md#task-planner) to have a connected
+model split a goal across workers and adjust assignments as results arrive. Review the strategy
+before dispatch and the combined Git diff before applying it. Offline planning is also available.
+
 </details>
 
 <a id="dictation"></a>
@@ -564,5 +584,5 @@ and the [Redcode workflow](https://github.com/reddb-io/redcode/actions/workflows
 
 </details>
 
-Redcode builds on [OpenCode](https://github.com/anomalyco/opencode). Licensed under MIT.
+Redcode is licensed under MIT.
 See [LICENSE](LICENSE) and [NOTICE](NOTICE).

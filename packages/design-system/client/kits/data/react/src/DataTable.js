@@ -11,6 +11,7 @@ import {
   Alert,
   Button,
   ControlSizeReactContext,
+  ControlGroup,
   Checkbox,
   ContentState,
   Input,
@@ -568,8 +569,10 @@ function DataTable(props) {
       className: `${appearance.root} ${containerClass}`.trim(),
       children: [
         searchable || Boolean(facets?.length) || filterableColumns.length > 0 || columnVisibility || Boolean(tableActions?.length) || actions || refreshing ? /* @__PURE__ */ jsx(Fragment, { children: /* @__PURE__ */ jsxs(
-          "div",
+          ControlGroup,
           {
+            size: "md",
+            label: `${caption} tools`,
             className: appearance.tools,
             "data-table-tools": true,
             children: [
@@ -595,7 +598,7 @@ function DataTable(props) {
                     onClick: () => setOpenToolbarMenu(openToolbarMenu === "facets" ? null : "facets"),
                     className: quietControl({
                       ink: activeFacetCount > 0 ? "foreground" : "muted",
-                      class: "inline-flex h-[var(--reddb-spatial-control-height-md)] items-center gap-[var(--reddb-spatial-gap-sm)] rounded-md border border-control-edge px-[var(--reddb-spatial-inset-sm)] text-caption font-medium"
+                      class: appearance.toolButton
                     }),
                     children: [
                       /* @__PURE__ */ jsx("span", { children: "+ Filter" }),
@@ -697,7 +700,7 @@ function DataTable(props) {
                     /* @__PURE__ */ jsx(
                       "summary",
                       {
-                        className: "inline-flex h-[var(--reddb-spatial-control-height-md)] cursor-pointer list-none items-center rounded-md border border-control-edge px-[var(--reddb-spatial-inset-md)] text-foreground hover:border-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+                        className: appearance.columnsTrigger,
                         children: "Column visibility"
                       }
                     ),
@@ -736,7 +739,7 @@ function DataTable(props) {
                     onClick: () => setOpenToolbarMenu(openToolbarMenu === "tableActions" ? null : "tableActions"),
                     className: quietControl({
                       ink: "foreground",
-                      class: "inline-flex h-[var(--reddb-spatial-control-height-md)] items-center gap-[var(--reddb-spatial-gap-sm)] rounded-md border border-control-edge px-[var(--reddb-spatial-inset-sm)] text-caption font-medium"
+                      class: appearance.toolButton
                     }),
                     children: [
                       /* @__PURE__ */ jsx("span", { children: tableActionsLabel }),

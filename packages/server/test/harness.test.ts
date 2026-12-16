@@ -344,6 +344,29 @@ test("Antigravity negotiates capabilities and keeps the original turn open throu
   }
 }, 60_000)
 
+test("Antigravity delivers a steer once after the outstanding permission and turn settle", async () => {
+  await using tmp = await tmpdir("redcode-harness-agy-approval-")
+  const service = await createHarnesses(path.join(tmp.path, "state"))
+  try {
+    const driver = "antigravity"
+    const source = path.resolve(import.meta.dir, "fixture/antigravity-process.ts")
+    await service.configure({ driver, executable: await executable(tmp.path, driver, false, source) })
+    const run = await service.open({ driver, directory: AbsolutePath.make(tmp.path) })
+    await service.prompt(run.id, { id: "initial", text: "Approve first", delivery: "queue" })
+    await until(() => service.read(run.id).requests.length === 1)
+    expect(service.read(run.id).requests[0]?.kind).toBe("permission")
+    const steer = { id: "follow", text: "Follow up", delivery: "steer" as const }
+    await service.prompt(run.id, steer)
+    await service.prompt(run.id, steer)
+    expect(service.read(run.id).run).toMatchObject({ state: "waiting", queued: 1 })
+    await service.answer(run.id, { request: "approve", allow: true, answers: {} })
+    await until(() => service.read(run.id).run.state === "ready" && !service.read(run.id).run.queued)
+    expect(await Bun.file(path.join(tmp.path, "wire.jsonl")).text()).toBe("delivered\n")
+  } finally {
+    await service.dispose()
+  }
+}, 60_000)
+
 test("Antigravity resumes a confirmed exit with selected MCP servers and only the unsent queue", async () => {
   await using tmp = await tmpdir("redcode-harness-agy-restart-")
   const file = path.join(tmp.path, "wire.jsonl")
@@ -1431,8 +1454,22 @@ for (const driver of ["codex", "claude"] as const) {
     try {
       await service.configure({ driver, executable: await executable(tmp.path, driver) })
       const run = await service.open({ driver, directory: AbsolutePath.make(tmp.path) })
+      const controller = new AbortController()
+      const initial = await service.toolActivity(undefined, undefined, controller.signal)
+      const next = service.toolActivity(undefined, initial.cursor, controller.signal)
       await service.prompt(run.id, { id: "tools-input", text: "tools", delivery: "queue" })
       await until(() => service.read(run.id).run.state === "ready")
+      const started = await next
+      expect(started.events[0]?.tool.status).toBe("running")
+      expect(started.events[0]?.runID).toBe(run.id)
+      const latest = await service.toolActivity(run.id, started.cursor, controller.signal)
+      expect(latest.cursor).not.toBe(started.cursor)
+      expect(latest.events[0]?.cursor).toBe(started.events[0]?.cursor)
+      expect(latest.events[0]?.tool.status).not.toBe("running")
+      for (const event of latest.events) expect(Object.keys(event.tool).sort()).toEqual(["id", "name", "status"])
+      const waiting = service.toolActivity(run.id, latest.cursor, controller.signal)
+      controller.abort()
+      await expect(waiting).rejects.toBe(controller.signal.reason)
       const detail = service.read(run.id)
       // Each call shows once and its result updates it; task list calls show as the list instead.
       const tools = detail.events

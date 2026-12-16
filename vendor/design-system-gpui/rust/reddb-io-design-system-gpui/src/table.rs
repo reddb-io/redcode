@@ -284,7 +284,7 @@ impl Table {
             .border_color(border)
             .bg(palette.sunken.gpui())
             .text_color(palette.ink.gpui())
-            .font_family(appearance.mono_family())
+            .font_family(appearance.sans_family())
             .text_size(caption)
             .font_weight(FontWeight::SEMIBOLD)
             .children(
@@ -319,7 +319,7 @@ impl Table {
         let muted = palette.muted.gpui();
         let row_count = self.rows.len();
         let rows = self.rows.clone();
-        let row_appearance = appearance.clone();
+        let row_appearance = appearance.with_control_size(crate::ControlSize::Sm);
         let body = uniform_list("table-rows", row_count, move |range, _, _| {
             range
                 .map(|index| {

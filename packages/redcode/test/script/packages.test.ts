@@ -3,7 +3,7 @@ import { $ } from "bun"
 import { BlobReader, TextWriter, ZipReader } from "@zip.js/zip.js"
 import os from "node:os"
 import path from "node:path"
-import { chmod, mkdtemp, readdir, rm, symlink, utimes } from "node:fs/promises"
+import { mkdtemp, readdir, rm, utimes } from "node:fs/promises"
 import { t } from "tar"
 import { RedcodePackages } from "../../script/packages"
 
@@ -14,17 +14,22 @@ const targets = [
   { target: "linux-x64-baseline-musl", os: "linux", cpu: "x64", desktop: undefined },
   { target: "linux-arm64-musl", os: "linux", cpu: "arm64", desktop: undefined },
   { target: "darwin-arm64", os: "darwin", cpu: "arm64", desktop: "darwin-arm64" },
+  { target: "windows-arm64", os: "win32", cpu: "arm64", desktop: "windows-arm64" },
+  { target: "linux-arm64", os: "linux", cpu: "arm64", desktop: "linux-arm64" },
+  { target: "darwin-x64", os: "darwin", cpu: "x64", desktop: "darwin-x64" },
   { target: "windows-x64", os: "win32", cpu: "x64", desktop: "windows-x64" },
 ]
 const desktops = [...new Set(targets.flatMap((item) => (item.desktop ? [item.desktop] : [])))]
-// Windows needs a privilege to create symlinks; the other hosts check that archives keep them.
-const links = process.platform !== "win32"
-
-/** The unpacked desktop app of each target, as `REDCODE_DESKTOP_DIST/<os>-<arch>/` holds it. */
-const desktopFiles: Record<string, string[]> = {
-  "linux-x64": ["io.reddb.redcode", "chrome-sandbox", "resources/app.asar"],
-  "darwin-arm64": ["Redcode.app/Contents/MacOS/Redcode", "Redcode.app/Contents/Resources/app.asar"],
-  "windows-x64": ["Redcode.exe", "resources/app.asar"],
+function desktopFiles(target: string) {
+  const windows = target.startsWith("windows-")
+  const ext = windows ? ".exe" : ""
+  return [
+    "native/" + target + "/redcode-desktop" + ext,
+    "rune/" + target + "/redcode-rune" + ext,
+    "rune/" + target + "/redcode-rune-LICENSE",
+    "rune/" + target + "/redcode-rune-THIRD_PARTY_NOTICES.md",
+    ...(windows ? ["native/" + target + "/redcode-setup.exe", "native/" + target + "/redcode-preview.exe"] : []),
+  ]
 }
 
 /**
@@ -60,25 +65,17 @@ async function fixture() {
         await Bun.write(path.join(dist, `redcode-${item.target}`, "bin", name), `native ${name}`)
     }),
   )
-  await Promise.all(
-    desktops.map(async (target) => {
-      await Promise.all(
-        desktopFiles[target]!.map((file) => Bun.write(path.join(desktop, target, file), `${target} ${file}`)),
+  for (const target of desktops)
+    for (const file of desktopFiles(target))
+      await Bun.write(
+        path.join(desktop, file),
+        file.includes("setup") ? "setup" : file.startsWith("rune/") ? "rune " + path.basename(file) : "native beta",
       )
-      if (target === "linux-x64" && links) {
-        await chmod(path.join(desktop, target, "io.reddb.redcode"), 0o755)
-        await symlink("io.reddb.redcode", path.join(desktop, target, "redcode-desktop"))
-      }
-      if (target === "darwin-arm64" && links)
-        await symlink("MacOS/Redcode", path.join(desktop, target, "Redcode.app/Contents/Current"))
-    }),
-  )
   await Bun.write(
     path.join(dist, "redcode-package", "package.json"),
     JSON.stringify({ name: "@reddb-io/redcode", version }),
   )
   await Bun.write(path.join(design, `redcode-whiteboard-${version}.tar.gz`), "whiteboard")
-  await Bun.write(path.join(desktop, "native", "windows-x64", "redcode-desktop.exe"), "native beta")
   return {
     root,
     dist,
@@ -128,13 +125,29 @@ async function entries(directory: string, archive: string) {
   return (await list(directory, archive)).filter((entry) => !entry.endsWith("/")).toSorted()
 }
 
-/** The files and symlinks a desktop tree puts under `prefix`. */
-function desktopEntries(target: string, prefix: string) {
-  return [
-    ...desktopFiles[target]!,
-    ...(links && target === "linux-x64" ? ["redcode-desktop"] : []),
-    ...(links && target === "darwin-arm64" ? ["Redcode.app/Contents/Current"] : []),
-  ].map((file) => `${prefix}${file}`)
+function desktopEntries(target: string) {
+  const files = [
+    "redcode-native.json",
+    "desktop-rune/redcode-rune-LICENSE",
+    "desktop-rune/redcode-rune-THIRD_PARTY_NOTICES.md",
+  ]
+  if (target.startsWith("darwin-"))
+    return [
+      ...files,
+      "desktop-rune/Redcode.app/Contents/Info.plist",
+      "desktop-rune/Redcode.app/Contents/MacOS/redcode-rune",
+      "desktop-native/Redcode GPUI.app/Contents/Info.plist",
+      "desktop-native/Redcode GPUI.app/Contents/MacOS/redcode-desktop",
+    ]
+  if (target.startsWith("windows-"))
+    return [
+      ...files,
+      "redcode-setup.exe",
+      "redcode-preview.exe",
+      "desktop-native/redcode-desktop.exe",
+      "desktop-rune/redcode-rune.exe",
+    ]
+  return [...files, "desktop-native/redcode-desktop", "desktop-rune/redcode-rune"]
 }
 
 test("classifies native packages and leaves out the meta package", async () => {
@@ -261,13 +274,15 @@ test("full archives include Desktop while server archives keep only Redcode and 
       [
         ...(windows ? ["redcode-rpc-sidecar.exe", "redcode.exe"] : ["redcode", "redcode-rpc-sidecar"]),
         ...RedcodePackages.nativeSearchFiles({ kind: "cli", target: item.target }),
-        ...(item.desktop ? desktopEntries(item.desktop, "desktop/") : []),
-        ...(item.desktop === "windows-x64" ? ["desktop-native/redcode-desktop.exe"] : []),
+        ...(item.desktop ? desktopEntries(item.desktop) : []),
       ].toSorted(),
     )
     const server = `redcode-server-${item.target}.${windows ? "zip" : "tar.gz"}`
     expect(await entries(release, server)).toEqual(
-      [...(windows ? ["redcode-rpc-sidecar.exe", "redcode.exe"] : ["redcode", "redcode-rpc-sidecar"]), ...RedcodePackages.nativeSearchFiles({ kind: "cli", target: item.target })].toSorted(),
+      [
+        ...(windows ? ["redcode-rpc-sidecar.exe", "redcode.exe"] : ["redcode", "redcode-rpc-sidecar"]),
+        ...RedcodePackages.nativeSearchFiles({ kind: "cli", target: item.target }),
+      ].toSorted(),
     )
     if (windows) {
       const reader = new ZipReader(new BlobReader(Bun.file(path.join(release, archive))))
@@ -277,6 +292,15 @@ test("full archives include Desktop while server archives keep only Redcode and 
         expect(await binary?.getData?.(new TextWriter())).toBe(`redcode ${item.target}`)
         const native = files.find((entry) => entry.filename === "desktop-native/redcode-desktop.exe")
         expect(await native?.getData?.(new TextWriter())).toBe("native beta")
+        const rune = files.find((entry) => entry.filename === "desktop-rune/redcode-rune.exe")
+        expect(await rune?.getData?.(new TextWriter())).toBe("rune redcode-rune.exe")
+        const manifest = files.find((entry) => entry.filename === "redcode-native.json")
+        const config = JSON.parse((await manifest?.getData?.(new TextWriter()))!)
+        expect(config.target).toBe(item.target)
+        expect(config.files["redcode-setup.exe"].size).toBe(5)
+        expect(config.files["redcode-preview.exe"].size).toBeGreaterThan(0)
+        expect(Object.keys(config.files)).toHaveLength(11)
+        expect(files.some((entry) => entry.filename.startsWith("desktop/"))).toBe(false)
         expect(files.every((entry) => entry.lastModDate.getFullYear() === 1980)).toBe(true)
       } finally {
         await reader.close()
@@ -291,11 +315,11 @@ test("full archives include Desktop while server archives keep only Redcode and 
           if (entry.type !== "Directory") expect(entry.mtime?.getTime()).toBe(0)
         },
       })
-    if (!links || item.desktop !== "linux-x64") continue
-    // Archives keep the app's executable modes and symlinks.
+    if (process.platform === "win32" || windows || !item.desktop) continue
     const verbose = await list(release, archive, true)
-    expect(verbose.find((line) => line.endsWith(" desktop/io.reddb.redcode"))).toStartWith("-rwxr-xr-x")
-    expect(verbose.find((line) => line.includes(" desktop/redcode-desktop "))).toEndWith("-> io.reddb.redcode")
+    for (const executable of desktopEntries(item.desktop).filter((p) => /\/(redcode-rune|redcode-desktop)$/.test(p))) {
+      expect(verbose.find((line) => line.endsWith(" " + executable))).toStartWith("-rwxr-xr-x")
+    }
   }
   const whiteboard = `redcode-whiteboard-${version}.tar.gz`
   expect(await Bun.file(path.join(release, whiteboard)).text()).toBe("whiteboard")
@@ -323,14 +347,19 @@ test("full archives include Desktop while server archives keep only Redcode and 
         new Date(1_000_000),
       )
   for (const target of desktops)
-    for (const file of desktopFiles[target]!)
-      await utimes(path.join(input.desktop, target, file), new Date(2_000_000), new Date(2_000_000))
+    for (const file of desktopFiles(target))
+      await utimes(path.join(input.desktop, file), new Date(2_000_000), new Date(2_000_000))
   await run("archive.ts", input, `--outdir=${release}`)
   expect((await Bun.file(path.join(release, "SHA256SUMS")).text()).trim().split("\n")).toEqual(sums)
   expect((await readdir(release)).some((name) => name.startsWith(".desktop-"))).toBe(false)
 })
 
 test("archive rejects missing sidecars or Desktop before creating release files", async () => {
+  await using windows = await fixture()
+  await rm(path.join(windows.desktop, "rune", "windows-x64", "redcode-rune.exe"))
+  await expect(run("archive.ts", windows, `--outdir=${path.join(windows.root, "release")}`)).rejects.toThrow(
+    "Missing native desktop file:",
+  )
   await using incomplete = await fixture()
   await rm(path.join(incomplete.dist, `redcode-${targets[0]!.target}`, "bin", "redcode-rpc-sidecar"))
   await expect(run("archive.ts", incomplete, `--outdir=${path.join(incomplete.root, "release")}`)).rejects.toThrow(
@@ -338,9 +367,9 @@ test("archive rejects missing sidecars or Desktop before creating release files"
   )
   expect(await readdir(incomplete.root)).not.toContain("release")
   await using desktop = await fixture()
-  await rm(path.join(desktop.desktop, "linux-x64"), { recursive: true })
+  await rm(path.join(desktop.desktop, "native", "linux-x64"), { recursive: true })
   await expect(run("archive.ts", desktop, `--outdir=${path.join(desktop.root, "release")}`)).rejects.toThrow(
-    "Missing desktop app for linux-x64",
+    "Missing native desktop file:",
   )
   expect(await readdir(desktop.root)).not.toContain("release")
 })

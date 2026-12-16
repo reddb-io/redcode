@@ -90,10 +90,10 @@ function parseInteractionQuestions(params: Frame): Harness.Question[] {
   const labels = options.map(
     (option) => string(option.name).trim() || string(option.label).trim() || string(option.optionId),
   )
-  // The client posts the displayed string. Use IDs if two choices would be indistinguishable.
-  const ambiguous =
-    new Set(labels).size !== labels.length || labels.some((label, index) => ids.includes(label) && ids[index] !== label)
-  const optionLabels = ambiguous ? ids : labels
+  // Keep the label even when the agent uses opaque numeric IDs for duplicate choices.
+  const optionLabels = new Set(labels).size === labels.length
+    ? labels
+    : labels.map((label, index) => `${index + 1}. ${label}`)
   const questions = Array.isArray(rawInput.questions) ? rawInput.questions : []
   // An ACP permission response carries exactly one optionId.
   if (questions.length > 1) return []
@@ -123,8 +123,10 @@ function selectInteractionOption(params: Frame, answers: Harness.Answer["answers
   const answer = answers[question.id]?.trim()
   if (!answer) return
   const ids = params.options.map((option) => string(object(option).optionId))
-  if (ids.includes(answer)) return answer
-  return ids[question.options.indexOf(answer)]
+  const index = question.options.indexOf(answer)
+  if (index >= 0) return ids[index]
+  // Older clients can still submit an opaque option ID.
+  return ids.includes(answer) ? answer : undefined
 }
 
 function selectModeId(availableModes: unknown, permissionMode: Harness.PermissionMode | undefined): string | undefined {
@@ -275,10 +277,14 @@ export const AntigravityAgentRuntime: AgentRuntimeAdapter = {
   async open(input) {
     const caps = capabilitiesByRun.get(input.run.id)
     const mcpServers = sessionServers(input.mcpServers, caps?.httpMcp)
+    // Only Redcode's explicitly bound bridge needs direct tools. Leave project MCPs lazy.
+    const eager = input.computerUse && antigravityVersionAtLeast(caps?.agentVersion, "1.5.26")
+      && mcpServers.some((server) => server.name === "redcode_computer_use" && server.type === "http")
+    const meta = eager ? { antigravity: { eagerMcpServers: ["redcode_computer_use"] } } : undefined
     if (input.run.nativeID) {
       return resumeSession({
         wire: input.wire, driver: "antigravity", runID: input.run.id, sessionId: input.run.nativeID,
-        cwd: input.directory, mcpServers, capabilities: caps, loading: loadingRuns,
+        cwd: input.directory, mcpServers, capabilities: caps, loading: loadingRuns, meta,
       })
     }
 
@@ -291,13 +297,14 @@ export const AntigravityAgentRuntime: AgentRuntimeAdapter = {
           ? {
               _meta: {
                 antigravity: {
+                  ...meta?.antigravity,
                   systemPrompt: {
                     append: "You are running inside a Redcode managed workspace session.",
                   },
                 },
               },
             }
-          : {}),
+          : meta && { _meta: meta }),
       },
       "antigravity",
     )

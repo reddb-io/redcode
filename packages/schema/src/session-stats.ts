@@ -52,6 +52,8 @@ export type Tools = typeof Tools.Type
 
 export const Daily = Schema.Struct({
   date: Schema.String,
+  /** Distinct root sessions with user or assistant activity on this calendar date. */
+  sessions: NonNegativeInt.pipe(optional),
   steps: NonNegativeInt,
   tokens: TokenUsage.Info,
   cost: Money.USD,

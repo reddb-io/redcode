@@ -41,13 +41,42 @@ test("evicts a whole family while preserving metadata and attention", async () =
       durable: { aggregateID: "ses_parent", seq: 1, version: 1 },
       data: { sessionID: "ses_parent", agent: "build" },
     })
-    expect(setup.data.session.message.list("ses_parent")).toMatchObject([{ type: "agent-switched" }])
+    expect(setup.data.session.message.list("ses_parent").map((item) => item.type)).toEqual(["agent-switched"])
     await setup.data.session.message.sync("ses_parent")
     expect(setup.data.session.message.list("ses_parent").map((item) => item.id)).toEqual(["msg_page"])
     await setup.data.session.message.sync("ses_grandchild")
     await setup.data.session.pending.sync("ses_grandchild")
     expect(setup.data.session.message.list("ses_grandchild")).toHaveLength(2)
     expect(setup.data.session.message.list("ses_child")).toEqual([])
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("jumping back to the live tail releases deep history but keeps local rows and reloads without gaps", async () => {
+  const rows = Array.from({ length: 200 }, (_, i) => ({
+    id: "msg_" + i, type: "user", text: "Row " + i, time: { created: i },
+  }))
+  const setup = fixture(async (url) => {
+    if (!url.pathname.endsWith("/message")) return
+    const end = Number(url.searchParams.get("cursor") ?? rows.length)
+    const start = Math.max(0, end - Number(url.searchParams.get("limit")))
+    return Response.json({ data: rows.slice(start, end).reverse(), cursor: start ? { next: String(start) } : {} })
+  })
+  const id = "ses_child"
+  const message = setup.data.session.message
+  try {
+    await message.sync(id)
+    await message.loadMore(id, { all: true })
+    await setup.data.session.pending.sync(id)
+    expect(message.list(id)).toHaveLength(201)
+    message.returnToLatest(id)
+    expect(message.list(id)).toHaveLength(81)
+    expect(message.get(id, "msg_119")).toBeUndefined()
+    expect(message.get(id, "msg_120")?.id).toBe("msg_120")
+    expect(message.list(id).at(-1)?.id).toBe("msg_pending")
+    await message.loadMore(id, { all: true })
+    expect(message.list(id).map((row) => row.id)).toEqual([...rows.map((row) => row.id), "msg_pending"])
   } finally {
     setup.dispose()
   }
@@ -199,10 +228,10 @@ test("evicting history preserves queued work and reloads the transcript", async 
     await setup.data.session.pending.sync("ses_child")
     setup.data.session.evictHistory("ses_parent")
     expect(setup.data.session.message.list("ses_child").map((item) => item.id)).toEqual(["msg_pending"])
-    expect(setup.data.session.pending.list("ses_child")).toMatchObject([{ id: "msg_pending" }])
+    expect(setup.data.session.pending.list("ses_child").map((item) => item.id)).toEqual(["msg_pending"])
     await setup.data.session.message.sync("ses_child")
     expect(setup.data.session.message.list("ses_child").map((item) => item.id)).toEqual(["msg_page", "msg_pending"])
-    expect(setup.data.session.pending.list("ses_child")).toMatchObject([{ id: "msg_pending" }])
+    expect(setup.data.session.pending.list("ses_child").map((item) => item.id)).toEqual(["msg_pending"])
   } finally {
     setup.dispose()
   }
@@ -245,7 +274,9 @@ test.each(["echo", "reject"] as const)("eviction preserves optimistic submission
     const request = setup.data.session.prompt({ sessionID: "ses_child", id: "msg_local", text: "local" })
     const settled = Promise.allSettled([request])
     setup.data.session.evict("ses_parent")
-    expect(setup.data.session.message.list("ses_child")).toMatchObject([{ id: "msg_local", text: "local" }])
+    expect(setup.data.session.message.list("ses_child").map((item) => ({ ...item }))).toMatchObject([
+      { id: "msg_local", text: "local" },
+    ])
     if (mode === "echo") setup.emit(enqueued("ses_child", "msg_local"))
     release.resolve()
     await settled

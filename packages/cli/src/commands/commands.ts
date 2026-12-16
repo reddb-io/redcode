@@ -1367,15 +1367,19 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
     Spec.make("desktop", {
       description: "Open Redcode Desktop, the desktop app of this installation",
       params: {
+        rune: Flag.boolean("rune").pipe(
+          Flag.withDescription("Use the Rune desktop for this launch"),
+          Flag.withDefault(false),
+        ),
         native: Flag.boolean("native").pipe(
-          Flag.withDescription("Try the native Rust desktop (Beta) for this launch"),
+          Flag.withDescription("Try the GPUI desktop (Beta) for this launch"),
           Flag.withDefault(false),
         ),
         electron: Flag.boolean("electron").pipe(
           Flag.withDescription("Use Electron for this launch"),
           Flag.withDefault(false),
         ),
-        defaultEngine: Flag.choice("default", ["electron", "native"]).pipe(
+        defaultEngine: Flag.choice("default", ["rune", "electron", "native"]).pipe(
           Flag.withDescription("Save the default desktop and exit without launching it"),
           Flag.optional,
         ),

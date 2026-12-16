@@ -15,6 +15,10 @@ import {
 import { TONES, FEEDBACK_TONES } from "../../src/tone.js";
 import { AspectRatio } from "./AspectRatio.js";
 import { Skeleton } from "./Skeleton.js";
+import { Blockquote } from "./Blockquote.js";
+import { Callout } from "./Callout.js";
+import { Highlight } from "./Highlight.js";
+import { blockquote, callout, highlight } from "../../src/editorial.variants.js";
 import { Prose } from "./Prose.js";
 import { ExpandableToolbar } from "./ExpandableToolbar.js";
 import { Eyebrow } from "./Eyebrow.js";
@@ -173,6 +177,7 @@ export {
   AudioMeter,
   Avatar,
   Badge,
+  Blockquote,
   Breadcrumbs,
   BrowserMockup,
   BulletsSlide,
@@ -183,6 +188,7 @@ export {
   CONTROL_SIZES,
   CONTROL_SIZE_CONTEXT,
   Calendar,
+  Callout,
   Card,
   Carousel,
   Celebration,
@@ -217,6 +223,7 @@ export {
   Form,
   GridList,
   Heading,
+  Highlight,
   Icon,
   Image,
   Indicator,
@@ -296,11 +303,14 @@ export {
   appearanceAttribute,
   appearanceStorageKey,
   applyAppearance,
+  blockquote,
   breadcrumbList,
+  callout,
   collectionView,
   computeSparks,
   createNavigationDisclosures,
   createToastQueue,
+  highlight,
   isAbsoluteUrl,
   jsonCodeGrammar,
   jsonLdScript,

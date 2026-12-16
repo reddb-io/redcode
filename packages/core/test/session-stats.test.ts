@@ -245,7 +245,14 @@ describe("SessionStats", () => {
         ["2026-01-05", Money.USD.make(1.5)],
       ])
       expect(stats.series).toHaveLength(31)
+      // The root has both a user prompt and an assistant step. The next day only a child ran.
+      expect(stats.series?.filter((point) => point.sessions).map((point) => [point.date, point.sessions])).toEqual([
+        ["2026-01-02", 1],
+        ["2026-01-05", 1],
+      ])
+      expect(stats.series?.find((point) => point.date === "2026-01-03")?.sessions).toBe(0)
       expect(stats.series?.find((point) => point.date === "2026-01-04")).toMatchObject({
+        sessions: 0,
         steps: 0,
         cost: 0,
         costCoverage: { reported: 0, estimated: 0, unknown: 0, legacy: 0 },
@@ -396,6 +403,7 @@ describe("SessionStats", () => {
       expect(daily.series).toEqual([
         {
           date: "2026-01-01",
+          sessions: 0,
           steps: 0,
           tokens: { input: 14, output: 9, reasoning: 0, cache: { read: 0, write: 0 } },
           cost: Money.USD.make(0.75),

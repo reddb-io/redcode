@@ -22,6 +22,7 @@ import { Incentive } from "./Incentive.js";
 import { Filter } from "./Filter.js";
 import { TaskList } from "./TaskList.js";
 import { SidebarPanel } from "./SidebarPanel.js";
+import { sidebarToggleIcon } from "../../src/core/sidebar-panel.js";
 import { StoreNavigation } from "./StoreNavigation.js";
 import { CategoryPreview } from "./CategoryPreview.js";
 import { ProductFeature } from "./ProductFeature.js";
@@ -142,5 +143,6 @@ export {
   WorkspaceTabs,
   createWorkspaceSession,
   matchesSetting,
+  sidebarToggleIcon,
   toggleSections
 };

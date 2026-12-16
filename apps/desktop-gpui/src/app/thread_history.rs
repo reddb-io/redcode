@@ -4,7 +4,7 @@ use std::time::Instant;
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 
 const PAGE: usize = 20;
-const RECENT: usize = 15;
+use crate::retention::{RECENT, idle_window};
 
 struct Preview {
     since: Instant,
@@ -13,11 +13,7 @@ struct Preview {
 
 impl Preview {
     fn trim(&mut self, now: Instant) -> usize {
-        let limit = match now.duration_since(self.since).as_secs() {
-            0..300 => RECENT,
-            300..1800 => 10,
-            _ => 3,
-        };
+        let (limit, _) = idle_window(now.duration_since(self.since).as_secs());
         if self.rows.len() > limit {
             self.rows = self.rows.split_off(self.rows.len() - limit);
         }
@@ -41,6 +37,8 @@ pub(super) struct ThreadHistory {
     revision: u64,
     resumed: Option<usize>,
     prepended: Cell<bool>,
+    // Number of prepended rows and the exact server cursor at the retained page boundary.
+    recent_boundary: Option<(usize, String)>,
 }
 
 impl ThreadHistory {
@@ -100,13 +98,50 @@ impl ThreadHistory {
     }
 
     pub(super) fn refresh_complete(&mut self, cursor: Option<String>) {
+        self.recent_boundary = None;
         self.revision += 1;
         self.loading = false;
         self.older = cursor;
     }
+
+    fn record_prepend(&mut self, loaded: usize, count: usize, cursor: String) {
+        if loaded <= 4 * PAGE {
+            self.recent_boundary = Some((count, cursor));
+        } else if let Some((prefix, _)) = self.recent_boundary.as_mut() {
+            *prefix += count;
+        }
+    }
+
+    fn return_to_latest(&mut self, rows: &mut Vec<SessionMessage>) -> bool {
+        if self.loading || rows.len() <= 6 * PAGE {
+            return false;
+        }
+        let Some((prefix, cursor)) = self.recent_boundary.take() else {
+            return false;
+        };
+        if prefix == 0 || prefix >= rows.len() {
+            return false;
+        }
+        *rows = rows.split_off(prefix);
+        self.refresh_complete(Some(cursor));
+        self.prepended.set(false);
+        true
+    }
 }
 
 impl RedcodeDesktop {
+    pub(crate) fn return_to_latest(&mut self, cx: &mut Context<Self>) {
+        if self
+            .tab_memory
+            .history
+            .return_to_latest(&mut self.active_session.messages)
+        {
+            self.timeline_cache.take();
+            self.notify_thread(cx);
+        }
+        self.scroll_timeline_to_end(cx);
+    }
+
     pub(super) fn maintain_previews(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let history = &mut self.tab_memory.history;
         if history.tails.is_empty() || history.maintenance.is_some() {
@@ -168,6 +203,7 @@ impl RedcodeDesktop {
         let epoch = self.tab_memory.load_epoch;
         let client = self.client.clone();
         let id = session.clone();
+        let boundary = cursor.clone();
         let task = self.runtime.spawn(async move {
             let (mut rows, older) = client.message_page(&id, PAGE, Some(&cursor)).await?;
             compact_session_messages(&mut rows);
@@ -192,6 +228,11 @@ impl RedcodeDesktop {
                     Ok(Ok((mut rows, next))) => {
                         history.older = next;
                         if !rows.is_empty() {
+                            history.record_prepend(
+                                app.active_session.messages.len(),
+                                rows.len(),
+                                boundary,
+                            );
                             rows.append(&mut app.active_session.messages);
                             app.active_session.messages = rows;
                             history.prepended.set(true);
@@ -247,6 +288,23 @@ mod tests {
             assert_eq!(history.refresh_limit("compact", 25), 25);
             history.leave();
         }
+    }
+
+    #[test]
+    fn jumping_back_releases_only_prepended_pages_and_restores_the_right_cursor() {
+        let mut history = ThreadHistory::default();
+        let mut messages = rows();
+        for cursor in ["a", "b", "c", "d", "e"] {
+            history.record_prepend(messages.len(), PAGE, cursor.into());
+            let mut page = rows();
+            page.truncate(PAGE);
+            page.append(&mut messages);
+            messages = page;
+        }
+        assert!(history.return_to_latest(&mut messages));
+        assert_eq!(messages.len(), 70);
+        assert_eq!(history.older.as_deref(), Some("c"));
+        assert!(!history.return_to_latest(&mut messages));
     }
 
     #[test]

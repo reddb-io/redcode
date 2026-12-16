@@ -12,6 +12,7 @@ export declare const sidebarPanel: import("tailwind-variants").TVReturnType<{
     toggle: string;
     tab: string;
     grip: string;
+    toggleIcon: string;
     hideIcon: string;
     showIcon: string;
     root: string;
@@ -35,6 +36,7 @@ export declare const sidebarPanel: import("tailwind-variants").TVReturnType<{
     toggle: string;
     tab: string;
     grip: string;
+    toggleIcon: string;
     hideIcon: string;
     showIcon: string;
     root: string;
@@ -58,6 +60,7 @@ export declare const sidebarPanel: import("tailwind-variants").TVReturnType<{
     toggle: string;
     tab: string;
     grip: string;
+    toggleIcon: string;
     hideIcon: string;
     showIcon: string;
     root: string;

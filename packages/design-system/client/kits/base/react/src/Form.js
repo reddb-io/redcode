@@ -1,6 +1,7 @@
 "use client";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ControlSizeReactContext } from "./control-size-context.js";
 import { Button } from "./Button.js";
 import { form, formEditBar, formFields } from "../../src/form.variants.js";
 import { FormEditReactContext } from "./form-edit-context.js";
@@ -121,7 +122,7 @@ function Form({
       cancelBatch();
     }
   }
-  return /* @__PURE__ */ jsx(FormEditReactContext.Provider, { value: contextValue, children: /* @__PURE__ */ jsxs(
+  return /* @__PURE__ */ jsx(ControlSizeReactContext.Provider, { value: "md", children: /* @__PURE__ */ jsx(FormEditReactContext.Provider, { value: contextValue, children: /* @__PURE__ */ jsxs(
     "form",
     {
       ...rest,
@@ -131,7 +132,7 @@ function Form({
       "aria-busy": editMode === "form" && saving ? true : rest["aria-busy"],
       onSubmit: handleSubmit,
       onKeyDown: handleKeyDown,
-      className: form({ dividers: measure === "full" ? dividers : false, class: className }),
+      className: form({ dividers: measure === "full" && dividers, editBar: editMode === "form" && showActions, class: className }),
       children: [
         measure !== "full" ? /* @__PURE__ */ jsx("div", { "data-form-fields": "", className: fieldsClass, children }) : children,
         editMode === "form" && !showActions && formError ? /* @__PURE__ */ jsx("p", { role: "alert", className: barStyles.error(), children: formError }) : null,
@@ -141,14 +142,13 @@ function Form({
             savedLabel
           ] }) : null }),
           /* @__PURE__ */ jsx("div", { className: barStyles.actions(), children: active ? /* @__PURE__ */ jsxs(Fragment, { children: [
-            /* @__PURE__ */ jsx(Button, { variant: "ghost", size: "sm", disabled: saving, onClick: cancelBatch, children: cancelLabel }),
-            /* @__PURE__ */ jsx(Button, { type: "submit", variant: "primary", size: "sm", disabled: saving, loading: saving, children: saveLabel })
+            /* @__PURE__ */ jsx(Button, { variant: "ghost", disabled: saving, onClick: cancelBatch, children: cancelLabel }),
+            /* @__PURE__ */ jsx(Button, { type: "submit", variant: "primary", disabled: saving, loading: saving, children: saveLabel })
           ] }) : /* @__PURE__ */ jsx(
             Button,
             {
               type: "button",
               variant: "secondary",
-              size: "sm",
               icon: "pencil",
               "data-form-edit-trigger": "",
               onClick: () => setEditingState(true),
@@ -158,7 +158,7 @@ function Form({
         ] }) : null
       ]
     }
-  ) });
+  ) }) });
 }
 export {
   Form

@@ -855,33 +855,7 @@ impl RedcodeDesktop {
                     &self.automations
                 };
                 body = body
-                    .child(
-                        Card::new(a)
-                            .child(Eyebrow::new(a, "Quick Create Automation"))
-                            .child(a.field(
-                                "deliv-auto-name",
-                                &self.automation_name_input,
-                                "Automation name",
-                            ))
-                            .child(a.field(
-                                "deliv-auto-sched",
-                                &self.automation_schedule_input,
-                                "Cron schedule",
-                            ))
-                            .child(a.field(
-                                "deliv-auto-prompt",
-                                &self.automation_prompt_input,
-                                "Prompt to run",
-                            ))
-                            .child(
-                                Button::new(a, "deliv-auto-create", "+ Create Automation")
-                                    .variant(ButtonVariant::Primary)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        app.create_automation_from_inputs(window, cx);
-                                    })),
-                            ),
-                    )
+                    .child(self.scheduler(a,cx))
                     .child(Eyebrow::new(a, format!("Automations ({})", list.len())));
                 if list.is_empty() {
                     body = body.child(

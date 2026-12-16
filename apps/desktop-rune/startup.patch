@@ -1,0 +1,113 @@
+diff --git a/apps/desktop/src/app.rs b/apps/desktop/src/app.rs
+index d61dcaf..d437763 100644
+--- a/apps/desktop/src/app.rs
++++ b/apps/desktop/src/app.rs
+@@ -416,7 +416,14 @@ impl App {
+         let first = if local_disabled || deferred {
+             None
+         } else {
+-            match launch::First::fetch(&server) {
++            let mut reads = launch::First::fetch(&server);
++            #[cfg(not(target_arch = "wasm32"))]
++            if reads.is_err() && !servers::has_explicit_server() {
++                // Headless launches have no subsequent poll to recover a cold first read.
++                std::thread::sleep(std::time::Duration::from_millis(200));
++                reads = launch::First::fetch(&server);
++            }
++            match reads {
+                 Ok(f) => Some(f),
+                 Err(_) if fallback_fixture => return false,
+                 // No answer before the first frame: the launch tries again from `poll`.
+diff --git a/apps/desktop/src/workspace/lifecycle/launch/boot.rs b/apps/desktop/src/workspace/lifecycle/launch/boot.rs
+index 287fcc9..b36aed0 100644
+--- a/apps/desktop/src/workspace/lifecycle/launch/boot.rs
++++ b/apps/desktop/src/workspace/lifecycle/launch/boot.rs
+@@ -609,7 +609,14 @@ pub(super) fn spawn_probe_waking(s: &App, beta_tabs: bool, fallback_fixture: boo
+             }
+             let beta_tabs = beta_tabs.then(crate::tabs::from_beta).flatten();
+             let page = ask_page(&actual, page);
+-            let first = First::fetch(&actual);
++            let mut first = First::fetch(&actual);
++            #[cfg(not(target_arch = "wasm32"))]
++            if discover_local && first.is_err() && !retry {
++                // Initial reads can race startup. Keep retries on this worker and on
++                // the endpoint selected by the managed sidecar, never on the UI thread.
++                std::thread::sleep(Duration::from_millis(200));
++                first = First::fetch(&actual);
++            }
+             Ready { server: Some(actual), beta_tabs, first: Some(first), page }
+         };
+         out.send(ready).ok();
+diff --git a/crates/opencode-kit/src/local_service.rs b/crates/opencode-kit/src/local_service.rs
+index ce1e04d..268139b 100644
+--- a/crates/opencode-kit/src/local_service.rs
++++ b/crates/opencode-kit/src/local_service.rs
+@@ -136,13 +136,18 @@ fn page_password(base: &str) -> Option<String> {
+ /// Whether `server`, which accepts connections, answers as OpenCode's server
+ /// (`packages/client/src/service-probe.ts:39-90`).
+ #[cfg(not(target_arch = "wasm32"))]
+-fn answers(server: &Server) -> bool {
++fn answers_within(server: &Server, timeout: std::time::Duration) -> bool {
+     server
+-        .get_json("/api/info", None, std::time::Duration::from_millis(500))
++        .get_json("/api/info", None, timeout)
+         .ok()
+         .is_some_and(|(v, _)| crate::servers::probe::ServerInfo::from_json(&v).is_some())
+ }
+ 
++#[cfg(not(target_arch = "wasm32"))]
++fn answers(server: &Server) -> bool {
++    answers_within(server, std::time::Duration::from_millis(500))
++}
++
+ #[cfg(not(target_arch = "wasm32"))]
+ fn candidate_for_service(svc: &LocalService, media_refs: bool) -> Server {
+     let mut candidate = Server::anonymous(&svc.base);
+@@ -173,7 +178,9 @@ fn discover_with_service(default: &Server, explicit_env_url: bool, svc: Option<L
+     let reg_up = reg.as_ref().is_some_and(|candidate| registered_up.unwrap_or_else(|| candidate.reachable()));
+     if let Some(candidate) = &reg
+         && reg_up
+-        && answers(candidate)
++        // A cold Redcode service can accept TCP before the index and /api/info are ready.
++        // Give its authenticated endpoint one bounded retry before considering another port.
++        && (answers(candidate) || answers_within(candidate, std::time::Duration::from_secs(4)))
+     {
+         return (candidate.clone(), Some(true));
+     }
+diff --git a/apps/desktop/src/workspace/servers/sidecar/cli.rs b/apps/desktop/src/workspace/servers/sidecar/cli.rs
+--- a/apps/desktop/src/workspace/servers/sidecar/cli.rs
++++ b/apps/desktop/src/workspace/servers/sidecar/cli.rs
+@@ -398,7 +398,7 @@
+             .then(|| command_for_path(path));
+     }
+     // A full archive has desktop-rune/redcode-rune beside its parent CLI.
+-    if let Some(dir) = current.parent().filter(|d| d.ends_with("desktop-rune"))
++    if let Some(dir) = current.ancestors().take(5).find(|d| d.ends_with("desktop-rune"))
+         && let Some(root) = dir.parent()
+     {
+         let cli = root.join(cli_binary_name());
+diff --git a/apps/desktop/src/workspace/lifecycle/launch/onboarding.rs b/apps/desktop/src/workspace/lifecycle/launch/onboarding.rs
+--- a/apps/desktop/src/workspace/lifecycle/launch/onboarding.rs
++++ b/apps/desktop/src/workspace/lifecycle/launch/onboarding.rs
+@@ -271,8 +271,11 @@ pub(crate) fn first_launch(s: &mut App, tx: &mut Tx) {
+     };
+     let only_sidecar = crate::servers::registry::list(s).iter().all(|e| e.key().is_sidecar())
+         && !has_saved_plugin_servers();
+-    let on_empty_home = *s.route == Route::Home && s.tabs.is_empty();
+-    if on_empty_home && only_sidecar && plugin_server_discovery_pending(s) {
++    // Redcode opens Home. Only an explicit user action may create a project or a draft.
++    // Finish onboarding without waiting for plugin discovery or changing the restored route.
++    const CREATE_STARTER_PROJECT: bool = false;
++    let should_trigger = CREATE_STARTER_PROJECT && *s.route == Route::Home && s.tabs.is_empty() && only_sidecar;
++    if should_trigger && plugin_server_discovery_pending(s) {
+         match wait {
+             PendingWait::Idle => {
+                 for _ in dispatch(Event::AwaitPluginSources { now: Instant::now() }) {}
+@@ -282,7 +285,6 @@ pub(crate) fn first_launch(s: &mut App, tx: &mut Tx) {
+             PendingWait::Settled => {}
+         }
+     }
+-    let should_trigger = on_empty_home && only_sidecar;
+     let directory = if should_trigger {
+         let Some(dir) = documents_dir().map(|d| d.join(opencode_i18n::t!("desktop.onboarding.defaultProject"))) else {
+             crate::view::splash::reveal_now(s, tx);

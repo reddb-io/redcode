@@ -1,4 +1,5 @@
 export * from "./chart.variants.js";
+export * from "./monitor.variants.js";
 export * from "./geo-map.variants.js";
 export * from "./kpi-card.variants.js";
 export * from "./operational.variants.js";

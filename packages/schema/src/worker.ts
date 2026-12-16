@@ -69,6 +69,79 @@ export const Manifest = Schema.Struct({ tasks: Schema.Array(Task).check(Schema.i
   identifier: "Worker.Manifest",
 })
 export interface Manifest extends Schema.Schema.Type<typeof Manifest> {}
+
+export const PlanInput = Schema.Struct({
+  planner: optional(Text.check(Schema.isMaxLength(200))),
+  prompt: Text.check(Schema.isMaxLength(16000)),
+  directory: Text,
+  workers: Schema.Array(Name).check(Schema.isMinLength(2), Schema.isMaxLength(8)),
+  check: Schema.Literals(["git", "bun test", "cargo test", "npm test"]),
+}).annotate({ identifier: "Worker.PlanInput" })
+export interface PlanInput extends Schema.Schema.Type<typeof PlanInput> {}
+
+export const PlanTask = Schema.Struct({
+  id: Name,
+  specialty: optional(Text),
+  instruction: Text,
+  worker: Name,
+  wave: Schema.Int,
+  dependsOn: Schema.Array(Name),
+  state: Text,
+  batch: optional(Name),
+  sessionID: optional(Text),
+  detail: optional(Schema.String),
+  result: optional(Schema.String),
+}).annotate({ identifier: "Worker.PlanTask" })
+export interface PlanTask extends Schema.Schema.Type<typeof PlanTask> {}
+export const Plan = Schema.Struct({
+  ...PlanInput.fields,
+  decisions: optional(Schema.Array(Text)),
+  repair: optional(Schema.Boolean),
+  id: Name,
+  createdAt: Text,
+  base: Text,
+  branch: Text,
+  revision: Schema.Int,
+  state: Schema.Literals([
+    "planning",
+    "draft",
+    "running",
+    "conflict",
+    "verifying",
+    "review",
+    "failed",
+    "applied",
+    "cancelled",
+  ]),
+  tasks: Schema.Array(PlanTask),
+  head: optional(Text),
+  summary: Schema.String,
+  conflicts: Schema.Array(Text),
+  verification: optional(Schema.String),
+  changes: optional(Schema.String),
+}).annotate({ identifier: "Worker.Plan" })
+export interface Plan extends Schema.Schema.Type<typeof Plan> {}
+export const PlanAction = Schema.Struct({
+  revision: Schema.Int,
+  action: Schema.Literals(["run", "apply", "cancel", "ours", "theirs", "verify", "repair"]),
+  head: Text,
+}).annotate({ identifier: "Worker.PlanAction" })
+export interface PlanAction extends Schema.Schema.Type<typeof PlanAction> {}
+export const PlanWorkspace = Schema.Struct({
+  plan: Name,
+  task: Name,
+  directory: Text,
+  operation: Schema.Literals(["prepare", "collect", "discard"]),
+  base: Text,
+  patch: optional(Schema.String),
+  tree: Text,
+}).annotate({ identifier: "Worker.PlanWorkspace" })
+export interface PlanWorkspace extends Schema.Schema.Type<typeof PlanWorkspace> {}
+export const PlanCheckout = Schema.Struct({
+  directory: Text,
+  patch: optional(Schema.String),
+}).annotate({ identifier: "Worker.PlanCheckout" })
+export interface PlanCheckout extends Schema.Schema.Type<typeof PlanCheckout> {}
 export const State = Schema.Literals([
   "queued",
   "dispatching",

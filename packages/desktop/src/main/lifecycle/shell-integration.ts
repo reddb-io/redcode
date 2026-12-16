@@ -3,7 +3,7 @@ export * as ShellIntegration from "./shell-integration"
 import { execFile } from "node:child_process"
 import { copyFileSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import path from "node:path"
-import type { App, Shell } from "electron"
+import type { App } from "electron"
 import { Effect, Option, Schema } from "effect"
 import { SHELL_INTEGRATION_KEY } from "../storage/keys"
 import type { SettingsStore } from "../storage/store"
@@ -11,23 +11,18 @@ import type { SettingsStore } from "../storage/store"
 /** The running app's identity and the Electron modules it registers through, passed in by its caller. */
 export interface Input {
   readonly app: App
-  readonly shell: Shell
   readonly store: SettingsStore
   readonly appId: string
   readonly name: string
   readonly scheme: string
 }
 
-/**
- * The Redcode release ships the app unpacked, with no installer, so a packaged app registers its own launcher on
- * first launch, and again whenever it runs from another path or version (an upgrade, or another installation):
- *
- * - Linux: a `.desktop` file (which also handles `redcode://` links) and its hicolor icon;
- * - Windows: a Start Menu shortcut carrying the app's AppUserModelID;
- * - macOS: a `~/Applications` link to the app bundle, registered with Launch Services.
- *
- * Runs before `app.setAsDefaultProtocolClient`, which on Linux names the `.desktop` file written here.
- */
+/** Windows setup owns the installed shortcut and URL scheme, including after a portable launch. */
+export function shouldRegister(platform: NodeJS.Platform, disabled?: string) {
+  return platform !== "win32" && disabled !== "1"
+}
+
+/** Refresh the Linux desktop entry or macOS application link before registering the protocol. */
 export const register = Effect.fn("ShellIntegration.register")(
   function* (input: Input) {
     const current = { app: self(), version: input.app.getVersion() }
@@ -35,7 +30,6 @@ export const register = Effect.fn("ShellIntegration.register")(
     if (!stale(input.store.get(SHELL_INTEGRATION_KEY), current)) return
     yield* Effect.try(() => {
       if (process.platform === "linux") return linux(input, current.app)
-      if (process.platform === "win32") return windows(input, current.app)
       if (process.platform === "darwin") return darwin(input, current.app)
     })
     input.store.set(SHELL_INTEGRATION_KEY, current)
@@ -94,16 +88,6 @@ function linux(input: Input, executable: string) {
   )
   attempt("xdg-mime", ["default", `${input.appId}.desktop`, `x-scheme-handler/${input.scheme}`])
   attempt("update-desktop-database", [applications])
-}
-
-// The `redcode://` handler is the HKCU entry app.setAsDefaultProtocolClient writes.
-function windows(input: Input, executable: string) {
-  const programs = path.join(input.app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs")
-  const shortcut = path.join(programs, `${input.name}.lnk`)
-  mkdirSync(programs, { recursive: true })
-
-  if (!input.shell.writeShortcutLink(shortcut, { target: executable, appUserModelId: input.appId }))
-    throw new Error(`Failed to write the Start Menu shortcut ${shortcut}`)
 }
 
 // A real app the user put in ~/Applications is left alone; only a link this app made is replaced.

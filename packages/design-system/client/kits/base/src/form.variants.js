@@ -5,10 +5,14 @@ const form = tv({
   variants: {
     dividers: {
       false: "",
-      true: "gap-0 divide-y divide-muted/60 [&>*]:py-[var(--reddb-composition-form-row-inset,var(--reddb-spatial-inset-md))] [&>*:first-child]:pt-0 [&>*:last-child]:pb-0"
-    }
+      true: "gap-0 divide-y divide-muted/60 [&>*]:py-[var(--reddb-composition-form-row-inset,var(--reddb-spatial-inset-md))] [&>*:first-child]:pt-0"
+    },
+    editBar: { true: "", false: "" }
   },
-  defaultVariants: { dividers: false }
+  compoundVariants: [
+    { dividers: true, editBar: false, class: "[&>*:last-child]:pb-0" }
+  ],
+  defaultVariants: { dividers: false, editBar: false }
 });
 const formFields = tv({
   base: "grid min-w-0 gap-[var(--reddb-spatial-layout-gap-md)]",

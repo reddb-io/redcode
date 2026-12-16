@@ -14,8 +14,8 @@ for worker routing, platform switches and focused test commands.
 2. Dispatch `redcode.yml` on `main` with `publish=true`.
 3. Changesets consumes the entries, updates the product manifest and changelog,
    and commits the version directly to `main`. No release branch or Version PR.
-4. Build sidecars, native path search, Design, Electron and the Windows Rust
-   desktop in parallel from the selected commit. Assemble the enabled packages,
+4. Build sidecars, native path search, Design, Rune and GPUI in parallel from
+   the selected commit. Assemble the enabled packages,
    check the archives and validate npm packaging.
 5. Select `run_smoke=true` to require an additional smoke test of the Linux x64
    archive before publication when that target is enabled.
@@ -84,15 +84,14 @@ The release carries the optional whiteboard bundle Design downloads.
 Linux and macOS archives are `tar.gz`; Windows
 archives are `zip`. Separate `design-vX.Y.Z` releases are no longer published.
 
-The desktop app ships only in the release archives, and so with mise: every
-full archive except Linux musl carries the unpacked app under `desktop/` beside
-`redcode`, taken by `bun run archive` from `REDCODE_DESKTOP_DIST`. npm carries
-the CLI with embedded Design only. At about 0.2 GB per platform the registry
-rejects a desktop package (`E413 Payload Too Large`), so there is none, and
+Both desktop clients ship in the full release archives available through mise.
+For each supported desktop target, the release job assembles Rune under
+`desktop-rune/` and GPUI under `desktop-native/` from `REDCODE_DESKTOP_DIST`.
+The npm package carries the CLI with embedded Design only.
 `redcode desktop` in an npm install points to mise or the release archives.
 
 `redcode-server-<target>` archives contain Redcode and its RPC sidecar without
-Electron. They retain the CLI's terminal, web and Design capabilities and can run
+the desktop clients. They retain the CLI's terminal, web and Design capabilities and can run
 `redcode serve` and worker commands. The full archive names stay unchanged for
 existing installers. Both profiles and the whiteboard archive are checksummed.
 Release checks exercise the embedded Design child's database, health endpoint

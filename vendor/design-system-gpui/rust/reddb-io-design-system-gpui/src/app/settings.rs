@@ -201,6 +201,13 @@ impl InspectorPanel {
     }
 }
 
+/// Where to show filtering controls when navigation shares the panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FilterPlacement {
+    Below,
+    Replace,
+}
+
 /// Search and reset stay visible while category groups scroll.
 pub struct FilterPanel(SidebarPanel);
 impl FilterPanel {
@@ -212,6 +219,102 @@ impl FilterPanel {
     ) -> Self {
         Self(SidebarPanel::new(id, label, groups).controls(search))
     }
+    /// Build search and choices under a local caption scope. Navigation keeps its own type.
+    pub fn with_controls<S: IntoElement, G: IntoElement>(
+        a: &Appearance,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        build: impl FnOnce(&Appearance) -> (S, G),
+    ) -> Self {
+        let (search, groups) = build(&a.filter_controls());
+        Self::new(id, label, search, groups)
+    }
+
+    /// Controlled search using the host's native text state and input events.
+    pub fn search(
+        a: &Appearance,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        state: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
+    ) -> crate::base::Input {
+        crate::base::Input::new(&a.filter_controls(), id, state, label)
+    }
+
+    /// Render removable criteria before attaching navigation. Keys remain independent of labels.
+    pub fn active_filters(
+        mut self,
+        a: &Appearance,
+        criteria: impl IntoIterator<Item = (SharedString, SharedString)>,
+        remove_label: impl Into<SharedString>,
+        remove: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let a = &a.filter_controls();
+        let remove_label = remove_label.into();
+        let remove = Rc::new(remove);
+        let mut tags = div().id((self.0.id.clone(), "tags")).flex().flex_wrap()
+            .max_h(a.control_height(None) * 4.).overflow_y_scroll().gap(a.small_gap());
+        let mut empty = true;
+        for (key, label) in criteria {
+            empty = false;
+            let handler = remove.clone();
+            let tag = Button::new(a, (self.0.id.clone(), format!("tag-{key}")), format!("{label} ×"))
+                .tooltip(format!("{remove_label} {label}"))
+                .on_click(move |_, window, cx| handler(&key, window, cx));
+            tags = tags.child(tag);
+        }
+        if !empty {
+            self.0.controls = Some(div().flex().flex_col().gap(a.spatial().gap_md())
+                .children(self.0.controls.take()).child(tags).into_any_element());
+        }
+        self
+    }
+
+    /// Fixed match summary and atomic reset. The owner clears search, dates and choices together.
+    pub fn results(
+        self,
+        a: &Appearance,
+        summary: impl Into<SharedString>,
+        clear_label: impl Into<SharedString>,
+        active: bool,
+        reset: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        let clear = Button::new(&a.filter_controls(), (self.0.id.clone(), "reset"), clear_label)
+            .variant(ButtonVariant::Ghost)
+            .disabled(!active)
+            .on_click(move |_, window, cx| reset(window, cx));
+        self.footer(div().flex().flex_wrap().items_center().justify_between()
+            .gap(a.small_gap()).p(a.spatial().inset_sm())
+            .child(a.text(crate::TextRole::Caption).child(summary.into()))
+            .child(clear))
+    }
+
+    /// Keep the navigation and filter trigger in one panel. The caller owns open state.
+    pub fn navigation(mut self, a: &Appearance, navigation: impl IntoElement, open: bool,
+        placement: FilterPlacement, count: usize,
+        on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        use gpui_kit::component::{Icon, Sizable as _};
+        let toggle = IconButton::new(a, (self.0.id.clone(), "filters"), "Filters",
+            Icon::default().path("reddb/icons/sliders-horizontal.svg").with_size(a.spatial().icon_size_sm()))
+            .size(ControlSize::Sm).selected(open).badge(count)
+            .on_click(move |_, w, cx| on_toggle(!open, w, cx));
+        let title = if open && placement == FilterPlacement::Replace {
+            SharedString::from("Filters")
+        } else { self.0.label.clone() };
+        self.0 = self.0.header(div().flex().items_center().justify_between()
+            .px(a.spatial().inset_sm()).child(a.text(crate::TextRole::Body).child(title)).child(toggle));
+        if !open {
+            self.0.controls = None;
+            self.0.body = navigation.into_any_element();
+        } else if placement == FilterPlacement::Below {
+            self.0.controls = Some(div().flex().flex_col().gap(a.small_gap())
+                .child(navigation).child(a.text(crate::TextRole::Caption).child("FILTERS"))
+                .children(self.0.controls.take()).into_any_element());
+            self.0.body = div().border_l_1().border_color(a.palette().border.gpui())
+                .pl(a.spatial().inset_sm()).child(self.0.body).into_any_element();
+        }
+        self
+    }
+
     pub fn footer(mut self, footer: impl IntoElement) -> Self {
         self.0 = self.0.footer(footer);
         self

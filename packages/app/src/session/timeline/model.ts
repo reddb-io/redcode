@@ -74,7 +74,13 @@ export function createTimelineModel(input: { session: Pick<SessionModel, "identi
   }
 
   return {
-    history: { loadOlder, loading, more, trimmed },
+    history: {
+      loadOlder, loading, more, trimmed,
+      returnToLatest() {
+        const id = input.session.identity.sessionID()
+        if (id) data.session.message.returnToLatest(id)
+      },
+    },
     lastUserMessage: input.session.history.lastUserMessage,
     messages: input.session.history.messages,
     ready,

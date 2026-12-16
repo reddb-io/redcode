@@ -62,6 +62,7 @@ export * from "./pagination.variants";
 export * from "./phone-mockup.variants";
 export * from "./popover.variants";
 export * from "./progress.variants";
+export * from "./editorial.variants";
 export * from "./prose.variants";
 export * from "./quiet-control.variants";
 export * from "./radial-progress.variants";

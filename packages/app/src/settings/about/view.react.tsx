@@ -22,6 +22,11 @@ export function About(props: { language: SettingsLanguage; version?: string; onN
         <p>{props.language.t("settings.about.license")}</p>
       </div>
       <Logo />
+      <p>
+        <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener noreferrer">
+          {props.language.t("settings.about.redcode.upstream")}
+        </a>
+      </p>
       <p className="settings-about-faint">
         <a href="https://github.com/reddb-io/redcode" target="_blank" rel="noopener noreferrer">
           <bdi dir="ltr">{props.language.t("settings.about.website")}</bdi>
@@ -29,11 +34,7 @@ export function About(props: { language: SettingsLanguage; version?: string; onN
       </p>
       <div className="settings-about-details">
         <p>{props.language.t("settings.about.redcode.description")}</p>
-        <p>
-          <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener noreferrer">
-            {props.language.t("settings.about.redcode.upstream")}
-          </a>
-        </p>
+        <p>{props.language.t("settings.about.trademark")}</p>
         <p>{props.language.t("settings.about.typeset")}</p>
         <p>
           <button type="button" className="settings-about-link" onClick={() => void showNotices()}>

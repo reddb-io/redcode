@@ -72,7 +72,7 @@ impl Appearance {
     }
 
     pub(crate) fn label_glyph(&self) -> GlyphSpacing {
-        self.paired_glyphs()[1]
+        if self.filter_controls { self.caption_glyph() } else { self.paired_glyphs()[1] }
     }
 }
 

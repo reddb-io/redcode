@@ -7,6 +7,16 @@ function navigationMarkerLabel(item, label) {
   const notification = visible === void 0 ? void 0 : description.includes(visible) ? description : `${visible} (${description})`;
   return [label, notification, item.status?.label].filter(Boolean).join(", ");
 }
+function navigationSections(items) {
+  const sections = [];
+  for (const item of items) {
+    const title = item.group?.trim();
+    const last = sections[sections.length - 1];
+    if (last && last.title === title) last.items.push(item);
+    else sections.push({ title, items: [item] });
+  }
+  return sections;
+}
 function navigationItems(items, currentId) {
   const matches = items.filter((item) => item.id === currentId);
   if (matches.length !== 1) {
@@ -17,5 +27,6 @@ function navigationItems(items, currentId) {
 export {
   navigationBadge,
   navigationItems,
-  navigationMarkerLabel
+  navigationMarkerLabel,
+  navigationSections
 };

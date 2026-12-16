@@ -1,0 +1,98 @@
+diff --git a/apps/desktop/src/shell/commands/mod.rs b/apps/desktop/src/shell/commands/mod.rs
+--- a/apps/desktop/src/shell/commands/mod.rs
++++ b/apps/desktop/src/shell/commands/mod.rs
+@@ -355,5 +355,5 @@
+     b.add_command(
+         CommandEntry::<App>::from_key("close-tab", opencode_i18n::key!("command.tab.close"), order::CLOSE_TAB, |s, tx| {
+-            s.close_tab_key(tx);
++            if !redcode::workspace::close_active(s, tx) { s.close_tab_key(tx); }
+         })
+         .bind_id(Bind::TabClose.id())
+@@ -360,5 +360,5 @@
+         // The Inbox layout lists sessions in place of tabs, so tab close/reopen shortcuts do nothing there (`titlebar.tsx:597-642`, `opencode#66496`).
+         .when(|s| {
+-            s.side_open()
++            redcode::workspace::active(s) || s.side_open()
+                 || s.bottom_open()
+                 || (s.tab_layout() != crate::layout_state::TabLayout::Inbox && s.current_tab().is_some())
+diff --git a/apps/desktop/src/app.rs b/apps/desktop/src/app.rs
+--- a/apps/desktop/src/app.rs
++++ b/apps/desktop/src/app.rs
+@@ -264,4 +264,5 @@
+     /// Back to Home, dropping a session that was still opening.
+     pub(crate) fn go_home(&mut self, tx: &mut Tx) {
++        crate::shell::commands::redcode::workspace::leave(self);
+         self.clear_header_launch();
+         let arrived = self.route != Route::Home;
+diff --git a/apps/desktop/src/shell/tabs/actions.rs b/apps/desktop/src/shell/tabs/actions.rs
+--- a/apps/desktop/src/shell/tabs/actions.rs
++++ b/apps/desktop/src/shell/tabs/actions.rs
+@@ -272,17 +272,10 @@
+-    /// Home's button and ⌘B: Home, or back to the tab that opened Home if it's still here.
++    /// Home is a destination. Returning to a conversation requires choosing its tab.
+     pub(crate) fn toggle_home(&mut self, tx: &mut Tx) -> bool {
+         if self.project_navigation() {
++            crate::shell::commands::redcode::workspace::leave(self);
+             crate::view::home::browse::open(self, tx);
+             return true;
+         }
+-        if self.route == Route::Home && !self.settings_open() {
+-            if let Some(uid) = self.gestures.home_return_tab.take()
+-                && self.tabs.iter().any(|tab| tab.uid() == uid && self.tab_visible(tab))
+-            {
+-                self.select_tab(&uid, tx);
+-            }
+-            return false;
+-        }
+         self.go_home(tx);
+         true
+     }
+@@ -370,5 +371,6 @@
+     }
+ 
+-    pub(crate) fn new_draft_tab(&mut self, tx: &mut Tx) {
++    pub(crate) fn new_draft_tab(&mut self, tx: &mut Tx) {
++        crate::shell::commands::redcode::workspace::leave(self);
+         *self.opening = None;
+         self.open_draft_tab();
+@@ -430,5 +432,6 @@
+     }
+ 
+-    pub(crate) fn select_tab_mode(&mut self, key: &str, mode: crate::session::meta::open::OpenMode, tx: &mut Tx) {
++    pub(crate) fn select_tab_mode(&mut self, key: &str, mode: crate::session::meta::open::OpenMode, tx: &mut Tx) {
++        crate::shell::commands::redcode::workspace::leave(self);
+         #[cfg(feature = "frame-profile")]
+         let _profile = crate::tab_profile::scope("select_tab");
+diff --git a/apps/desktop/src/shell/input/shortcuts.rs b/apps/desktop/src/shell/input/shortcuts.rs
+--- a/apps/desktop/src/shell/input/shortcuts.rs
++++ b/apps/desktop/src/shell/input/shortcuts.rs
+@@ -175,7 +175,4 @@
+     direct(Bind::Sidebar, Phase::Global, false, |s, tx| s.shows_sidebar() && s.toggle_sidebar(tx)),
+-    // Matches Desktop's `home.toggle` (`packages/app/src/shell/titlebar/titlebar.tsx`): opens the
+-    // project browser when project navigation is active, toggles back to the previous tab when
+-    // already on Home, and focuses Home search when entering Home. Kept direct rather than routed
+-    // through the hidden `"home"` command (which currently calls `go_home`) to avoid changing behaviour.
++    // Repeated Home shortcuts keep the dashboard visible and focus search.
+     direct(Bind::Home, Phase::Global, false, |s, tx| {
+         if s.toggle_home(tx) {
+diff --git a/apps/desktop/src/shell/view/mod.rs b/apps/desktop/src/shell/view/mod.rs
+--- a/apps/desktop/src/shell/view/mod.rs
++++ b/apps/desktop/src/shell/view/mod.rs
+@@ -532,5 +532,5 @@
+     };
+     let panel_body = draft_handoff(s, panel_body)
+-        .child(if s.settings_open() { settings_region(s, p, settings_sz) } else { match &*s.route {
++        .child(if let Some(browser) = crate::shell::commands::redcode::workspace::body(s, cx, p, covered) { browser } else if s.settings_open() { settings_region(s, p, settings_sz) } else { match &*s.route {
+             Route::Home => home_region(
+                 s,
+diff --git a/apps/desktop/src/shell/view/titlebar.rs b/apps/desktop/src/shell/view/titlebar.rs
+--- a/apps/desktop/src/shell/view/titlebar.rs
++++ b/apps/desktop/src/shell/view/titlebar.rs
+@@ -94,5 +94,6 @@
+     // Desktop's app menu is Windows' and Linux's (`windows-menu.tsx`); a browser has none.
+     if !cfg!(any(target_os = "macos", target_arch = "wasm32")) {
+-        bar = bar.leading(crate::app_menu::button(s, p).motion(GLIDE));
++        bar = bar.leading(crate::app_menu::button(s, p).motion(GLIDE));
++        if let Some(tabs) = crate::shell::commands::redcode::workspace::strip(s, p) { bar = bar.leading(tabs); }
+     }
+     // A narrow window's row holds one trigger for the tabs' drawer, `px-2` (`titlebar.tsx:755`),

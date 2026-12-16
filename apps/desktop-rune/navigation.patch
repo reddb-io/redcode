@@ -1,0 +1,234 @@
+diff --git a/apps/desktop/src/shell/commands/mod.rs b/apps/desktop/src/shell/commands/mod.rs
+index 2d9cb68..960e1d2 100644
+--- a/apps/desktop/src/shell/commands/mod.rs
++++ b/apps/desktop/src/shell/commands/mod.rs
+@@ -260,5 +260,5 @@ fn toggle_sidebar(s: &mut App, tx: &mut Tx) {
+ }
+ 
+-/// Top tabs have no sidebar to toggle (`shell.tsx` registers the command for side tabs only).
++/// A narrow window uses a drawer instead of a docked sidebar.
+ fn has_sidebar(s: &App) -> bool {
+     s.shows_sidebar()
+diff --git a/apps/desktop/src/shell/input/shortcuts.rs b/apps/desktop/src/shell/input/shortcuts.rs
+index c6cbdad..262591c 100644
+--- a/apps/desktop/src/shell/input/shortcuts.rs
++++ b/apps/desktop/src/shell/input/shortcuts.rs
+@@ -172,5 +172,5 @@ const TABLE: &[Entry] = &[
+     }),
+     // ── Global (checked ahead of field editing in composer/Home search, and after picker_key) ───
+-    // Top tabs have no sidebar: the keys pass through, as Desktop registers no command there.
++    // Desktop keeps the same toggle shortcut regardless of the tab layout.
+     direct(Bind::Sidebar, Phase::Global, false, |s, tx| s.shows_sidebar() && s.toggle_sidebar(tx)),
+     // Repeated Home shortcuts keep the dashboard visible and focus search.
+@@ -251,5 +251,5 @@ pub(crate) fn is_navigation(ev: &KeyEvent, tx: &Tx) -> bool {
+ 
+ /// Runs `Phase::Global` window commands (`Bind::Sidebar`, `Bind::Home`, `Bind::Knobs`), trying each matching entry
+-/// in order so a disabled `Bind::Sidebar` on top tabs still lets `Bind::Home` match if overridden.
++/// in order so a disabled `Bind::Sidebar` still lets `Bind::Home` match if overridden.
+ pub(crate) fn run_global(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+     for &entry in TABLE {
+diff --git a/apps/desktop/src/shell/narrow.rs b/apps/desktop/src/shell/narrow.rs
+index 24894a7..5ad42d1 100644
+--- a/apps/desktop/src/shell/narrow.rs
++++ b/apps/desktop/src/shell/narrow.rs
+@@ -30,5 +30,6 @@ impl NarrowHost for App {
+ 
+     fn layout_has_sidebar(&self) -> bool {
+-        self.tab_layout().has_sidebar()
++        // A desktop session menu lives alongside the tab strip in every layout.
++        true
+     }
+ 
+diff --git a/apps/desktop/src/shell/tabs/actions.rs b/apps/desktop/src/shell/tabs/actions.rs
+index f709eea..ca146a8 100644
+--- a/apps/desktop/src/shell/tabs/actions.rs
++++ b/apps/desktop/src/shell/tabs/actions.rs
+@@ -281,5 +281,5 @@ impl App {
+     }
+ 
+-    /// ⇧⌘B and the sidebar toggle. Top tabs have no sidebar, so it does nothing there.
++    /// The desktop menu toggles independently of the rail and tab strip.
+     pub(crate) fn toggle_sidebar(&mut self, tx: &mut Tx) -> bool {
+         if !self.shows_sidebar() {
+@@ -704,6 +704,5 @@ impl App {
+                 Organize::List | Organize::Projects => NavSurface::PlainTabs,
+             },
+-            TabLayout::Horizontal if self.settings.navigation_prototype() => NavSurface::ConsolidatedTabs,
+-            TabLayout::Horizontal => NavSurface::PlainTabs,
++            TabLayout::Horizontal => NavSurface::ConsolidatedList,
+         }
+     }
+diff --git a/apps/desktop/src/shell/view/home.rs b/apps/desktop/src/shell/view/home.rs
+index ec4ef73..bd06024 100644
+--- a/apps/desktop/src/shell/view/home.rs
++++ b/apps/desktop/src/shell/view/home.rs
+@@ -61,5 +61,5 @@ impl Tier {
+ /// `lg`. For code outside the page's own build, from the window's width as last laid out.
+ pub(super) fn scoped(s: &App) -> bool {
+-    s.home_project_scope() || rune::memo::layout_with("zoom", |r| r[2]).is_some_and(|w| Tier::of(w) == Tier::Medium)
++    s.shows_sidebar() || s.home_project_scope() || rune::memo::layout_with("zoom", |r| r[2]).is_some_and(|w| Tier::of(w) == Tier::Medium)
+ }
+ 
+@@ -139,5 +139,5 @@ pub(crate) fn home(s: &App, p: &Pal, [panel_w, panel_h]: [f32; 2], window: [f32;
+     // `px-3 lg:px-6`.
+     let pad = if tier == Tier::Wide { 24.0 } else { 12.0 };
+-    let project_scope = s.home_project_scope();
++    let project_scope = s.shows_sidebar() || s.home_project_scope();
+     // `scoped`: between md and lg the picker moves into the search field too.
+     let scope = project_scope || tier == Tier::Medium;
+diff --git a/apps/desktop/src/shell/view/mod.rs b/apps/desktop/src/shell/view/mod.rs
+index 888c9f4..4a0e279 100644
+--- a/apps/desktop/src/shell/view/mod.rs
++++ b/apps/desktop/src/shell/view/mod.rs
+@@ -18,4 +18,7 @@ use crate::pickers::Kind;
+ 
+ mod chrome;
++mod desktop_navigation;
++mod navigation;
++mod navigation_tokens;
+ mod composer;
+ mod draft;
+@@ -576,6 +579,7 @@ fn shell(s: &App, cx: &mut Cx<App>, zoom: f32) -> El {
+         // under the sidebar and the page, a right-click lands on the row under the pointer
+         // rather than on them, and its menu opens.
+-        .children(sidebar::peek(s))
++        .children(if navigation::top_tabs() { Vec::new() } else { sidebar::peek(s) })
+         .child(sidebar_region(s, p))
++        .children((side_tabs && navigation::top_tabs()).then(|| navigation::edge(s, p)))
+         // Toggle review comes next, before the page (`screen.tsx`: its `z-30` row ahead of the
+         // chat panel), and paints over the page and the panels after it.
+@@ -657,4 +661,5 @@ fn shell(s: &App, cx: &mut Cx<App>, zoom: f32) -> El {
+         // The titlebar row before the page, as in Desktop's DOM, so Tab reaches it first.
+         .children(band)
++        .children(side_tabs.then(|| navigation::rail(s, p)))
+         .child(el().key("window-main").grow(1.0).shrink().min_w(0.0).h_full().child(root))
+         .children(right.elements);
+diff --git a/apps/desktop/src/shell/view/regions.rs b/apps/desktop/src/shell/view/regions.rs
+index 515cdce..c00e0d4 100644
+--- a/apps/desktop/src/shell/view/regions.rs
++++ b/apps/desktop/src/shell/view/regions.rs
+@@ -9,5 +9,7 @@ use super::*;
+ /// plugins' sidebar items and measured scrollbar gutters, which are shared with its inner regions.
+ pub(super) fn sidebar_region(s: &App, p: &Pal) -> El {
+-    let inputs = sidebar::region_inputs(s, p);
++    // A live resize changes geometry without changing the session rows. Only the
++    // outer region needs the drag width when a different update triggers a frame.
++    let inputs = (sidebar::region_inputs(s, p), sidebar::effective_w(s).to_bits());
+     rune::region_with("sidebar", inputs, || sidebar(s, p))
+ }
+@@ -155,3 +157,3 @@ pub(super) fn settings_region(s: &App, p: &Pal, settings_sz: (f32, f32)) -> El {
+     );
+     rune::region_with("settings-page", inputs, || crate::settings::page(s, p, settings_sz))
+-}
+\ No newline at end of file
++}
+diff --git a/apps/desktop/src/shell/view/sidebar/recent_view.rs b/apps/desktop/src/shell/view/sidebar/recent_view.rs
+index 5e19513..c67dc29 100644
+--- a/apps/desktop/src/shell/view/sidebar/recent_view.rs
++++ b/apps/desktop/src/shell/view/sidebar/recent_view.rs
+@@ -264,5 +264,6 @@ pub fn current(s: &App) -> &RecentView {
+ 
+ pub fn restore(s: &mut App) {
+-    let view = crate::storage::json(GLOBAL, KEY).map(|v| RecentView::from_json(&v)).unwrap_or_default();
++    let view = crate::storage::json(GLOBAL, KEY).map(|v| RecentView::from_json(&v))
++        .unwrap_or_else(|| RecentView { group_by: GroupBy::Project, ..Default::default() });
+     s.kernel.slots.get_mut(&RECENT_VIEW).view = view;
+ }
+diff --git a/apps/desktop/src/shell/view/sidebar.rs b/apps/desktop/src/shell/view/sidebar.rs
+index 832bd48..8cd7506 100644
+--- a/apps/desktop/src/shell/view/sidebar.rs
++++ b/apps/desktop/src/shell/view/sidebar.rs
+@@ -34,14 +34,13 @@ pub(super) use peek_chrome::{collapsed_width, sidebar_toggle, toggle_button};
+ 
+ // ---------------------------------------------------------------------------------------------
+-// Sidebar: Desktop's vertical tabs (`shell.tsx`, `titlebar.tsx`, `tab-strip.tsx`). Top tabs have
+-// none: the aside narrows to nothing and its tabs fly to the titlebar.
++// On desktop the session menu also stays mounted with horizontal tabs.
+ 
+ /// Default, minimum and maximum widths (`shell.tsx`'s `tabsWidth` and its ResizeHandle).
+-pub const SIDEBAR_W: f32 = 240.0;
+-pub const SIDEBAR_MIN: f32 = 136.0;
+-pub const SIDEBAR_MAX: f32 = 640.0;
++pub const SIDEBAR_W: f32 = super::desktop_navigation::SIDEBAR_DEFAULT_WIDTH;
++pub const SIDEBAR_MIN: f32 = super::desktop_navigation::SIDEBAR_MIN_WIDTH;
++pub const SIDEBAR_MAX: f32 = super::desktop_navigation::SIDEBAR_MAX_WIDTH;
+ /// The sidebar's start and end padding (`--sidebar-inset-start`, `--sidebar-inset-end`).
+-pub(super) const INSET_START: f32 = 11.0;
+-pub(super) const INSET_END: f32 = 3.0;
++pub(super) const INSET_START: f32 = super::navigation_tokens::INSET;
++pub(super) const INSET_END: f32 = super::navigation_tokens::GAP;
+ /// The sidebars' shared spring, "smooth" (`panel-motion.ts`).
+ pub(super) const SIDEBAR_SPRING: Spring = crate::panels::view::SIDE_SPRING;
+@@ -156,8 +155,9 @@ pub(crate) fn sidebar(s: &App, p: &Pal) -> El {
+     let row_h = chrome().row_h;
+     let body = contents_region(s, p, chrome().top() - row_h, peek_shown);
++    let panel = super::navigation::panel_color(p);
+     let dim = el()
+         .key("sidebar-dim")
+         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+-        .fill(p.bg_deep)
++        .fill(panel)
+         .opacity(dim_opacity)
+         .opacity_motion(dim_fade)
+@@ -167,5 +167,5 @@ pub(crate) fn sidebar(s: &App, p: &Pal) -> El {
+         .w(surface)
+         .pin(start, Some(row_h), (!peek_shown).then_some(GAP_ROOM), Some(0.0))
+-        .fill(p.bg_deep)
++        .fill(panel)
+         .frame_motion(slide)
+         .motion_snaps()
+@@ -345,5 +345,6 @@ fn contents_region(s: &App, p: &Pal, top: f32, peek_shown: bool) -> El {
+ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash::Hash) -> El {
+     let chrome = chrome();
+-    let show_actions = s.nav_surface() != crate::tabs::actions::NavSurface::NewNavSessions;
++    let horizontal = super::navigation::top_tabs();
++    let show_actions = !horizontal && s.nav_surface() != crate::tabs::actions::NavSurface::NewNavSessions;
+     let actions_el = show_actions.then(|| {
+         let settings_open = s.settings_open();
+@@ -395,4 +396,5 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
+         }))
+         .children(actions_el)
++        .children(horizontal.then(|| super::navigation::session_header(s, p)))
+         .children({
+             let sections = crate::plugin_host::sidebar_section_slots(s, p);
+@@ -453,5 +455,5 @@ fn actions(p: &Pal, home: bool, automations_open: bool, settings_open: bool, nav
+     let home_row = || {
+         let label = if nav_proto { t!("sidebar.sessions") } else { t!("home.title") };
+-        action_row(p, "home", &pinned_area::SESSIONS_STACK, label, crate::keymap::Bind::Home.keycaps(), home)
++        action_row(p, "sidebar-sessions", &pinned_area::SESSIONS_STACK, label, crate::keymap::Bind::Home.keycaps(), home)
+             .matched(super::titlebar::NAV_HOME).matched_crop().motion(GLIDE)
+             .on_press(|s: &mut App, tx: &mut Tx| {
+@@ -489,5 +491,4 @@ fn actions(p: &Pal, home: bool, automations_open: bool, settings_open: bool, nav
+         out.push(settings());
+     } else {
+-        out.push(home_row());
+         out.push(search());
+         out.push(automations());
+diff --git a/apps/desktop/src/shell/view/titlebar.rs b/apps/desktop/src/shell/view/titlebar.rs
+index 541211b..94ab222 100644
+--- a/apps/desktop/src/shell/view/titlebar.rs
++++ b/apps/desktop/src/shell/view/titlebar.rs
+@@ -134,6 +134,8 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
+     // Consolidated navigation searches inline on Home (`titlebar.tsx`, #64668).
+     let proto = s.settings.navigation_prototype();
+-    let search = (!proto).then(|| search_button(p));
+-    let nav = row().key("titlebar-nav").gap(2.0).mr(-2.0).center_y().child(home_button(s, p)).children(search).child(automations_button(s, p));
++    let search = (!proto && !*s.sidebar_open).then(|| search_button(p));
++    let nav = row().key("titlebar-nav").gap(2.0).mr(-2.0).center_y()
++        .children((!s.shows_sidebar()).then(|| home_button(s, p)))
++        .children(search).child(automations_button(s, p));
+     let pinned_bar = super::sidebar::pinned_area::horizontal(s, p);
+     // Under Settings › Group tabs each project's or server's tabs stand together, the tabs with
+diff --git a/apps/desktop/src/workspace/lifecycle/restore.rs b/apps/desktop/src/workspace/lifecycle/restore.rs
+index 190b06d..e96d24a 100644
+--- a/apps/desktop/src/workspace/lifecycle/restore.rs
++++ b/apps/desktop/src/workspace/lifecycle/restore.rs
+@@ -365,5 +365,7 @@ impl RestoreHost for App {
+     fn set_sidebar_open(&mut self, open: bool) { *self.sidebar_open = open; }
+     fn sidebar_width(&self) -> f32 { *self.sidebar_w }
+-    fn set_sidebar_width(&mut self, width: f32) { *self.sidebar_w = width; }
++    fn set_sidebar_width(&mut self, width: f32) {
++        *self.sidebar_w = width.clamp(crate::view::SIDEBAR_MIN, crate::view::SIDEBAR_MAX);
++    }
+     fn organize_collapsed(&self) -> bool { self.project_state.organize_collapsed }
+     fn organize_expanded(&self) -> Option<&HashSet<String>> { Some(&self.project_state.organize_expanded) }

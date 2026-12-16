@@ -14,6 +14,13 @@ const filters = ["All", "Working", "Needs input", "Queued", "Problems"] as const
 type Filter = (typeof filters)[number]
 type Row = { run: HarnessRun; activity: HarnessRunActivity }
 
+const decisions = {
+  permission: "Approval",
+  question: "Question",
+  plan: "Plan review",
+  unsupported: "Unsupported request",
+}
+
 function matches({ run, activity }: Row, filter: Filter) {
   switch (filter) {
     case "All":
@@ -43,7 +50,8 @@ export function CommandCenter(props: {
 }) {
   const language = useLanguage()
   const choice = checkbox()
-  const [state, set] = createStore({ search: "", filter: "All" as Filter, limit: 40 })
+  const [state, set] = createStore({ search: "", filter: "All" as Filter, limit: 40, folded: {} as Record<string, boolean> })
+  const browsing = () => state.filter === "All" && !state.search.trim()
   const rows = createMemo(() => {
     const runs = new Map(props.snapshot.runs.map((run) => [run.id, run]))
     return (props.snapshot.activity ?? []).flatMap((activity) => {
@@ -105,6 +113,7 @@ export function CommandCenter(props: {
     const parts = state.search.toLowerCase().trim().split(/\s+/).filter(Boolean)
     const selected = new Set<string>()
     const include = new Set<string>()
+    const parents = new Set<string>()
     // Reverse preorder adds ancestors once, even for a very deep delegation chain.
     for (let i = rows().length - 1; i >= 0; i--) {
       const row = rows()[i]
@@ -128,11 +137,24 @@ export function CommandCenter(props: {
         selected.add(run.id)
         include.add(run.id)
       }
-      if (include.has(run.id) && activity.parentRunID) include.add(activity.parentRunID)
+      if (include.has(run.id) && activity.parentRunID) {
+        include.add(activity.parentRunID)
+        parents.add(activity.parentRunID)
+      }
     }
-    return rows()
-      .filter((row) => include.has(row.run.id))
-      .map((row) => ({ ...row, context: !selected.has(row.run.id) }))
+    const hidden = new Set<string>()
+    return rows().flatMap((row) => {
+      if (!include.has(row.run.id)) return []
+      const parent = row.activity.parentRunID
+      if (parent && hidden.has(parent)) {
+        hidden.add(row.run.id)
+        return []
+      }
+      const expandable = browsing() && parents.has(row.run.id)
+      const folded = expandable && !!state.folded[row.run.id]
+      if (folded) hidden.add(row.run.id)
+      return [{ ...row, context: !selected.has(row.run.id), expandable, folded }]
+    })
   })
   return (
     <section aria-label="Agent Command Center" class="flex min-w-0 flex-col gap-3">
@@ -270,7 +292,26 @@ export function CommandCenter(props: {
                       <span class="truncate text-13-medium" title={path()}>
                         {path().split("/").at(-1) || path()} · {language.t(`harness.driver.${run().driver}`)}
                       </span>
-                      <span class={badge()}>{language.t(`harness.state.${run().state}`)}</span>
+                      <span class={badge()}>
+                        {info().decision
+                          ? decisions[info().decision!]
+                          : info().waitingOnTask && run().state === "ready"
+                            ? "Waiting on tasks"
+                            : language.t(`harness.state.${run().state}`)}
+                      </span>
+                      <Show when={row().expandable}>
+                        <Button
+                          variant="ghost"
+                          size="small"
+                          aria-expanded={!row().folded}
+                          onClick={() => set("folded", run().id, !row().folded)}
+                        >
+                          {row().folded ? "Show children" : "Hide children"}
+                        </Button>
+                      </Show>
+                      <Show when={row().folded && info().descendantDecision}>
+                        {(kind) => <span class={badge()}>Child · {decisions[kind()]}</span>}
+                      </Show>
                       <Show when={row().context}>
                         <span class="text-ink-muted">Parent</span>
                       </Show>
