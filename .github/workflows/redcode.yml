@@ -502,7 +502,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/fs001"
-          docker run --rm -e FS001_TARGET -v "$GITHUB_WORKSPACE:/repo:ro" -v "$RUNNER_TEMP/fs001:/out" rust:1.99.1-alpine sh -c '
+          # Rust 1.99.1 Alpine, pinned to the same multi-architecture index across mirrors.
+          digest=sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383
+          for registry in mirror.gcr.io/library public.ecr.aws/docker/library docker.io/library; do
+            image="$registry/rust@$digest"
+            if docker pull "$image"; then break; fi
+          done
+          docker run --pull=never --rm -e FS001_TARGET -v "$GITHUB_WORKSPACE:/repo:ro" -v "$RUNNER_TEMP/fs001:/out" "$image" sh -c '
             set -eu
             apk add --no-cache bash build-base curl git unzip >/dev/null
             curl -fsSL https://bun.com/install | bash -s "bun-v1.4.2" >/dev/null
@@ -573,9 +579,9 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
+      # CLI tests also exercise the legacy desktop pointer reader. Install its JS
+      # dependencies while keeping the Electron runtime out of the native builds.
       - uses: ./.github/actions/setup-bun
-        with:
-          install-flags: --filter='!@reddb-io/redcode-desktop'
       - name: Check out the terminal daemon source
         if: matrix.name == 'windows-x64'
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
