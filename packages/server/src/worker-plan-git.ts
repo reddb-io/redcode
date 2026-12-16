@@ -14,7 +14,7 @@ async function launch(directory: string, argv: string[], input?: string, env?: R
     stdin: input === undefined ? "ignore" : new TextEncoder().encode(input),
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...Bun.env, GIT_TERMINAL_PROMPT: "0", ...env },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env },
   })
   const timer = setTimeout(() => child.kill(), 120_000)
   try {
