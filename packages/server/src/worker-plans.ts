@@ -1,7 +1,9 @@
+import { ClientError } from "@opencode/client/promise"
 import { Worker } from "@opencode/schema/worker"
 import { Schema } from "effect"
 import { mkdir, readdir } from "node:fs/promises"
 import path from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { isDeepStrictEqual } from "node:util"
 import { assignment, draft } from "./task-planner"
 import { decide, type Generate } from "./worker-plan-model"
@@ -34,6 +36,30 @@ const waveState = Schema.Struct({
 type Run = typeof waveState.Type
 const failure = (error: unknown) => (error instanceof Error ? error.message.slice(0, 450) : "Worker operation failed.")
 const done = (state: string) => ["succeeded", "failed", "interrupted"].includes(state)
+
+// Only these checkout operations can be repeated against the same pinned assignment.
+// A reset may arrive after the worker has already persisted its checkout or patch.
+async function transfer(pool: Pool, worker: Worker.Registration, request: Worker.PlanWorkspace) {
+  const signal = AbortSignal.any([pool.signal, AbortSignal.timeout(45_000)])
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted()
+    try {
+      return await pool.workspace(worker, request, signal)
+    } catch (error) {
+      if (
+        attempt >= 2 ||
+        request.operation === "discard" ||
+        !(error instanceof ClientError) ||
+        error.reason !== "Transport" ||
+        !(error.cause instanceof Error) ||
+        !("code" in error.cause) ||
+        (error.cause.code !== "ECONNRESET" && error.cause.code !== "EPIPE")
+      )
+        throw error
+      await delay(attempt === 0 ? 250 : 750, undefined, { signal })
+    }
+  }
+}
 
 export function createPlans(root: string, pool: Pool) {
   const plans = path.join(root, "plans")
@@ -224,11 +250,7 @@ export function createPlans(root: string, pool: Pool) {
           throw new Error("Worker registration changed. Start a new plan.")
         const params = { plan: id, task: task.id, directory: registered.directories[0]!, base: p.base, tree }
         const workspace = (operation: Worker.PlanWorkspace["operation"], patch?: string) =>
-          pool.workspace(
-            registered,
-            { ...params, operation, patch },
-            AbortSignal.any([pool.signal, AbortSignal.timeout(45000)]),
-          )
+          transfer(pool, registered, { ...params, operation, patch })
         return { task, registered, workspace }
       })
     }

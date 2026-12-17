@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { ClientError } from "@opencode/client/promise"
 import type { Worker } from "@opencode/schema/worker"
 import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -181,12 +182,14 @@ async function fixture() {
   }
   const batches = new Map<string, { config: Worker.Config; manifest: Worker.Manifest; report?: Worker.Report }>()
   const signal = new AbortController().signal
-  const coordinator = (generate?: Generate) =>
+  const workspace = (w: Worker.Registration, request: Worker.PlanWorkspace) =>
+    git.workspace(path.join(root, w.id + "-data"), request)
+  const coordinator = (generate?: Generate, checkout = workspace) =>
     createPlans(root, {
       generate,
       signal,
       registry: async () => config,
-      workspace: (w, request) => git.workspace(path.join(root, w.id + "-data"), request),
+      workspace: checkout,
       write: (file, body) => writeFile(file, JSON.stringify(body)),
       accepted: async (id) => batches.has(id),
       submit: async (id, config, manifest) => {
@@ -225,6 +228,7 @@ async function fixture() {
     base,
     tree,
     batches,
+    workspace,
     coordinator,
     complete,
     read,
@@ -238,6 +242,44 @@ const action = (p: Worker.Plan, action: Worker.PlanAction["action"]) => ({
   revision: p.revision,
   head: p.head ?? p.base,
 })
+
+test("recovers a lost checkout response without replaying the wave", async () => {
+  await using f = await fixture()
+  const attempts = { prepare: 0, collect: 0, discard: 0 }
+  const planner = f.coordinator(undefined, async (worker, request) => {
+    const checkout = await f.workspace(worker, request)
+    if (worker.id === "beta" && ++attempts[request.operation] === 1)
+      throw new ClientError("Transport", { cause: Object.assign(new Error("Socket closed"), { code: "ECONNRESET" }) })
+    return checkout
+  })
+  const plan = await planner.create(f.input)
+  await planner.advance(plan.id, action(plan, "run"))
+  await planner.tick()
+  expect(f.batches.size).toBe(1)
+  await f.complete(1, [["implementation", "done\n"], ["coverage", "passed\n"]])
+  await planner.tick()
+  expect(attempts).toEqual({ prepare: 2, collect: 2, discard: 1 })
+  expect(f.batches.size).toBe(1)
+  expect((await planner.review(plan.id)).state).toBe("running")
+}, 30_000)
+
+test("bounds checkout retries and never retries a rejected assignment", async () => {
+  await using f = await fixture()
+  for (const reason of ["Transport", "UnexpectedStatus"] as const) {
+    let attempts = 0
+    const planner = f.coordinator(undefined, async (worker) => {
+      if (worker.id !== "beta") return { directory: worker.directories[0]! }
+      attempts++
+      throw new ClientError(reason, { cause: Object.assign(new Error("Socket closed"), { code: "ECONNRESET" }) })
+    })
+    const plan = await planner.create(f.input)
+    await planner.advance(plan.id, action(plan, "run"))
+    await planner.tick()
+    expect((await planner.review(plan.id)).state).toBe("failed")
+    expect(attempts).toBe(reason === "Transport" ? 3 : 1)
+    expect(f.batches.size).toBe(0)
+  }
+}, 30_000)
 
 test("recovers an admitted wave without replay, synchronizes its tree, guards Agent Review and applies once", async () => {
   await using f = await fixture()

@@ -1,4 +1,6 @@
 import { expect, setSystemTime } from "bun:test"
+import { mkdir } from "node:fs/promises"
+import path from "node:path"
 import { OpenCode } from "@opencode/client/promise"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
@@ -21,7 +23,7 @@ import { WorkerPool } from "../../cli/src/workers/pool"
 import { ServerProcess } from "../src/process"
 import { createRoutes } from "../src/routes"
 
-const startServer = Effect.fnUntraced(function* (directory: string) {
+const startServer = Effect.fnUntraced(function* (directory: string, content = "{}") {
   const server = yield* ServerProcess.start<never, never>({
     hostname: "127.0.0.1",
     port: 0,
@@ -29,7 +31,7 @@ const startServer = Effect.fnUntraced(function* (directory: string) {
     app: { version: "test" },
     workers: { directory: `${directory}/coordinator` },
     database: { path: ":memory:" },
-    config: { directory, global: false, project: false, content: "{}" },
+    config: { directory, global: false, project: false, content },
     models: { fetch: false },
     fs: { filewatcher: false, fff: false },
   })
@@ -38,6 +40,84 @@ const startServer = Effect.fnUntraced(function* (directory: string) {
     headers: { authorization: `Basic ${btoa("opencode:secret")}` },
   }
 })
+
+it.live(
+  "previews the first model plan in a cold checkout with default and explicit model selection",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir()))
+      const calls: string[] = []
+      const model = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(request) {
+          const payload = await request.json()
+          calls.push(payload.model)
+          const content = JSON.stringify({
+            strategy: "Split implementation and tests.",
+            tasks: [
+              { wave: 1, worker: "alpha", specialty: "Implementation", instruction: "Write the module." },
+              { wave: 1, worker: "beta", specialty: "Tests", instruction: "Write independent tests." },
+            ],
+          })
+          const event = {
+            id: "first-preview",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: payload.model,
+            choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }],
+          }
+          return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, {
+            headers: { "Content-Type": "text/event-stream" },
+          })
+        },
+      })
+      yield* Effect.addFinalizer(() => Effect.promise(() => model.stop(true)))
+      const limit = { context: 128000, output: 8192 }
+      const host = yield* startServer(
+        root.path,
+        JSON.stringify({
+          model: "lab/primary",
+          providers: {
+            lab: {
+              package: "@opencode/ai/providers/openai-compatible",
+              settings: { baseURL: new URL("/v1", model.url).href, apiKey: "fixture" },
+              models: { primary: { limit }, planner: { limit } },
+            },
+          },
+        }),
+      )
+      const api = OpenCode.make({ baseUrl: host.base, headers: host.headers })
+      yield* Effect.promise(async () => {
+        const workers = ["alpha", "beta"]
+        for (const id of workers) {
+          const directory = path.join(root.path, id)
+          await mkdir(directory)
+          await api.workers.local.add({ kind: "local", id, directories: [directory], tags: [] })
+        }
+        for (const planner of ["default", "lab/planner"]) {
+          await using project = await tmpdir()
+          const directory = project.path
+          await Bun.$`git init -q -b main`.cwd(directory).quiet()
+          await Bun.$`git -c user.name=Test -c user.email=test@example.invalid -c commit.gpgSign=false commit --allow-empty -qm seed`
+            .cwd(directory)
+            .quiet()
+          // The planner must be the first consumer of the project's provider catalog.
+          const first = await api.workers.plan({ directory, planner, workers, prompt: "Build and test.", check: "git" })
+          const deadline = Date.now() + 15_000
+          let plan = first
+          while (plan.state === "planning" && Date.now() < deadline) {
+            await Bun.sleep(50)
+            plan = await api.workers.reviewPlan({ id: first.id })
+          }
+          expect(plan.state).toBe("draft")
+          expect(plan.tasks.map((task) => task.worker)).toEqual(workers)
+        }
+        expect(calls).toEqual(["primary", "planner"])
+      })
+    }),
+  45_000,
+)
 
 it.live(
   "worker invitations enroll only the reserved identity after authentication, and cannot be replayed or revoke host access",

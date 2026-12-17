@@ -4,6 +4,7 @@ import { Credential } from "@opencode/core/credential"
 import { Generate } from "@opencode/core/generate"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Location } from "@opencode/core/location"
+import { Plugin } from "@opencode/core/plugin"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Model } from "@opencode/schema/model"
 import { Integration } from "@opencode/schema/integration"
@@ -472,6 +473,7 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
         status: (id) => connections.get(id)?.connection,
         generate: async (directory, selection, prompt, signal) => {
           const request = Effect.gen(function* () {
+            yield* Plugin.awaitActivation
             const generator = yield* Generate.Service
             return yield* generator.text({
               prompt,
@@ -529,7 +531,11 @@ function layer(directory?: string, accessOptions?: InfrastructureAccess.Options,
         },
         planWorkspace: (input, scope) => {
           trusted(scope)
-          return workspace(root, input)
+          return Flock.withLock(`${input.plan}/${input.task}`, () => workspace(root, input), {
+            dir: path.join(root, "checkout-locks"),
+            signal: abort.signal,
+            timeoutMs: 45_000,
+          })
         },
         control: async (id, control, scope) => {
           ready()
