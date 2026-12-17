@@ -20,6 +20,59 @@ type Input = {
   run: Harness.Run
 }
 
+function sdkProcess(input: Pick<Input, "directory" | "environment" | "executable">, owned?: (child: ChildProcess) => void, args: readonly string[] = []): Options {
+  const env = harnessEnvironment(input.environment)
+  return {
+    cwd: input.directory,
+    env,
+    pathToClaudeCodeExecutable:
+      Bun.which(input.executable, { PATH: env.PATH ?? env.Path, cwd: input.directory }) ?? input.executable,
+    spawnClaudeCodeProcess(options) {
+      const child = spawn(options.command, [...options.args, ...args], {
+        cwd: options.cwd,
+        env: options.env,
+        windowsHide: true,
+        stdio: "pipe",
+      })
+      owned?.(child)
+      if (!child.stdin || !child.stdout || !child.stderr)
+        throw new Error("Claude Code protocol pipes are unavailable")
+      return child as ChildProcessWithoutNullStreams
+    },
+  }
+}
+
+// Keep input idle while the SDK initializes. Catalog discovery never submits a turn.
+export async function claudeSdkModels(input: Pick<Input, "directory" | "environment" | "executable">) {
+  const sdk = await import("@anthropic-ai/claude-agent-sdk")
+  const abort = new AbortController()
+  async function* idle(): AsyncGenerator<SDKUserMessage> {
+    if (!abort.signal.aborted)
+      await new Promise<void>((resolve) => abort.signal.addEventListener("abort", () => resolve(), { once: true }))
+  }
+  const query = sdk.query({
+    prompt: idle(),
+    options: {
+      ...sdkProcess(input),
+      abortController: abort,
+      settingSources: [],
+      strictMcpConfig: true,
+      settings: { disableAllHooks: true },
+      persistSession: false,
+    },
+  })
+  const timer = setTimeout(() => abort.abort(), 15_000)
+  try {
+    return (await query.supportedModels()).flatMap((m) =>
+      m.value === "default" ? [] : [{ id: m.value, label: m.displayName || m.value, recommended: false }],
+    )
+  } finally {
+    clearTimeout(timer)
+    abort.abort()
+    query.close()
+  }
+}
+
 export function claudeSdkWire(input: Input): Wire {
   const abort = new AbortController()
   const approved = new Map<string, (result: PermissionResult) => void>()
@@ -109,16 +162,14 @@ export function claudeSdkWire(input: Input): Wire {
     abort.signal.throwIfAborted()
     const start = input.run
     const append = string(params.appendSystemPrompt)
-    const environment = harnessEnvironment(input.environment)
     const query = sdk.query({
       prompt: messages(),
       options: {
         abortController: abort,
-        cwd: input.directory,
-        env: environment,
-        pathToClaudeCodeExecutable:
-          Bun.which(input.executable, { PATH: environment.PATH ?? environment.Path, cwd: input.directory }) ??
-          input.executable,
+        ...sdkProcess(input, (process) => {
+          child = process
+          if (process.pid) input.owned(process.pid)
+        }, input.arguments),
         includePartialMessages: true,
         thinking: { type: "adaptive", display: "summarized" },
         settingSources: ["user", "project", "local"],
@@ -131,19 +182,6 @@ export function claudeSdkWire(input: Input): Wire {
         ...(mcp ? { mcpServers: mcp } : {}),
         systemPrompt: { type: "preset", preset: "claude_code", ...(append ? { append } : {}) },
         canUseTool,
-        spawnClaudeCodeProcess(options) {
-          const process = spawn(options.command, [...options.args, ...input.arguments], {
-            cwd: options.cwd,
-            env: options.env,
-            windowsHide: true,
-            stdio: "pipe",
-          })
-          child = process
-          if (process.pid) input.owned(process.pid)
-          if (!process.stdin || !process.stdout || !process.stderr)
-            throw new Error("Claude Code protocol pipes are unavailable")
-          return process as ChildProcessWithoutNullStreams
-        },
       },
     })
     runtime = query

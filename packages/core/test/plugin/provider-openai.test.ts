@@ -61,137 +61,31 @@ const request = Effect.fn(function* (providerID: Provider.ID, baseURL: string) {
 })
 
 describe("OpenAIPlugin", () => {
-  it.effect("registers browser and headless ChatGPT OAuth methods", () =>
+  it.effect("keeps saved CLI logins inert without deleting them or routing requests to a private API", () =>
     Effect.gen(function* () {
       yield* addPlugin()
       const integrations = yield* Integration.Service
-      expect((yield* integrations.get(Integration.ID.make("openai")))?.methods).toEqual([
-        {
-          id: Integration.MethodID.make("chatgpt-browser"),
-          type: "oauth",
-          label: "Codex browser (legacy)",
-        },
-        {
-          id: Integration.MethodID.make("chatgpt-headless"),
-          type: "oauth",
-          label: "Codex device code (legacy)",
-        },
-      ])
-    }),
-  )
-
-  it.effect("filters the OpenAI catalog to codex-eligible models under a ChatGPT connection", () =>
-    Effect.gen(function* () {
-      const catalog = yield* Provider.Service
-      const models = yield* Model.Service
       const credentials = yield* Credential.Service
-      yield* catalog.transform((catalog) => {
-        catalog.update(Provider.ID.openai, (draft) => {
-          draft.package = "@opencode/ai/providers/openai"
+      const integrationID = Integration.ID.make("openai")
+      expect((yield* integrations.get(integrationID))?.methods.filter((method) => method.type === "oauth") ?? []).toEqual([])
+      for (const id of ["chatgpt-browser", "chatgpt-headless"]) {
+        const saved = yield* credentials.create({
+          integrationID,
+          value: Credential.OAuth.make({
+            type: "oauth",
+            methodID: Integration.MethodID.make(id),
+            access: "unused",
+            refresh: "unused",
+            expires: Date.now() + 60_000,
+          }),
         })
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-5.5"), (model) => {
-          model.limit = { context: 1_050_000, input: 922_000, output: 128_000 }
-          model.cost = [
-            {
-              input: Money.USDPerMillionTokens.make(1),
-              output: Money.USDPerMillionTokens.make(2),
-              cache: {
-                read: Money.USDPerMillionTokens.make(0.1),
-                write: Money.USDPerMillionTokens.zero,
-              },
-            },
-          ]
-        })
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-5.5-pro"), () => {})
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-5.4"), (model) => {
-          model.limit = { context: 1_050_000, input: 922_000, output: 64_000 }
-        })
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-5.4-pro"), (model) => {
-          model.modelID = Model.ID.make("gpt-5.4")
-          model.body = { reasoning: { mode: "pro" } }
-        })
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-5.6"), () => {})
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-5.6-sol"), (model) => {
-          model.limit = { context: 1_050_000, input: 922_000, output: 128_000 }
-        })
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-4.1"), () => {})
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-6-astra"), (model) => {
-          model.limit = { context: 1_050_000, input: 922_000, output: 128_000 }
-        })
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-6.1-sol"), (model) => {
-          model.limit = { context: 1_050_000, input: 922_000, output: 128_000 }
-        })
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-6.1-sol-fast"), (model) => {
-          model.modelID = Model.ID.make("gpt-6.1-sol")
-          model.limit = { context: 1_050_000, input: 922_000, output: 128_000 }
-        })
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-5.10"), (model) => {
-          model.limit = { context: 1_050_000, input: 922_000, output: 128_000 }
-        })
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-5"), () => {})
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-5.04-astra"), () => {})
-        catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-4.99"), () => {})
-      })
-      yield* credentials.create({
-        integrationID: Integration.ID.make("openai"),
-        value: Credential.OAuth.make({
-          type: "oauth",
-          methodID: Integration.MethodID.make("chatgpt-browser"),
-          access: "chatgpt-token",
-          refresh: "refresh",
-          expires: Date.now() + 60_000,
-          metadata: { accountID: "acct_123" },
-        }),
-      })
-      yield* addPlugin()
-
+        const connection = required(yield* integrations.connection.active(integrationID))
+        expect(yield* integrations.connection.resolve(connection)).toBeUndefined()
+        expect((yield* credentials.get(saved.id))?.value).toMatchObject({ methodID: id })
+      }
       const direct = yield* request(Provider.ID.openai, "https://api.openai.com/v1")
-      const custom = yield* request(Provider.ID.make("custom-openai"), "https://custom.example/v1")
-      const proxy = yield* request(Provider.ID.openai, "https://proxy.example/v1?region=us")
-
-      const provider = required(yield* catalog.get(Provider.ID.openai))
-      expect(provider.package).toBe("@opencode/ai/providers/openai")
-      expect(provider.settings).toMatchObject({ baseURL: "https://chatgpt.com/backend-api/codex" })
-      expect(provider.headers).toMatchObject({
-        originator: "opencode",
-        "chatgpt-account-id": "acct_123",
-        "x-codex-beta-features": "remote_compaction_v2",
-      })
-      expect(direct.baseURL).toBe("https://chatgpt.com/backend-api/codex")
-      expect(direct.headers).toMatchObject({ originator: "opencode", "session-id": "ses_test" })
-      expect(direct.hasHttpHooks).toBe(false)
-      expect(custom.headers).not.toHaveProperty("originator")
-      expect(proxy.baseURL).toBe("https://proxy.example/v1?region=us")
-      expect(proxy.headers).toMatchObject({ originator: "opencode", "session-id": "ses_test" })
-      const eligible = required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.5")))
-      expect(eligible.package).toBe("@opencode/ai/providers/openai")
-      expect(eligible.headers).toMatchObject({ originator: "opencode", "chatgpt-account-id": "acct_123" })
-      expect(eligible.cost).toEqual([])
-      expect(eligible.limit).toEqual({ context: 400_000, input: 272_000, output: 128_000 })
-      expect(eligible.enabled).toBe(true)
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.5-pro"))).enabled).toBe(false)
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.4-pro"))).enabled).toBe(false)
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.4"))).enabled).toBe(false)
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.6"))).enabled).toBe(false)
-      const gpt56 = required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.6-sol")))
-      expect(gpt56.enabled).toBe(true)
-      expect(gpt56.limit).toEqual({ context: 400_000, input: 272_000, output: 128_000 })
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-4.1"))).enabled).toBe(false)
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-6-astra"))).enabled).toBe(true)
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-6.1-sol"))).limit).toEqual({
-        context: 628_000,
-        input: 500_000,
-        output: 128_000,
-      })
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-6.1-sol-fast"))).limit).toEqual({
-        context: 628_000,
-        input: 500_000,
-        output: 128_000,
-      })
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.10"))).enabled).toBe(true)
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5"))).enabled).toBe(false)
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.04-astra"))).enabled).toBe(false)
-      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-4.99"))).enabled).toBe(false)
+      expect(direct.baseURL).toBe("https://api.openai.com/v1")
+      expect(direct.headers).toEqual({})
     }),
   )
 

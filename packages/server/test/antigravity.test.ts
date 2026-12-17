@@ -248,10 +248,13 @@ describe("antigravity ACP runtime adapter", () => {
     expect(tasks.list(run.id)[0].status).toBe("succeeded")
   })
 
-  test("extracts OAuth URL from stdout prefix and rejects non-http protocols", () => {
+  test("only accepts Google HTTPS authorization URLs emitted by agy", () => {
     const url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=xyz"
     expect(extractAntigravityAuthorizationUrl(`${ANTIGRAVITY_AUTH_STDOUT_PREFIX}${url}`)).toBe(url)
     expect(extractAntigravityAuthorizationUrl(`${ANTIGRAVITY_AUTH_STDOUT_PREFIX}javascript:alert(1)`)).toBeUndefined()
+    for (const invalid of ["http://accounts.google.com", "https://accounts.google.com.example.org", "https://user@accounts.google.com", "https://accounts.google.com:8080"]) {
+      expect(extractAntigravityAuthorizationUrl(ANTIGRAVITY_AUTH_STDOUT_PREFIX + invalid)).toBeUndefined()
+    }
     expect(extractAntigravityAuthorizationUrl("random log line")).toBeUndefined()
   })
 

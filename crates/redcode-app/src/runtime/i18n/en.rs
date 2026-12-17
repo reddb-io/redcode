@@ -1267,14 +1267,14 @@ pub const DICT: &[(&str, &str)] = &[
     ),
     (
         "harness.claudeSignIn",
-        "Sign in to Claude in a terminal on this host with {{command}}, then choose Check installation.",
+        "Configure an API key or supported cloud provider for the Claude Agent SDK, then choose Check installation.",
     ),
     (
         "harness.claudeConfigDir",
-        "Set CLAUDE_CONFIG_DIR to {{path}} in that terminal first so the sign-in belongs to this account.",
+        "The CLI checks this profile in {{path}}.",
     ),
-    ("harness.account.subscription", "Using a Claude subscription"),
-    ("harness.account.subscriptionPlan", "Using a Claude subscription ({{plan}})"),
+    ("harness.account.subscription", "Claude subscription detected. SDK access requires an API key or cloud provider."),
+    ("harness.account.subscriptionPlan", "Claude {{plan}} detected. SDK access requires an API key or cloud provider."),
     (
         "harness.account.apiKey",
         "Using an API key. Usage is billed to that key, not to a subscription.",

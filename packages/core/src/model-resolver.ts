@@ -211,7 +211,33 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
 ) {
   const resolved = prepareRuntimeModel(model, credential)
   const configuration = credential?.type === "key" ? credential.configuration : undefined
-  const configured = { ...resolved.settings, ...credential?.metadata, ...configuration }
+  const sharing = credential?.type === "oauth" && credential.methodID === "chatgpt-token-sharing"
+  if (
+    credential?.type === "oauth" &&
+    (sharing ||
+      model.providerID === Provider.ID.openai ||
+      model.providerID === "anthropic" ||
+      credential.methodID === "chatgpt-browser" ||
+      credential.methodID === "chatgpt-headless")
+  ) {
+    if (
+      !sharing ||
+      model.providerID !== Provider.ID.openai ||
+      model.package !== "@opencode/ai/providers/openai" ||
+      typeof credential.metadata?.clientID !== "string" ||
+      !credential.metadata.clientID.trim()
+    )
+      return yield* new ModelConfigurationError({
+        providerID: model.providerID,
+        modelID: model.id,
+        package: model.package ?? "",
+        detail: "Unsupported authorization. Reconnect with Sign in with ChatGPT for OpenAI or use a provider API key.",
+      })
+  }
+  // Apply the public endpoint after all model overrides. OAuth metadata is not transport configuration.
+  const configured = sharing
+    ? { ...resolved.settings, baseURL: "https://api.openai.com/v1", transport: "http" as const }
+    : { ...resolved.settings, ...credential?.metadata, ...configuration }
   if (Provider.isAISDK(resolved.package)) {
     const loadAISDK = dependencies?.loadAISDK
     if (!loadAISDK) return yield* unsupported(resolved)
@@ -460,7 +486,9 @@ export const layer = Layer.effect(
             "The selected connection is unavailable. Reconnect it or explicitly select another connection; the active account will not be substituted.",
         })
       const credential = connection ? yield* integrations.connection.resolve(connection) : undefined
-      if (pinned && (!credential || (credential.type === "oauth" && credential.expires <= Date.now())))
+      const requiresOAuth = (integrationID === "openai" || integrationID === "anthropic") &&
+        connection?.type === "credential" && connection.method === "oauth"
+      if ((pinned || requiresOAuth) && (!credential || (credential.type === "oauth" && credential.expires <= Date.now())))
         return yield* new ModelConfigurationError({
           providerID: selected.providerID,
           modelID: selected.id,

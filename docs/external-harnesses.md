@@ -52,7 +52,7 @@ SSH bootstrap supports Windows, Linux and macOS x64/ARM64; 32-bit Raspberry Pi i
 OS. Physical Pi/LAN validation is separate from Docker and protocol tests.
 For offsite Desktop access through a router VPN, see [remote coding access](remote-access.md#connect-desktop-over-your-lan-or-router-vpn).
 
-## Configure Claude Code or Codex
+## Configure Claude Code, Codex or Antigravity
 
 Open **Executors → Agent setup** for the execution host. **Check installation** detects the CLI version and account
 state without making an inference request. Set its executable name or path and choose **Save and
@@ -63,16 +63,36 @@ recommended default. A discovery failure appears in Agent setup instead of being
 empty or partial list. The handshake identifies the running Redcode version.
 The model selector provides search and an explicit **Enter a model ID** option for custom overrides.
 
-Redcode drives Claude Code through its CLI and is tested against Claude Code 2.1.327 or later. The
-installation check warns when the host has an older release; run `claude update` there.
+Rune and GPUI use the same server-side adapters. The server checks each provider on the selected
+execution host, where its CLI runs. Installing an adapter does not make a personal subscription
+available to other users or workers.
 
-Claude's installation check lists the models its CLI offers on that host, read from the CLI's startup
-handshake without a model request. Hooks and configured MCP servers stay off for that check. Leaving
-the model empty keeps Claude's own default. For a Claude subscription, the check also shows how much of
-each usage window is used and when it resets, as reported by the CLI. That report is experimental in
-Claude Code, so the check omits it when the CLI does not provide it. For Codex signed in with ChatGPT,
-the check shows the same from Codex's own report: its five-hour and weekly windows, and any window
-scoped to a model.
+| Provider | Public interface | Account boundary |
+| --- | --- | --- |
+| Codex | [Codex app-server](https://developers.openai.com/codex/app-server/) over stdio | The CLI manages native sign-in. A separate [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server) connection uses a registered Redcode client and the public Responses API. |
+| Claude Code | [Claude Agent SDK](https://platform.claude.com/docs/en/agent-sdk/overview) and [CLI account status](https://code.claude.com/docs/en/cli-reference) | Configure an API key, supported key helper or supported cloud provider. Redcode does not relay Claude.ai sign-in or subscription grants. |
+| Antigravity | [Agent Client Protocol](https://antigravity.google/docs/ide/extensions/acp/) over `agy acp` | The unmodified Google CLI manages authentication, sessions and quota reporting. |
+
+For a Codex CLI session, the installation check displays any usage windows returned by app-server.
+Sign in with ChatGPT is a separate opt-in for eligible open-source deployments. Redcode uses
+`https://api.openai.com/v1` over HTTP and keeps the grant bound to the selected account. Retired
+browser and device grants remain available for removal. Reconnect explicitly to use the public flow.
+See [OpenAI deployment requirements](https://developers.openai.com/siwc/token-sharing-open-source).
+
+Claude Code 2.1.327 or later is required. Run `claude update` on older hosts. Redcode checks
+`claude auth status --json` before discovering models and again in the checkout at launch or resume.
+Unrecognized methods and subscription logins stop before the SDK starts. The SDK lists models
+without sending a prompt or enabling hooks and configured MCP servers. Leaving the model empty
+keeps Claude's default. Redcode does not query internal usage data.
+
+On current Antigravity builds Redcode uses the exit code of [`agy login --status`](https://antigravity.google/docs/install/?tab=cli)
+and discards the account text. Google can share sign-in across local applications. A settings
+directory alone does not isolate a Google account. Verify the execution host's identity before running a task.
+Antigravity sign-in uses the personal OAuth method advertised by the CLI via ACP. If unavailable,
+run `agy acp --login` on the execution host. Only Google Accounts HTTPS links are surfaced.
+For supported versions, `agy usage --json` supplies the usage windows. Redcode does not export
+Google credentials, pool subscriptions or use Antigravity as a general inference endpoint.
+See [Google's terms](https://antigravity.google/terms/).
 
 **Install with npm on this host** installs the official `@anthropic-ai/claude-code` or `@openai/codex`
 package. This explicit action needs Node.js/npm and permission for a global installation on that host.
@@ -82,11 +102,9 @@ For Codex, **Sign in** runs app-server's device-code flow on that machine: the s
 verification link and code. The provider owns token storage. Sign-in can be cancelled and expires
 after five minutes.
 
-Claude sign-in stays in Anthropic's own flow. Run `claude auth login` in a terminal on the execution
-host (with `CLAUDE_CONFIG_DIR` set when the instance uses its own configuration directory), then choose
-**Check installation**. Redcode never opens or relays Claude sign-in. The check shows whether the
-instance uses a Claude subscription or an API key. An API key in the host environment takes precedence
-over a subscription login, and its usage is billed to that key.
+To use a Claude subscription, run the unmodified Claude Code CLI directly. The Redcode adapter
+uses a narrower billing policy for the SDK. See [Anthropic's guidance](https://code.claude.com/docs/en/legal-and-compliance).
+Choose **Check installation** after changing the configured billing method.
 
 Claude and Codex processes do not inherit the variables of a Claude Code session that launched Redcode,
 so a harness never joins that session.
@@ -95,7 +113,7 @@ Each instance can also carry **Environment variables**, one `NAME=value` per lin
 arguments**, one per line, both passed to its process as written; the instance's variables win over
 Redcode's defaults, such as the task list setting for Claude. Redcode never stores credentials: a name
 such as `ANTHROPIC_API_KEY` or one containing `TOKEN` or `SECRET` is refused, so keep using the agent's
-own sign-in or the host's environment, and the account home sets a separate account. Arguments Redcode
+own sign-in or the host's environment. Account isolation depends on the provider. Arguments Redcode
 sets itself are refused as well: Claude Code's stream protocol and run settings, and `--system-prompt`,
 which would replace Claude Code's own prompt (`--append-system-prompt` adds to it); for Codex, the
 app-server's transport flags. Saving without these fields keeps the instance's current settings.
@@ -130,7 +148,8 @@ is reported by the provider, and you can choose an advertised model without edit
 | Adapter     | Transport                        | Active steering            | Queued instructions | Interrupt | Native resume    |
 | ----------- | -------------------------------- | -------------------------- | ------------------- | --------- | ---------------- |
 | Codex       | app-server JSON-RPC over stdio   | Yes                        | Yes                 | Yes       | Saved thread ID  |
-| Claude Code | CLI stream-json/control protocol | Yes, joins the active turn | Yes                 | Yes       | Saved session ID |
+| Claude Code | Official Claude Agent SDK        | Yes, joins the active turn | Yes                 | Yes       | Saved session ID |
+| Antigravity | ACP JSON-RPC over stdio          | When advertised by agy     | Yes                 | Yes       | When supported   |
 
 The adapters preserve each provider's permission behavior. Supported command/file approvals and
 questions appear in the run's panel. Unsupported requests can be declined; the app never fabricates
@@ -191,9 +210,8 @@ asks before anything outside it. **Auto** lets Codex's own reviewer approve or d
 instead of asking you. **Plan before making changes** selects Codex's plan collaboration mode and
 keeps the workspace sandbox. **Full access** turns the sandbox and approvals off.
 
-Claude's tool activity, including its subagents', names the command, file or query each call acts on. On
-a subscription, the run also shows a notice when Claude is close to a usage limit, and an error with the
-reset time once a limit is reached.
+Claude's tool activity shows the command, file or query each call acts on, including calls made by subagents.
+A run may report limit events emitted by the SDK during that session.
 
 Sending the same instruction ID again uses first-admission-wins behavior. Reusing it in another run
 is rejected. Queued input is stored on the host, and interruption cancels queued instructions. After

@@ -3,8 +3,12 @@ import { appendFileSync, existsSync } from "node:fs"
 
 // Exercise the real stdio boundary without reading a user's account or opening a browser.
 if (process.argv.includes("--version")) {
-  console.log("1.5.1")
+  console.log(process.env.REDCODE_FIXTURE_VERSION ?? "1.5.1")
   process.exit(0)
+}
+if (process.argv.includes("login") && process.argv.includes("--status")) {
+  console.log("fixture account identity")
+  process.exit(1)
 }
 
 const reply = (id: string, result: unknown) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }))

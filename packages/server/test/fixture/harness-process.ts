@@ -5,12 +5,12 @@ const [driver, capture, ...args] = process.argv.slice(2)
 // A forked Claude session gets a new native identity.
 const claudeSession = args.includes("--fork-session") ? "claude-fork" : "claude-fixture"
 if (args.includes("--version")) {
-  console.log(process.env.REDCODE_FIXTURE_VERSION ?? "fixture-cli 1.0")
+  console.log(process.env.REDCODE_FIXTURE_VERSION ?? (driver === "claude" ? "2.1.327 (Claude Code)" : "fixture-cli 1.0"))
   process.exit(0)
 }
 if (args.includes("status")) {
   // A probe that inherits the launching Claude Code session's variables would report that session's state.
-  console.log(JSON.stringify({ loggedIn: !process.env.CLAUDECODE, authMethod: "claude.ai", subscriptionType: "max" }))
+  console.log(JSON.stringify({ loggedIn: !process.env.CLAUDECODE, authMethod: process.env.REDCODE_FIXTURE_METHOD ?? "api_key" }))
   process.exit(0)
 }
 // The graphical test opens the same parent in both clients before allowing either fixture to ask.
@@ -440,17 +440,7 @@ for await (const line of createInterface({ input: process.stdin })) {
                     { value: "opus", displayName: "Opus" },
                   ],
                 }
-              : value.request.subtype === "get_usage"
-                ? {
-                    rate_limits_available: true,
-                    rate_limits: {
-                      five_hour: { utilization: 37.5, resets_at: "2026-11-18T20:00:00Z" },
-                      seven_day: null,
-                      seven_day_opus: { utilization: null, resets_at: "2026-11-21T00:00:00Z" },
-                      model_scoped: [{ display_name: "Fable", utilization: 12, resets_at: "2026-11-21T00:00:00Z" }],
-                    },
-                  }
-                : {},
+              : {},
         },
       })
       if (value.request.subtype === "initialize" && value.request.sdkMcpServers?.includes("redcode")) {

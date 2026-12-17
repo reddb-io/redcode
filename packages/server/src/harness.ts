@@ -46,7 +46,7 @@ import {
 } from "./agent-runtime/antigravity-usage"
 import { CodexRuntimeProtocol } from "./agent-runtime/adapters/codex"
 import { ClaudeRuntimeProtocol } from "./agent-runtime/adapters/claude"
-import { claudeSdkWire } from "./agent-runtime/adapters/claude-sdk"
+import { claudeSdkModels, claudeSdkWire } from "./agent-runtime/adapters/claude-sdk"
 import { agentRuntime } from "./agent-runtime/registry"
 import { createAgentRuntimeSupervisor } from "./agent-runtime/supervisor"
 import { codexChatGPT, codexChatGPTMethod, isManagedCodex, type CodexChatGPT, type CodexChatGPTAccount } from "./agent-runtime/codex-chatgpt"
@@ -518,9 +518,10 @@ export async function createHarnesses(
     timeout = 15_000,
     codes = [0],
     environment?: Record<string, string>,
+    cwd?: string,
   ) =>
     new Promise<string>((resolve, reject) => {
-      const child = spawn(command, args, { env: harnessEnvironment(environment), windowsHide: true })
+      const child = spawn(command, args, { cwd, env: harnessEnvironment(environment), windowsHide: true })
       const output = { value: "", error: "" }
       const timer = setTimeout(() => {
         child.kill()
@@ -536,13 +537,25 @@ export async function createHarnesses(
         clearTimeout(timer)
         reject(error)
       })
-      child.on("exit", (code) => {
+      child.on("close", (code) => {
         clearTimeout(timer)
         code !== null && codes.includes(code)
           ? resolve(output.value.trim())
           : reject(new Error(output.error || "Harness diagnostic failed"))
       })
     })
+  const claudeAccount = async (instance: ProviderInstance, cwd: string) => {
+    try {
+      const status = await call(
+        instance.executable, ["auth", "status", "--json"], 15_000, [0, 1], runtimeEnvironment(instance), cwd,
+      )
+      const parsed = object(JSON.parse(status))
+      const method = string(parsed.authMethod)
+      if (parsed.loggedIn === true && method) return { method }
+    } catch {
+      // Unknown account state is never permission to start an SDK session.
+    }
+  }
   const provider = (instance: ProviderInstance): Harness.Provider =>
     providers.get(instance.id) ?? {
       id: instance.id,
@@ -650,6 +663,18 @@ export async function createHarnesses(
       detail: undefined as string | undefined,
     }
     if (driver === "antigravity") {
+      // Current agy can create an ACP session before it has a signed-in account.
+      // The CLI documents the status via its exit code. Discard all identity text.
+      if (antigravityVersionAtLeast(version, "1.5.32")) {
+        const signedIn = await call(resolvedExecutable, ["login", "--status"], 15_000, [0], environment, tmpdir())
+          .then(() => true, () => false)
+        if (!signedIn) {
+          result.authenticated = false
+          result.detail = "Check agy login --status on this host, then sign in through Antigravity."
+          providers.set(instance.id, result)
+          return result
+        }
+      }
       let authPromptUrl: string | undefined
       const connection = wire({
         executable: resolvedExecutable,
@@ -672,6 +697,8 @@ export async function createHarnesses(
           result.authenticated = !authPromptUrl
           if (result.authenticated) {
             result.account = { method: "google" }
+            if (instance.home)
+              result.detail = "Antigravity can share sign-in across apps. Verify the host account with agy login --status."
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
@@ -696,54 +723,25 @@ export async function createHarnesses(
         await connection.close().catch(() => undefined)
       }
       if (result.authenticated && antigravityVersionAtLeast(result.version, ANTIGRAVITY_USAGE_MIN_VERSION)) {
-        const usageRaw = await call(resolvedExecutable, ["usage", "--json"], 15_000, [0], environment).catch(
+        const usageRaw = await call(resolvedExecutable, ["usage", "--json"], 30_000, [0], environment, tmpdir()).catch(
           () => undefined,
         )
         if (usageRaw) result.limits = parseAntigravityUsageLimits(usageRaw)
       }
     }
     if (driver === "claude") {
-      const auth = await call(instance.executable, ["auth", "status", "--json"], 15_000, [0, 1], environment).catch(
-        () => undefined,
-      )
-      if (auth) {
-        const parsed = object(JSON.parse(auth))
-        result.authenticated = parsed.loggedIn === true
-        // An API key in the host environment outranks a subscription login in `claude -p`, so show which one runs.
-        const method = string(parsed.authMethod)
-        if (result.authenticated && method)
-          result.account = {
-            method,
-            ...(string(parsed.subscriptionType) ? { plan: string(parsed.subscriptionType) } : {}),
-          }
-      }
-      // A neutral directory keeps project settings out of the catalog process.
-      const connection = wire({
-        executable: instance.executable,
-        args: ClaudeRuntimeProtocol.catalogArgs,
-        directory: tmpdir(),
-        environment: { ...environment, ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
-        frame: () => {},
-        exit: () => {},
-      })
-      try {
-        result.models = await ClaudeRuntimeProtocol.models(connection).catch((error: unknown) => {
-          result.detail = `Could not load Claude models: ${error instanceof Error ? error.message : String(error)}`
+      result.account = await claudeAccount(instance, tmpdir())
+      result.detail = ClaudeRuntimeProtocol.unavailable(version, result.account?.method)
+      result.authenticated = !result.detail
+      if (!result.detail)
+        result.models = await claudeSdkModels({
+          executable: instance.executable,
+          directory: tmpdir(),
+          environment,
+        }).catch(() => {
+          result.detail = "The Claude Agent SDK could not load its model catalog."
           return undefined
         })
-        if (result.models && result.account?.method === "claude.ai")
-          result.limits = await ClaudeRuntimeProtocol.limits(connection).catch(() => undefined)
-      } finally {
-        await connection.close()
-      }
-      const installed = version.match(/\d+\.\d+\.\d+/)?.[0]
-      if (installed && Bun.semver.order(installed, ClaudeRuntimeProtocol.minimumVersion) < 0)
-        result.detail = [
-          result.detail,
-          `Redcode is tested with Claude Code ${ClaudeRuntimeProtocol.minimumVersion} or later; this host has ${installed}. Run \`claude update\`.`,
-        ]
-          .filter(Boolean)
-          .join(" ")
     }
     if (driver === "codex") {
       const connection = wire({
@@ -987,6 +985,19 @@ export async function createHarnesses(
     if (canonical !== run.directory) throw new Error("Checkout moved; select its current canonical path")
     const managed = run.driver === "codex" && isManagedCodex(run.providerInstanceID)
     const account = managed ? await managedAccount(run.providerInstanceID!) : undefined
+    const instance = account ? managedInstance(account) : providerInstance(run.driver, run.providerInstanceID)
+    // A previous probe may describe a different account or a different checkout.
+    const claude = run.driver === "claude" ? await claudeAccount(instance, canonical) : undefined
+    if (run.driver === "claude") {
+      const version = await call(
+        instance.executable, ["--version"], 15_000, [0], runtimeEnvironment(instance), canonical,
+      ).catch(() => "")
+      const detail = ClaudeRuntimeProtocol.unavailable(version, claude?.method)
+      if (detail) {
+        if (!fromParked) update(run.id, { state: "failed", detail })
+        throw new Error(detail)
+      }
+    }
     const chatGPT = native?.codexChatGPT
     const authorize = account && chatGPT ? () => chatGPT.access(account.profile) : undefined
     const runtime = account && chatGPT
@@ -1018,19 +1029,13 @@ export async function createHarnesses(
       : undefined
     if (run.computerUse && !binding) throw new Error("Computer Use is unavailable on this server")
     const computerUse = binding && bindComputerUse(binding)
-    const instance = account ? managedInstance(account) : providerInstance(run.driver, run.providerInstanceID)
     const launchExecutable =
       run.driver === "antigravity"
         ? await resolveAntigravityExecutable(instance.executable, directory)
         : instance.executable
-    const cliVersion = run.driver === "claude"
-      ? (provider(instance).version ?? await call(launchExecutable, ["--version"], 15_000, [0], runtimeEnvironment(instance)).catch(() => ""))
-          .match(/\d+\.\d+\.\d+/)?.[0]
-      : undefined
-    const sdk = cliVersion !== undefined && Bun.semver.order(cliVersion, ClaudeRuntimeProtocol.minimumVersion) >= 0
     const recordPID = (pid: number) =>
       db.query("UPDATE harness_process SET child_pid=? WHERE run=? AND owner_token=?").run(pid, run.id, ownerToken)
-    const launchAccount = account ? { method: codexChatGPTMethod } : provider(instance).account
+    const launchAccount = account ? { method: codexChatGPTMethod } : claude ?? provider(instance).account
     update(run.id, { host: localHost, account: { ...run.account, label: instance.label, ...launchAccount } })
     const environment: Record<string, string> = runtime?.environment ?? runtimeEnvironment(instance)
     const reusable = adapter.capabilities.multipleThreadsPerRuntime
@@ -1044,7 +1049,7 @@ export async function createHarnesses(
       args: [...adapter.launchArgs(run), ...(runtime?.args ?? instanceSettings(instance).arguments)],
       directory: reusable ? process.cwd() : canonical,
       environment,
-      ...(sdk ? {
+      ...(run.driver === "claude" ? {
         createWire: (input: Parameters<typeof wire>[0]) => claudeSdkWire({
           ...input, run, arguments: instanceSettings(instance).arguments, owned: recordPID,
           tools: () => live.get(run.id)?.tools,
@@ -1496,10 +1501,10 @@ export async function createHarnesses(
       const driver = instance.driver
       if (driver === "acp")
         throw new Error("ACP agents manage authentication through their own CLI or environment variables")
-      // Anthropic requires Claude sign-in to complete through its own flow, so Redcode never relays it.
+      // Account sign-in stays with Claude Code. SDK sessions require a supported billing method.
       if (driver === "claude")
         throw new Error(
-          "Claude sign-in runs in a terminal on this host: run `claude auth login`, then check the installation",
+          "Configure an API key or supported cloud provider for the Claude Agent SDK, then check the installation.",
         )
       const loginID = instance.id
       if (logins.get(loginID)?.state === "pending") return logins.get(loginID)!
@@ -1633,7 +1638,10 @@ export async function createHarnesses(
         })
         try {
           const info = await AntigravityRuntimeProtocol.initialize(connection, app.version)
-          const methodId = info.authMethodIds[0] ?? "oauth-personal"
+          // Use only a method actually advertised by this runtime. Never guess an OAuth flow.
+          if (!info.authMethodIds.includes("oauth-personal"))
+            throw new Error("Sign in directly with agy acp --login, then check the installation.")
+          const methodId = "oauth-personal"
           const authPromise = connection
             .request("authenticate", { methodId }, "antigravity", 300_000)
             .then(() => {

@@ -38,7 +38,7 @@ export function extractAntigravityAuthorizationUrl(line: string): string | undef
   if (!candidate || candidate.length > 16_384) return undefined
   try {
     const url = new URL(candidate)
-    if (url.protocol !== "https:" && url.protocol !== "http:") return undefined
+    if (url.origin !== "https://accounts.google.com" || url.username || url.password) return undefined
     return url.toString()
   } catch {
     return undefined

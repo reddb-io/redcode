@@ -755,6 +755,16 @@ const layer = Layer.effect(
           const credential = yield* credentials.get(connection.id)
           if (!credential) return undefined
           if (credential.value.type !== "oauth") return credential.value
+          // Keep retired connections available for removal. Never refresh or
+          // resolve them as generic API credentials, even for a pinned session.
+          if (credential.integrationID === "anthropic") return undefined
+          if (
+            credential.integrationID === "openai" &&
+            (credential.value.methodID !== "chatgpt-token-sharing" ||
+              typeof credential.value.metadata?.clientID !== "string" ||
+              !credential.value.metadata.clientID.trim())
+          )
+            return undefined
           const refresh = state
             .get()
             .integrations.get(credential.integrationID)

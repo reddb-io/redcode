@@ -28,6 +28,7 @@ export async function stopOwnedProcess(child: ChildProcess) {
 // A Claude Code session that launched Redcode exports these; a harness spawned with them joins that session.
 export const HOST_SESSION_VARIABLES = [
   "CLAUDECODE",
+  "CLAUDE_CODE_OAUTH_TOKEN",
   "CLAUDE_CODE_ENTRYPOINT",
   "CLAUDE_CODE_SESSION_ID",
   "CLAUDE_CODE_HOST_SESSION_ID",
@@ -49,7 +50,7 @@ export const HOST_SESSION_VARIABLES = [
 
 export function harnessEnvironment(environment?: Record<string, string>) {
   return Object.fromEntries(
-    Object.entries({ ...process.env, ...environment }).filter(([name]) => !HOST_SESSION_VARIABLES.includes(name)),
+    Object.entries({ ...process.env, ...environment }).filter(([name]) => !HOST_SESSION_VARIABLES.includes(name.toUpperCase())),
   )
 }
 
@@ -118,18 +119,17 @@ export function wire(input: {
       return
     }
     const frame = result.data
-    const response = frame.type === "control_response" ? object(frame.response) : frame
-    const key = String(response.request_id ?? response.id ?? "")
+    const key = String(frame.id ?? "")
     const item = pending.get(key)
-    if (item && ("result" in frame || "error" in frame || frame.type === "control_response")) {
+    if (item && ("result" in frame || "error" in frame)) {
       clearTimeout(item.timer)
       pending.delete(key)
-      const error = frame.error ?? response.error
-      if (error || response.subtype === "error") {
+      const error = frame.error
+      if (error) {
         const reason = new Error(string(object(error).message) || string(error) || "Harness rejected the request")
         const code = object(error).code
         item.reject(typeof code === "number" ? Object.assign(reason, { code }) : reason)
-      } else item.resolve(object(frame.result ?? response.response))
+      } else item.resolve(object(frame.result))
       return
     }
     input.frame(frame)
@@ -147,13 +147,8 @@ export function wire(input: {
         }, timeoutMs)
         pending.set(id, { resolve, reject, timer })
         try {
-          send(
-            driver === "acp" || driver === "antigravity"
-              ? { jsonrpc: "2.0", id, method, params }
-              : driver === "codex"
-                ? { id, method, params }
-                : { type: "control_request", request_id: id, request: { subtype: method, ...params } },
-          )
+          if (driver === "claude") throw new Error("Claude Code requires the official Agent SDK")
+          send(driver === "codex" ? { id, method, params } : { jsonrpc: "2.0", id, method, params })
         } catch (error) {
           clearTimeout(timer)
           pending.delete(id)

@@ -680,7 +680,7 @@ describe("ChatGPTPlugin", () => {
     }),
   )
 
-  it.effect("keeps the Codex browser and headless methods alongside token sharing", () =>
+  it.effect("registers only public token sharing alongside the API provider", () =>
     Effect.gen(function* () {
       yield* addPlugin()
       yield* addLegacyPlugin()
@@ -689,11 +689,7 @@ describe("ChatGPTPlugin", () => {
         (yield* integrations.get(Integration.ID.make("openai")))?.methods.map(
           (method) => method.type === "oauth" && method.id,
         ),
-      ).toEqual([
-        Integration.MethodID.make("chatgpt-token-sharing"),
-        Integration.MethodID.make("chatgpt-browser"),
-        Integration.MethodID.make("chatgpt-headless"),
-      ])
+      ).toEqual([Integration.MethodID.make("chatgpt-token-sharing")])
     }),
   )
 
@@ -950,7 +946,7 @@ describe("ChatGPTPlugin", () => {
     }),
   )
 
-  it.effect("moves only token-sharing credentials to the new method ID and caches their saved models", () =>
+  it.effect("never converts an old browser login into a new authorization based on metadata", () =>
     Effect.gen(function* () {
       const credentials = yield* Credential.Service
       const kv = yield* KV.Service
@@ -989,14 +985,13 @@ describe("ChatGPTPlugin", () => {
 
       yield* addPlugin(unavailableModels)
       expect((yield* credentials.get(legacy.id))?.value).toMatchObject({ methodID: "chatgpt-browser" })
-      expect((yield* credentials.get(sharing.id))?.value).toMatchObject({
-        methodID: "chatgpt-token-sharing",
-        access: "sharing-token",
-        metadata: { clientID: "oaiapp_issued" },
-      })
-      expect(
-        yield* PluginHost.storage(kv, ChatGPTPlugin.id).get(`models:v2:credential:${sharing.id}:oaiapp_issued`),
-      ).toEqual({ updatedAt: 0, models: snapshot })
+      expect((yield* credentials.get(sharing.id))?.value).toMatchObject({ methodID: "chatgpt-browser" })
+      const integrations = yield* Integration.Service
+      const connection = yield* integrations.connection.active(Integration.ID.make("openai"))
+      expect(connection).toBeDefined()
+      expect(yield* integrations.connection.resolve(connection!)).toBeUndefined()
+      expect(yield* PluginHost.storage(kv, ChatGPTPlugin.id).get(`models:v2:credential:${sharing.id}:oaiapp_issued`))
+        .toBeUndefined()
     }),
   )
 
@@ -1083,27 +1078,9 @@ describe("ChatGPTPlugin", () => {
       expect(provider.settings?.baseURL).toBe("https://api.openai.com/v1")
       expect(provider.headers).not.toHaveProperty("x-openai-chatpass-test")
       expect(direct.baseURL).toBe("https://api.openai.com/v1")
-      expect(direct.headers).toEqual({
-        "session-id": "ses_test",
-        "thread-id": "ses_test",
-        "x-client-request-id": "ses_test",
-      })
+      // Redcode does not imitate a Codex session on the public Responses API.
+      expect(direct.headers).toEqual({})
       expect(direct.hasHttpHooks).toBe(false)
-      const sessions = yield* Session.Service
-      const location = yield* Location.Service
-      const parent = yield* sessions.create({ location: { directory: location.directory } })
-      const child = yield* sessions.create({ parentID: parent.id })
-      expect((yield* request(Provider.ID.openai, "https://api.openai.com/v1", child.id)).headers).toEqual({
-        "session-id": parent.id,
-        "thread-id": child.id,
-        "x-client-request-id": child.id,
-      })
-      const grandchild = yield* sessions.create({ parentID: child.id })
-      expect((yield* request(Provider.ID.openai, "https://api.openai.com/v1", grandchild.id)).headers).toEqual({
-        "session-id": parent.id,
-        "thread-id": grandchild.id,
-        "x-client-request-id": grandchild.id,
-      })
       const eligible = required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.5")))
       expect(eligible.package).toBe("@opencode/ai/providers/openai")
       expect(eligible.headers).not.toHaveProperty("x-openai-chatpass-test")
@@ -1173,7 +1150,7 @@ describe("ChatGPTPlugin", () => {
     }),
   )
 
-  it.live("switches between token-sharing and Codex credentials without mixing their routes", () =>
+  it.live("switches away from token sharing without reviving a saved Codex login", () =>
     Effect.gen(function* () {
       const catalog = yield* Provider.Service
       const credentials = yield* Credential.Service
@@ -1223,12 +1200,12 @@ describe("ChatGPTPlugin", () => {
       yield* credentials.activate(legacy.id)
       const codex = yield* catalog.get(Provider.ID.openai).pipe(
         Effect.repeat({
-          until: (item) => item?.settings?.baseURL === "https://chatgpt.com/backend-api/codex",
+          until: (item) => item?.settings?.baseURL === undefined,
           schedule: Schedule.spaced("10 millis"),
         }),
         Effect.timeout("2 seconds"),
       )
-      expect(codex?.headers?.["chatgpt-account-id"]).toBe("acct_123")
+      expect(codex?.headers?.["chatgpt-account-id"]).toBeUndefined()
 
       yield* credentials.activate(sharing.id)
       const direct = yield* catalog.get(Provider.ID.openai).pipe(

@@ -14,7 +14,6 @@ import { IntegrationConnection } from "../../integration/connection.js"
 import { Model } from "../../model.js"
 import { OauthCallbackPage } from "../../oauth/page.js"
 import { Provider } from "../../provider.js"
-import { SessionStore } from "../../session/store.js"
 import type { PluginInternal } from "../internal.js"
 
 // First-time sign-in registers a user-owned client; OpenAI returns its issued client ID on the callback.
@@ -281,7 +280,6 @@ export const ChatGPTPlugin = define({
   effect: Effect.fn(function* (ctx) {
     const bus = yield* Bus.Service
     const credentials = yield* Credential.Service
-    const sessions = yield* SessionStore.Service
     const http = yield* HttpClient.HttpClient
     const scope = yield* Effect.scope
     const refreshes = new Map<string, Fiber.Fiber<void, CatalogError>>()
@@ -326,35 +324,6 @@ export const ChatGPTPlugin = define({
         signIn(ctx.app, () => Option.getOrUndefined(decodeMetadata(chatgpt?.metadata))?.clientID, ctx.storage, http),
       )
     })
-    yield* Effect.forEach(
-      yield* credentials.list(Integration.ID.make("openai")),
-      (entry) => {
-        const value = entry.value
-        if (value.type !== "oauth" || value.methodID !== Integration.MethodID.make("chatgpt-browser"))
-          return Effect.void
-        const metadata = Option.getOrUndefined(decodeMetadata(value.metadata))
-        if (!metadata) return Effect.void
-        return Effect.gen(function* () {
-          if (metadata.models) {
-            const connection = {
-              type: "credential" as const,
-              id: entry.id,
-              label: entry.label,
-              method: "oauth" as const,
-            }
-            yield* ctx.storage.set(modelCacheKey(connection, metadata.clientID), {
-              updatedAt: 0,
-              models: metadata.models,
-            })
-          }
-          const { models: _, ...rest } = value.metadata ?? {}
-          yield* credentials.update(entry.id, {
-            value: Credential.OAuth.make({ ...value, methodID, metadata: rest }),
-          })
-        })
-      },
-      { discard: true },
-    )
     yield* load()
     yield* ctx.session.hook(
       "retry",
@@ -362,20 +331,6 @@ export const ChatGPTPlugin = define({
         Effect.sync(() => {
           if (!chatgpt || !nonRetryableSharingCodes.some((code) => event.error.response?.body.includes(code))) return
           event.decision = { retry: false }
-        }),
-      { providerID },
-    )
-    yield* ctx.session.hook(
-      "model.request",
-      (evt) =>
-        Effect.gen(function* () {
-          if (!chatgpt) return
-          // Mirror the Codex client's session headers: ChatGPT derives prompt-cache affinity from session-id.
-          // Core already scopes this opaque affinity to provider, credential and
-          // root delegation. Reusing it here avoids cross-account cache affinity.
-          evt.headers["session-id"] = evt.headers["x-session-affinity"] ?? (yield* sessions.cacheRoot(evt.sessionID)) ?? evt.sessionID
-          evt.headers["thread-id"] = evt.sessionID
-          evt.headers["x-client-request-id"] = evt.sessionID
         }),
       { providerID },
     )

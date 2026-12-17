@@ -326,6 +326,9 @@ test("Antigravity negotiates capabilities and keeps the original turn open throu
     const source = path.resolve(import.meta.dir, "fixture/antigravity-process.ts")
     const provider = await service.configure({ driver, executable: await executable(tmp.path, driver, false, source) })
     expect(provider).toMatchObject({ installed: true, authenticated: true })
+    const unsupported = await service.login(driver)
+    expect(unsupported.state).toBe("failed")
+    expect(unsupported.detail).toContain("agy acp --login")
     const run = await service.open({ driver, directory: AbsolutePath.make(tmp.path) })
     expect(run.capabilities).toMatchObject({ steer: true, resume: false })
     expect(Harness.supports(run.capabilities, Harness.Feature.resumeAfterRestart)).toBeFalse()
@@ -339,6 +342,26 @@ test("Antigravity negotiates capabilities and keeps the original turn open throu
     await answer("Blue")
     await until(() => service.read(run.id).run.state === "ready")
     expect(service.read(run.id).requests).toHaveLength(0)
+  } finally {
+    await service.dispose()
+  }
+}, 60_000)
+
+test("Antigravity checks the advertised CLI status before creating a session or loading usage", async () => {
+  await using tmp = await tmpdir("redcode-harness-agy-status-")
+  const service = await createHarnesses(path.join(tmp.path, "state"))
+  try {
+    const source = path.resolve(import.meta.dir, "fixture/antigravity-process.ts")
+    const probe = await service.configure({
+      driver: "antigravity",
+      executable: await executable(tmp.path, "antigravity", false, source),
+      environment: { REDCODE_FIXTURE_VERSION: "1.5.32" },
+    })
+    expect(probe.authenticated).toBeFalse()
+    expect(probe.models).toBeUndefined()
+    expect(probe.limits).toBeUndefined()
+    expect(probe.detail).toContain("agy login --status")
+    expect(JSON.stringify(probe)).not.toContain("fixture account identity")
   } finally {
     await service.dispose()
   }
@@ -1348,7 +1371,7 @@ test("claude: shows a proposed plan and records leaving plan mode once it is app
     await until(() => service.read(run.id).requests.length === 1)
     expect(service.read(run.id).requests[0]).toMatchObject({ kind: "plan", detail: "# Plan\n\n1. Ship it" })
     expect(service.read(run.id).run.permissionMode).toBe("plan")
-    service.answer(run.id, { request: "claude-plan", allow: true, answers: {} })
+    await service.answer(run.id, { request: service.read(run.id).requests[0]!.id, allow: true, answers: {} })
     await until(() => service.read(run.id).run.state === "ready")
     expect(service.read(run.id).run.permissionMode).toBe("default")
   } finally {
@@ -2002,11 +2025,35 @@ test("Claude installation check warns about a CLI older than the tested contract
     process.env.REDCODE_FIXTURE_VERSION = "2.0.1 (Claude Code)"
     const old = await service.configure({ driver: "claude", executable: await executable(tmp.path, "claude") })
     expect(old.detail).toContain("Run `claude update`")
+    await expect(service.open({ driver: "claude", directory: AbsolutePath.make(tmp.path) })).rejects.toThrow("claude update")
     process.env.REDCODE_FIXTURE_VERSION = "9.0.0 (Claude Code)"
     expect((await service.probe("claude")).detail).toBeUndefined()
   } finally {
     if (inherited === undefined) delete process.env.REDCODE_FIXTURE_VERSION
     else process.env.REDCODE_FIXTURE_VERSION = inherited
+    await service.dispose()
+  }
+})
+
+test("Claude checks SDK eligibility again at launch without falling back to subscription access", async () => {
+  await using tmp = await tmpdir("redcode-claude-auth-")
+  const service = await createHarnesses(path.join(tmp.path, "state"))
+  const inherited = process.env.REDCODE_FIXTURE_METHOD
+  try {
+    process.env.REDCODE_FIXTURE_METHOD = "api_key"
+    const ready = await service.configure({ driver: "claude", executable: await executable(tmp.path, "claude") })
+    expect(ready.authenticated).toBeTrue()
+    for (const method of ["claude.ai", "oauth_token", "none", "unknown"]) {
+      process.env.REDCODE_FIXTURE_METHOD = method
+      await expect(service.open({ driver: "claude", directory: AbsolutePath.make(tmp.path) })).rejects.toThrow("API key")
+      const blocked = await service.probe("claude")
+      expect(blocked.authenticated).toBeFalse()
+      expect(blocked.models).toBeUndefined()
+      expect(blocked.limits).toBeUndefined()
+    }
+  } finally {
+    if (inherited === undefined) delete process.env.REDCODE_FIXTURE_METHOD
+    else process.env.REDCODE_FIXTURE_METHOD = inherited
     await service.dispose()
   }
 })
@@ -2071,16 +2118,12 @@ test("provider sign-in keeps Codex completion authoritative and leaves Claude si
       await service.configure({ driver: "claude", executable: await executable(tmp.path, "claude") }),
     ).toMatchObject({
       authenticated: true,
-      account: { method: "claude.ai", plan: "max" },
+      account: { method: "api_key" },
       models: [{ id: "opus", label: "Opus", recommended: false }],
-      limits: [
-        { window: "five_hour", used: 37.5, resetsAt: "2026-11-18T20:00:00Z" },
-        { window: "model", model: "Fable", used: 12, resetsAt: "2026-11-21T00:00:00Z" },
-      ],
     })
     await service.login("codex")
     await until(() => service.loginStatus("codex").state === "complete")
-    await expect(service.login("claude")).rejects.toThrow("claude auth login")
+    await expect(service.login("claude")).rejects.toThrow("Claude Agent SDK")
     await expect(
       service.open({ driver: "codex", directory: AbsolutePath.make(tmp.path), permissionMode: "acceptEdits" }),
     ).rejects.toThrow("codex has no acceptEdits permission mode")

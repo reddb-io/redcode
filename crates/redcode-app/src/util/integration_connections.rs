@@ -72,10 +72,7 @@ pub fn model_auth_route(
     }
     if integration_id == "openai"
         && method_type == Some("oauth")
-        && matches!(
-            method_id,
-            Some("chatgpt-token-sharing" | "chatgpt-browser" | "chatgpt-headless")
-        )
+        && method_id == Some("chatgpt-token-sharing")
     {
         return Some(ModelAuthRoute::ChatGpt);
     }
@@ -223,10 +220,9 @@ mod tests {
             model_auth_route("openai", Some("oauth"), Some("chatgpt-token-sharing")),
             Some(ModelAuthRoute::ChatGpt)
         );
-        assert_eq!(
-            model_auth_route("openai", Some("oauth"), Some("chatgpt-headless")),
-            Some(ModelAuthRoute::ChatGpt)
-        );
+        for retired in ["chatgpt-headless", "chatgpt-browser"] {
+            assert_eq!(model_auth_route("openai", Some("oauth"), Some(retired)), None);
+        }
         assert_eq!(
             model_auth_route("openai", Some("oauth"), Some("other-login")),
             None

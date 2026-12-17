@@ -984,11 +984,21 @@ fn harness(server: &Server, out: &mut Report) {
     }
     for p in list(&v, "providers") {
         let id = value(p, "id");
+        let driver = first(p, &["driver", "id"]);
+        let hint = protocol::official_provider_hint(&driver).unwrap_or(&driver);
+        let detail = match p["detail"].as_str().filter(|s| !s.is_empty()) {
+            Some(note) => format!("{hint} · {}", clean(note).chars().take(160).collect::<String>()),
+            None => hint.to_owned(),
+        };
         let mut e = Entry::new(
             first(p, &["label", "id"]),
-            first(p, &["driver", "id"]),
+            detail,
             if p["installed"] == true {
-                "Installed"
+                match p["authenticated"].as_bool() {
+                    Some(true) => "Authenticated",
+                    Some(false) => "Auth required",
+                    None => "Installed",
+                }
             } else {
                 "Not installed"
             },

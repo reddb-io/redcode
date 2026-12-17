@@ -1879,6 +1879,9 @@ impl RedcodeDesktop {
                                         .role(TextRole::Caption)
                                         .muted(true),
                                 )
+                                .when_some(redcode_client::agents_protocol::official_provider_hint(&driver_str), |col, hint| {
+                                    col.child(Text::new(a, hint).role(TextRole::Caption).muted(true))
+                                })
                                 .when_some(prov.detail.as_deref(), |col, note| {
                                     col.child(
                                         Text::new(a, truncate_chars(&sanitize_text(note), 96))

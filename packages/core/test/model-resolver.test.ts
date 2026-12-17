@@ -883,21 +883,22 @@ describe("ModelResolver", () => {
     }),
   )
 
-  it.effect("applies plugin-projected OpenAI endpoint and headers", () =>
+  it.effect("binds Sign in with ChatGPT to the public Responses endpoint after model overrides", () =>
     Effect.gen(function* () {
       const resolved = yield* ModelResolver.fromCatalogModel(
         model("@opencode/ai/providers/openai", {
-          settings: { baseURL: "https://chatgpt.com/backend-api/codex" },
-          headers: { "chatgpt-account-id": "acct_123" },
+          providerID: Provider.ID.openai,
+          settings: { baseURL: "https://override.example/v1" },
+          headers: {},
           body: {},
         }),
         Credential.OAuth.make({
           type: "oauth",
-          methodID: Integration.MethodID.make("chatgpt-browser"),
+          methodID: Integration.MethodID.make("chatgpt-token-sharing"),
           access: "chatgpt-token",
           refresh: "refresh",
           expires: Date.now() + 60_000,
-          metadata: { accountID: "acct_123" },
+          metadata: { clientID: "oaiapp_test", baseURL: "https://metadata.example/v1" },
         }),
       )
       const request = LLM.request({
@@ -912,20 +913,20 @@ describe("ModelResolver", () => {
       const headers = yield* resolved.route.auth.apply({
         request,
         method: "POST",
-        url: "https://chatgpt.com/backend-api/codex/responses",
+        url: "https://api.openai.com/v1/responses",
         body: "{}",
         headers: Headers.empty,
       })
 
       expect(resolved.route).toMatchObject({
         id: "openai-responses",
-        endpoint: { baseURL: "https://chatgpt.com/backend-api/codex" },
+        endpoint: { baseURL: "https://api.openai.com/v1" },
       })
-      expect(resolved.route.defaults.headers).toMatchObject({ "chatgpt-account-id": "acct_123" })
+      expect(resolved.route.defaults.headers).not.toHaveProperty("chatgpt-account-id")
       expect(headers.authorization).toBe("Bearer chatgpt-token")
       expect(prepared.body).toMatchObject({
-        instructions: "Base instructions.\nProject instructions.",
         input: [
+          { role: "developer", content: "Base instructions.\nProject instructions." },
           { role: "user", content: [{ type: "input_text", text: "Hello" }] },
           { role: "developer", content: "Updated instructions." },
         ],
@@ -933,24 +934,30 @@ describe("ModelResolver", () => {
     }),
   )
 
-  it.effect("does not route native OpenAI-compatible packages to the codex backend", () =>
+  it.effect("rejects retired, missing and misdirected OAuth grants before loading a model", () =>
     Effect.gen(function* () {
-      const resolved = yield* ModelResolver.fromCatalogModel(
-        model("@opencode/ai/providers/openai-compatible", {
-          settings: { baseURL: "https://compatible.example/v1" },
-        }),
-        Credential.OAuth.make({
-          type: "oauth",
-          methodID: Integration.MethodID.make("chatgpt-browser"),
-          access: "chatgpt-token",
-          refresh: "refresh",
-          expires: Date.now() + 60_000,
-          metadata: { accountID: "acct_123" },
-        }),
-      )
-
-      expect(resolved.route.id).toBe("openai-compatible-chat")
-      expect(resolved.route.endpoint.baseURL).toBe("https://compatible.example/v1")
+      for (const [provider, method, clientID] of [
+        ["openai", "chatgpt-browser", "oaiapp_test"],
+        ["openai", "chatgpt-headless", "oaiapp_test"],
+        ["openai", "chatgpt-token-sharing", ""],
+        ["anthropic", "oauth", ""],
+        ["custom", "chatgpt-token-sharing", "oaiapp_test"],
+      ] as const) {
+        const error = yield* ModelResolver.fromCatalogModel(
+          model(provider === "custom" ? "@opencode/ai/providers/openai-compatible" : "@opencode/ai/providers/openai", {
+            providerID: Provider.ID.make(provider),
+          }),
+          Credential.OAuth.make({
+            type: "oauth",
+            methodID: Integration.MethodID.make(method),
+            access: "test-token",
+            refresh: "refresh",
+            expires: Date.now() + 60_000,
+            metadata: { clientID },
+          }),
+        ).pipe(Effect.flip)
+        expect(error).toBeInstanceOf(ModelResolver.ModelConfigurationError)
+      }
     }),
   )
 

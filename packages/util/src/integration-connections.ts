@@ -13,12 +13,7 @@ export function connectMethods<M extends { type: string }>(integration: { method
 
 export function modelAuthRoute(integrationID: string, method?: { type: string; id?: string }) {
   if ((integrationID === "openai" || integrationID === "anthropic") && method?.type === "key") return "api"
-  if (
-    integrationID === "openai" &&
-    method?.type === "oauth" &&
-    (method.id === "chatgpt-token-sharing" || method.id === "chatgpt-browser" || method.id === "chatgpt-headless")
-  )
-    return "chatgpt"
+  if (integrationID === "openai" && method?.type === "oauth" && method.id === "chatgpt-token-sharing") return "chatgpt"
 }
 
 export const modelAuthRouteDescription = {

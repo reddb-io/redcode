@@ -2,82 +2,24 @@ import { type AgentRuntimeAdapter, type AgentRuntimeOpen } from "../adapter"
 import { Harness } from "@opencode/schema/harness"
 import { browserWorkflow } from "@opencode/plugin-browser/guidance"
 import { Schema } from "effect"
-import { object, string, type Frame, type Wire } from "../../harness-wire"
+import { object, string, type Frame } from "../../harness-wire"
 import { type AgentRuntimeEvent, type AgentRuntimeEventInput } from "../events"
 
-const STREAM_ARGS = ["--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json"]
 const REJECTED =
   "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file)."
 
-const ModelList = Schema.Struct({
-  models: Schema.optional(
-    Schema.Array(Schema.Struct({ value: Schema.NonEmptyString, displayName: Schema.optional(Schema.String) })),
-  ),
-})
-
-// Initialize alone lists the models without a model request; hooks and configured MCP servers stay off.
-const catalogArgs = [
-  ...STREAM_ARGS,
-  "--permission-prompt-tool",
-  "stdio",
-  "--strict-mcp-config",
-  "--settings",
-  JSON.stringify({ disableAllHooks: true }),
-]
-
-async function models(wire: Wire) {
-  const catalog = Schema.decodeUnknownSync(ModelList)(await wire.request("initialize", { hooks: {} }, "claude"))
-  // "default" is the agent's own choice, which the model selector already offers.
-  return (catalog.models ?? []).flatMap((model) =>
-    model.value === "default" ? [] : [{ id: model.value, label: model.displayName || model.value, recommended: false }],
-  )
-}
-
-const UsageWindow = Schema.Struct({
-  utilization: Schema.NullOr(Schema.Number),
-  resets_at: Schema.NullOr(Schema.String),
-})
-const Usage = Schema.Struct({
-  rate_limits: Schema.NullOr(
-    Schema.Struct({
-      five_hour: Schema.optional(Schema.NullOr(UsageWindow)),
-      seven_day: Schema.optional(Schema.NullOr(UsageWindow)),
-      seven_day_opus: Schema.optional(Schema.NullOr(UsageWindow)),
-      seven_day_sonnet: Schema.optional(Schema.NullOr(UsageWindow)),
-      model_scoped: Schema.optional(
-        Schema.Array(Schema.Struct({ display_name: Schema.String, ...UsageWindow.fields })),
-      ),
-    }),
-  ),
-})
-const USAGE_WINDOWS = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"] as const
-
-// The CLI marks get_usage experimental and reads the subscription's own usage endpoint; callers treat a
-// failure as "no limits reported".
-async function limits(wire: Wire): Promise<Harness.Provider["limits"]> {
-  const usage = Schema.decodeUnknownSync(Usage)(
-    await wire.request("get_usage", { skip_behaviors: true }, "claude"),
-  ).rate_limits
-  if (!usage) return undefined
-  return [
-    ...USAGE_WINDOWS.flatMap((window) => {
-      const value = usage[window]
-      return value?.utilization != null && value.resets_at
-        ? [{ window, used: value.utilization, resetsAt: value.resets_at }]
-        : []
-    }),
-    ...(usage.model_scoped ?? []).flatMap((value) =>
-      value.utilization !== null && value.resets_at
-        ? [{ window: "model" as const, model: value.display_name, used: value.utilization, resetsAt: value.resets_at }]
-        : [],
-    ),
-  ]
-}
-
-// The oldest Claude Code release the CLI contract test has passed against.
+// Minimum validated by the public Agent SDK contract test.
 const minimumVersion = "2.1.327"
 
-export const ClaudeRuntimeProtocol = { catalogArgs, models, limits, minimumVersion }
+function unavailable(version: string, method?: string) {
+  const installed = version.match(/\d+\.\d+\.\d+/)?.[0]
+  if (!installed || Bun.semver.order(installed, minimumVersion) < 0)
+    return `Claude Code ${minimumVersion} or later is required. Run \`claude update\`.`
+  if (method !== "api_key" && method !== "api_key_helper" && method !== "third_party")
+    return "The Claude Agent SDK requires an API key or supported cloud provider. Use subscriptions directly in Claude Code."
+}
+
+export const ClaudeRuntimeProtocol = { minimumVersion, unavailable }
 
 // Claude Code defers MCP tools behind ToolSearch, so the model learns when to load Redcode's tools from here.
 // Keep each text fixed per capability: Claude Code records the system prompt on a session's first request.
@@ -581,22 +523,7 @@ export const ClaudeAgentRuntime: AgentRuntimeAdapter = {
       },
     })
   },
-  launchArgs: (run) => [
-    ...STREAM_ARGS,
-    "--include-partial-messages",
-    // Readable reasoning summaries instead of the default one-line progress updates.
-    "--thinking-display",
-    "summarized",
-    "--permission-prompt-tool",
-    "stdio",
-    "--permission-mode",
-    run.permissionMode ?? "default",
-    // The CLI accepts bypassPermissions only when skipping checks is explicitly allowed.
-    ...(run.permissionMode === "bypassPermissions" ? ["--allow-dangerously-skip-permissions"] : []),
-    ...(run.effort ? ["--effort", run.effort] : []),
-    ...(run.nativeID ? ["--resume", run.nativeID, ...(run.fork ? ["--fork-session"] : [])] : []),
-    ...(run.model ? ["--model", run.model] : []),
-  ],
+  launchArgs: () => [], // The Agent SDK owns the CLI protocol and command line.
   async open() {
     return {}
   },

@@ -2,6 +2,16 @@
 //! reviewed snapshot, including across refreshes of the same session.
 use serde_json::{Value, json};
 
+/// Connection guidance for built-in harnesses in both native desktops.
+pub fn official_provider_hint(driver: &str) -> Option<&'static str> {
+    match driver {
+        "codex" => Some("Codex app-server · Sign in through Codex or Sign in with ChatGPT"),
+        "claude" => Some("Claude Agent SDK · Use an API key or a supported cloud provider"),
+        "antigravity" => Some("Antigravity ACP · Sign in through the official agy CLI"),
+        _ => None,
+    }
+}
+
 fn name(id: &str) -> bool {
     !id.is_empty()
         && id
@@ -72,6 +82,14 @@ pub fn apply(task: &Value, request: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_desktops_explain_official_provider_access() {
+        assert!(official_provider_hint("codex").unwrap().contains("app-server"));
+        assert!(official_provider_hint("claude").unwrap().contains("API key"));
+        assert!(official_provider_hint("antigravity").unwrap().contains("ACP"));
+        assert_eq!(official_provider_hint("acp"), None);
+    }
 
     #[test]
     fn batch_targets_and_permissions_stay_scoped() {
