@@ -1,5 +1,12 @@
 # @reddb-io/redcode
 
+## 0.94.5
+
+### Patch Changes
+
+- Fix the first Task Planner preview in newly opened directories by waiting for model providers to finish loading. Recover from brief worker disconnects during checkout preparation and result collection without dispatching duplicate tasks.
+- Use public Codex, Claude Agent SDK and Antigravity interfaces across Rune and GPUI. Retire legacy ChatGPT grants without deleting them, require supported Claude SDK billing at launch and show setup guidance in both desktops.
+
 ## 0.94.4
 
 ### Patch Changes
