@@ -20,8 +20,19 @@ pub enum ConnectionInfo {
 pub struct IntegrationInfo {
     pub id: String,
     pub name: String,
+    #[serde(default, deserialize_with = "method_types")]
     pub methods: Vec<String>,
     pub connections: Vec<ConnectionInfo>,
+}
+// The daemon advertises method descriptors. Older snapshots only stored their kinds.
+fn method_types<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    let methods = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(methods
+        .iter()
+        .filter_map(|m| m.get("type").unwrap_or(m).as_str().map(str::to_owned))
+        .collect())
 }
 
 pub fn provider_accounts(integration: Option<&IntegrationInfo>) -> Vec<ProviderAccount> {

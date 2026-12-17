@@ -1,4 +1,4 @@
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { Credential } from "../src/credential"
 import { Integration } from "../src/integration"
@@ -9,6 +9,19 @@ import { PluginTestLayer } from "./plugin/fixture"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(PluginTestLayer)
+
+test("the OpenRouter text probe skips tool-only models and preserves a free check", () => {
+  const tools = { id: "scaledown/toolcall-fast:free" }
+  const paid = { id: "vendor/chat" }
+  const free = { id: "vendor/chat:free" }
+  const route = { id: "openrouter/free" }
+  expect(IntegrationCheck.probeModel("openrouter", [tools, paid, free, route])).toBe(route)
+  expect(IntegrationCheck.probeModel("openrouter", [tools, paid, free])).toBe(free)
+  expect(IntegrationCheck.probeModel("openrouter", [tools, paid])).toBeUndefined()
+  expect(IntegrationCheck.probeModel("openrouter", [paid, free])).toBe(paid)
+  expect(IntegrationCheck.probeModel("other", [tools, free])).toBe(tools)
+})
+
 
 it.effect("reports the actual model-discovery failure when no generation model is available", () =>
   Effect.gen(function* () {

@@ -219,7 +219,7 @@ pub fn cycle_primary_mode(current: &str, agents: &[AgentInfo], reverse: bool) ->
 }
 
 /// Structured review/file/extension comment chip docked in the composer attachments strip.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ComposerCommentChip {
     pub id: String,
     pub origin: String, // "review" | "file" | "browser" | "note"

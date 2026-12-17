@@ -1,4 +1,6 @@
 //! Native Rune adapter for the Redcode desktop rail and session panel.
+#[path = "session_sidebar.rs"]
+pub(crate) mod sessions;
 use super::desktop_navigation::{AGENTS, HELP, HOME, LABELS, SERVER, SETTINGS, SUPPORT_URL};
 use super::navigation_tokens::*;
 use super::sidebar::recent_view::{self, GroupBy};
@@ -197,10 +199,10 @@ pub(super) fn edge(s: &App, p: &Pal) -> El {
         .ml(-TARGET / 2.0)
         .mr(-TARGET / 2.0)
         .mt(chrome().row_h + INSET)
-        .size(TARGET, EDGE)
+        .size(TARGET, TARGET)
         .paint_order(2)
         .center()
-        .radius(RADIUS)
+        .radius(TARGET / 2.0)
         .fill(tone(p, RAISED, p.hover))
         .border(1.0, tone(p, BORDER, p.faint))
         .focus_inset(p)
@@ -230,7 +232,7 @@ pub(super) fn session_header(s: &App, p: &Pal) -> El {
     const MENU: &str = "redcode-session-options";
     let group = recent_view::current(s).group_by;
     let by = |key: &'static str, name: &'static str, mode| {
-        let active = group == mode;
+        let active = !sessions::delegates(s) && group == mode;
         let button = el()
             .key(key)
             .role("button")
@@ -245,6 +247,9 @@ pub(super) fn session_header(s: &App, p: &Pal) -> El {
             .hover(p.hover)
             .press(p.pressed)
             .on_press(move |s: &mut App, tx: &mut Tx| {
+                if sessions::delegates(s) {
+                    sessions::dismiss(s, tx);
+                }
                 recent_view::update(s, |v| v.group_by = mode);
                 tx.instant();
             })
@@ -272,12 +277,7 @@ pub(super) fn session_header(s: &App, p: &Pal) -> El {
                 .h(EDGE)
                 .center_y()
                 .pr(TARGET / 2.0)
-                .child(
-                    text("Sessions")
-                        .font(TextStyle::new(BODY, 600.0))
-                        .color(p.text),
-                )
-                .child(spacer())
+                .child(sessions::field(s, p))
                 .child(
                     action(
                         p,
@@ -312,4 +312,6 @@ pub(super) fn session_header(s: &App, p: &Pal) -> El {
                 .child(by("redcode-by-attention", "By attention", GroupBy::Status))
                 .child(by("redcode-by-project", "By project", GroupBy::Project)),
         )
+        .child(sessions::controls(s, p))
+        .children(sessions::message(s, p))
 }

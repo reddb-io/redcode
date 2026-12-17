@@ -1,0 +1,312 @@
+--- a/apps/desktop/src/shell/view/sidebar/selection/mod.rs
++++ b/apps/desktop/src/shell/view/sidebar/selection/mod.rs
+@@ -1,7 +1,7 @@
+ //! Experimental sidebar multi-select with bulk actions
+ //! (`packages/app/src/shell/titlebar/sidebar-selection.tsx`, `opencode#69476`).
+ //!
+-//! Gated on the server `sidebar_multi_select` UI flag at each listed server's default location.
++//! Redcode also supports explicit selection from the horizontal session header.
+ //! Shift-click selects a range (Cmd/Ctrl+Shift-click adds a range), Cmd/Ctrl-click toggles one
+ //! row, plain click or Escape clears, right-clicking a selected row when 2+ items are selected
+ //! opens the bulk context menu, and `SidebarSelectionBar` sits at the bottom of the sidebar list.
+@@ -12,6 +12,7 @@
+ mod view;
+ 
+ use opencode_kernel::{EscapeLayer, Feature, KernelBuilder, OverlayRegistration, Slot};
++use super::super::navigation::sessions as redcode;
+ use opencode_kit::servers::ServerKey;
+ use rune::{El, PointerPress, Tx};
+ use rustc_hash::FxHashSet;
+@@ -44,6 +45,7 @@
+ 
+     fn register(&self, builder: &mut KernelBuilder<App>) {
+         builder.register_slot(&SIDEBAR_SELECTION);
++        redcode::register(builder);
+         builder.schedule(crate::tick::stage::REACT_SHELL, "sidebar-selection.poll", poll);
+         builder.register_overlay(
+             OverlayRegistration::<App>::new(BULK_DELETE_OVERLAY_ID)
+@@ -53,8 +55,8 @@
+         builder.register_escape_layer(EscapeLayer::<App>::new(
+             "escape.sidebar_selection",
+             crate::overlays::escape_band::FALLBACK,
+-            is_active,
+-            |s, _, tx| clear(s, tx),
++            |s| is_active(s) || redcode::selecting(s) || redcode::delegates(s),
++            |s, _, tx| redcode::dismiss(s, tx),
+         ));
+     }
+ }
+@@ -66,7 +68,9 @@
+             s.nav_surface(),
+             NavSurface::Sections | NavSurface::ConsolidatedSections | NavSurface::Narrow
+         )
+-        && crate::session::meta::flags::any_server_flag(s, "sidebar_multi_select")
++        && !redcode::delegates(s)
++        && (matches!(s.nav_surface(), NavSurface::ConsolidatedList)
++            || crate::session::meta::flags::any_server_flag(s, "sidebar_multi_select"))
+ }
+ 
+ /// Whether `mods` engages sidebar multi-select (`Shift` or `Cmd`/`Ctrl`).
+@@ -141,7 +145,7 @@
+         return false;
+     }
+     let mods = tx.mods();
+-    if !machine::is_modifier(mods) {
++    if !machine::is_modifier(mods) && !redcode::selecting(s) {
+         clear(s, tx);
+         return false;
+     }
+@@ -170,6 +174,17 @@
+     true
+ }
+ 
++pub(crate) fn select_visible(s: &mut App, tx: &mut Tx) {
++    if !enabled(s) { return; }
++    let keys: Vec<_> = model::collect_items(s).into_iter().filter(|row| row.session_id.is_some()).map(|row| row.key).collect();
++    let Some(anchor) = keys.first().cloned() else {return};
++    let mode = s.nav_surface();
++    let store = s.kernel.slots.get_mut(&SIDEBAR_SELECTION);
++    store.last_mode = Some(mode);
++    store.state = SidebarSelectionState::Selected { keys, anchor };
++    tx.instant();
++}
++
+ /// Handles a secondary press (context menu) on selectable row `key`.
+ /// Clears the selection if `key` is not selected; opens the bulk menu and returns `true` when
+ /// `key` is selected and 2+ items are selected.
+@@ -215,4 +230,4 @@
+     let store = s.kernel.slots.get_mut(&SIDEBAR_SELECTION);
+     store.last_mode = Some(mode);
+     store.state.step(SidebarSelectionEvent::Prune { available: &available })
+-}
+\ No newline at end of file
++}
+--- a/apps/desktop/src/shell/view/sidebar/selection/model.rs
++++ b/apps/desktop/src/shell/view/sidebar/selection/model.rs
+@@ -221,7 +221,7 @@
+             let (draft_uids, recent_ids) = super::super::recent::consolidated_entries(s);
+             let active_id = active_root_id(s, &here);
+             push_tab_uids(s, draft_uids, current_tab.as_deref(), &mut push);
+-            push_pinned_area(s, &mut push);
++            if super::super::super::navigation::sessions::query(s).is_empty() { push_pinned_area(s, &mut push); }
+             for id in recent_ids {
+                 let rkey = super::super::state::key(here.as_str(), &id);
+                 let pin_ref = PinRef::new(here.clone(), id.clone());
+@@ -429,4 +429,4 @@
+         hide_items,
+         tabs,
+     }
+-}
+\ No newline at end of file
++}
+--- a/apps/desktop/src/shell/view/sidebar/selection/actions.rs
++++ b/apps/desktop/src/shell/view/sidebar/selection/actions.rs
+@@ -13,6 +13,10 @@
+ use super::{BULK_DELETE_OVERLAY_ID, SIDEBAR_SELECTION, clear, summary};
+ 
+ pub(crate) fn archive_selected(s: &mut App, tx: &mut Tx) {
++    if super::super::super::navigation::top_tabs() {
++        super::super::super::navigation::sessions::ask_archive(s,tx);
++        return;
++    }
+     let targets = summary(s).archivable;
+     if targets.is_empty() {
+         return;
+@@ -105,7 +109,7 @@
+     if info.pin_targets.is_empty() {
+         return;
+     }
+-    clear(s, tx);
++    if !super::super::super::navigation::sessions::selecting(s) { clear(s, tx); }
+     for target in info.pin_targets {
+         let Some(pin) = target.items.into_iter().find_map(|i| i.pin) else {
+             continue;
+--- a/apps/desktop/src/shell/view/sidebar/recent.rs
++++ b/apps/desktop/src/shell/view/sidebar/recent.rs
+@@ -9,6 +9,7 @@
+ //!   Metadata/Empty groups, collapsible group headers with attention/unread dots, and View all ->
+ //!   Sessions).
+ 
++use super::super::navigation::sessions as redcode;
+ use std::collections::HashSet;
+ use std::rc::Rc;
+ 
+@@ -183,11 +184,11 @@
+     let here = crate::servers::runtime::active(s);
+     let view = recent_view::effective(s);
+     let mut out: Vec<String> = drafts.iter().map(|t| t.uid()).collect();
+-    for uid in crate::tabs::pins::visible_uids(s) {
++    if redcode::query(s).is_empty() { for uid in crate::tabs::pins::visible_uids(s) {
+         if !out.contains(&uid) {
+             out.push(uid);
+         }
+-    }
++    } }
+     for g in groups {
+         for ses in shown_rows(s, &view, g) {
+             let uid = crate::tabs::session_uid(here, &ses.id);
+@@ -201,7 +202,7 @@
+ 
+ /// Visible entries for Consolidated List in rendered order: `(draft_uids, recent_session_ids)`.
+ pub(super) fn consolidated_entries(s: &App) -> (Vec<String>, Vec<String>) {
+-    let drafts = draft_tabs(s).into_iter().map(crate::tabs::Tab::uid).collect();
++    let drafts = if redcode::query(s).is_empty() { draft_tabs(s).into_iter().map(crate::tabs::Tab::uid).collect() } else { Vec::new() };
+     let view = recent_view::effective(s);
+     let (groups, _) = consolidated_groups(s);
+     let mut recent = Vec::new();
+@@ -218,7 +219,7 @@
+ 
+ /// Visible session and draft UIDs for Consolidated List (`App::nav_order()`).
+ pub(crate) fn consolidated_list_visible_uids(s: &App) -> Vec<String> {
+-    let drafts = draft_tabs(s);
++    let drafts = if redcode::query(s).is_empty() { draft_tabs(s) } else { Vec::new() };
+     let (groups, _) = consolidated_groups(s);
+     consolidated_uids_from(s, &drafts, &groups)
+ }
+@@ -246,7 +247,17 @@
+         (s.kernel.slots.cell_id(&crate::tabs::pins::PINS), s.kernel.slots.version(&crate::tabs::pins::PINS))
+     });
+     let sessions: &[SessionInfo] = rune::Tracked::untracked(&s.sessions);
+-    let (visible, more) = with_consolidated(
++    let query = redcode::query(s);
++    let (visible, more) = if !query.is_empty() {
++        // Search the loaded catalog before applying the ordinary 7-day and 30-row window.
++        let matches = sessions.iter().filter(|i| {
++            if i.parent.is_some() || i.is_archived() || crate::view::is_automation(&i.title) || preferences::hidden(here, &i.id) { return false; }
++            let project = s.project_for_session(i).map(|v|v.name.as_str()).unwrap_or_default();
++            let label = format!("{} {} {} {}", i.title, i.id.as_str(), project, i.directory.as_str()).to_lowercase();
++            query.split_whitespace().all(|word| label.contains(word))
++        }).collect::<Vec<_>>();
++        (matches, false)
++    } else { with_consolidated(
+         here,
+         stamp,
+         pins,
+@@ -275,7 +286,7 @@
+             }
+             (visible, c.more)
+         },
+-    );
++    ) };
+     let servers: Vec<(String, String)> = crate::servers::registry::visible(s)
+         .into_iter()
+         .map(|e| (e.key().as_str().to_owned(), crate::servers::registry::label(&e.conn)))
+@@ -310,7 +321,7 @@
+ 
+ /// Collapsed group still keeps the currently viewed session visible (`shownRows`).
+ fn shown_rows<'a>(s: &App, view: &recent_view::RecentView, group: &ViewGroup<&'a SessionInfo>) -> Vec<&'a SessionInfo> {
+-    if !view.is_collapsed(&group.key) {
++    if !view.is_collapsed(&group.key) || !redcode::query(s).is_empty() {
+         return group.rows.iter().map(|r| r.item).collect();
+     }
+     group.rows.iter().filter(|r| is_selected_session(s, &r.item.id)).map(|r| r.item).collect()
+@@ -337,11 +348,13 @@
+ /// Consolidated navigation's List view (Drafts + `PinnedArea` + grouped/sorted Recent with
+ /// `RecentViewMenu`).
+ pub(crate) fn recent_consolidated(s: &App, p: &Pal) -> El {
+-    let drafts = draft_tabs(s);
++    if redcode::delegates(s) {return redcode::family_list(s,p);}
++    let filtered = !redcode::query(s).is_empty();
++    let drafts = if filtered {Vec::new()} else {draft_tabs(s)};
+     let view = recent_view::effective(s);
+     let (groups, more) = consolidated_groups(s);
+     let nav_order = consolidated_uids_from(s, &drafts, &groups);
+-    let pinned_el = super::pinned_area::vertical_with_nav(s, p, false, &nav_order);
++    let pinned_el = if filtered { None } else {super::pinned_area::vertical_with_nav(s, p, false, &nav_order)};
+     let has_groups = groups.iter().any(|g| !g.rows.is_empty() || view.empty_groups) || more;
+     let hide_avatars = view.group_by == GroupBy::Project;
+ 
+@@ -357,8 +370,8 @@
+         let mut lines = Vec::new();
+         for g in &groups {
+             let rows = shown_rows(s, &view, g);
+-            let collapsible = view.group_by != GroupBy::None;
+-            let collapsed = view.is_collapsed(&g.key);
++            let collapsible = !filtered && view.group_by != GroupBy::None;
++            let collapsed = !filtered && view.is_collapsed(&g.key);
+             let count = (view.metadata && collapsible).then_some(g.rows.len());
+             let mark = hidden_group_mark(s, &view, g);
+             lines.push(RecentLine::Header {
+@@ -376,6 +389,8 @@
+         }
+         let est = if view.metadata { TWO_LINE_H + ROW_GAP } else { ROW_H + ROW_GAP };
+         list = list.child(virtual_list(p, "sidebar-recent-groups", here, lines, true, hide_avatars, est).pb(10.0));
++    } else if filtered {
++        list = list.child(text("No matching sessions").key("redcode-session-empty").font(UI).color(p.faint).px(6.0).py(8.0));
+     } else if drafts.is_empty() && crate::tabs::pins::state(s).doc.items.is_empty() && !(s.live() && crate::launch::waiting(s)) {
+         list = list.child(text(t!("sidebar.recent.empty")).key("recent-empty").font(UI).color(p.faint).px(6.0).py(8.0));
+     }
+--- a/apps/desktop/src/session/inbox/archive.rs
++++ b/apps/desktop/src/session/inbox/archive.rs
+@@ -16,6 +16,14 @@
+ 
+     /// [`Self::archive_session`], made `by` a person or by ⇧⌘Z redoing an undone archive.
+     pub(crate) fn archive_session_as(&mut self, id: &str, by: crate::undo::By, tx: &mut Tx) {
++        self.commit_archive(id,by,false,tx);
++    }
++
++    pub(crate) fn apply_confirmed_archive(&mut self,id:&str,tx:&mut Tx){
++        self.commit_archive(id,crate::undo::By::Person,true,tx);
++    }
++
++    fn commit_archive(&mut self,id:&str,by:crate::undo::By,confirmed:bool,tx:&mut Tx){
+         let now = *self.now_ms;
+         let here = crate::servers::runtime::active(self).clone();
+         // Only root sessions archive; subagents follow their root.
+@@ -63,7 +71,7 @@
+                 self.hibernate_browser_tabs_for_session(id);
+             }
+         }
+-        let sent = crate::servers::runtime::with_server(self, &here, |s| {
++        let sent = confirmed || crate::servers::runtime::with_server(self, &here, |s| {
+             let sent = s.write(opencode_kit::client::Write::Archive(id.to_owned()));
+             s.archive_move_sent(id, super::moves::Was::Listed { tab: was }, sent, tx);
+             sent
+--- a/apps/desktop/src/shell/view/home.rs
++++ b/apps/desktop/src/shell/view/home.rs
+@@ -196,8 +196,9 @@
+         // Stacks over the Home scroller only, not over the shell's drawer scrim.
+         page = page.child(row().key("home-projects-bar").w_full().px(12.0).pt(12.0).mb(-12.0).child(projects::dropdown_trigger(s, p, s.home_selected())).paint_order(1));
+     }
+-    // The scroller takes what the dropdown and the foot leave; the provider tip floats over its foot (#64885).
+-    page = page.child(col().key("home-body").w_full().grow(1.0).shrink().min_h(0.0).child(scroller).children(tip::tip(s, p)));
++    // Reserve the floating provider prompt for an empty Home. It can cover the activity rows.
++    let tips = if s.sessions.is_empty() { tip::tip(s, p) } else { Vec::new() };
++    page = page.child(col().key("home-body").w_full().grow(1.0).shrink().min_h(0.0).child(scroller).children(tips));
+     if tier == Tier::Medium && !project_scope {
+         // `hidden shrink-0 px-3 py-2 md:block lg:hidden`: a row, Settings and Help at its ends.
+         page = page.child(projects::utility(p, false).key("home-utility-foot").px(12.0).py(8.0));
+--- a/apps/desktop/src/shell/view/home/list.rs
++++ b/apps/desktop/src/shell/view/home/list.rs
+@@ -21,6 +21,7 @@
+ pub(super) struct HomeStatusSnap<'a> {
+     open_tabs: FxHashSet<&'a str>,
+     marks: crate::session::meta::status::MarksSnapshot<'a>,
++    family_attention: Option<&'a HashSet<String>>,
+ }
+ 
+ impl<'a> HomeStatusSnap<'a> {
+@@ -32,7 +33,7 @@
+             .filter(|t| !t.is_draft() && t.server == *active_server && !crate::tabs::strip_motion::closing(s, t))
+             .map(|t| t.id.as_str())
+             .collect();
+-        Self { open_tabs, marks: s.marks_snapshot() }
++        Self { open_tabs, marks: s.marks_snapshot(), family_attention: super::super::navigation::sessions::family_attention(s) }
+     }
+ 
+     pub(super) fn is_open(&self, id: &str) -> bool {
+@@ -40,7 +41,13 @@
+     }
+ 
+     pub(super) fn marks(&self, id: &str) -> crate::session::meta::status::Marks {
+-        self.marks.marks_for_root(id)
++        let mut marks = self.marks.marks_for_root(id);
++        if self.family_attention.is_some_and(|set| set.contains(id)) {
++            marks.attention = true;
++            marks.unread = true;
++            marks.busy = false;
++        }
++        marks
+     }
+ }
+ 

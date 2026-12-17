@@ -15,6 +15,8 @@ const env = {
   ...process.env,
   ...(release ? { CARGO_PROFILE_RELEASE_QUICK_OPT_LEVEL: "s", CARGO_PROFILE_RELEASE_QUICK_STRIP: "symbols" } : {}),
   RUSTUP_TOOLCHAIN: toolchain.toolchain.channel,
+  // Load precompiled built-ins in local runs too. Set this to 0 for disk-only plugin development.
+  OPENCODE_RUNE_EMBED_PLUGINS: process.env.OPENCODE_RUNE_EMBED_PLUGINS ?? "1",
   OPENCODE_RUNE_WINDOW_TITLE: "Redcode",
   OPENCODE_RUNE_VERSION: process.env.REDCODE_VERSION || version,
   OPENCODE_RUNE_BUNDLE_ID: "io.reddb.redcode.rune",
@@ -28,6 +30,9 @@ if (!release)
   args.push(
     "--config",
     'profile.dev-fast.package."*".opt-level=0',
+    // Plugin VMs initialize on the UI thread. Keep their interpreter optimized in dev builds.
+    "--config",
+    "profile.dev-fast.package.psychoscript.opt-level=2",
     "--config",
     "profile.dev-fast.build-override.opt-level=0",
   )

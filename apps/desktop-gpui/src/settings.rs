@@ -848,6 +848,7 @@ impl RedcodeDesktop {
                         "steer" => PromptDelivery::Steer,
                         _ => PromptDelivery::Queue,
                     };
+                    app.persist_prefs();
                     cx.notify();
                 });
             },
@@ -2163,193 +2164,16 @@ impl RedcodeDesktop {
     // ---------- 8. providers ----------
     fn render_set_providers(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let mut root = div()
+        let root = div()
             .flex()
             .flex_col()
             .gap(s.gap_md())
             .child(PageHeading::new(a, "Model Providers").eyebrow("SETTINGS"))
+            .when_some(self.status_banner.clone(), |row, message| row.child(Text::new(a, message).role(TextRole::Caption)))
+            .when(!self.has_saved_provider_accounts(), |root| root.child(self.render_cli_agents(a, cx)))
             .child(self.render_provider_auth_deep(a, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(s.gap_sm())
-                    .child(div().flex_1().min_w_0().child(a.field(
-                        "set-prov-api-key",
-                        &self.provider_key_input,
-                        "API key to connect",
-                    )))
-                    .child(
-                        Button::new(a, "set-prov-ref", "Refresh Providers")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_settings_section_data(
-                                    SettingsSection::Providers,
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    ),
-            )
-            .child(
-                Card::new(a)
-                    .child(Heading::new(a, "Connect OpenAI-Compatible / Custom Provider").level(4))
-                    .child(a.field(
-                        "ext-prov-name",
-                        &self.ext_provider_name_input,
-                        "Provider ID",
-                    ))
-                    .child(a.field(
-                        "ext-prov-url",
-                        &self.ext_provider_url_input,
-                        "Base URL",
-                    ))
-                    .child(a.field(
-                        "ext-prov-key",
-                        &self.ext_provider_key_input,
-                        "API Key",
-                    ))
-                    .child(
-                        Button::new(a, "ext-prov-connect", "+ Connect Custom Provider")
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.connect_external_provider_from_inputs(window, cx);
-                            })),
-                    ),
-            );
-
-        if self.providers.is_empty() {
-            root = root.child(EmptyState::new(
-                a,
-                "set-prov-empty",
-                "Click Refresh Providers to load /api/provider",
-            ));
-        } else {
-            for (idx, prov) in self.providers.iter().enumerate() {
-                let connected = prov.connected.unwrap_or(false)
-                    || prov.status.as_deref() == Some("connected");
-                let pid = prov.id.clone();
-                root = root.child(
-                    Card::new(a).child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(s.gap_sm())
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        Text::new(
-                                            a,
-                                            prov.name.clone().unwrap_or_else(|| prov.id.clone()),
-                                        )
-                                        .role(TextRole::Body)
-                                        .medium(true),
-                                    )
-                                    .child(
-                                        Text::new(a, prov.id.clone())
-                                            .role(TextRole::Code)
-                                            .muted(true),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(
-                                        Badge::new(
-                                            a,
-                                            SharedString::from(format!("prov-st-{idx}")),
-                                            if connected { "Connected" } else { "Available" },
-                                        )
-                                        .tone(if connected {
-                                            Tone::Success
-                                        } else {
-                                            Tone::Neutral
-                                        }),
-                                    )
-                                    .child({
-                                        let pid_conn = pid.clone();
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("prov-conn-{idx}")),
-                                            "Connect Key",
-                                        )
-                                        .variant(ButtonVariant::Secondary)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.connect_provider_key_action(
-                                                pid_conn.clone(),
-                                                window,
-                                                cx,
-                                            );
-                                        }))
-                                    })
-                                    .child({
-                                        let pid_ref = pid.clone();
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("prov-ref-{idx}")),
-                                            "Refresh",
-                                        )
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.provider_maintenance_action(
-                                                pid_ref.clone(),
-                                                "refresh",
-                                                window,
-                                                cx,
-                                            );
-                                        }))
-                                    })
-                                    .child({
-                                        let pid_chk = pid.clone();
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("prov-chk-{idx}")),
-                                            "Check",
-                                        )
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.provider_maintenance_action(
-                                                pid_chk.clone(),
-                                                "check",
-                                                window,
-                                                cx,
-                                            );
-                                        }))
-                                    })
-                                    .when(connected, |row| {
-                                        let pid_rm = pid.clone();
-                                        row.child(icon_button(
-                                            a,
-                                            SharedString::from(format!("prov-rm-{idx}")),
-                                            RcIcon::Trash,
-                                            "Remove provider configuration",
-                                            false,
-                                            false,
-                                            cx.listener(move |app, _, window, cx| {
-                                                app.provider_maintenance_action(
-                                                    pid_rm.clone(),
-                                                    "remove",
-                                                    window,
-                                                    cx,
-                                                );
-                                            }),
-                                        ))
-                                    }),
-                            ),
-                    ),
-                );
-            }
-        }
+            .when(self.has_saved_provider_accounts(), |root| root.child(self.render_cli_agents(a, cx)))
+            .child(self.render_provider_directory(a, cx));
         root.into_any_element()
     }
 
@@ -2379,29 +2203,24 @@ impl RedcodeDesktop {
             )
             .child(self.render_s1s2_models_config(a, cx));
 
-        let model_filter = self
-            .settings_search_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_lowercase();
-        let mut ordered_models: Vec<&redcode_client::ModelInfo> = self
-            .models
-            .iter()
-            .filter(|m| {
-                model_filter.is_empty()
-                    || m.name.to_lowercase().contains(&model_filter)
-                    || m.id.to_lowercase().contains(&model_filter)
-                    || m.provider_id.to_lowercase().contains(&model_filter)
-            })
-            .collect();
-        ordered_models.sort_by_key(|m| u8::from(!self.favorite_models.contains(&m.id)));
-
-        for (idx, m) in ordered_models.into_iter().take(200).enumerate() {
-            let pid = m.provider_id.clone();
-            let mid = m.id.clone();
-            let fav_mid = m.id.clone();
-            let is_fav = self.favorite_models.contains(&m.id);
+        const PAGE:usize=24;
+        let model_filter=self.catalog_search.read(cx).value().trim().to_lowercase();
+        let mut ordered_models: Vec<_>=self.models.iter().filter(|m|crate::model_catalog_ui::matches(m,&model_filter)).collect();
+        ordered_models.sort_by_cached_key(|m| !self.favorite_models.contains(&crate::model_catalog_ui::key(m)));
+        let pages=ordered_models.len().div_ceil(PAGE).max(1);
+        let page=self.model_page_index.min(pages-1);
+        root=root.child(a.field("model-catalog-search",&self.catalog_search,"Search models and providers"))
+            .child(div().flex().flex_wrap().gap(s.gap_sm()).items_center()
+                .child(Button::new(a,"catalog-prev","Previous").size(ControlSize::Sm).disabled(page==0)
+                    .on_click(cx.listener(move|app,_,_,cx|{app.model_page_index=page.saturating_sub(1);cx.notify();})))
+                .child(Text::new(a,format!("{} models · Page {} of {pages}",ordered_models.len(),page+1)).role(TextRole::Caption))
+                .child(Button::new(a,"catalog-next","Next").size(ControlSize::Sm).disabled(page+1>=pages)
+                    .on_click(cx.listener(move|app,_,_,cx|{app.model_page_index=page+1;cx.notify();}))));
+        for (idx,m) in ordered_models.into_iter().enumerate().skip(page*PAGE).take(PAGE) {
+            let pid=m.provider_id.clone();
+            let mid=m.id.clone();
+            let fav_mid=crate::model_catalog_ui::key(m);
+            let is_fav=self.favorite_models.contains(&fav_mid);
             root = root.child(
                 Card::new(a).child(
                     div()
@@ -2521,90 +2340,30 @@ impl RedcodeDesktop {
     // ---------- 10. reporting ----------
     fn render_set_reporting(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let rep_root = self
-            .usage_reporter
-            .as_ref()
-            .map(|v| v.get("data").unwrap_or(v));
-        let enabled = rep_root
-            .and_then(|v| v.get("enabled").and_then(Value::as_bool))
-            .unwrap_or(false);
-        let transport = rep_root
-            .and_then(|v| v.get("transport").and_then(Value::as_str))
-            .unwrap_or("unconfigured")
-            .to_owned();
-        let endpoint = rep_root
-            .and_then(|v| v.get("url").and_then(Value::as_str))
-            .unwrap_or("—")
-            .to_owned();
-        let failed_deliveries: Vec<(String, String)> = rep_root
-            .and_then(|v| {
-                v.get("failedDeliveries")
-                    .or_else(|| v.get("deliveries"))
-                    .and_then(Value::as_array)
-            })
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|item| {
-                        let id = item.get("id").and_then(Value::as_str)?.to_owned();
-                        let err = item
-                            .get("error")
-                            .or_else(|| item.get("status"))
-                            .and_then(Value::as_str)
-                            .unwrap_or("failed")
-                            .to_owned();
-                        Some((id, err))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let pretty = self
-            .usage_reporter
-            .as_ref()
-            .and_then(|v| serde_json::to_string_pretty(v).ok())
-            .unwrap_or_else(|| "Click Refresh to inspect /api/usage-reporter.".into());
-        let mut root = div()
-            .flex()
-            .flex_col()
-            .gap(s.gap_md())
-            .child(
-                PageHeading::new(a, "Usage Reporting & Webhooks")
-                    .eyebrow("SETTINGS")
-                    .action(
-                        Button::new(a, "set-rep-flush", "Flush Now")
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.flush_usage_reporter_action(window, cx);
-                            })),
-                    )
-                    .action(
-                        Button::new(a, "set-rep-ref", "Refresh")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.load_settings_section_data(
-                                    SettingsSection::Reporting,
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    ),
-            )
-            .child(
-                PropertyPanel::new(a)
-                    .title("Reporter Configuration")
-                    .property("Enabled", if enabled { "Yes" } else { "No" })
-                    .property("Transport", transport)
-                    .property("Destination URL", endpoint)
-                    .property("Failed Deliveries", failed_deliveries.len().to_string()),
-            )
+        use crate::reporting::Request;
+        use crate::usage_reporting::{PRIVACY, SAVED};
+        let mut root = div().flex().flex_col().gap(s.gap_md()).child(
+            PageHeading::new(a,"Usage reporting")
+                .eyebrow("SETTINGS")
+                .action(Button::new(a,"set-rep-ref","Refresh")
+                    .variant(ButtonVariant::Secondary).size(ControlSize::Sm)
+                    .disabled(self.reporting_busy)
+                    .on_click(cx.listener(|app,_,window,cx|app.report_action(Request::Load,window,cx)))),
+        );
+        if let Some(msg)=self.reporting_message {
+            root=root.child(Text::new(a,msg).role(TextRole::Body));
+        }
+        if self.reporting_busy{
+            return root.child(Text::new(a,"Updating usage reporting…").muted(true)).into_any_element();
+        }
+        let Some(snapshot)=self.usage_reporter.as_ref() else{return root.into_any_element()};
+        root=root.child(Text::new(a,snapshot.summary()).medium(true))
             .child(
                 Card::new(a)
-                    .child(Heading::new(a, "Configure Usage Reporter").level(4))
+                    .child(Heading::new(a, "Delivery settings").level(4))
                     .child(
-                        SettingsRow::new(a, "Enable Reporting")
-                            .description("Stream anonymized or full usage events to your endpoint.")
+                        SettingsRow::new(a, "Enable reporting")
+                            .description(PRIVACY)
                             .control(
                                 Switch::new(
                                     a,
@@ -2654,10 +2413,11 @@ impl RedcodeDesktop {
                             }),
                     )
                     .child(a.field("set-rep-url", &self.usage_url_input, "Destination URL"))
-                    .child(a.field("set-rep-queue", &self.usage_queue_input, "Queue / Table"))
-                    .child(a.field("set-rep-secret", &self.usage_secret_input, "Secret / Token"))
+                    .when(self.usage_transport=="reddb", |card|card.child(a.field("set-rep-queue", &self.usage_queue_input, "Queue name")))
+                    .child(a.field("set-rep-secret", &self.usage_secret_input, if self.usage_transport=="reddb" {"Access token"} else {"Signing secret"}))
+                    .when(snapshot.configured,|card|card.child(Text::new(a,SAVED).muted(true)))
                     .child(
-                        Button::new(a, "set-rep-save", "Save Configuration")
+                        Button::new(a, "set-rep-save", "Save")
                             .variant(ButtonVariant::Primary)
                             .size(ControlSize::Sm)
                             .on_click(cx.listener(|app, _, window, cx| {
@@ -2666,78 +2426,29 @@ impl RedcodeDesktop {
                     ),
             );
 
-        if !failed_deliveries.is_empty() {
-            root = root.child(Eyebrow::new(a, "Failed Deliveries"));
-            for (idx, (did, err)) in failed_deliveries.into_iter().take(12).enumerate() {
-                let id_orig = did.clone();
-                let id_cur = did.clone();
-                root = root.child(
-                    Card::new(a).child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(s.gap_sm())
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(Text::new(a, did).role(TextRole::Code).medium(true))
-                                    .child(Text::new(a, err).role(TextRole::Caption).muted(true)),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("rep-retry-orig-{idx}")),
-                                            "Retry",
-                                        )
-                                        .variant(ButtonVariant::Secondary)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.retry_usage_delivery_action(
-                                                id_orig.clone(),
-                                                false,
-                                                window,
-                                                cx,
-                                            );
-                                        })),
-                                    )
-                                    .child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("rep-retry-cur-{idx}")),
-                                            "Retry Current",
-                                        )
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.retry_usage_delivery_action(
-                                                id_cur.clone(),
-                                                true,
-                                                window,
-                                                cx,
-                                            );
-                                        })),
-                                    ),
-                            ),
-                    ),
-                );
-            }
+        root=root.child(Button::new(a,"set-rep-flush","Send pending reports")
+            .variant(ButtonVariant::Secondary).size(ControlSize::Sm).disabled(!snapshot.enabled)
+            .on_click(cx.listener(|app,_,w,cx|app.report_action(Request::Flush,w,cx))));
+        if !snapshot.deliveries.is_empty(){
+            root=root.child(Eyebrow::new(a,"Recent deliveries"));
         }
-
-        root.child(CodeBlock::new(
-            a,
-            "set-rep-json",
-            pretty.chars().take(4000).collect::<String>(),
-        ))
-        .into_any_element()
+        for (i,delivery) in snapshot.deliveries.iter().enumerate(){
+            let mut line=div().flex().flex_wrap().items_center().gap(s.gap_md())
+                .child(div().flex_1().min_w_0().flex().flex_col()
+                    .child(Text::new(a,delivery.id.clone()).role(TextRole::Code).medium(true))
+                    .child(Text::new(a,delivery.detail.clone()).role(TextRole::Caption).muted(true)));
+            if delivery.retryable(){
+                for (current,label) in [(false,"Retry original"),(true,"Retry current")] {
+                    let id=delivery.id.clone();
+                    line=line.child(Button::new(a,SharedString::from(format!("rep-retry-{current}-{i}")),label)
+                        .size(ControlSize::Sm).variant(ButtonVariant::Secondary)
+                        .disabled(current&&!snapshot.enabled)
+                        .on_click(cx.listener(move|app,_,w,cx|app.report_action(Request::Retry(id.clone(),current),w,cx))));
+                }
+            }
+            root=root.child(Card::new(a).child(line));
+        }
+        root.into_any_element()
     }
 
     // ---------- 11. agent-tools & saved permissions & vault credentials ----------

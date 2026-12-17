@@ -10,6 +10,21 @@ import { Provider } from "./provider.js"
 import { RemoteCheck } from "./remote-check.js"
 import { normalizeRouterEndpoint, redRouterEndpoint } from "./intelligence/red-router-endpoint.js"
 
+// Some routing models advertise text output but only accept a non-empty tools array.
+// Never turn a free connection check into a paid request when skipping one of them.
+export function probeModel<T extends { id: string }>(provider: string, candidates: T[]) {
+  const first = candidates[0]
+  if (provider !== "openrouter" || !first) return first
+  const toolOnly = (id: string) => /^scaledown\/toolcall(?:[-:]|$)/i.test(id)
+  if (!toolOnly(first.id)) return first
+  const chat = candidates.filter((m) => !toolOnly(m.id))
+  return (
+    chat.find((m) => m.id === "openrouter/free") ??
+    chat.find((m) => m.id.endsWith(":free")) ??
+    (first.id.endsWith(":free") ? undefined : chat[0])
+  )
+}
+
 export const check = Effect.fn("IntegrationCheck.check")(function* (integrationID: Integration.ID) {
   const requests: ConnectionCheck.Request[] = []
   const result = yield* Effect.gen(function* () {
@@ -81,8 +96,11 @@ export const check = Effect.fn("IntegrationCheck.check")(function* (integrationI
     )
     const ids = new Set(available.map((provider) => provider.id))
     const models = yield* Model.Service
-    const model = (yield* models.available()).find(
-      (model) => ids.has(model.providerID) && model.capabilities.output.includes("text"),
+    const model = probeModel(
+      integrationID,
+      (yield* models.available()).filter(
+        (model) => ids.has(model.providerID) && model.capabilities.output.includes("text"),
+      ),
     )
     if (!model) {
       const catalog = available.find((provider) => provider.catalog?.message)?.catalog

@@ -21,7 +21,7 @@ const gpui =
   path.resolve(archive, "desktop-native", mac ? "Redcode GPUI.app/Contents/MacOS" : "", "redcode-desktop" + suffix)
 const exe = archive
   ? path.resolve(archive, "desktop-rune", mac ? "Redcode.app/Contents/MacOS" : "", "redcode-rune" + suffix)
-  : path.join(target, "release", process.platform === "win32" ? "redcode-rune.exe" : "redcode-rune")
+  : process.env.REDCODE_TEST_RUNE_EXE || path.join(target, "release", windows ? "redcode-rune.exe" : "redcode-rune")
 await mkdir(target, { recursive: true })
 const home = await mkdtemp(path.join(target, "rune-smoke-"))
 const cwd = path.join(home, "workspace")
@@ -175,6 +175,13 @@ try {
     await Bun.write(path.join(target, "rune-smoke.png"), Bun.file(snap))
     if (!content.includes(title)) throw new Error("Session title missing from the Rune view")
     if (cold && (!busy || !unavailable)) throw new Error("Startup faults were not exercised")
+    if (windows && cold) {
+      const { elements }: { elements: { path: string; rect: number[] }[] } = JSON.parse(content)
+      for (const key of ["redcode-session-filter", "redcode-select", "redcode-subagents"]) {
+        const found = elements.some((e) => e.path.endsWith("/" + key) && e.rect[2] > 0 && e.rect[3] > 0)
+        if (!found) throw new Error("Missing session control on a fresh Windows profile: " + key)
+      }
+    }
     if (cold) console.log("Rune recovered from a delayed health check and an unavailable project index.")
     console.log("Rune rendered the Redcode session in target/rune-smoke.png")
     if (workbench) {

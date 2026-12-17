@@ -410,6 +410,7 @@ fn decision(p: &Pal, d: &Decision, sending: bool) -> El {
             ][i];
             if d.operation.trigger().is_some()
                 || d.operation.editor.is_some()
+                || d.operation.path.starts_with("/api/harness/")
                 || d.operation.is_plan()
             {
                 block = block.child(detail(p, *name).key(format!("agents-label-{i}")));

@@ -39,6 +39,7 @@ pub(super) struct Write {
     form: Form,
     pub question: Option<Arc<forms::Question>>,
     pub editor: Option<Arc<tools::Recipe>>,
+    original_id: Option<String>,
 }
 #[derive(Clone, Copy)]
 enum Form {
@@ -52,6 +53,9 @@ enum Form {
     Batch,
     Plan,
     Recipe,
+    AgentConfig,
+    AgentRun,
+    AgentPrompt,
 }
 fn nonce() -> String {
     format!(
@@ -73,6 +77,7 @@ impl Write {
             form: Form::None,
             question: None,
             editor: None,
+            original_id: None,
         }
     }
     fn recipe(label: &'static str, draft: tools::Recipe) -> Self {
@@ -96,6 +101,9 @@ impl Write {
             )
         }
     }
+    pub(super) fn cancel_login(path: &str) -> Self {
+        Self::remove("Cancel sign-in", path, Value::Null)
+    }
     fn remove(label: &'static str, path: impl Into<String>, payload: Value) -> Self {
         Self {
             method: "DELETE",
@@ -111,6 +119,9 @@ impl Write {
             return &tools::FIELDS;
         }
         match self.form {
+            Form::AgentConfig => &protocol::CLI_FIELDS,
+            Form::AgentRun => &["Workspace directory on server", "Model override (optional)"],
+            Form::AgentPrompt => &["Prompt"],
             Form::Message => &["Instruction"],
             Form::Schedule(trigger) => trigger.fields(),
             Form::Worktree => &["Worktree name"],
@@ -139,6 +150,28 @@ impl Write {
         matches!(self.form, Form::Plan)
     }
     pub(super) fn inputs(&self) -> Vec<TextEdit> {
+        if let Some(body) = &self.payload {
+            match self.form {
+                Form::AgentConfig => {
+                    let args = body
+                        .get("arguments")
+                        .map(Value::to_string)
+                        .unwrap_or_else(|| "[]".into());
+                    return [
+                        value(body, "id"),
+                        value(body, "label"),
+                        value(body, "executable"),
+                        value(body, "home"),
+                        &args,
+                    ]
+                    .into_iter()
+                    .map(TextEdit::new)
+                    .collect();
+                }
+                Form::AgentRun => return [value(body,"directory"),""].into_iter().map(TextEdit::new).collect(),
+                _=>{}
+            }
+        }
         if self.is_plan()
             && let Some(body) = &self.payload
         {
@@ -201,12 +234,30 @@ impl Write {
         self.standard(args).map_err(str::to_owned)
     }
     fn standard(&self, args: &[&str]) -> Result<Self, &'static str> {
-        if args.len() != self.fields().len() || args.iter().any(|a| a.is_empty()) {
+        if args.len() != self.fields().len()
+            || (!matches!(self.form, Form::AgentConfig | Form::AgentRun)
+                && args.iter().any(|a| a.is_empty()))
+        {
             return Err("Fill in every field before confirming.");
         }
         let mut out = self.clone();
         if let Some(body) = out.payload.as_mut() {
             match self.form {
+                Form::AgentConfig => {
+                    *body = protocol::cli_config(value(body, "driver"), args)?;
+                }
+                Form::AgentRun => {
+                    if args[0].is_empty() {
+                        return Err("Choose a workspace on the server.");
+                    }
+                    *body = protocol::cli_run(
+                        value(body, "driver"),
+                        value(body, "providerInstanceID"),
+                        args[0],
+                        args[1],
+                    );
+                }
+                Form::AgentPrompt => *body=json!({"id":nonce(),"text":args[0],"delivery":"queue"}),
                 Form::Register => {
                     if !valid_id(args[0]) || args[0].contains('.') {
                         return Err(
@@ -249,6 +300,21 @@ impl Write {
         Ok(out)
     }
     pub(super) fn send(&self, server: &Server) -> Option<Value> {
+        if matches!(self.form, Form::AgentConfig) {
+            let id = value(self.payload.as_ref()?, "id");
+            let original = self.original_id.as_deref().unwrap_or_default();
+            if original != id {
+                let snapshot = server
+                    .get_within("/api/harness", Duration::from_secs(6))
+                    .ok()?;
+                if list(&snapshot, "providers")
+                    .iter()
+                    .any(|p| value(p, "id") == id)
+                {
+                    return None;
+                }
+            }
+        }
         if self.method == "GET" {
             let bytes = server.get_bytes(&self.path).ok()?;
             let file =
@@ -295,6 +361,15 @@ pub(super) fn outcome(response: &Value) -> String {
         return format!("Saved to {path}");
     }
     let v = response.get("data").unwrap_or(response);
+    if v.get("installed").is_some() {
+        let status = protocol::cli_status(v);
+        let detail = clean(value(v, "detail"));
+        return if detail.is_empty() {
+            status.into()
+        } else {
+            format!("{status} · {detail}")
+        };
+    }
     let fields = [
         "id",
         "state",
@@ -459,7 +534,7 @@ pub(super) fn read(
         View::Tasks => tasks(server, &mut out, scope),
         View::Automations => automations(server, &mut out, scope),
         View::Inbox => inbox(server, &mut out),
-        View::Harness => harness(server, &mut out),
+        View::Harness => harness(server, &mut out, scope),
         View::Usage if limits => provider_limits(server, &mut out),
         View::Usage => usage(server, &mut out, days),
         View::ProjectEnvironments => recipes(server, &mut out, scope),
@@ -927,7 +1002,7 @@ fn inbox(server: &Server, out: &mut Report) {
     out.empty = "No pending requests.";
 }
 
-fn harness(server: &Server, out: &mut Report) {
+fn harness(server: &Server, out: &mut Report, scope: Option<&Scope>) {
     out.tool("Command center", Action::Command);
     out.tool("Live activity", Action::Activity);
     out.tool("Queue for agents", Action::Queue);
@@ -935,6 +1010,14 @@ fn harness(server: &Server, out: &mut Report) {
     let v = out.get(server, "Harness", "/api/harness");
     out.card("Runs", list(&v, "runs").len());
     out.card("Providers", list(&v, "providers").len());
+    out.write(
+        Write::post(
+            "Add ACP agent",
+            "/api/harness/config",
+            json!({"driver":"acp","id":format!("acp-{}",nonce()),"label":"Custom ACP"}),
+        )
+        .form(Form::AgentConfig),
+    );
     let statuses: HashMap<_, _> = list(&v, "activity")
         .iter()
         .map(|a| (value(a, "runID"), a))
@@ -964,6 +1047,10 @@ fn harness(server: &Server, out: &mut Report) {
         e.session(value(a, "parentSessionID"));
         let path = format!("/api/harness/runs/{id}");
         if !matches!(status, "closed" | "completed") {
+            e.write(
+                Write::post("Send prompt", format!("{path}/prompt"), json!({}))
+                    .form(Form::AgentPrompt),
+            );
             if matches!(status, "running" | "working") || a["working"] == true {
                 e.write(Write::post(
                     "Interrupt",
@@ -1004,6 +1091,31 @@ fn harness(server: &Server, out: &mut Report) {
             },
         );
         if valid_id(id) {
+            e.write(Write::post("Start agent","/api/harness/runs",json!({
+                "driver":driver, "providerInstanceID":id,"directory":scope.map(|s|s.dir.as_str()).unwrap_or_default()
+            })).form(Form::AgentRun));
+            if !id.starts_with("codex-chatgpt-") {
+                let mut config = Write::post("Configure", "/api/harness/config", json!({
+                    "id":id,"driver":driver,"label":first(p,&["label","id"]),
+                    "executable":value(p,"executable"),"home":value(p,"home"),"arguments":list(p,"arguments")
+                })).form(Form::AgentConfig);
+                config.original_id = Some(id.into());
+                e.write(config);
+                if matches!(driver.as_str(), "codex" | "antigravity") && p["installed"] == true {
+                    e.write(Write::post(
+                        "Sign in",
+                        format!("/api/harness/{id}/login"),
+                        Value::Null,
+                    ));
+                }
+                if p["installed"] != true && driver != "acp" && id == format!("{driver}-default") {
+                    e.write(Write::post(
+                        "Install",
+                        format!("/api/harness/{driver}/install"),
+                        Value::Null,
+                    ));
+                }
+            }
             e.write(Write::post(
                 "Check provider",
                 format!("/api/harness/{id}/probe"),

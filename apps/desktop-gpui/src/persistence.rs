@@ -50,6 +50,8 @@ pub struct SavedTabs {
     pub selected: Option<String>,
     pub pins: Vec<String>,
     pub drafts: BTreeMap<String, String>,
+    pub contexts: BTreeMap<String, crate::app::rich_context::SavedContext>,
+    pub new_draft: Option<(Option<String>, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,6 +71,7 @@ pub struct DesktopPrefs {
     pub auto_approve: bool,
     pub show_system_notices: bool,
     pub send_on_enter: bool,
+    pub follow_up_queue: bool,
     pub notifications_enabled: bool,
     pub sound_enabled: bool,
     pub voice_enabled: bool,
@@ -94,6 +97,8 @@ pub struct DesktopPrefs {
     pub window_height: Option<f32>,
     #[serde(default)]
     pub session_drafts: BTreeMap<String, String>,
+    pub contexts: BTreeMap<String, crate::app::rich_context::SavedContext>,
+    pub new_draft: Option<(Option<String>, String)>,
     pub tab_scope: Option<String>,
     pub parked_tabs: BTreeMap<String, SavedTabs>,
     #[serde(default = "default_conversation_width")]
@@ -125,6 +130,7 @@ impl Default for DesktopPrefs {
             auto_approve: false,
             show_system_notices: false,
             send_on_enter: true,
+            follow_up_queue: false,
             notifications_enabled: true,
             sound_enabled: false,
             voice_enabled: false,
@@ -141,6 +147,8 @@ impl Default for DesktopPrefs {
             window_width: None,
             window_height: None,
             session_drafts: BTreeMap::new(),
+            contexts: BTreeMap::new(),
+            new_draft: None,
             tab_scope: None,
             parked_tabs: BTreeMap::new(),
             conversation_width: default_conversation_width(),
@@ -260,10 +268,8 @@ mod tests {
 
     #[tokio::test]
     async fn round_trips_desktop_preferences_on_disk() {
-        let dir = std::env::temp_dir().join(format!(
-            "redcode-gpui-prefs-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("redcode-gpui-prefs-test-{}", std::process::id()));
         let file = dir.join("desktop-gpui.json");
         let _ = tokio::fs::remove_dir_all(&dir).await;
 
@@ -285,7 +291,9 @@ mod tests {
         );
         prefs.auto_spawn_daemon = false;
 
-        save_prefs_to_async(&file, &prefs).await.expect("save prefs");
+        save_prefs_to_async(&file, &prefs)
+            .await
+            .expect("save prefs");
         let loaded = load_prefs_from_async(&file).await;
         assert_eq!(loaded, prefs);
         assert_eq!(loaded.parsed_scheme(), Scheme::Light);

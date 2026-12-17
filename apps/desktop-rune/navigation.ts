@@ -7,6 +7,7 @@ const assets = path.join(root, "vendor/design-system-gpui/rust/reddb-io-design-s
 const shared = path.join(root, "apps/shared")
 const sources = [
   path.join(import.meta.dir, "navigation.rs"),
+  path.join(import.meta.dir, "session_sidebar.rs"),
   path.join(shared, "desktop_navigation.rs"),
   ...["home", "server", "activity", "settings", "help"].map((name) =>
     path.join(shared, "navigation-icons", name + ".svg"),
@@ -16,7 +17,11 @@ const sources = [
   ),
 ]
 
-export const navigationSources = [path.join(import.meta.dir, "navigation.ts"), ...sources]
+export const navigationSources = [
+  path.join(import.meta.dir, "navigation.ts"),
+  path.join(assets, "tokens.json"),
+  ...sources,
+]
 
 export function installNavigation(dir: string) {
   const view = path.join(dir, "apps/desktop/src/shell/view")
@@ -62,4 +67,16 @@ export function installNavigation(dir: string) {
     constants.push(`pub const ${role.toUpperCase()}: [&str; 2] = ${JSON.stringify(pair)};`)
   }
   writeFileSync(path.join(view, "navigation_tokens.rs"), constants.join("\n") + "\n")
+  const chips = path.join(dir, "crates/session-view/src/composer/attachments/redcode_tokens.rs")
+  writeFileSync(
+    chips,
+    [
+      ["RADIUS", tokens.type.radius],
+      ["GAP", s.gap_md],
+      ["INSET", s.inset_sm],
+      ["SMALL", s.gap_sm],
+    ]
+      .map(([key, value]) => `pub const ${key}: f32 = ${Number(value).toFixed(1)};`)
+      .join("\n") + "\n",
+  )
 }

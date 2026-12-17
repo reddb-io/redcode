@@ -209,9 +209,18 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
   credential?: Credential.Value,
   dependencies?: Dependencies,
 ) {
-  const resolved = prepareRuntimeModel(model, credential)
   const configuration = credential?.type === "key" ? credential.configuration : undefined
   const sharing = credential?.type === "oauth" && credential.methodID === "chatgpt-token-sharing"
+  // The first-party catalog may still refer to the AI SDK or the explicit
+  // Responses module. Keep a registered grant on the native public route.
+  const native = "@opencode/ai/providers/openai"
+  const resolved = prepareRuntimeModel(
+    sharing && model.providerID === Provider.ID.openai &&
+      (model.package === "@ai-sdk/openai" || model.package === "@opencode/ai/providers/openai/responses")
+      ? { ...model, package: native }
+      : model,
+    credential,
+  )
   if (
     credential?.type === "oauth" &&
     (sharing ||
@@ -223,7 +232,7 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
     if (
       !sharing ||
       model.providerID !== Provider.ID.openai ||
-      model.package !== "@opencode/ai/providers/openai" ||
+      resolved.package !== native ||
       typeof credential.metadata?.clientID !== "string" ||
       !credential.metadata.clientID.trim()
     )

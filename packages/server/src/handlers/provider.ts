@@ -1,3 +1,4 @@
+import { Plugin } from "@opencode/core/plugin"
 import { Provider } from "@opencode/core/provider"
 import { ProviderRemove } from "@opencode/core/provider-removal"
 import { InvalidRequestError, ProviderNotFoundError } from "@opencode/protocol/errors"
@@ -12,6 +13,7 @@ export const ProviderHandler = HttpApiBuilder.group(Api, "server.provider", (han
       .handle(
         "provider.refresh",
         Effect.fn(function* (ctx) {
+          yield* Plugin.awaitActivation
           const providers = yield* Provider.Service
           return yield* response(
             providers
@@ -23,6 +25,7 @@ export const ProviderHandler = HttpApiBuilder.group(Api, "server.provider", (han
       .handle(
         "provider.list",
         Effect.fn(function* () {
+          yield* Plugin.awaitActivation
           const providers = yield* Provider.Service
           return yield* response(providers.available())
         }),
@@ -30,6 +33,7 @@ export const ProviderHandler = HttpApiBuilder.group(Api, "server.provider", (han
       .handle(
         "provider.get",
         Effect.fn(function* (ctx) {
+          yield* Plugin.awaitActivation
           const providers = yield* Provider.Service
           const provider = yield* providers.get(ctx.params.providerID)
           if (!provider)

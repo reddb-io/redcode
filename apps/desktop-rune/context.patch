@@ -1,0 +1,468 @@
+--- a/features/inbox/src/queue/edit.rs
++++ b/features/inbox/src/queue/edit.rs
+@@ -1,7 +1,8 @@
+ //! Editing a queued prompt in the composer, as Desktop's queue does (`queue.ts:70-121, 430-479`,
+ //! `composer/model.ts:540-560`, `editor/interaction.ts:535-540`, `editor/editor.tsx:358-362`).
+ 
+-use opencode_kit::client::rewrite::{edited_admission, is_composer_file, queued_text};
++use opencode_kit::client::rewrite::{edited_admission, is_composer_file};
++use super::turn_context;
+ use opencode_kit::client::{PathAttachment, Prompt, message_id};
+ use opencode_kit::model::{self, Attachment, Delivery, PromptComment};
+ use opencode_runtime::ContextFile;
+@@ -28,7 +29,7 @@
+ impl Draft {
+     /// Nothing to send: no words, files or paths.
+     pub fn is_empty(&self) -> bool {
+-        self.entry.text.trim().is_empty() && self.files.is_empty() && self.paths.is_empty()
++        self.entry.text.trim().is_empty() && self.files.is_empty() && self.paths.is_empty() && self.context.is_empty() && self.quotes.is_empty()
+     }
+ }
+ 
+@@ -46,6 +47,10 @@
+ /// A failed edit's words join the draft an open edit stashed (`mergePrompt`).
+ pub(super) fn merge(into: &mut Draft, prompt: Draft) {
+     into.entry.text = merged_text(&into.entry.text, &prompt.entry.text);
++    let offset = into.entry.text.len().saturating_sub(prompt.entry.text.len());
++    into.entry.pills.extend(prompt.entry.pills.into_iter().map(|(r,k)| (r.start + offset..r.end + offset, k)));
++    into.context.extend(prompt.context);
++    into.quotes.extend(prompt.quotes);
+     into.caret = into.entry.text.len();
+     into.files.extend(prompt.files);
+     into.paths.extend(prompt.paths);
+@@ -98,9 +103,19 @@
+         return false;
+     }
+     let Some(item) = host.inboxes().get(session).and_then(|i| i.queued().find(|i| i.id == id)).cloned() else { return false };
+-    let loaded = match model::inbox_payload(id) {
++    let loaded = recover(id, item.text, item.files);
++    let event = Event::EditStart { id: id.to_owned(), reverted: host.has_staged_revert(session), draft: composer_draft(host), loaded };
++    super::step_queue(host, session, event);
++    host.queue_ops().get(session).and_then(|q| q.editing()) == Some(id)
++}
++
++pub(super) fn recover(id: &str, fallback: String, fallback_files: Vec<Attachment>) -> Draft {
++    match model::inbox_payload(id) {
+         Some(payload) => {
+-            let text = queued_text(&payload);
++            let text = turn_context::display(&payload).to_owned();
++            let comments = &payload["metadata"]["comments"];
++            let quotes = model::user_comments(id).to_vec();
++            let mut context = Vec::new();
+             let mut files: Vec<model::Attachment> = Vec::new();
+             let mut pills: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+             let mut by_key: std::collections::HashMap<(String, String, String), String> = std::collections::HashMap::new();
+@@ -147,19 +162,33 @@
+                     }
+                 }
+             }
++            for (key, kind, field) in [("agents","agent","name"),("skills","skill","id")] {
++                for row in payload[key].as_array().into_iter().flatten() {
++                    if let (Some(r), Some(name)) = (turn_context::range(&text, &row["mention"]), row[field].as_str()) {
++                        pills.push((r, format!("{kind}:{name}")));
++                    }
++                }
++            }
++            for f in payload["files"].as_array().into_iter().flatten() {
++                if turn_context::comment_file(f, comments) { continue; }
++                let Some((path,start,end)) = turn_context::file_source(f).and_then(turn_context::local_range) else { continue };
++                if let Some(r) = turn_context::range(&text, &f["mention"]) {
++                    pills.push((r, format!("file:{path}")));
++                } else if !paths.iter().any(|p|p.path==path) {
++                    context.push(ContextFile { path, start, end });
++                }
++            }
+             pills.sort_by_key(|(r, _)| r.start);
+-            Draft { caret: text.len(), entry: Entry { text, pills }, files, paths, ..Default::default() }
++            Draft { caret: text.len(), entry: Entry { text, pills }, files, paths, context, quotes, ..Default::default() }
+         }
+         None => {
+             let files = model::user_files(id);
+-            let files = if files.is_empty() { item.files.clone() } else { files.to_vec() };
++            let files = if files.is_empty() { fallback_files } else { files.to_vec() };
+             let paths = opencode_kit::mention::user_path_attachments(id).to_vec();
+-            Draft { caret: item.text.len(), entry: Entry { text: item.text.clone(), pills: Vec::new() }, files, paths, ..Default::default() }
+-        }
+-    };
+-    let event = Event::EditStart { id: id.to_owned(), reverted: host.has_staged_revert(session), draft: composer_draft(host), loaded };
+-    super::step_queue(host, session, event);
+-    host.queue_ops().get(session).and_then(|q| q.editing()) == Some(id)
++            Draft { caret: fallback.len(), entry: Entry { text: fallback, pills: Vec::new() }, files, paths,
++                    quotes: model::user_comments(id).to_vec(), ..Default::default() }
++        }
++    }
+ }
+ 
+ /// Mod+Up: the first queued prompt goes into the composer.
+@@ -197,7 +226,8 @@
+     }
+     let inline = opencode_kit::prompt::attachment_inputs_with_mentions(host.composer_files(), &wire.attachment_mentions);
+     let prompt = Prompt {
+-        text: opencode_kit::prompt::path_lines(&wire.text, &refs),
++        text: opencode_kit::quote::model_text(&opencode_kit::prompt::path_lines(&wire.text, &refs), &host.composer_quotes()),
++        comments: host.composer_quotes(),
+         files: wire.files.into_iter().chain(inline).collect(),
+         agents: wire.agents,
+         skills: wire.skills,
+@@ -392,6 +422,12 @@
+         Effect::Restore(r) => {
+             host.set_parked_draft(session, restored_draft(r.stash, r.edited, r.keep));
+         }
++        Effect::Append(prompt) if shown => {
++            let mut current = composer_draft(host);
++            merge(&mut current, *prompt);
++            put_draft(host, current, true);
++        }
++        Effect::Append(prompt) => host.append_parked(session, *prompt),
+         Effect::Merge { text, files, paths } if shown => {
+             let merged = merged_text(&host.composer().text, &text);
+             let caret = merged.len();
+@@ -410,4 +446,4 @@
+         other => return Some(other),
+     }
+     None
+-}
+\ No newline at end of file
++}
+--- a/features/inbox/src/queue/mod.rs
++++ b/features/inbox/src/queue/mod.rs
+@@ -16,6 +16,7 @@
+ 
+ pub mod delivery;
+ pub mod drag;
++mod turn_context;
+ pub mod edit;
+ pub mod machine;
+ pub mod restore;
+@@ -166,6 +167,9 @@
+     fn set_parked_draft(&mut self, session: &str, draft: machine::Draft) {
+         let _ = (session, draft);
+     }
++    fn append_parked(&mut self, session: &str, draft: machine::Draft) {
++        self.merge_parked_draft(session, draft.entry.text, draft.files, draft.paths)
++    }
+     /// Merges text and attachments into the saved/parked draft of a non-shown `session`.
+     fn merge_parked_draft(&mut self, session: &str, text: String, files: Vec<Attachment>, paths: Vec<PathAttachment>) {
+         let _ = (session, text, files, paths);
+@@ -413,7 +417,7 @@
+             ),
+             Effect::Reverted => host.toast_say(opencode_i18n::t!("session.queue.reverted").into(), String::new()),
+             Effect::UndoShell => host.toast_say(opencode_i18n::t!("session.queue.undoShell").into(), String::new()),
+-            Effect::Load(_) | Effect::Park(_) | Effect::Resume(_) | Effect::Restore(_) | Effect::Merge { .. } => {}
++            Effect::Append(_) | Effect::Load(_) | Effect::Park(_) | Effect::Resume(_) | Effect::Restore(_) | Effect::Merge { .. } => {}
+         }
+     }
+     let now_busy = host.queue_ops().get(session).is_some_and(machine::Queue::busy);
+--- a/features/inbox/src/queue/machine/mod.rs
++++ b/features/inbox/src/queue/machine/mod.rs
+@@ -240,7 +240,7 @@
+                 if let Some(d) = self.doubt.take_if(|d| !ids.contains(&d.id))
+                     && !delivered
+                 {
+-                    effects.push(Effect::Merge { text: d.text, files: d.files, paths: Vec::new() });
++                    effects.push(Effect::Append(d.draft));
+                 }
+                 effects
+             }
+@@ -274,7 +274,8 @@
+                     return Effects::none();
+                 }
+                 if shell { return Effects::one(Effect::UndoShell); }
+-                self.enqueue(Operation::Undo { id, text, files }, base_rows, now)
++                let draft = Box::new(super::edit::recover(&id, text, files));
++                self.enqueue(Operation::Undo { id, draft }, base_rows, now)
+             }
+             Event::Moved { attempt, moved } => {
+                 match self.current_mut(attempt) {
+@@ -482,8 +483,8 @@
+         let moved = active.operation.moved().to_vec();
+         self.moved.extend(moved.iter().cloned());
+         let mut effects = self.advance(&moved, base_rows, now);
+-        if let Operation::Undo { text, files, .. } = active.operation {
+-            effects.push(Effect::Merge { text, files, paths: Vec::new() });
++        if let Operation::Undo { draft, .. } = active.operation {
++            effects.push(Effect::Append(draft));
+         }
+         effects
+     }
+@@ -500,15 +501,15 @@
+         effects.push(Effect::Failed(why));
+         let returned = match active.operation {
+             Operation::Edit(e) if !e.admitted => Some(e.prompt),
+-            Operation::Undo { id, text, files } => {
+-                self.doubt = Some(Undone { id, text, files, expiry: now + UNDO_DOUBT_SECS });
++            Operation::Undo { id, draft } => {
++                self.doubt = Some(Undone { id, draft, expiry: now + UNDO_DOUBT_SECS });
+                 None
+             }
+             _ => None,
+         };
+         match (returned, &mut self.state) {
+             (Some(prompt), State::EditingWhileMutating { edit, .. }) => merge(&mut edit.stash, prompt),
+-            (Some(prompt), _) => effects.push(Effect::Merge { text: prompt.entry.text, files: prompt.files, paths: prompt.paths }),
++            (Some(prompt), _) => effects.push(Effect::Append(Box::new(prompt))),
+             (None, _) => {}
+         }
+         effects.extend(self.advance(&[], base_rows, now));
+@@ -554,4 +555,4 @@
+         rows.insert(at, first);
+     }
+     Operation::Reorder { kind: ReorderKind::First { id, after }, rows, moved: Vec::new() }
+-}
+\ No newline at end of file
++}
+--- a/features/inbox/src/queue/machine/types.rs
++++ b/features/inbox/src/queue/machine/types.rs
+@@ -70,7 +70,7 @@
+     /// A queued prompt goes.
+     Remove { id: String },
+     /// A queued prompt comes back to the composer, after what's typed there.
+-    Undo { id: String, text: String, files: Vec<Attachment> },
++    Undo { id: String, draft: Box<Draft> },
+     /// A pending steer moves to the queue (its menu's Move to queue).
+     Requeue { id: String },
+     /// A pending steer goes (its menu's Delete).
+@@ -215,8 +215,7 @@
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct Undone {
+     pub id: String,
+-    pub(super) text: String,
+-    pub(super) files: Vec<Attachment>,
++    pub(super) draft: Box<Draft>,
+     pub(super) expiry: f64,
+ }
+ 
+@@ -270,6 +269,7 @@
+     /// The composer gets its earlier draft back; with `keep`, what was typed into the edit of
+     /// that prompt joins it (`edited` when the session was parked).
+     Restore(Box<RestoreEdit>),
++    Append(Box<Draft>),
+     /// Words join what the composer holds: an undone prompt's, or a failed edit's.
+     Merge { text: String, files: Vec<Attachment>, paths: Vec<PathAttachment> },
+     /// Restores an admitted optimistic pose strictly before advancing to the next pending operation.
+@@ -289,4 +289,4 @@
+     pub(super) fn restore(edit: Edit, focus: bool, keep: Option<Draft>) -> Self {
+         Self::Restore(Box::new(RestoreEdit { stash: edit.stash, edited: edit.draft, focus, keep }))
+     }
+-}
+\ No newline at end of file
++}
+--- a/apps/desktop/src/session/inbox/queue/mod.rs
++++ b/apps/desktop/src/session/inbox/queue/mod.rs
+@@ -361,6 +361,23 @@
+         }
+     }
+ 
++    fn append_parked(&mut self, session: &str, draft: machine::Draft) {
++        let Some(key) = crate::restore::draft_key(&Route::here(session.into())) else { return };
++        let r = self.kernel.slots.get_mut(&crate::restore::RESTORE);
++        let current = r.draft_text_owned(&key).unwrap_or_default();
++        let merged = machine::merged_text(&current, &draft.entry.text);
++        let offset = merged.len().saturating_sub(draft.entry.text.len());
++        let caret = merged.len();
++        r.set_draft_text(key.clone(), merged);
++        let parked = r.parked.entry(key).or_default();
++        parked.caret = Some(caret);
++        parked.pills.extend(draft.entry.pills.into_iter().map(|(r,k)| (r.start + offset..r.end + offset, k)));
++        parked.files.extend(draft.files.into_iter().map(crate::restore::ParkedFile::loaded));
++        parked.paths.extend(draft.paths);
++        parked.quotes.extend(draft.quotes);
++        parked.context.extend(draft.context);
++    }
++
+     fn merge_parked_draft(&mut self, session: &str, text: String, files: Vec<Attachment>, paths: Vec<PathAttachment>) {
+         if let Some(key) = crate::restore::draft_key(&Route::here(session.into())) {
+             let r = self.kernel.slots.get_mut(&crate::restore::RESTORE);
+@@ -374,7 +391,19 @@
+     }
+ 
+     fn edit_wire(&self) -> EditWire {
+-        let wire = self.mention_wire();
++        let mut wire = self.mention_wire();
++        // Mirror prompt submission without consuming context before the rewrite is confirmed.
++        let directory = self.composer_directory();
++        let quotes = self.kernel.slots.get(&crate::quote::QUOTE).quotes();
++        let commented = quotes.iter().filter_map(|c| c.file()).map(|f| {
++            let (start, end) = f.lines.unwrap_or_default();
++            crate::mentions::context_input(&directory, &f.path, start, end)
++        });
++        let selections = self.composer_ext.attach.context.iter().map(|f|
++            crate::mentions::context_input(&directory, &f.path, f.start, f.end));
++        for file in commented.chain(selections) {
++            if !wire.files.iter().any(|present| present.uri == file.uri) { wire.files.push(file); }
++        }
+         EditWire {
+             text: wire.text,
+             display: wire.display,
+@@ -775,5 +804,3 @@
+             });
+     }
+ }
+-
+-
+--- a/crates/opencode-kit/src/client/rewrite.rs
++++ b/crates/opencode-kit/src/client/rewrite.rs
+@@ -369,7 +369,7 @@
+ 
+ /// The text the queue shows and an edit loads (`queuedPromptText`).
+ pub fn queued_text(payload: &Value) -> String {
+-    match payload["metadata"]["displayText"].as_str().filter(|t| !t.is_empty()) {
++    match payload["metadata"]["displayText"].as_str() {
+         Some(t) => t.to_owned(),
+         None => payload["text"].as_str().unwrap_or_default().to_owned(),
+     }
+@@ -386,11 +386,13 @@
+ pub fn edited_admission(_session: &str, payload: &Value, prompt: &Prompt) -> Value {
+     let request = prompt.body();
+     let text = prompt.display_text.clone().unwrap_or_else(|| prompt.text.clone());
+-    let display = queued_text(payload);
+-    let original = payload["text"].as_str().unwrap_or_default();
+-    let notes = if !display.is_empty() && original.starts_with(&display) { &original[display.len()..] } else { "" };
+     let mention = |m: &Value| -> Option<Value> {
+         let t = m["text"].as_str()?;
++        // The editor supplies UTF-16 offsets for each occurrence. Preserve valid offsets
++        // before falling back to a text search for legacy payloads.
++        if let (Some(start),Some(end))=(m["start"].as_u64(),m["end"].as_u64())
++            && let (Some(a),Some(b))=(crate::mention::utf16_to_byte(&text,start as usize),crate::mention::utf16_to_byte(&text,end as usize))
++            && text.get(a..b)==Some(t) {return Some(m.clone());}
+         let at = text.find(t)?;
+         let start = text[..at].encode_utf16().count();
+         Some(json!({ "text": t, "start": start, "end": start + t.encode_utf16().count() }))
+@@ -423,28 +425,26 @@
+     let typed = listed(&request, "files");
+     let files: Vec<Value> = listed(payload, "files")
+         .iter()
+-        .filter(|f| !is_composer_file(f) && mentioned(f) && !typed.iter().any(|t| t["uri"] == stored_uri(f).as_str()))
++        // Local references and review selections have visible, removable cards now.
++        // Only keep unrepresented sources such as legacy remote URIs here.
++        .filter(|f| !is_composer_file(f) && !stored_uri(f).starts_with("file:///") && mentioned(f) && !typed.iter().any(|t| t["uri"] == stored_uri(f).as_str()))
+         .map(|f| file_input(f, mention(&f["mention"])))
+         .chain(typed.iter().map(|f| {
+-            let mut v = json!({ "uri": f["uri"] });
+-            if !f["name"].is_null() {
+-                v["name"] = f["name"].clone();
+-            }
+-            if !f["mention"].is_null() {
+-                v["mention"] = f["mention"].clone();
++            let mut v = file_input(f, f.get("mention").cloned());
++            if let Some(old)=listed(payload,"files").iter().find(|old|f["uri"]==stored_uri(old).as_str() && old["description"].is_string()){
++                v["description"]=old["description"].clone();
+             }
+             v
+         }))
+         .collect();
+     let mut metadata = payload["metadata"].as_object().cloned().unwrap_or_else(Map::new);
+-    // Presentation metadata reads only with a comments list; when the editor showed the notes as
+-    // text, the edit owns them and the comments go.
+-    metadata.insert("comments".into(), if notes.is_empty() { json!([]) } else { payload["metadata"]["comments"].clone() });
++    // Keep unrelated metadata and rebuild the presentation from the edited cards.
++    metadata.insert("comments".into(), prompt.comments.iter().map(|c| c.json()).collect());
+     metadata.insert("displayText".into(), text.clone().into());
+     metadata.insert("attachments".into(), prompt.attachments.iter().map(crate::prompt::PathAttachment::json).collect());
+     // `sessionID` is passed in the URL path only (`packages/protocol/src/groups/session.ts`).
+     json!({
+-        "text": format!("{}{notes}", request["text"].as_str().unwrap_or_default()),
++        "text": request["text"],
+         "files": files,
+         "agents": agents,
+         "skills": skills,
+--- a/features/mentions/src/wire.rs
++++ b/features/mentions/src/wire.rs
+@@ -25,7 +25,11 @@
+ /// `file://<path>?start=<a>&end=<b>`.
+ pub fn context_input(directory: &str, path: &str, start: u32, end: u32) -> FileInput {
+     FileInput {
+-        uri: format!("file://{}?start={start}&end={end}", encode_path(&absolute(directory, path))),
++        uri: if start == 0 && end == 0 {
++            format!("file://{}", encode_path(&absolute(directory, path)))
++        } else {
++            format!("file://{}?start={start}&end={end}", encode_path(&absolute(directory, path)))
++        },
+         name: filename(path).to_owned(),
+         mime: Some("text/plain".into()),
+         ..Default::default()
+--- a/crates/session-view/src/composer/attachments/chips.rs
++++ b/crates/session-view/src/composer/attachments/chips.rs
+@@ -8,6 +8,8 @@
+ use crate::images::{Fetched, Strip, identity, opens};
+ use crate::palette::Pal;
+ use crate::user_parts::{CARD_SUBTITLE, CARD_TITLE};
++#[path = "redcode_tokens.rs"]
++mod scale;
+ 
+ /// Image and loading footprint (OpenCode 26f2522e60, `packages/app/src/composer/editor/editor.tsx`).
+ const THUMB: (f32, f32) = (78.0, 52.0);
+@@ -38,10 +40,10 @@
+     // fade in place for 180 ms under Reduce Motion and overlap the row that takes their place.
+     let mut r = row()
+         .key("attachments-strip")
+-        .px(8.0)
+-        .pt(8.0)
+-        .pb(4.0)
+-        .gap(8.0)
++        .px(scale::INSET)
++        .pt(scale::INSET)
++        .pb(scale::SMALL)
++        .gap(scale::GAP)
+         .child_exit(Transition::none())
+         .children(quotes);
+     for f in files {
+@@ -51,9 +53,9 @@
+         let store = s.media_store();
+         let (w, body) = match store.image_sized(f, 160.0).filter(|img| img.error().is_none()) {
+             Some(img) => {
+-                let mut thumb = el().key("attachment-thumb").size(THUMB.0, THUMB.1).radius(6.0).fill(p.layer2).pixels_fit(img.pixels(), SurfaceFit::Fill);
++                let mut thumb = el().key("attachment-thumb").label(format!("Preview {}", f.name)).help(f.name.clone()).size(THUMB.0, THUMB.1).radius(scale::RADIUS).fill(p.layer2).pixels_fit(img.pixels(), SurfaceFit::Fit);
+                 if !active {
+-                    thumb = thumb.child(el().key("thumb-ring").absolute(0.0, 0.0).size(THUMB.0, THUMB.1).radius(6.0).box_shadow(Pal::ring_in(p.border)));
++                    thumb = thumb.child(el().key("thumb-ring").absolute(0.0, 0.0).size(THUMB.0, THUMB.1).radius(scale::RADIUS).box_shadow(Pal::ring_in(p.border)));
+                 }
+                 let inner = if alt_held {
+                     with_alt_mention::<S>(thumb, true, &att_key)
+@@ -169,7 +171,7 @@
+ fn thumb_flight(att_epoch: u64, id: &str) -> El {
+     el().key("thumb-flight")
+         .size(THUMB.0, THUMB.1)
+-        .radius(6.0)
++        .radius(scale::RADIUS)
+         .matched(format!("composer-att-{att_epoch}-{id}"))
+         .matched_motion(opencode_ui::roll::SLIDE)
+ }
+@@ -196,7 +198,7 @@
+     let mut chip = el()
+         .key(key)
+         .self_start()
+-        .radius(6.0)
++        .radius(scale::RADIUS)
+         .opacity(if dimmed { 0.55 } else { 1.0 })
+         .opacity_motion(chip_fade)
+         .hover_group_focus()
+@@ -213,7 +215,7 @@
+ 
+ /// Also positions the queue label over a single arriving card, even in a narrow row.
+ pub(crate) fn card_slot() -> El {
+-    col().w(160.0).padding(8.0).gap(6.0).radius(6.0)
++    col().w(160.0).padding(8.0).gap(scale::GAP).radius(scale::RADIUS)
+ }
+ 
+ pub(crate) fn card_ink(p: &Pal, title: &str, subtitle: El, opacity: Option<&rune::Tween<f32>>) -> El {
+--- a/crates/session-view/src/timeline/attachments.rs
++++ b/crates/session-view/src/timeline/attachments.rs
+@@ -84,7 +84,7 @@
+     Some(row().w_full().justify_end().child(items))
+ }
+ 
+-/// An image: its picture cropped to fill, with a 0.5 hairline over it, opening the viewer.
++/// An image: its full picture fitted inside the frame, with a 0.5 hairline over it, opening the viewer.
+ /// Still loading it holds the same space; failed, the photo glyph in it, and a press
+ /// asks again (`attachment-media-machine.ts`, `message-file.ts`).
+ fn thumb<S: TimelineHost>(s: &S, p: &Pal, message: &str, files: &std::sync::Arc<[Attachment]>, i: usize) -> El {
+@@ -97,7 +97,7 @@
+     let tile = el().key(key.clone()).label(f.name.clone()).size(w, h).radius(6.0).fill(p.layer2);
+     let inner = match image {
+         Some(img) => {
+-            let thumb = tile.pixels_fit(img.pixels(), SurfaceFit::Fill).child(ring);
++            let thumb = tile.label(format!("Preview {}", f.name)).pixels_fit(img.pixels(), SurfaceFit::Fit).child(ring);
+             let held = el().key(format!("{key}-held")).size(w, h);
+             opens(s, thumb, held, Strip::new(format!("user-attachments:{message}"), files.clone(), i), img, Some(message))
+         }

@@ -59,7 +59,9 @@ export async function withDesktopFixture(
   })
   try {
     const file = path.join(home, ".red/code/state/service.json")
-    const until = Date.now() + 90000
+    const startMs = Number(process.env.REDCODE_TEST_STARTUP_TIMEOUT_MS || 90000)
+    if (!Number.isSafeInteger(startMs) || startMs <= 0) throw new Error("Invalid service startup timeout")
+    const until = Date.now() + startMs
     while (service.exitCode === null && Date.now() < until) {
       const info = await Bun.file(file)
         .json()
@@ -163,7 +165,11 @@ export async function withDesktopFixture(
       await run({ cli, rune, gpui, id, cwd, home, client, api, authorization, url: info.url })
       return
     }
-    throw new Error("Service did not start")
+    throw new Error(
+      service.exitCode === null
+        ? "Service did not start within " + startMs + " ms"
+        : "Service exited with code " + service.exitCode,
+    )
   } finally {
     if (service.exitCode === null) service.kill()
     await service.exited
@@ -172,8 +178,8 @@ export async function withDesktopFixture(
         await rm(home, { recursive: true, force: true })
         break
       } catch (err) {
-        if (i >= 8) throw err
-        await Bun.sleep(i * 150)
+        if (i >= 28 || !["EBUSY", "ENOTEMPTY", "EPERM"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err
+        await Bun.sleep(Math.min(i * 150, 1200))
       }
     }
   }

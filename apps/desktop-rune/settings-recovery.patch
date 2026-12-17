@@ -1,0 +1,349 @@
+--- a/features/settings/src/pages/extensions.rs
++++ b/features/settings/src/pages/extensions.rs
+@@ -155,9 +155,10 @@
+     }
+ }
+ 
+-fn select_tab(s: &mut dyn SettingsHost, tab: ExtensionsTab, tx: &mut Tx) {
++pub(crate) fn select_tab(s: &mut dyn SettingsHost, tab: ExtensionsTab, tx: &mut Tx) {
+     tx.instant();
+     s.settings_pages_mut().tab = tab;
++    if tab == ExtensionsTab::Tools { super::agent_tools::load(s); } else { s.settings_pages_mut().tools.clear(); }
+ }
+ 
+ fn retry_sources(s: &mut dyn SettingsHost, _tx: &mut Tx) {
+@@ -174,7 +175,7 @@
+ 
+ #[inline(never)]
+ fn extensions_page_frame(p: &Pal, switcher: Option<El>, tabs_el: El, link: El, content: Vec<El>, extra: Option<El>) -> El {
+-    let heading = row().w_full().min_h(24.0).gap(8.0).center_y().wrap()
++    let heading = row().w_full().min_h(24.0).gap(8.0).center_y().flex_wrap()
+         .child(text(t!("settings.extensions.availableAll")).font(LINE).color(p.text).grow(1.0).shrink().min_w(0.0))
+         .child(link);
+     let body = col().key("settings-extensions").w_full()
+@@ -190,6 +191,7 @@
+         ExtensionsTab::Mcps => (manage(p), mcps::<H>(s, p)),
+         ExtensionsTab::Plugins => (plugins_header_actions::<H>(s, p), plugins_body::<H>(s, p)),
+         ExtensionsTab::Skills => (skills_link::<H>(p, LINE), skills_body::<H>(s, p)),
++        ExtensionsTab::Tools => (row(), super::agent_tools::view::<H>(s, p)),
+     };
+     let extra = (tab == ExtensionsTab::Plugins).then(|| s.plugin_extensions_section(p)).flatten();
+     extensions_page_frame(p, super::servers::switcher(s, p), tabs::<H>(p, tab), link, content, extra)
+@@ -209,7 +211,7 @@
+ 
+ #[inline(never)]
+ fn tabs_bar(pills: Vec<El>) -> El {
+-    row().key("settings-extensions-tabs").role("tablist").focus_group().w_full().max_w(280.0).gap(6.0).pb(8.0).children(pills)
++    row().key("settings-extensions-tabs").role("tablist").focus_group().w_full().flex_wrap().gap(6.0).pb(8.0).children(pills)
+ }
+ 
+ /// Pill tabs (`tabs-v2` pill in `.settings-subtabs`).
+@@ -218,6 +220,7 @@
+         (ExtensionsTab::Mcps, "mcps", t!("settings.extensions.tab.mcps")),
+         (ExtensionsTab::Plugins, "plugins", t!("settings.extensions.tab.plugins")),
+         (ExtensionsTab::Skills, "skills", t!("settings.extensions.tab.skills")),
++        (ExtensionsTab::Tools, "tools", "Tools"),
+     ]
+     .into_iter()
+     .map(|(tab, id, label)| tab_pill_face(p, id, label, tab == on).on_press(move |s: &mut H, tx: &mut Tx| select_tab(s, tab, tx)))
+--- a/features/settings/src/shell.rs
++++ b/features/settings/src/shell.rs
+@@ -24,7 +24,7 @@
+ /// `RootSettings`'s groups: client preferences, server pages, plugin pages and about.
+ pub fn groups(s: &dyn SettingsHost) -> Vec<Vec<Page>> {
+     let client = vec![Page::General, Page::Appearance, Page::Notifications, Page::Shortcuts];
+-    let mut server = vec![Page::Providers, Page::Models];
++    let mut server = vec![Page::Providers, Page::Models, Page::Reporting];
+     if s.settings().model_roles() {
+         server.push(Page::Roles);
+     }
+--- a/features/settings/src/pages/route.rs
++++ b/features/settings/src/pages/route.rs
+@@ -12,6 +12,7 @@
+ pub enum Page {
+     Providers,
+     Models,
++    Reporting,
+     Roles,
+     Secrets,
+     Extensions,
+@@ -38,6 +39,7 @@
+         match self {
+             Page::Providers => "providers",
+             Page::Models => "models",
++            Page::Reporting => "reporting",
+             Page::Roles => "roles",
+             Page::Secrets => "secrets",
+             Page::Extensions => "extensions",
+@@ -61,6 +63,7 @@
+         match id {
+             "providers" => Page::Providers,
+             "models" => Page::Models,
++            "reporting" => Page::Reporting,
+             "roles" => Page::Roles,
+             "secrets" => Page::Secrets,
+             "extensions" | "plugins" => Page::Extensions,
+@@ -84,6 +87,7 @@
+         match self {
+             Page::Providers => t!("settings.providers.title"),
+             Page::Models => t!("settings.models.title"),
++            Page::Reporting => "Usage reporting",
+             Page::Roles => t!("settings.roles.title"),
+             Page::Secrets => t!("settings.tab.secrets"),
+             Page::Extensions => t!("settings.tab.extensions"),
+@@ -114,7 +118,7 @@
+     pub fn per_server(&self) -> bool {
+         matches!(
+             self,
+-            Page::Providers | Page::Models | Page::Roles | Page::Secrets | Page::Extensions | Page::Projects | Page::Worktrees | Page::Project(..)
++            Page::Providers | Page::Models | Page::Reporting | Page::Roles | Page::Secrets | Page::Extensions | Page::Projects | Page::Worktrees | Page::Project(..)
+         )
+     }
+ 
+@@ -123,6 +127,7 @@
+         match self {
+             Page::Providers => &ic::PROVIDERS,
+             Page::Models => &ic::MODELS,
++            Page::Reporting => &ic::SERVER,
+             Page::Roles => &ic::OUTLINE_BRAIN,
+             Page::Secrets => &ic::LOCK,
+             Page::Extensions | Page::Plugin(_) => &ic::EXTENSIONS,
+@@ -146,4 +151,5 @@
+     Mcps,
+     Plugins,
+     Skills,
++    Tools,
+ }
+--- a/features/settings/src/search/mod.rs
++++ b/features/settings/src/search/mod.rs
+@@ -223,7 +223,8 @@
+             Page::About => "version license credits",
+             Page::Experimental => "experiments preview beta",
+             Page::Worktrees => "workspaces disk usage cleanup delete",
+-            Page::Providers => "connect api key credentials",
++            Page::Providers => "connect api key credentials cli agents codex claude antigravity acp",
++            Page::Reporting => "usage reporting delivery webhook reddb queue retry destination",
+             Page::Models => "model picker visibility",
+             Page::Roles => "subagents agents general explore title model",
+             Page::Secrets => "env environment api key secret token",
+@@ -332,6 +333,7 @@
+         (ExtensionsTab::Mcps, "mcps", t!("settings.extensions.tab.mcps"), "model context protocol tools"),
+         (ExtensionsTab::Plugins, "plugins", t!("settings.extensions.tab.plugins"), "extension gui built-in"),
+         (ExtensionsTab::Skills, "skills", t!("settings.extensions.tab.skills"), ""),
++        (ExtensionsTab::Tools, "tools", "Tools", "agent tools browser terminal computer use rift"),
+     ] {
+         let mut e = entry(format!("extensions:{id}"), &Page::Extensions, title, Page::Extensions.label(), None, keywords, "", false);
+         e.subtab = Some(tab);
+@@ -595,7 +597,7 @@
+         s.wake_settings_plugins();
+     }
+     if let Some(tab) = e.subtab {
+-        s.settings_pages_mut().tab = tab;
++        pages::extensions::select_tab(s, tab, tx);
+     }
+     s.settings_pages_mut().find.revealed_target = e.target.clone();
+     match &e.target {
+@@ -692,4 +694,3 @@
+ fn active_index(list: &[Entry], highlighted: Option<&str>) -> usize {
+     highlighted.and_then(|id| list.iter().position(|e| e.id == id)).unwrap_or(0)
+ }
+-
+--- a/features/settings/src/pages/mod.rs
++++ b/features/settings/src/pages/mod.rs
+@@ -17,6 +17,11 @@
+ pub mod projects;
+ pub mod providers;
+ pub mod roles;
++#[allow(dead_code)]
++#[path = "reporting_tokens.rs"]
++mod scale;
++pub mod agent_tools;
++pub mod reporting;
+ mod route;
+ pub mod secrets;
+ pub mod servers;
+@@ -52,6 +57,8 @@
+     pub models_reveal: models::Reveal,
+     /// Per-server cached global agent models and visible subagents (`opencode#69420`).
+     pub roles: roles::State,
++    pub tools: agent_tools::State,
++    pub reporting: reporting::State,
+     /// Per-server write-only environment secrets (`opencode#68325`).
+     pub secrets: secrets::State,
+     /// Active drag-to-toggle paint state on Settings > Models (`opencode#67754`).
+@@ -111,6 +118,7 @@
+         self.project.startup.focused = false;
+         self.project.rename.focused = false;
+         self.nav_show_days.focused = false;
++        self.reporting.blur();
+         self.secrets.blur();
+     }
+ }
+@@ -155,6 +163,7 @@
+         host.switch_server(&key);
+     }
+     match &page {
++        Page::Reporting => reporting::load(host),
+         Page::Providers => {
+             host.sync_catalogs(None);
+             go_usage::load(host);
+@@ -174,6 +183,7 @@
+         }
+         Page::Extensions => {
+             extensions::load(host);
++            if host.settings_pages().tab == ExtensionsTab::Tools { agent_tools::load(host); }
+         }
+         Page::General => {
+             sidebar_nav::sync_show_days_field(host);
+@@ -196,6 +206,10 @@
+             project::load(host, &dir, *tab);
+         }
+         _ => {}
++    }
++    if page != Page::Extensions { host.settings_pages_mut().tools.clear(); }
++    if host.settings_pages().page == Page::Reporting && page != Page::Reporting {
++        host.settings_pages_mut().reporting.clear();
+     }
+     if host.settings_pages().page == Page::Providers && page != Page::Providers {
+         go_usage::close(host);
+@@ -722,6 +736,7 @@
+     Some(match page {
+         Page::Providers => ("settings-providers-page", t!("settings.providers.title"), t!("settings.providers.description")),
+         Page::Models => ("settings-models-page", t!("settings.models.title"), t!("settings.models.description")),
++        Page::Reporting => ("settings-reporting-page", "Usage reporting", "Manage delivery for this server."),
+         Page::Roles => ("settings-roles-page", t!("settings.roles.title"), t!("settings.roles.description")),
+         Page::Secrets => ("settings-secrets-page", t!("settings.secrets.title"), t!("settings.secrets.description")),
+         Page::Extensions => ("settings-extensions-page", t!("settings.tab.extensions"), t!("settings.extensions.description")),
+@@ -740,6 +755,7 @@
+     match &page {
+         Page::Providers => providers::view(s, p),
+         Page::Models => models::view(s, p),
++        Page::Reporting => reporting::view(s, p),
+         Page::Roles => roles::view(s, p),
+         Page::Secrets => secrets::view(s, p),
+         Page::Extensions => extensions::view(s, p),
+--- a/features/settings/src/jobs.rs
++++ b/features/settings/src/jobs.rs
+@@ -33,6 +33,8 @@
+ /// Off-thread server work executed by [`execute_request`].
+ #[derive(Clone, Debug)]
+ pub enum SettingsRequest {
++    Tools { server: ServerKey, seq: u64, op: crate::pages::agent_tools::contract::Operation },
++    Reporting { server: ServerKey, seq: u64, action: crate::pages::reporting::Action },
+     LoadExtensions {
+         server: ServerKey,
+         active_dir: Option<String>,
+@@ -177,6 +179,8 @@
+ /// Result of a [`SettingsRequest`], applied on the UI thread by [`apply_reply`].
+ #[derive(Clone, Debug)]
+ pub enum SettingsReply {
++    Tools { server: ServerKey, seq: u64, result: Option<serde_json::Value> },
++    Reporting { server: ServerKey, seq: u64, replace: bool, result: Option<crate::pages::reporting::contract::Snapshot> },
+     ExtensionsLoaded {
+         server: ServerKey,
+         plugins: Result<Vec<PluginInfo>, ()>,
+@@ -332,6 +336,12 @@
+ /// Executes a [`SettingsRequest`] off the UI thread against `srv`.
+ pub fn execute_request(srv: &Server, request: SettingsRequest) -> SettingsReply {
+     match request {
++        SettingsRequest::Tools {server, seq, op} => SettingsReply::Tools { server, seq, result: crate::pages::agent_tools::execute(srv, op) },
++        SettingsRequest::Reporting {server, seq, action} => {
++            use crate::pages::reporting::Action;
++            let replace = matches!(action, Action::Load | Action::Save(_));
++            SettingsReply::Reporting {server, seq, replace, result: action.execute(srv)}
++        }
+         SettingsRequest::LoadExtensions { server, active_dir } => {
+             let plugins = load_plugins(srv, None);
+             // 503 until the server's plugins load; a list that still fails keeps the last one.
+@@ -541,6 +551,14 @@
+ /// Applies a completed [`SettingsReply`] back onto `host` on the UI thread.
+ pub fn apply_reply(host: &mut dyn SettingsHost, reply: SettingsReply, tx: &mut Tx) {
+     match reply {
++        SettingsReply::Tools {server, seq, result} => {
++            crate::pages::agent_tools::apply(host, server, seq, result);
++            tx.instant();
++        }
++        SettingsReply::Reporting {server, seq, replace, result} => {
++            crate::pages::reporting::apply(host, server, seq, replace, result);
++            tx.instant();
++        }
+         SettingsReply::ExtensionsLoaded { server, plugins, skills, sources } => {
+             if !check_extensions_server(host, &server, tx) {
+                 return;
+--- a/features/settings/src/lib.rs
++++ b/features/settings/src/lib.rs
+@@ -681,6 +681,8 @@
+     let now = host.clock();
+     {
+         let p = host.settings_pages_mut();
++        p.tools.clear();
++        p.reporting.clear();
+         p.wordmark.activate(false, now);
+         p.shortcuts.capture = pages::shortcuts::Capture::Idle;
+         p.models_reveal = pages::models::Reveal::Idle;
+@@ -788,4 +790,3 @@
+     changed |= pages::projects::poll(host);
+     changed
+ }
+-
+--- a/features/settings/src/host.rs
++++ b/features/settings/src/host.rs
+@@ -236,6 +236,7 @@
+     fn provider_rows(&self, _dir: Option<&str>) -> Vec<ProviderRow> {
+         Vec::new()
+     }
++    fn open_cli_agents(&mut self, _tx: &mut Tx) {}
+     fn open_connect(&mut self, _provider: Option<&str>, _from_settings: bool, _tx: &mut Tx) {}
+     fn models(&self) -> &[Model] {
+         &[]
+--- a/apps/desktop/src/dialogs/settings/mod.rs
++++ b/apps/desktop/src/dialogs/settings/mod.rs
+@@ -126,6 +126,14 @@
+ pub(crate) static SETTINGS_PAGES: opencode_kernel::Slot<pages::State> = opencode_kernel::Slot::new();
+ 
+ impl SettingsHost for App {
++    fn open_cli_agents(&mut self, tx: &mut Tx) {
++        if self.settings_pages().server.key != self.active_server_key() {
++            opencode_kernel::AppFeedback::toast_fail(self, "CLI agents".into(), "Wait for the selected server to connect.".into());
++            return;
++        }
++        self.close_settings();
++        crate::shell::commands::redcode::agents_hub::open_harnesses(self,tx);
++    }
+     crate::kernel::impl_app_field_methods!(settings => get: settings, mut: settings_mut -> Settings);
+     crate::kernel::impl_app_slot_methods!(SETTINGS_PAGES => get: settings_pages, mut: settings_pages_mut -> pages::State);
+     crate::kernel::delegate_app_host_methods!(
+--- a/features/settings/src/pages/providers.rs
++++ b/features/settings/src/pages/providers.rs
+@@ -260,13 +260,14 @@
+ }
+ 
+ #[inline(never)]
+-fn providers_page_frame(p: &Pal, switcher: Option<El>, connected_rows: Vec<El>, popular_rows: Vec<El>, more: El) -> El {
++fn providers_page_frame(p: &Pal, switcher: Option<El>, connected_rows: Vec<El>, popular_rows: Vec<El>, more: El, cli: Option<El>) -> El {
+     let connected_list = if connected_rows.is_empty() {
+         catalog(p, "connected-providers", vec![el().py(16.0).child(text(t!("settings.providers.connected.empty")).font(super::NAME_REGULAR).color(p.muted))])
+     } else {
+         catalog(p, "connected-providers", connected_rows)
+     };
+     let body = col().key("settings-providers").w_full().gap(32.0).mt(8.0)
++        .children(cli)
+         .child(section(p, "connected-providers-section", Some(t!("settings.providers.section.connected")), connected_list))
+         .child(col().w_full().child(section(p, "popular-providers-section", Some(t!("settings.providers.section.popular")), catalog(p, "popular-providers", popular_rows))).child(more));
+     page(p, "settings-providers-page", header_with(p, t!("settings.providers.title"), t!("settings.providers.description"), switcher), body)
+@@ -303,7 +304,14 @@
+             tx.instant();
+         }).build(&kit(p)).key("settings-provider-reload");
+     let tools = row().center_y().gap(6.0).child(refresh).children(super::servers::switcher(s, p));
+-    providers_page_frame(p, Some(tools), rows, popular_rows, more)
++    let cli = (!s.is_settings_window()).then(|| {
++        let manage = button("CLI agents", ButtonVariant::Neutral)
++            .on_press(|s: &mut H, tx: &mut Tx| s.open_cli_agents(tx))
++            .build(&kit(p)).key("settings-provider-cli");
++        col().key("provider-cli-entry").w_full().gap(6.0).child(manage)
++            .child(text("Configure Codex, Claude Code, Antigravity and other ACP agents.").font(BODY).color(p.muted))
++    });
++    providers_page_frame(p, Some(tools), rows, popular_rows, more, cli)
+ }
+ 
+ fn toggle_console_providers(s: &mut dyn SettingsHost, tx: &mut Tx) {

@@ -12,7 +12,7 @@ use redcode_app::composer::attachments::uploads::{Upload, upload_percent};
 use redcode_client::PromptAttachment;
 use reddb_design_system_gpui::{
     Appearance, ControlSize, TextRole,
-    base::{Alert, Badge, Button, ButtonVariant, Text, Tone},
+    base::{Alert, Badge, Button, ButtonVariant, Card, CardPadding, Text, Tone},
     gpui::{
         component::{
             Disableable as _, Sizable as _, Size,
@@ -95,6 +95,9 @@ pub fn render_composer_attachment_chips(
     draft_mentions: &[String],
     cx: &mut Context<RedcodeDesktop>,
 ) -> Option<AnyElement> {
+    if app.composer_attachments.is_empty() {
+        app.attachment_previews.borrow_mut().clear();
+    }
     if draft_mentions.is_empty()
         && app.composer_comments.is_empty()
         && app.composer_attachments.is_empty()
@@ -104,7 +107,17 @@ pub fn render_composer_attachment_chips(
     }
 
     let p = a.palette();
-    let mut chips = div().flex().flex_wrap().items_center().gap(px(6.));
+    // Constrain the strip to a single row, even with an open workbench on a small screen.
+    let card_width = a.spatial().control_height_md() * 5. + a.spatial().inset_sm() * 2.;
+    let mut chips = div()
+        .id("composer-context-strip")
+        .flex()
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .overflow_x_scroll()
+        .items_center()
+        .gap(a.spatial().gap_md());
 
     for (idx, tok) in draft_mentions.iter().enumerate() {
         let tok_rm = tok.clone();
@@ -143,35 +156,52 @@ pub fn render_composer_attachment_chips(
 
     for (idx, chip) in app.composer_comments.iter().enumerate() {
         let cid = chip.id.clone();
+        let card = div()
+            .flex()
+            .items_center()
+            .gap(a.spatial().gap_md())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .flex_1()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(
+                        Text::new(a, truncate_chars(&chip.comment, 30))
+                            .role(TextRole::Caption)
+                            .medium(true),
+                    )
+                    .child(
+                        Text::new(a, truncate_chars(&chip.label, 30))
+                            .role(TextRole::Caption)
+                            .muted(true),
+                    ),
+            )
+            .child(
+                KitButton::new(SharedString::from(format!("cmt-chip-{idx}")))
+                    .ghost()
+                    .compact()
+                    .with_size(Size::XSmall)
+                    .accessibility_label(format!("Remove comment {}", chip.label))
+                    .tooltip(format!("Remove comment {}", chip.label))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.remove_composer_comment(&cid, cx);
+                    }))
+                    .child(RcIcon::Close.render(a.spatial().icon_size_sm())),
+            );
         chips = chips.child(
             div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .h(px(22.))
-                .px(px(8.))
-                .rounded_full()
-                .bg(p.sunken.gpui())
+                .flex_1()
+                .min_w(a.spatial().control_height_md() * 3.)
+                .max_w(card_width)
                 .child(
-                    Text::new(a, format!("Comment: {}", truncate_chars(&chip.label, 28)))
-                        .role(TextRole::Caption)
-                        .medium(true),
-                )
-                .child(
-                    KitButton::new(SharedString::from(format!("cmt-chip-{idx}")))
-                        .ghost()
-                        .compact()
-                        .with_size(Size::XSmall)
-                        .size(px(16.))
-                        .p_0()
-                        .rounded_full()
-                        .text_color(p.muted.gpui())
-                        .accessibility_label(format!("Remove comment {}", chip.label))
-                        .tooltip(format!("Remove comment {}", chip.label))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.remove_composer_comment(&cid, cx);
-                        }))
-                        .child(RcIcon::Close.render(px(10.))),
+                    Card::new(a).padding(CardPadding::None).child(
+                        card.p(a.spatial().gap_md())
+                            .overflow_hidden()
+                            .whitespace_nowrap(),
+                    ),
                 ),
         );
     }
@@ -235,92 +265,112 @@ pub fn render_composer_attachment_chips(
         chips = chips.child(pill);
     }
 
+    // Keep decoded previews only while their cards are on screen.
+    let mut previews = app.attachment_previews.borrow_mut();
+    let mut active = std::collections::BTreeSet::new();
     for (idx, att) in app.composer_attachments.iter().enumerate() {
         let path_rm = att.path.clone();
         let (exists_cached, size_cached) = app
             .attachment_meta
             .get(&att.path)
             .copied()
-            .unwrap_or((false, None));
-        let size_label = size_cached.map(format_byte_size);
-
-        let remove_btn = KitButton::new(SharedString::from(format!("att-rm-{idx}")))
+            .unwrap_or_default();
+        let is_reference = app.composer_context.is_path_reference(&att.path);
+        let thumb = if is_image_attachment(att) && att.path.starts_with("data:image/") {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::hash::DefaultHasher::new();
+            att.path.hash(&mut hash);
+            let key = hash.finish();
+            active.insert(key);
+            let cached = previews.entry(key).or_insert_with(|| {
+                let bytes = redcode_client::RedcodeClient::inline_image(&att.path)?;
+                let format = match att.path.split(';').next()? {
+                    "data:image/jpeg" => ImageFormat::Jpeg,
+                    "data:image/webp" => ImageFormat::Webp,
+                    "data:image/gif" => ImageFormat::Gif,
+                    _ => ImageFormat::Png,
+                };
+                Some(Arc::new(Image::from_bytes(format, bytes)))
+            });
+            cached.as_ref().map(|image| img(image.clone()))
+        } else if is_image_attachment(att) && exists_cached && !is_reference {
+            Some(img(PathBuf::from(&att.path)))
+        } else {
+            None
+        };
+        let caption = if is_reference {
+            "Path reference".into()
+        } else {
+            size_cached.map(format_byte_size).unwrap_or_else(|| {
+                att.mime
+                    .as_deref()
+                    .or_else(|| att.path.strip_prefix("data:")?.split_once(';').map(|p| p.0))
+                    .unwrap_or("File")
+                    .to_owned()
+            })
+        };
+        let remove = KitButton::new(SharedString::from(format!("att-rm-{idx}")))
             .ghost()
             .compact()
             .with_size(Size::XSmall)
-            .size(px(20.))
-            .p_0()
-            .rounded(a.radius())
-            .text_color(p.muted.gpui())
             .accessibility_label(format!("Remove {}", att.name))
             .tooltip(format!("Remove {}", att.name))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remove_composer_attachment(&path_rm, cx);
-            }))
-            .child(RcIcon::Close.render(px(12.)));
-
-        if is_image_attachment(att) && exists_cached {
-            let thumb = img(PathBuf::from(&att.path))
-                .size(px(32.))
+            .on_click(
+                cx.listener(move |app, _, _, cx| app.remove_composer_attachment(&path_rm, cx)),
+            )
+            .child(RcIcon::Close.render(a.spatial().icon_size_sm()));
+        let icon = match thumb {
+            Some(thumb) => thumb
+                .size(a.spatial().control_height_lg())
                 .rounded(a.radius())
-                .object_fit(ObjectFit::Cover);
-            let meta_col = div()
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .child(
-                    Text::new(a, truncate_chars(&att.name, 26))
-                        .role(TextRole::Caption)
-                        .medium(true),
-                )
-                .when_some(size_label, |col, sz| {
-                    col.child(Text::new(a, sz).role(TextRole::Caption).muted(true))
-                });
-            chips = chips.child(
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            None => div()
+                .flex_none()
+                .text_color(p.muted.gpui())
+                .child(RcIcon::FileCode.render(a.spatial().icon_size_md()))
+                .into_any_element(),
+        };
+        let card = div()
+            .flex()
+            .items_center()
+            .gap(a.spatial().gap_md())
+            .child(icon)
+            .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(6.))
-                    .py(px(4.))
-                    .rounded(a.radius())
-                    .bg(p.sunken.gpui())
-                    .border_1()
-                    .border_color(p.border.gpui())
-                    .child(thumb)
-                    .child(meta_col)
-                    .child(remove_btn),
-            );
-        } else {
-            chips = chips.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(a.radius())
-                    .bg(p.sunken.gpui())
-                    .border_1()
-                    .border_color(p.border.gpui())
+                    .flex_col()
+                    .min_w_0()
+                    .flex_1()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .child(
-                        div()
-                            .flex_none()
-                            .text_color(p.muted.gpui())
-                            .child(RcIcon::FileCode.render(px(14.))),
-                    )
-                    .child(
-                        Text::new(a, truncate_chars(&att.name, 28))
+                        Text::new(a, truncate_chars(&att.name, 24))
                             .role(TextRole::Caption)
                             .medium(true),
                     )
-                    .when_some(size_label, |row, sz| {
-                        row.child(Text::new(a, sz).role(TextRole::Caption).muted(true))
-                    })
-                    .child(remove_btn),
-            );
-        }
+                    .child(
+                        Text::new(a, truncate_chars(&caption, 24))
+                            .role(TextRole::Caption)
+                            .muted(true),
+                    ),
+            )
+            .child(remove);
+        chips = chips.child(
+            div()
+                .flex_1()
+                .min_w(a.spatial().control_height_md() * 3.)
+                .max_w(card_width)
+                .child(
+                    Card::new(a).padding(CardPadding::None).child(
+                        card.p(a.spatial().gap_md())
+                            .overflow_hidden()
+                            .whitespace_nowrap(),
+                    ),
+                ),
+        );
     }
+    previews.retain(|id, _| active.contains(id));
 
     Some(chips.into_any_element())
 }
@@ -482,7 +532,9 @@ mod tests {
         };
         assert!(is_image_attachment(&by_mime));
 
-        for ext in ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "PNG", "JPG"] {
+        for ext in [
+            "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "PNG", "JPG",
+        ] {
             let att = PromptAttachment {
                 path: format!("/workspace/assets/diagram.{ext}"),
                 name: format!("diagram.{ext}"),

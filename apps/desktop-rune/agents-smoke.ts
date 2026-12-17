@@ -86,6 +86,24 @@ const checks: Check[] = [
   },
   { id: "inbox", keys: [nav("inbox")], text: "Allow once" },
   { id: "harness", keys: [nav("harness")], text: "Command center", real: true },
+  {
+    id: "cli-config",
+    keys: [nav("harness"), tasks, confirm],
+    text: "Authenticated",
+    write: "harness/config",
+  },
+  {
+    id: "cli-login",
+    keys: [nav("harness"), "agents-item-0-action-2", confirm],
+    text: "Agent sign-in completed.",
+    write: "harness/codex-work/login",
+  },
+  {
+    id: "cli-prompt",
+    keys: [nav("harness"), tasks, "agents-field-one", "type:continue", confirm],
+    text: "Request accepted",
+    write: "harness/runs/run-one/prompt",
+  },
   { id: "usage", keys: [nav("usage"), "agents-period-7"], text: "Prompts", real: true },
   { id: "project-environments", keys: [tasks, nav("project-environments")], text: "Build container" },
   { id: "new-recipe", keys: [tasks, nav("project-environments"), "agents-tools-action-1"], text: "Recipe ID" },
@@ -311,6 +329,9 @@ await withDesktopFixture(
         )
       ) {
         writes.push({ route, method: request.method, body: await request.json().catch(() => null) })
+          if (route === "/api/harness/config") return Response.json({ installed: true, authenticated: true })
+          if (route === "/api/harness/codex-work/login") return Response.json({ state: "pending" })
+          if (route === "/api/harness/runs/run-one/prompt") return new Response(null, { status: 204 })
         if (route.startsWith("/api/workers/plans")) return Response.json(plan())
         if (route.endsWith("/interrupt")) return Response.json({ interrupted: true })
         if (route.endsWith("/permission/per_test/reply")) answered = true
@@ -416,6 +437,13 @@ await withDesktopFixture(
                 }))
               : [session],
         })
+        if (example.startsWith("cli-") && route === "/api/harness/codex-work/login")
+          return Response.json({ state: "complete" })
+        if (example.startsWith("cli-") && route === "/api/harness")
+          return Response.json({
+            providers: [{ id: "codex-work", driver: "codex", label: "Work", executable: "codex", installed: true }],
+            runs: example === "cli-prompt" ? [{ id: "run-one", driver: "codex", state: "ready", directory: f.cwd }] : [],
+          })
       if (route === "/api/harness" && ["limits", "limit-link"].includes(example))
         return Response.json({
           providers: [
@@ -664,7 +692,16 @@ await withDesktopFixture(
         assert.equal(writes.length, check.write ? 1 : 0, check.id)
         if (check.write) {
           assert.ok(writes[0].route.endsWith(check.write))
-          if (check.id === "save-recipe") {
+          if (check.id === "cli-config") {
+            assert.deepEqual(writes[0].body, {
+              id: "codex-work", driver: "codex", label: "Work", executable: "codex", arguments: [],
+            })
+          } else if (check.id === "cli-login") {
+            assert.equal(writes[0].method, "POST")
+          } else if (check.id === "cli-prompt") {
+            assert.ok(writes[0].body.id)
+            assert.deepEqual(writes[0].body, { id: writes[0].body.id, text: "continue", delivery: "queue" })
+          } else if (check.id === "save-recipe") {
             assert.equal(writes[0].method, "PUT")
             assert.deepEqual(writes[0].body, {
               directory: f.cwd,

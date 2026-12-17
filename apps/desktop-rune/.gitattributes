@@ -5,3 +5,11 @@ commands.patch text eol=lf -whitespace
 navigation.patch text eol=lf -whitespace
 home.patch text eol=lf -whitespace
 workspace.patch text eol=lf -whitespace
+
+providers.patch text eol=lf -whitespace
+sessions.patch text eol=lf -whitespace
+turns.patch text eol=lf -whitespace
+context.patch text eol=lf -whitespace
+settings-recovery.patch text eol=lf -whitespace
+provider-catalog.patch text eol=lf -whitespace
+responsiveness.patch text eol=lf -whitespace

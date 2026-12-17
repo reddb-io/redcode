@@ -1,6 +1,5 @@
 import { expect } from "bun:test"
 import fs from "node:fs/promises"
-import { createServer } from "node:http"
 import path from "node:path"
 import { Agent } from "@opencode/schema/agent"
 import { ExecutionGraph } from "@opencode/schema/execution-graph"
@@ -78,74 +77,43 @@ it.live("returns LocationNotFoundError for a missing folder and recovers once it
 
 type Handler = (request: Request) => Promise<Response>
 
-function occupy(port: number, cancel = false) {
-  return Effect.gen(function* () {
-    const requests: string[] = []
-    // A localhost listener occupies only one family; Bun can bind the other.
-    const servers = ["127.0.0.1", "::1"].map((host) => ({
-      host,
-      server: createServer((request, response) => {
-        requests.push(request.url ?? "")
-        response.end(cancel ? "cancelled" : "still running", () => {
-          if (cancel)
-            servers.forEach((item) => {
-              // Bun clears its native handle in close(), so force-close connections first.
-              item.server.closeAllConnections()
-              item.server.close()
-            })
-        })
-      }),
-    }))
-    yield* Effect.addFinalizer(() =>
-      Effect.forEach(servers, (item) =>
-        Effect.callback<void>((resume) => {
-          item.server.closeAllConnections()
-          item.server.close(() => resume(Effect.void))
-        }),
-      ),
-    )
-    yield* Effect.forEach(servers, (item) =>
-      Effect.callback<void, Error>((resume) => {
-        const onError = (error: Error) => resume(Effect.fail(error))
-        item.server.once("error", onError)
-        item.server.listen(port, item.host, () => {
-          item.server.off("error", onError)
-          resume(Effect.void)
-        })
-      }),
-    )
-    return requests
-  })
-}
+it.live(
+  "loads the selected integration on the first request without a catalog warm-up",
+  () =>
+    Effect.gen(function* () {
+      const handler = yield* ServerFetch.make(options)
+      const response = yield* Effect.promise(() => handler(new Request("http://opencode.local/api/integration/openai")))
+      expect(response.status).toBe(200)
+      const body = Schema.decodeUnknownSync(Schema.Struct({ data: Integration.Info }))(
+        yield* Effect.promise(() => response.json()),
+      )
+      expect(body.data.id).toBe("openai")
+      expect(body.data.methods.some((method) => method.type === "oauth")).toBe(true)
+      const missing = yield* Effect.promise(() =>
+        handler(new Request("http://opencode.local/api/integration/no-such-provider")),
+      )
+      expect(missing.status).toBe(404)
+    }),
+  { timeout: 60_000 },
+)
 
 const connectOpenAI = (handler: Handler) =>
   Effect.gen(function* () {
-    // Catalog endpoints no longer wait for plugin initialization.
-    yield* Effect.gen(function* () {
-      const response = yield* Effect.promise(() => handler(new Request("http://opencode.local/api/integration")))
-      expect(response.status).toBe(200)
-      const body = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Integration.Info) }))(
-        yield* Effect.promise(() => response.json()),
-      )
-      return body.data.some(
-        (integration) =>
-          integration.id === "openai" &&
-          integration.methods.some((method) => method.type === "oauth" && method.id === "chatgpt-browser"),
-      )
-    }).pipe(
-      Effect.filterOrFail((ready) => ready),
-      Effect.retry(Schedule.spaced("10 millis")),
-      Effect.timeout("2 seconds"),
-    )
-    return yield* Effect.promise(() =>
+    // This can be the first request from the provider dialog.
+    const response = yield* Effect.promise(() =>
       handler(
         new Request("http://opencode.local/api/integration/openai/connect/oauth", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ methodID: "chatgpt-browser" }),
+          body: JSON.stringify({ methodID: "chatgpt-token-sharing" }),
         }),
       ),
     )
+    expect(response.status).toBe(200)
+    const body = (yield* Effect.promise(() => response.json())) as {
+      data: { url: string; attemptID: string; mode: string }
+    }
+    return body.data
   })
 
 it.live("serves the HttpApi and enforces Basic auth like the Node server", () =>
@@ -447,51 +415,69 @@ it.live("returns 404 when a previously readable file is deleted", () =>
   ).pipe(Effect.scoped),
 )
 
-it.live("cancels a stale OpenAI OAuth callback server before falling back", () =>
-  Effect.gen(function* () {
-    const requests = yield* occupy(1455, true)
-    const handler = yield* ServerFetch.make(options)
-    const response = yield* connectOpenAI(handler)
-
-    expect(response.status).toBe(200)
-    expect(requests).toContain("/cancel")
-    const body = (yield* Effect.promise(() => response.json())) as { data: { url: string } }
-    expect(new URL(body.data.url).searchParams.get("redirect_uri")).toBe("http://localhost:1455/auth/callback")
-  }),
-)
-
-it.live("falls back to port 1457 when OpenAI OAuth port 1455 remains busy", () =>
-  Effect.gen(function* () {
-    const requests = yield* occupy(1455)
-    const handler = yield* ServerFetch.make(options)
-    const response = yield* connectOpenAI(handler)
-
-    expect(response.status).toBe(200)
-    expect(requests).toContain("/cancel")
-    const body = (yield* Effect.promise(() => response.json())) as { data: { url: string } }
-    expect(new URL(body.data.url).searchParams.get("redirect_uri")).toBe("http://localhost:1457/auth/callback")
-  }),
+it.live(
+  "starts OpenAI OAuth on a dynamic loopback port with the advertised method",
+  () =>
+    Effect.gen(function* () {
+      const handler = yield* ServerFetch.make(options)
+      const auth = yield* connectOpenAI(handler)
+      const url = new URL(auth.url)
+      expect(url.origin).toBe("https://auth.openai.com")
+      expect(url.searchParams.get("agent_name_hint")).toBe("Redcode")
+      expect(url.searchParams.get("code_challenge_method")).toBe("S256")
+      expect(url.searchParams.get("code_challenge")).toBeTruthy()
+      const callback = new URL(url.searchParams.get("redirect_uri")!)
+      expect(callback.protocol).toBe("http:")
+      expect(callback.hostname).toBe("127.0.0.1")
+      expect(Number(callback.port)).toBeGreaterThan(0)
+      expect(callback.pathname).toBe("/auth/callback")
+      expect(auth.mode).toBe("auto")
+    }),
+  { timeout: 60_000 },
 )
 
 it.live(
-  "explains how to recover when both OpenAI OAuth callback ports are busy",
+  "cancels only the selected OpenAI OAuth attempt",
   () =>
     Effect.gen(function* () {
-      yield* occupy(1455)
-      yield* occupy(1457)
       const handler = yield* ServerFetch.make(options)
-      const response = yield* connectOpenAI(handler)
-
-      expect(response.status).toBe(400)
-      expect(yield* Effect.promise(() => response.json())).toEqual({
-        _tag: "InvalidRequestError",
-        message:
-          "OpenAI browser login needs local port 1455 or 1457, but both are already in use. Stop the processes using those ports or choose Codex device code (legacy), then try again.",
-        kind: "integration_authorization",
-      })
+      const first = yield* connectOpenAI(handler)
+      const second = yield* connectOpenAI(handler)
+      expect(second.attemptID).not.toBe(first.attemptID)
+      expect(new URL(first.url).searchParams.get("redirect_uri")).not.toBe(
+        new URL(second.url).searchParams.get("redirect_uri"),
+      )
+      const request = (id: string, method: "GET" | "DELETE") =>
+        Effect.promise(() =>
+          handler(new Request("http://opencode.local/api/integration/openai/connect/oauth/" + id, { method })),
+        )
+      expect((yield* request(first.attemptID, "DELETE")).status).toBe(204)
+      expect((yield* request(first.attemptID, "GET")).status).toBe(404)
+      const pending = yield* request(second.attemptID, "GET")
+      expect(pending.status).toBe(200)
+      expect(yield* Effect.promise(() => pending.json())).toMatchObject({ data: { status: "pending" } })
+      expect((yield* request(second.attemptID, "DELETE")).status).toBe(204)
     }),
-  // Real retries wait 18 * 200 ms; startup and scoped cleanup also count toward the deadline.
-  { timeout: 10_000 },
+  { timeout: 60_000 },
+)
+
+it.live(
+  "rejects the retired OpenAI OAuth method on a clean profile",
+  () =>
+    Effect.gen(function* () {
+      const handler = yield* ServerFetch.make(options)
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request("http://opencode.local/api/integration/openai/connect/oauth", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ methodID: "chatgpt-browser" }),
+          }),
+        ),
+      )
+      expect(response.status).toBe(400)
+    }),
+  { timeout: 60_000 },
 )
 
 it.live("serves the session view operation and missing-session error", () =>

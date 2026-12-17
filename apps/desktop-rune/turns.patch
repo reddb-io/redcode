@@ -1,0 +1,33 @@
+--- a/apps/desktop/src/shell/view/composer/toolbar.rs
++++ b/apps/desktop/src/shell/view/composer/toolbar.rs
+@@ -332,6 +332,13 @@
+             out.push(hidden(sp));
+         }
+     }
++    if s.live() && s.layout.narrow.sm() && !matches!(fold.agent, Agent::Gone) {
++        out.push(hidden(opencode_ui::widgets::button("S1/S2", rune_kit::ButtonVariant::Ghost)
++            .on_press(crate::shell::commands::redcode::composer_settings)
++            .build(&opencode_ui::palette::kit(p))
++            .key("redcode-composer-settings")
++            .help("Reasoning, permissions and follow-up delivery")));
++    }
+     let actions = (!s.kernel.slots.get(&crate::add_menu::ADD_MENU).shell())
+         .then(|| {
+             // An open queued prompt's other delivery steers it, whether or not a turn runs
+@@ -405,6 +412,9 @@
+         let picker_chev = t.chevrons;
+         // The add button and its 2 pt margin, the room, and Send.
+         let (mut sum, mut count) = (30.0 + 0.0 + 28.0_f32, 3usize);
++        if shell_w.is_none() && !matches!(t.agent, Agent::Gone) {
++            sum += 64.0;
++        }
+         if mic && (dictating || (shell_w.is_none() && t.mic)) {
+             sum += 28.0 + MIC_GAP;
+         }
+@@ -440,4 +450,4 @@
+ 
+ fn agent_icon(s: &App, p: &Pal, name: &str) -> El {
+     session_view::pickers::view::agent_icon(s, p, name)
+-}
+\ No newline at end of file
++}

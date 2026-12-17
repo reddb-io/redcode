@@ -1,4 +1,4 @@
-﻿//! Canonical `@reddb-io/design-system` GPUI view for Redcode Desktop — 1:1 visual, chrome,
+//! Canonical `@reddb-io/design-system` GPUI view for Redcode Desktop — 1:1 visual, chrome,
 //! and icon parity with `packages/app/src/` using zero hardcoded colors.
 
 use crate::app::{
@@ -20,7 +20,7 @@ use crate::engine::format_elapsed_ms;
 use crate::timeline_projection::CanonicalTimelineEntry;
 use crate::icons::{
     GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown_lazy,
-    ghost_chip_dropdown_with_suffix_lazy, ghost_icon_dropdown_lazy, icon_button,
+    ghost_icon_dropdown_lazy, icon_button,
     icon_button_with_count,
 };
 use crate::state::{
@@ -32,7 +32,7 @@ use crate::timeline_view::{canonical_entry_matches, render_canonical_timeline_en
 use std::sync::Arc;
 use redcode_client::{ModelRef, PromptDelivery, SessionMessage};
 use reddb_design_system_gpui::{
-    Appearance, ControlSize, Scheme, TextRole,
+    Appearance, ControlSize, Density, Scheme, TextRole,
     app::{CommandPalette, OpenCommandPalette, SidebarPanel, SidebarRailItem, SplitView},
     base::{
         Alert, Badge, Button, ButtonVariant, Card, Dialog, DialogSize, EmptyState, Eyebrow,
@@ -136,7 +136,17 @@ impl Render for RedcodeDesktop {
                     app.finish_recent_tab(window, cx);
                 }
             }))
-            .capture_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+                if app.model_picker_open {
+                    let mods=event.keystroke.modifiers;
+                    if (mods.control || mods.platform) && !mods.alt && event.keystroke.key=="f" {
+                        if let Some(id)=app.matching_models(cx).get(app.model_cursor).map(|m|crate::model_catalog_ui::key(m)){
+                            app.toggle_favorite_model(id,cx);
+                        }
+                        cx.stop_propagation();
+                    } else if app.model_key(&event.keystroke.key, window, cx) { cx.stop_propagation(); }
+                    return;
+                }
                 if event.keystroke.key == "escape" && app.tab_memory.recent.cancel() {
                     cx.stop_propagation();
                     cx.notify();
@@ -260,12 +270,8 @@ impl Render for RedcodeDesktop {
                     cx.notify();
                 } else if app.composer_mode == ComposerMode::Shell {
                     app.exit_shell_mode(cx);
-                } else if app.editing_queue_item_id.is_some() {
-                    app.editing_queue_item_id = None;
-                    app.composer_input
-                        .update(cx, |f, cx| f.set_value("", window, cx));
-                    app.status_banner = None;
-                    cx.notify();
+                    } else if app.queue_edit.is_some() {
+                        app.cancel_queue_edit(window,cx);
                 } else {
                     app.stop_or_take_back(window, cx);
                 }
@@ -867,8 +873,15 @@ impl RedcodeDesktop {
                 _ => SETTINGS,
             }),
         };
+        // Use the system's compact rail metrics without shrinking the rest of the workspace.
+        let rail = a.region(Some(if a.density() == Density::Tiny {
+            Density::Tiny
+        } else {
+            Density::Compact
+        }));
+        let a = &rail;
         let destination = |id: usize, icon: RcIcon, count: usize, detail: &str| {
-            let item = SidebarRailItem::new(id, LABELS[id], icon.render(a.spatial().icon_size_lg()));
+            let item = SidebarRailItem::new(id, LABELS[id], icon.render(a.spatial().icon_size_md()));
             if count == 0 { item } else { item.badge(count, format!("{count} {detail}")) }
         };
         let pending = self.active_session.permissions.len() + self.active_session.forms.len();
@@ -913,32 +926,36 @@ impl RedcodeDesktop {
         }, cx)
     }
 
-    fn render_sidebar_toggle(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar_toggle(&self, a: &Appearance, width: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
         let spatial = a.spatial();
         let (edge, icon, label) = if self.sidebar_open {
-            (self.sidebar_width, RcIcon::ArrowLeft, "Hide sessions")
+            (width, RcIcon::ArrowLeft, "Hide sessions")
         } else {
             (px(0.), RcIcon::ArrowRight, "Show sessions")
         };
         // Keep the hit target over the seam, outside the clipped navigation pane.
-        let target = spatial.target_min();
+        let target = spatial.control_height_sm();
         div()
             .id("sidebar-edge")
             .test_support()
             .absolute()
             .left(edge - target / 2.)
             .top(spatial.inset_sm())
-            .w(target)
-            .h(spatial.control_height_lg())
+            .size(target)
+            .rounded_full()
+            .bg(a.palette().raised.gpui())
+            .border_1()
+            .border_color(a.palette().border.gpui())
+            .shadow_sm()
             .child(
                 KitButton::new("sidebar-toggle")
+                    .ghost()
                     .compact()
                     .accessibility_label(label)
                     .tooltip(label)
-                    .toggled(self.sidebar_open)
                     .size_full()
                     .p_0()
-                    .rounded(a.radius())
+                    .rounded_full()
                     .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar(cx)))
                     .child(icon.render(spatial.icon_size_sm())),
             )
@@ -952,6 +969,14 @@ impl RedcodeDesktop {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let sessions = matches!(self.page, Page::Home | Page::Threads | Page::NewSession);
+        // Borrow space from the session menu when both toolbars are open.
+        // Keep the saved width so it returns as soon as the workspace grows.
+        let navigation_width = if self.page == Page::Threads && self.inspector_open && self.selected_session_id.is_some() {
+            let room = window.viewport_size().width - self.rail_width - px(660.);
+            self.sidebar_width.min(room.max(px(crate::persistence::SIDEBAR_MIN_WIDTH)))
+        } else {
+            self.sidebar_width
+        };
         let content = if let Some(tab) = self.browser_tabs.surface() {
             let blocked = self.palette_open || self.settings_modal_open || self.context_menu.is_some();
             div().size_full().bg(a.palette().canvas.gpui())
@@ -1002,7 +1027,7 @@ impl RedcodeDesktop {
                         )
                         .into_any_element()
                 } else if self.selected_session_id.is_some() {
-                    self.render_thread_with_inspector(a, window, cx)
+                    self.render_thread_with_inspector(a, window, navigation_width, cx)
                 } else {
                     let empty_state = if let ConnectionState::Disconnected(ref reason) = self.connection {
                         let desc = if reason.trim().is_empty() {
@@ -1093,7 +1118,7 @@ impl RedcodeDesktop {
             frame = frame.resizable_navigation_view(
                 "Sessions",
                 "Resize sessions sidebar",
-                self.sidebar_width,
+                navigation_width,
                 px(crate::persistence::SIDEBAR_MIN_WIDTH)..=px(crate::persistence::SIDEBAR_MAX_WIDTH),
                 self.sidebar_view.clone(),
                 move |width, _, cx| {
@@ -1130,7 +1155,7 @@ impl RedcodeDesktop {
                     .min_w_0()
                     .flex_1()
                     .child(workspace)
-                    .when(sessions, |main| main.child(self.render_sidebar_toggle(a, cx))),
+                    .when(sessions, |main| main.child(self.render_sidebar_toggle(a, navigation_width, cx))),
             )
             .into_any_element()
     }
@@ -2100,6 +2125,7 @@ impl RedcodeDesktop {
         &self,
         a: &Appearance,
         window: &Window,
+        navigation_width: gpui::Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = a.palette();
@@ -2156,9 +2182,11 @@ impl RedcodeDesktop {
             .into_any_element();
 
         let viewport_w = window.viewport_size().width;
-        let reserved = self.rail_width + if self.sidebar_open { self.sidebar_width } else { px(0.) };
-        let available = (viewport_w - reserved).max(px(640.));
-        let min_thread = px(380.);
+        let reserved = self.rail_width + if self.sidebar_open { navigation_width } else { px(0.) };
+        // Budget the actual content width, including the split divider and panel
+        // insets. A fixed minimum of 640px clipped the workbench on small screens.
+        let available = (viewport_w - reserved - px(13.)).max(px(0.));
+        let min_thread = (available - px(280.)).clamp(px(350.), px(380.));
         let max_thread = (available - px(280.)).max(min_thread);
         let thread_extent = (available - self.inspector_width).clamp(min_thread, max_thread);
         let avail_for_cb = available;
@@ -3139,10 +3167,15 @@ impl RedcodeDesktop {
         let is_stopping = is_running
             && draft_now.trim().is_empty()
             && self.composer_comments.is_empty()
+            && self.composer_attachments.is_empty()
+            && self.queue_edit.is_none()
             && !is_shell_mode;
+        let steer_next = is_stopping
+            && !self.active_session.sending
+            && self.uploading_attachments.is_empty()
+            && self.first_queued_prompt().is_some();
         let composer_focused = self.composer_input.focus_handle(cx).is_focused(window);
         let mode_color = a.series_color(agent_series_role(&agent)).gpui();
-        let has_models = !self.models.is_empty();
 
         let composer_border = if is_shell_mode {
             p.primary.gpui()
@@ -3155,7 +3188,6 @@ impl RedcodeDesktop {
 
         let add_weak = cx.entity().downgrade();
         let agent_weak = cx.entity().downgrade();
-        let model_weak = cx.entity().downgrade();
 
         let composer_max_w = match self.conversation_width.as_str() {
             "wide" => px(1020.),
@@ -3177,16 +3209,32 @@ impl RedcodeDesktop {
                     .flex()
                     .flex_col()
                     .gap(s.gap_sm())
-                    .child(self.render_live_turn_status(a, cx))
-                    .child(self.render_task_activity_strip(a, cx))
-                    .child(self.render_inbox_queue_strip(a, cx))
-                    .when(self.intelligence_dialog_open, |col| {
-                        col.child(self.render_intelligence_dialog(a, cx))
-                    })
-                    .when(self.goal_dialog_open, |col| {
-                        col.child(self.render_goal_dialog(a, cx))
-                    })
-                    .child(self.render_full_interaction_dock(a, cx))
+                .child(
+                    // A long queue or a pending form must not push the transcript and
+                    // session controls out of a short window. Keep the input outside.
+                    div()
+                        .id(gpui::SharedString::from(format!("composer-requests-{}", session.id)))
+                        .w_full()
+                        .max_h(window.viewport_size().height * 0.35)
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap(s.gap_sm())
+                                .child(self.render_live_turn_status(a, cx))
+                                .child(self.render_task_activity_strip(a, cx))
+                                .child(self.render_inbox_queue_strip(a, cx))
+                                .when(self.intelligence_dialog_open, |col| {
+                                    col.child(self.render_intelligence_dialog(a, cx))
+                                })
+                                .when(self.goal_dialog_open, |col| {
+                                    col.child(self.render_goal_dialog(a, cx))
+                                })
+                                .child(self.render_full_interaction_dock(a, cx)),
+                        ),
+                )
                     .when_some(active_popup, |col, popup| {
                         col.child(self.render_composer_popup(a, popup, cx))
                     })
@@ -3262,7 +3310,7 @@ impl RedcodeDesktop {
                                 },
                                 |box_div, chips| box_div.child(chips),
                             )
-                            .when(self.editing_queue_item_id.is_some(), |box_div| {
+                            .when(self.queue_edit.is_some(), |box_div| {
                                 box_div.child(
                                     div()
                                         .flex()
@@ -3272,7 +3320,11 @@ impl RedcodeDesktop {
                                             Badge::new(
                                                 a,
                                                 "editing-queued-badge",
-                                                "Editing queued prompt · Enter saves · Alt+Enter steers · Esc cancels",
+                                                if self.send_on_enter {
+                                                    "Editing queued prompt · Enter saves · Ctrl+Enter steers · Esc cancels"
+                                                } else {
+                                                    "Editing queued prompt · Ctrl+Enter saves · Alt+Enter steers · Esc cancels"
+                                                },
                                             )
                                             .tone(Tone::Info),
                                         ),
@@ -3510,270 +3562,7 @@ impl RedcodeDesktop {
                                                         .collect()
                                                 },
                                             ))
-                                            .when(has_models, |row| {
-                                                let m_weak = model_weak.clone();
-                                                row.child(ghost_chip_dropdown_with_suffix_lazy(
-                                                    a,
-                                                    "composer-model-select",
-                                                    None,
-                                                    Some((RcIcon::Sparkles, Some(mode_color))),
-                                                    truncate_chars(&model_label, 22),
-                                                    effort_suffix.clone(),
-                                                    true,
-                                                    true,
-                                                    "Model & reasoning effort",
-                                                    Anchor::BottomLeft,
-                                                    move |_, cx| {
-                                                        let Some(entity) = m_weak.upgrade() else {
-                                                            return Vec::new();
-                                                        };
-                                                        let weak = entity.downgrade();
-                                                        let app = entity.read(cx);
-                                                        let cur_model = app
-                                                            .selected_session_id
-                                                            .as_deref()
-                                                            .and_then(|id| {
-                                                                app.sessions
-                                                                    .iter()
-                                                                    .find(|s| s.id == id)
-                                                            })
-                                                            .and_then(|s| s.model.clone());
-                                                        let cur_variant = cur_model
-                                                            .as_ref()
-                                                            .and_then(|m| m.variant.clone());
-                                                        let mut items: Vec<GhostMenuItem> =
-                                                            Vec::new();
-
-                                                        // Effort variants at top of menu
-                                                        let variants: Vec<String> = cur_model
-                                                            .as_ref()
-                                                            .and_then(|mref| {
-                                                                let mid = mref.model_id.as_deref()?;
-                                                                app.models
-                                                                    .iter()
-                                                                    .find(|m| {
-                                                                        m.id == mid
-                                                                            || m.model_id.as_deref()
-                                                                                == Some(mid)
-                                                                    })
-                                                                    .map(|m| m.variant_ids())
-                                                            })
-                                                            .unwrap_or_default();
-                                                        if !variants.is_empty() {
-                                                            items.push(GhostMenuItem::new(
-                                                                if cur_variant.is_none() {
-                                                                    "Effort · ✓ Default effort"
-                                                                } else {
-                                                                    "Effort · Default effort"
-                                                                },
-                                                                {
-                                                                    let w_ref = weak.clone();
-                                                                    move |w, cx| {
-                                                                        let _ = w_ref.update(
-                                                                            cx,
-                                                                            |app, cx| {
-                                                                                app.switch_reasoning_variant(
-                                                                                    None, w, cx,
-                                                                                );
-                                                                            },
-                                                                        );
-                                                                    }
-                                                                },
-                                                            ));
-                                                            for v in variants {
-                                                                let w_ref = weak.clone();
-                                                                let is_cur = cur_variant.as_deref()
-                                                                    == Some(v.as_str());
-                                                                let label = if is_cur {
-                                                                    format!("Effort · ✓ {v}")
-                                                                } else {
-                                                                    format!("Effort · {v}")
-                                                                };
-                                                                items.push(GhostMenuItem::new(
-                                                                    label,
-                                                                    move |w, cx| {
-                                                                        let _ = w_ref.update(
-                                                                            cx,
-                                                                            |app, cx| {
-                                                                                app.switch_reasoning_variant(
-                                                                                    Some(v.clone()),
-                                                                                    w,
-                                                                                    cx,
-                                                                                );
-                                                                            },
-                                                                        );
-                                                                    },
-                                                                ));
-                                                            }
-                                                        }
-
-                                                        // Enabled models sorted Favorites -> Recents -> Catalog
-                                                        let mut enabled: Vec<
-                                                            &redcode_client::ModelInfo,
-                                                        > = app
-                                                            .models
-                                                            .iter()
-                                                            .filter(|m| m.enabled)
-                                                            .collect();
-                                                        let total_enabled = enabled.len();
-                                                        items.push(GhostMenuItem::new(
-                                                            format!("🔍 Search all models ({total_enabled})…"),
-                                                            {
-                                                                let w_search = weak.clone();
-                                                                move |w, cx| {
-                                                                    let _ = w_search.update(cx, |app, cx| {
-                                                                        app.model_picker_open = true;
-                                                                        app.model_picker_input.update(
-                                                                            cx,
-                                                                            |st, cx| {
-                                                                                st.set_value("", w, cx);
-                                                                                st.focus(w, cx);
-                                                                            },
-                                                                        );
-                                                                        cx.notify();
-                                                                    });
-                                                                }
-                                                            },
-                                                        ));
-                                                        enabled.sort_by_key(|m| {
-                                                            if app.favorite_models.contains(&m.id) {
-                                                                0usize
-                                                            } else if let Some(pos) = app
-                                                                .recent_models
-                                                                .iter()
-                                                                .position(|r| r == &m.id)
-                                                            {
-                                                                1 + pos
-                                                            } else {
-                                                                100
-                                                            }
-                                                        });
-                                                        enabled.truncate(64);
-                                                        for m in enabled {
-                                                            let w_ref = weak.clone();
-                                                            let pid = m.provider_id.clone();
-                                                            let mid = m.id.clone();
-                                                            let is_cur = cur_model
-                                                                .as_ref()
-                                                                .is_some_and(|cur| {
-                                                                    cur.model_id.as_deref()
-                                                                        == Some(m.id.as_str())
-                                                                        && (cur
-                                                                            .provider_id
-                                                                            .is_none()
-                                                                            || cur
-                                                                                .provider_id
-                                                                                .as_deref()
-                                                                                == Some(
-                                                                                    m.provider_id
-                                                                                        .as_str(),
-                                                                                ))
-                                                                });
-                                                            let star = if app
-                                                                .favorite_models
-                                                                .contains(&m.id)
-                                                            {
-                                                                "★ "
-                                                            } else {
-                                                                ""
-                                                            };
-                                                            let check =
-                                                                if is_cur { "✓ " } else { "" };
-                                                            let display = format!(
-                                                                "{check}{star}{} · {}",
-                                                                m.name, m.provider_id
-                                                            );
-                                                            items.push(GhostMenuItem::new(
-                                                                display,
-                                                                move |w, cx| {
-                                                                    let _ = w_ref.update(
-                                                                        cx,
-                                                                        |app, cx| {
-                                                                            app.switch_model(
-                                                                                ModelRef::new(
-                                                                                    pid.clone(),
-                                                                                    mid.clone(),
-                                                                                    None,
-                                                                                ),
-                                                                                w,
-                                                                                cx,
-                                                                            );
-                                                                        },
-                                                                    );
-                                                                },
-                                                            ));
-                                                        }
-                                                        if let Some(cur_mid) = cur_model
-                                                            .as_ref()
-                                                            .and_then(|m| m.model_id.clone())
-                                                        {
-                                                            let is_fav = app
-                                                                .favorite_models
-                                                                .contains(&cur_mid);
-                                                            let w_fav = weak.clone();
-                                                            items.push(GhostMenuItem::new(
-                                                                if is_fav {
-                                                                    "☆ Remove current model from Favorites"
-                                                                } else {
-                                                                    "★ Pin current model to Favorites"
-                                                                },
-                                                                move |_, cx| {
-                                                                    let _ = w_fav.update(
-                                                                        cx,
-                                                                        |app, cx| {
-                                                                            app.toggle_favorite_model(
-                                                                                cur_mid.clone(),
-                                                                                cx,
-                                                                            );
-                                                                        },
-                                                                    );
-                                                                },
-                                                            ));
-                                                        }
-                                                        items.push(GhostMenuItem::new(
-                                                            "Manage models & S1/S2…",
-                                                            {
-                                                                let w_m = weak.clone();
-                                                                move |w, cx| {
-                                                                    let _ = w_m.update(
-                                                                        cx,
-                                                                        |app, cx| {
-                                                                            app.page =
-                                                                                Page::Connection;
-                                                                            app.select_settings_section(
-                                                                                SettingsSection::Models,
-                                                                                w,
-                                                                                cx,
-                                                                            );
-                                                                            cx.notify();
-                                                                        },
-                                                                    );
-                                                                }
-                                                            },
-                                                        ));
-                                                        items
-                                                    },
-                                                ))
-                                            })
-                                            .when(self.models.is_empty(), |row| {
-                                                row.child(
-                                                    div()
-                                                        .px(px(5.))
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(px(4.))
-                                                        .text_color(p.muted.gpui())
-                                                        .child(RcIcon::Sparkles.render(px(13.)))
-                                                        .child(
-                                                            Text::new(
-                                                                a,
-                                                                truncate_chars(&model_label, 22),
-                                                            )
-                                                            .role(TextRole::Caption)
-                                                            .muted(true),
-                                                        ),
-                                                )
-                                            })
+                                .child(self.model_trigger(a, "composer-model-select", &model_label, effort_suffix, cx))
                                             .child(self.render_reasoning_footer_control(a, cx))
                                     })
                                     .child(
@@ -3794,12 +3583,17 @@ impl RedcodeDesktop {
                                             })
                                             .when(
                                                 !is_shell_mode
-                                                    && is_running
-                                                    && !draft_now.trim().is_empty(),
+                                                    && (is_running || self.queue_edit.is_some())
+                                                    && (steer_next || !draft_now.trim().is_empty()
+                                                        || !self.composer_comments.is_empty()
+                                                        || !self.composer_attachments.is_empty()),
                                                 |row| {
-                                                    let alt_label = match self.delivery_mode {
-                                                        PromptDelivery::Steer => "Queue",
-                                                        PromptDelivery::Queue => "Steer",
+                                                    let alt_label = if steer_next {
+                                                        "Steer next"
+                                                    } else if self.queue_edit.is_some() || self.delivery_mode == PromptDelivery::Queue {
+                                                        "Steer"
+                                                    } else {
+                                                        "Queue"
                                                     };
                                                     row.child(
                                                         Button::new(
@@ -3837,6 +3631,10 @@ impl RedcodeDesktop {
                                                     "Stop generation & take back (Esc)"
                                                 } else if is_shell_mode {
                                                     "Run shell command (Enter)"
+                                                } else if self.queue_edit.is_some() {
+                                                    "Save queued prompt"
+                                                } else if !self.send_on_enter {
+                                                    "Send (Ctrl+Enter)"
                                                 } else {
                                                     "Send (Enter · Shift+Enter for newline)"
                                                 };
@@ -4364,6 +4162,11 @@ impl RedcodeDesktop {
         }
         let s = a.spatial();
         let queue_len = self.active_session.inbox.len();
+        let locked = self.queue_edit.is_some()
+            || self.selected_session_id.as_ref().is_some_and(|id| self.queue_pending.contains(id));
+        let movable = |i| self.active_session.inbox.get(i).is_some_and(|row: &redcode_client::InboxItem| {
+            row.kind.as_deref() == Some("user") && row.delivery.as_deref() == Some("queue")
+        });
         let mut card = Card::new(a).child(Eyebrow::new(
             a,
             format!("Queued / Steering Prompts ({queue_len})"),
@@ -4384,6 +4187,7 @@ impl RedcodeDesktop {
                     .gap(s.gap_sm())
                     .child(
                         KitButton::new(SharedString::from(format!("ibx-edit-{idx}")))
+                            .disabled(locked || !movable(idx) || !self.uploading_attachments.is_empty())
                             .ghost()
                             .compact()
                             .with_size(Size::XSmall)
@@ -4435,10 +4239,10 @@ impl RedcodeDesktop {
                                     RcIcon::ArrowUp,
                                     "Move queued prompt up",
                                     false,
-                                    idx == 0,
-                                    cx.listener(move |app, _, _, cx| {
+                                    locked || idx == 0 || !movable(idx) || !movable(idx.saturating_sub(1)),
+                                    cx.listener(move |app, _, window, cx| {
                                         if idx > 0 {
-                                            app.move_queue_item(idx, idx - 1, cx);
+                                            app.move_queue_item(idx, idx - 1, window, cx);
                                         }
                                     }),
                                 ))
@@ -4448,10 +4252,10 @@ impl RedcodeDesktop {
                                     RcIcon::ArrowDownToLine,
                                     "Move queued prompt down",
                                     false,
-                                    idx + 1 >= queue_len,
-                                    cx.listener(move |app, _, _, cx| {
+                                    locked || !movable(idx) || !movable(idx + 1),
+                                    cx.listener(move |app, _, window, cx| {
                                         if idx + 1 < queue_len {
-                                            app.move_queue_item(idx, idx + 1, cx);
+                                            app.move_queue_item(idx, idx + 1, window, cx);
                                         }
                                     }),
                                 ))
@@ -4464,6 +4268,7 @@ impl RedcodeDesktop {
                                 )
                                 .variant(ButtonVariant::Secondary)
                                 .size(ControlSize::Sm)
+                                .disabled(locked || !movable(idx))
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     app.promote_inbox_to_steer(id_steer.clone(), window, cx);
                                 })),
@@ -4474,7 +4279,7 @@ impl RedcodeDesktop {
                                 RcIcon::Undo,
                                 "Return queued prompt to draft",
                                 false,
-                                false,
+                                locked || item.kind.as_deref() != Some("user") || self.composer_mode == ComposerMode::Shell,
                                 cx.listener(move |app, _, window, cx| {
                                     app.undo_queue_item_to_draft(
                                         id_undo.clone(),
@@ -4490,7 +4295,7 @@ impl RedcodeDesktop {
                                 RcIcon::Trash,
                                 "Remove queued prompt",
                                 false,
-                                false,
+                                locked,
                                 cx.listener(move |app, _, window, cx| {
                                     app.cancel_inbox_item(id_cancel.clone(), window, cx);
                                 }),
@@ -4811,63 +4616,136 @@ impl RedcodeDesktop {
             .into_any_element()
     }
 
-    fn render_model_picker_dialog(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        let s = a.spatial();
+    pub(crate) fn model_trigger(
+        &self,
+        a: &Appearance,
+        id: &'static str,
+        name: &str,
+        effort: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut label = truncate_chars(name, 22);
+        if let Some(effort) = effort {
+            label.push_str(&format!(" · {effort}"));
+        }
+        Button::new(a, id, label)
+            .variant(ButtonVariant::Ghost)
+            .size(ControlSize::Sm)
+            .on_click(cx.listener(|app, _, window, cx| {
+                app.model_picker_open = true;
+                app.model_cursor = 0;
+                app.model_scroll.scroll_to_item(0);
+                app.model_picker_input.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                });
+                app.model_focus_pending = true;
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn matching_models(&self, cx: &App) -> Vec<&redcode_client::ModelInfo> {
         let needle = self
             .model_picker_input
             .read(cx)
             .value()
             .trim()
             .to_lowercase();
-        let cur_model = self
-            .selected_session_id
-            .as_deref()
-            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
-            .and_then(|s| s.model.clone());
         let mut models: Vec<&redcode_client::ModelInfo> = self
             .models
             .iter()
             .filter(|m| {
-                m.enabled
-                    && (needle.is_empty()
-                        || m.name.to_lowercase().contains(&needle)
-                        || m.id.to_lowercase().contains(&needle)
-                        || m.provider_id.to_lowercase().contains(&needle))
+                m.enabled && crate::model_catalog_ui::matches(m,&needle)
             })
             .collect();
-        models.sort_by(|a_m, b_m| {
-            let rank = |m: &redcode_client::ModelInfo| -> usize {
-                if self.favorite_models.contains(&m.id) {
-                    0
-                } else if let Some(pos) = self.recent_models.iter().position(|r| r == &m.id) {
+        models.sort_by_cached_key(|m| {
+            let key=crate::model_catalog_ui::key(m);
+            let rank=if self.favorite_models.contains(&key) {
+                 0
+            } else if let Some(pos)=self.recent_models.iter().position(|r| r==&key){
                     1 + pos
                 } else {
                     100
-                }
             };
-            rank(a_m)
-                .cmp(&rank(b_m))
-                .then_with(|| a_m.provider_id.cmp(&b_m.provider_id))
-                .then_with(|| a_m.name.cmp(&b_m.name))
+            (rank, m.provider_id.as_str(), m.name.as_str(),m.id.as_str())
         });
+        models
+    }
 
+    fn model_page(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.model_cursor = index;
+        self.model_scroll.scroll_to_item(0);
+        self.model_picker_input
+            .update(cx, |input, cx| input.focus(w, cx));
+        cx.notify();
+    }
+
+    fn model_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        const PAGE: usize = 24;
+        if !matches!(key,"up"|"down"|"pageup"|"pagedown"|"enter"|"escape") {return false}
+        if key == "escape" {
+            self.model_picker_open = false;
+        } else {
+            let models = self.matching_models(cx);
+            let last = models.len().saturating_sub(1);
+            if key == "enter" {
+                if let Some(m) = models.get(self.model_cursor.min(last)) {
+                    self.pick_model(m.provider_id.clone(),m.id.clone(),window,cx);
+                }
+            } else {
+                self.model_cursor = match key {
+                    "up" => self.model_cursor.saturating_sub(1),
+                    "down" => self.model_cursor + 1,
+                    "pageup" => self.model_cursor.saturating_sub(PAGE),
+                    _ => self.model_cursor + PAGE,
+                }
+                .min(last);
+                self.model_scroll.scroll_to_item(self.model_cursor % PAGE);
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    fn render_model_picker_dialog(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        const PAGE: usize = 24;
+        let s = a.spatial();
+        let models = self.matching_models(cx);
+        let cursor = self.model_cursor.min(models.len().saturating_sub(1));
+        let start = cursor / PAGE * PAGE;
+        let cur_model=self.selected_model();
+        let selected_provider=cur_model.and_then(|m|m.provider_id.as_deref())
+            .or_else(||models.first().map(|m|m.provider_id.as_str()));
         let mut list = div()
             .id("model-picker-scroll")
             .w_full()
-            .h(px(420.))
+            .max_h(px(370.))
+            .min_h_0()
+            .track_scroll(&self.model_scroll)
             .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(4.));
 
-        for (idx, m) in models.iter().enumerate() {
+        if models.is_empty() {
+            list = list.child(
+                Text::new(
+                    a,
+                    if self.models.iter().any(|m| m.enabled) {
+                        "No matching models."
+                    } else {
+                        "Connect a provider to select a model, or configure a CLI agent."
+                    },
+                )
+                .muted(true),
+            );
+        }
+        for (idx, m) in models.iter().enumerate().skip(start).take(PAGE) {
             let pid = m.provider_id.clone();
             let mid = m.id.clone();
-            let mid_fav = m.id.clone();
-            let is_fav = self.favorite_models.contains(&m.id);
-            let is_cur = cur_model
-                .as_ref()
-                .is_some_and(|cur| cur.model_id.as_deref() == Some(m.id.as_str()));
+            let mid_fav=crate::model_catalog_ui::key(m);
+            let is_fav=self.favorite_models.contains(&mid_fav);
+            let is_cur = cur_model.is_some_and(|cur| cur.model_id.as_deref() == Some(m.id.as_str()) && cur.provider_id.as_deref() == Some(m.provider_id.as_str()));
             let variants = m.variant_ids();
             let ctx_k = if m.limit.context > 0 {
                 format!("{}k ctx", m.limit.context / 1000)
@@ -4877,13 +4755,14 @@ impl RedcodeDesktop {
             let mut row = div()
                 .w_full()
                 .flex()
-                .items_center()
-                .justify_between()
+                .flex_none()
+                .flex_col()
                 .gap(s.gap_sm())
                 .px(px(6.))
                 .py(px(4.))
                 .rounded(a.radius())
-                .when(is_cur, |d| d.bg(a.palette().selected.gpui()))
+                .when(idx == cursor, |d| d.bg(a.palette().selected.gpui()))
+                .child(div().w_full().flex().items_center().gap(s.gap_sm())
                 .child(
                     KitButton::new(SharedString::from(format!("mp-pick-{idx}")))
                         .ghost()
@@ -4895,12 +4774,7 @@ impl RedcodeDesktop {
                         .px(px(6.))
                         .rounded(a.radius())
                         .on_click(cx.listener(move |app, _, window, cx| {
-                            app.model_picker_open = false;
-                            app.switch_model(
-                                ModelRef::new(pid.clone(), mid.clone(), None),
-                                window,
-                                cx,
-                            );
+                                app.pick_model(pid.clone(),mid.clone(),window,cx);
                         }))
                         .child(
                             div()
@@ -4955,10 +4829,10 @@ impl RedcodeDesktop {
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.toggle_favorite_model(mid_fav.clone(), cx);
                     })),
-                );
+                ));
             if !variants.is_empty() {
-                let mut vrow = div().flex().items_center().gap(px(3.));
-                for (vi, v) in variants.iter().take(4).enumerate() {
+                let mut vrow = div().flex().flex_wrap().items_center().gap(s.gap_sm());
+                for (vi, v) in variants.iter().enumerate() {
                     let pid_v = m.provider_id.clone();
                     let mid_v = m.id.clone();
                     let v_clone = v.clone();
@@ -4968,7 +4842,7 @@ impl RedcodeDesktop {
                             SharedString::from(format!("mp-v-{idx}-{vi}")),
                             v.clone(),
                         )
-                        .variant(ButtonVariant::Secondary)
+                            .variant(if is_cur && cur_model.and_then(|c| c.variant.as_ref()) == Some(v) {ButtonVariant::Primary} else {ButtonVariant::Secondary})
                         .size(ControlSize::Sm)
                         .on_click(cx.listener(move |app, _, window, cx| {
                             app.model_picker_open = false;
@@ -5007,12 +4881,56 @@ impl RedcodeDesktop {
                 .flex()
                 .flex_col()
                 .gap(s.gap_sm())
+                    .when(self.model_focus_pending, |content| {
+                        let owner = cx.entity().downgrade();
+                        content.on_prepaint(move |_, w, cx| {
+                            let _ = owner.update(cx, |app, cx| {
+                                // The dialog establishes its focus trap when mounted.
+                                if app.model_picker_open && std::mem::take(&mut app.model_focus_pending) {
+                                    app.model_picker_input.update(cx, |input, cx| input.focus(w, cx));
+                                }
+                            });
+                        })
+                    })
                 .child(a.field(
                     "model-picker-search",
                     &self.model_picker_input,
                     "Filter models",
                 ))
-                .child(list),
+                .when_some(selected_provider,|content,provider|{
+                    let pid=provider.to_owned();
+                    let status=self.catalog_detail(provider);
+                    let mut line=div().w_full().flex().flex_wrap().items_center().gap(s.gap_sm())
+                        .child(Text::new(a,format!("{provider} · {status}")).role(TextRole::Caption).muted(true));
+                    if self.providers.iter().any(|p|p.id==provider&&!p.catalog.is_null()) {
+                        line=line.child(Button::new(a,"mp-refresh","Refresh models").size(ControlSize::Sm)
+                            .variant(ButtonVariant::Secondary).disabled(self.provider_setup.busy)
+                            .on_click(cx.listener(move|app,_,w,cx|app.refresh_account_models(pid.clone(),w,cx))));
+                    }
+                    if let Some((id,note))=&self.provider_setup.catalog_notice && id==provider {
+                        line=line.child(Text::new(a,note.clone()).role(TextRole::Caption));
+                    }
+                    content.child(line)
+                })
+                    .child(list)
+                    .child(div().flex().flex_wrap().items_center().gap(s.gap_sm())
+                        .child(Button::new(a, "mp-prev", "Previous").size(ControlSize::Sm).disabled(start == 0)
+                            .on_click(cx.listener(move |app, _, w, cx| app.model_page(start.saturating_sub(PAGE),w,cx))))
+                        .child(Text::new(a, format!("{}–{} of {}", (start+1).min(models.len()),(start+PAGE).min(models.len()),models.len())).role(TextRole::Caption))
+                        .child(Button::new(a, "mp-next", "Next").size(ControlSize::Sm).disabled(start+PAGE>=models.len())
+                            .on_click(cx.listener(move |app, _, w, cx| app.model_page(start+PAGE,w,cx))))
+                        .child(Button::new(a,"mp-providers","Providers & CLI agents").size(ControlSize::Sm).variant(ButtonVariant::Ghost)
+                            .on_click(cx.listener(|app,_,w,cx| {
+                                app.model_picker_open=false;
+                                app.settings_modal_open=true;
+                                app.select_settings_section(SettingsSection::Providers,w,cx);
+                            })))
+                        .child(Button::new(a,"mp-manage","Manage models").size(ControlSize::Sm).variant(ButtonVariant::Ghost)
+                            .on_click(cx.listener(|app,_,w,cx| {
+                                app.model_picker_open=false;
+                                app.settings_modal_open=true;
+                                app.select_settings_section(SettingsSection::Models,w,cx);
+                            })))) ,
         )
         .into_any_element()
     }

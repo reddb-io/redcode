@@ -13,6 +13,20 @@ mod diff;
 mod docks;
 mod engine;
 mod forms;
+mod evaluator_setup;
+#[path = "../../shared/reasoning_setup.rs"]
+mod reasoning_setup;
+#[path = "../../shared/turn_context.rs"]
+mod turn_context;
+#[path = "../../shared/host_tools.rs"]
+mod host_tools;
+#[path = "../../shared/usage_reporting.rs"]
+mod usage_reporting;
+mod reporting;
+#[path = "../../shared/model_catalog.rs"]
+mod model_catalog;
+mod model_catalog_ui;
+mod provider_setup;
 mod home;
 mod icons;
 mod intelligence;
@@ -24,11 +38,14 @@ mod qrcode;
 #[path = "../../shared/retention.rs"]
 mod retention;
 mod settings;
+mod cli_agents;
 mod settings_deep;
 mod state;
 mod syntax;
 #[cfg(test)]
 mod tests_headless;
+#[cfg(test)]
+mod tests_turns;
 mod timeline_projection;
 mod timeline_tools;
 mod timeline_view;

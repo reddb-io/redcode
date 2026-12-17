@@ -14,7 +14,7 @@ mod forms;
 #[path = "agents_history.rs"]
 mod history;
 #[path = "agents_operations.rs"]
-mod operations;
+pub(crate) mod operations;
 #[path = "agent_plans.rs"]
 mod plans;
 #[path = "agents_workspace.rs"]
@@ -61,6 +61,7 @@ struct Hub {
     scope: Option<Scope>,
     memory_worker: Option<String>,
     plan: Option<String>,
+    login: Option<(String, String)>,
     choosing: Option<View>,
     filters: HashMap<View, Filter>,
     days: u32,
@@ -172,7 +173,14 @@ pub(crate) fn leave(s: &mut App) {
     h.report = Report::default();
     h.notice.clear();
 }
+pub(crate) fn open_harnesses(s: &mut App, tx: &mut Tx) {
+    enter_section(s, tx, Some(View::Harness));
+}
 pub(crate) fn enter(s: &mut App, tx: &mut Tx) {
+    enter_section(s, tx, None);
+}
+
+fn enter_section(s: &mut App, tx: &mut Tx, initial: Option<View>) {
     if shown(s) {
         return;
     }
@@ -197,6 +205,9 @@ pub(crate) fn enter(s: &mut App, tx: &mut Tx) {
         };
     }
     let h = change(s);
+    if let Some(section) = initial {
+        h.section = section;
+    }
     h.open = true;
     h.menu = false;
     if selected.is_some() {
@@ -237,6 +248,30 @@ fn select(s: &mut App, section: View, tx: &mut Tx) {
     tx.scroll_to_instant("agents-scroll", 0., 0.);
 }
 
+fn sign_in_status(h: &mut Hub, path: String, result: &Value, tx: &mut Tx) {
+    let state = value(result, "state");
+    if state == "pending" {
+        let url = value(result, "url");
+        if url.starts_with("https://") && !h.login.as_ref().is_some_and(|(_, u)| u == url) {
+            crate::open_in::open_external(tx, url);
+        }
+        h.login = Some((path, url.to_owned()));
+        let code = value(result, "code");
+        h.notice = if code.is_empty() {
+            "Waiting for agent sign-in…".into()
+        } else {
+            format!("Complete agent sign-in with code {code}")
+        };
+    } else {
+        h.login = None;
+        h.notice = if state == "complete" {
+            "Agent sign-in completed.".into()
+        } else {
+            format!("Sign-in stopped. {}", clean(value(result, "detail")))
+        };
+    }
+}
+
 fn load_view(s: &mut App, tx: &mut Tx, reset: bool) {
     if !shown(s) || state(s).sending || !current(s) {
         return;
@@ -257,10 +292,19 @@ fn load_view(s: &mut App, tx: &mut Tx, reset: bool) {
     let history = h.run_history.clone();
     let worker = h.memory_worker.clone();
     let plan = h.plan.clone();
+    let login = h
+        .login
+        .as_ref()
+        .filter(|_| section == View::Harness)
+        .map(|(path, _)| path.clone());
     let ticket = Arc::new(());
     h.ticket = Some(ticket.clone());
     let origin = h.server.clone().unwrap();
     s.job(move |server| {
+        let status = login.filter(|_| same_server(&server, &origin)).map(|path| {
+            let response = server.get_within(&path, Duration::from_secs(6)).ok();
+            (path, response)
+        });
         let report = if same_server(&server, &origin) {
             if let Some((session, id)) = history {
                 data::run_history(&server, &session, &id)
@@ -284,6 +328,13 @@ fn load_view(s: &mut App, tx: &mut Tx, reset: bool) {
             }
             let h = change(s);
             h.ticket = None;
+            if let Some((path, result)) = status {
+                if let Some(result) = result {
+                    sign_in_status(h, path, &result, tx);
+                } else {
+                    h.notice = "Sign-in status unavailable. Retrying…".into();
+                }
+            }
             if let Some(sample) = report.sample {
                 h.resources.push_back(sample);
                 while h.resources.len() > 48 {
@@ -291,6 +342,13 @@ fn load_view(s: &mut App, tx: &mut Tx, reset: bool) {
                 }
             }
             h.report = report;
+            if section == View::Harness
+                && let Some((path, _)) = &h.login
+            {
+                h.report
+                    .tools
+                    .push(("Cancel sign-in", Action::Write(Write::cancel_login(path))));
+            }
             if section == View::Usage
                 && limits
                 && let Some(target) = &h.limit_target
@@ -316,6 +374,7 @@ fn load_view(s: &mut App, tx: &mut Tx, reset: bool) {
             let period = Duration::from_secs(match section {
                 View::Hosts => 5,
                 View::Servers if h.plan.is_some() => 3,
+                View::Harness if h.login.is_some() => 2,
                 View::Inbox | View::Harness | View::Sessions | View::Memory => 10,
                 _ => 30,
             });
@@ -438,6 +497,14 @@ fn submit(s: &mut App, tx: &mut Tx) {
                     tx.scroll_to_instant("agents-scroll",0.,0.);
                 }
                 h.notice = data::outcome(&result);
+                if request.path.starts_with("/api/harness/") && request.path.ends_with("/login") {
+                    if request.method=="DELETE" {
+                        h.login=None;
+                        h.notice="Sign-in cancelled.".into();
+                    } else {
+                        sign_in_status(h,request.path.clone(),&result,tx);
+                    }
+                }
                 load_view(s, tx, false);
             } else {
                 h.notice = if request.path.starts_with("/api/workers/plans"){

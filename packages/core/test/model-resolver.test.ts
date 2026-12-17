@@ -885,52 +885,54 @@ describe("ModelResolver", () => {
 
   it.effect("binds Sign in with ChatGPT to the public Responses endpoint after model overrides", () =>
     Effect.gen(function* () {
-      const resolved = yield* ModelResolver.fromCatalogModel(
-        model("@opencode/ai/providers/openai", {
-          providerID: Provider.ID.openai,
-          settings: { baseURL: "https://override.example/v1" },
-          headers: {},
-          body: {},
-        }),
-        Credential.OAuth.make({
-          type: "oauth",
-          methodID: Integration.MethodID.make("chatgpt-token-sharing"),
-          access: "chatgpt-token",
-          refresh: "refresh",
-          expires: Date.now() + 60_000,
-          metadata: { clientID: "oaiapp_test", baseURL: "https://metadata.example/v1" },
-        }),
-      )
-      const request = LLM.request({
-        model: resolved,
-        system: [
-          { type: "text", text: "Base instructions." },
-          { type: "text", text: "Project instructions." },
-        ],
-        messages: [Message.user("Hello"), Message.system("Updated instructions.")],
-      })
-      const prepared = yield* compileRequest(request)
-      const headers = yield* resolved.route.auth.apply({
-        request,
-        method: "POST",
-        url: "https://api.openai.com/v1/responses",
-        body: "{}",
-        headers: Headers.empty,
-      })
+      for (const pkg of ["@opencode/ai/providers/openai", "@opencode/ai/providers/openai/responses", "@ai-sdk/openai"]) {
+        const resolved = yield* ModelResolver.fromCatalogModel(
+          model(pkg, {
+            providerID: Provider.ID.openai,
+            settings: { baseURL: "https://override.example/v1" },
+            headers: {},
+            body: {},
+          }),
+          Credential.OAuth.make({
+            type: "oauth",
+            methodID: Integration.MethodID.make("chatgpt-token-sharing"),
+            access: "chatgpt-token",
+            refresh: "refresh",
+            expires: Date.now() + 60_000,
+            metadata: { clientID: "oaiapp_test", baseURL: "https://metadata.example/v1" },
+          }),
+        )
+        const request = LLM.request({
+          model: resolved,
+          system: [
+            { type: "text", text: "Base instructions." },
+            { type: "text", text: "Project instructions." },
+          ],
+          messages: [Message.user("Hello"), Message.system("Updated instructions.")],
+        })
+        const prepared = yield* compileRequest(request)
+        const headers = yield* resolved.route.auth.apply({
+          request,
+          method: "POST",
+          url: "https://api.openai.com/v1/responses",
+          body: "{}",
+          headers: Headers.empty,
+        })
 
-      expect(resolved.route).toMatchObject({
-        id: "openai-responses",
-        endpoint: { baseURL: "https://api.openai.com/v1" },
-      })
-      expect(resolved.route.defaults.headers).not.toHaveProperty("chatgpt-account-id")
-      expect(headers.authorization).toBe("Bearer chatgpt-token")
-      expect(prepared.body).toMatchObject({
-        input: [
-          { role: "developer", content: "Base instructions.\nProject instructions." },
-          { role: "user", content: [{ type: "input_text", text: "Hello" }] },
-          { role: "developer", content: "Updated instructions." },
-        ],
-      })
+        expect(resolved.route).toMatchObject({
+          id: "openai-responses",
+          endpoint: { baseURL: "https://api.openai.com/v1" },
+        })
+        expect(resolved.route.defaults.headers).not.toHaveProperty("chatgpt-account-id")
+        expect(headers.authorization).toBe("Bearer chatgpt-token")
+        expect(prepared.body).toMatchObject({
+          input: [
+            { role: "developer", content: "Base instructions.\nProject instructions." },
+            { role: "user", content: [{ type: "input_text", text: "Hello" }] },
+            { role: "developer", content: "Updated instructions." },
+          ],
+        })
+      }
     }),
   )
 

@@ -12,7 +12,7 @@ use crate::composer_media::{
 };
 use crate::engine::{normalize_workspace_key, project_display_name};
 use crate::icons::{
-    GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown, ghost_chip_dropdown_with_suffix,
+    GhostMenuItem, RcIcon, capitalize_first, ghost_chip_dropdown,
     ghost_icon_dropdown,
 };
 use crate::state::{Page, SettingsSection, truncate_chars};
@@ -256,27 +256,6 @@ impl RedcodeDesktop {
                     .and_then(|m| m.model_id.clone())
             })
             .unwrap_or_else(|| "Default model".into());
-        let model_actions: Vec<GhostMenuItem> = self
-            .models
-            .iter()
-            .filter(|m| m.enabled)
-            .take(28)
-            .map(|m| {
-                let w = weak.clone();
-                let pid = m.provider_id.clone();
-                let mid = m.id.clone();
-                GhostMenuItem::new(format!("{} · {}", m.name, m.provider_id), move |_, cx| {
-                    let _ = w.update(cx, |app, cx| {
-                        app.draft_model = Some(redcode_client::ModelRef::new(
-                            pid.clone(),
-                            mid.clone(),
-                            None,
-                        ));
-                        cx.notify();
-                    });
-                })
-            })
-            .collect();
 
         // Unified `+` Add Menu matching thread composer
         let draft_add_actions = vec![
@@ -328,13 +307,15 @@ impl RedcodeDesktop {
                     .flex()
                     .items_center()
                     .gap(s.gap_sm())
-                    .child(Badge::new(a, "prep-wt-badge", "Preparing worktree").tone(Tone::Info))
+                    .child(Badge::new(a, "prep-wt-badge", "Starting session").tone(Tone::Info))
                     .child(
                         Text::new(
                             a,
-                            format!(
-                                "Creating isolated worktree from `{active_branch}` and starting session…"
-                            ),
+                            if self.draft_workspace == DraftWorkspaceTarget::CreateWorktree {
+                                format!("Creating isolated worktree from `{active_branch}`…")
+                            } else {
+                                "Applying the selected workspace and model…".to_string()
+                            },
                         )
                         .role(TextRole::Caption)
                         .muted(true),
@@ -622,24 +603,7 @@ impl RedcodeDesktop {
                                                         Anchor::BottomLeft,
                                                         mode_actions,
                                                     ))
-                                                    .when(!model_actions.is_empty(), |r| {
-                                                        r.child(ghost_chip_dropdown_with_suffix(
-                                                            a,
-                                                            "draft-model-dd",
-                                                            None,
-                                                            Some((
-                                                                RcIcon::Sparkles,
-                                                                Some(mode_color),
-                                                            )),
-                                                            truncate_chars(&model_label, 22),
-                                                            effort_suffix.clone(),
-                                                            true,
-                                                            true,
-                                                            "Choose model",
-                                                            Anchor::BottomLeft,
-                                                            model_actions,
-                                                        ))
-                                                    })
+                            .child(self.model_trigger(a, "draft-model-dd", &model_label, effort_suffix, cx))
                                                     .child(
                                                         self.render_reasoning_footer_control(a, cx),
                                                     )

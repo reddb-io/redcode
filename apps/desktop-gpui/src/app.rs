@@ -1,6 +1,8 @@
 //! Interactive GPUI root view state, persistent workspace preferences, and async daemon bridge.
 
 mod deep_link;
+mod followups;
+pub(crate) mod rich_context;
 mod session_tabs;
 mod thread_history;
 mod session_selection;
@@ -9,7 +11,7 @@ mod multi_session_bench;
 
 use crate::composer::{
     ComposerCommentChip, ComposerMode, PromptHistory, ReasoningMode, cycle_primary_mode,
-    serialize_prompt_with_comments, strip_queue_prefix,
+    strip_queue_prefix,
 };
 use crate::daemon::start_and_wait_local_daemon;
 use crate::forms::FormDraft;
@@ -131,6 +133,9 @@ pub struct SessionComposerDraft {
     pub comments: Vec<ComposerCommentChip>,
     pub undo_stack: Vec<String>,
     pub redo_stack: Vec<String>,
+    pub(crate) context: rich_context::ContextData,
+    pub queue_edit: Option<(String, Box<SessionComposerDraft>)>,
+    pub reasoning: Option<ReasoningMode>,
 }
 
 #[derive(Clone, Debug)]
@@ -386,8 +391,16 @@ pub struct RedcodeDesktop {
     pub toast_queue: VecDeque<ToastNotice>,
     pub next_toast_id: u64,
     pub context_menu: Option<(ContextMenuTarget, Point<Pixels>)>,
+    pub model_focus_pending: bool,
     pub model_picker_open: bool,
     pub model_picker_input: Entity<InputState>,
+    pub catalog_search: Entity<InputState>,
+    pub model_page_index: usize,
+    pub model_cursor: usize,
+    pub model_scroll: ScrollHandle,
+    pub cli_setup: Option<crate::cli_agents::CliSetup>,
+    pub cli_login: Option<(String, Value)>,
+    pub cli_poll: Option<AbortOnDrop>,
     pub fork_dialog_open: bool,
     pub last_voice_wav_b64: Option<String>,
     pub voice_enabled: bool,
@@ -404,8 +417,11 @@ pub struct RedcodeDesktop {
     pub composer_mode: ComposerMode,
     pub composer_attachments: Vec<PromptAttachment>,
     pub attachment_meta: BTreeMap<String, (bool, Option<u64>)>,
+    pub(crate) attachment_previews: std::cell::RefCell<BTreeMap<u64, Option<std::sync::Arc<reddb_design_system_gpui::gpui::Image>>>>,
     pub composer_comments: Vec<ComposerCommentChip>,
-    pub editing_queue_item_id: Option<String>,
+    pub(crate) composer_context: rich_context::ContextData,
+    pub queue_edit: Option<(String, Box<SessionComposerDraft>)>,
+    pub queue_pending: std::collections::BTreeSet<String>,
     pub prompt_history: PromptHistory,
     pub shell_history: PromptHistory,
     pub agent_models: BTreeMap<String, ModelRef>,
@@ -504,9 +520,12 @@ pub struct RedcodeDesktop {
     pub projects: Vec<ProjectInfo>,
     pub lsp_status: Option<Value>,
     pub saved_permissions: Vec<SavedPermissionInfo>,
-    pub agent_tools_snapshot: Option<Value>,
+    pub host_tools: crate::host_tools::Tools,
     pub credentials: Vec<CredentialInfo>,
-    pub usage_reporter: Option<Value>,
+    pub usage_reporter: Option<crate::usage_reporting::Snapshot>,
+    pub(crate) reporting_busy: bool,
+    pub(crate) reporting_request: u64,
+    pub(crate) reporting_message: Option<&'static str>,
     pub server_config: Option<Value>,
     pub system_info: Option<Value>,
     pub websearch_result: Option<Value>,
@@ -641,16 +660,16 @@ pub struct RedcodeDesktop {
     pub mcp_name_input: Entity<InputState>,
     pub mcp_cmd_or_url_input: Entity<InputState>,
     pub mcp_transport: &'static str,
-    pub ext_provider_name_input: Entity<InputState>,
-    pub ext_provider_url_input: Entity<InputState>,
-    pub ext_provider_key_input: Entity<InputState>,
+    pub provider_search: Entity<InputState>,
+    pub provider_setup: crate::provider_setup::ProviderSetup,
     pub cred_rename_input: Entity<InputState>,
     pub renaming_cred_id: Option<String>,
     pub project_rename_input: Entity<InputState>,
     pub renaming_project_id: Option<String>,
     pub relay_url_input: Entity<InputState>,
     pub shortcuts_filter_input: Entity<InputState>,
-    pub discovered_eval_models: Vec<String>,
+    pub(crate) evaluator_setup: crate::evaluator_setup::State,
+    pub evaluator_search: Entity<InputState>,
     // Waves 4 & 5 state
     pub active_auth_attempt: Option<Value>,
     pub auth_attempt_meta: Option<(String, String, bool)>,
@@ -664,7 +683,6 @@ pub struct RedcodeDesktop {
     pub upload_abort_handles: BTreeMap<String, tokio::task::AbortHandle>,
     pub wsl_distros: Vec<String>,
     pub vault_secret_input: Entity<InputState>,
-    pub provider_key_input: Entity<InputState>,
     pub generation: u64,
     pub sse_task: Option<Task<()>>,
     elapsed_tick_task: Option<AbortOnDrop>,
@@ -779,11 +797,6 @@ impl RedcodeDesktop {
                 .masked(true)
                 .placeholder("Enter secret value (cleared immediately after send)…")
         });
-        let provider_key_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .masked(true)
-                .placeholder("Provider API key")
-        });
         let oauth_code_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Paste authorization code or callback token…")
@@ -796,6 +809,7 @@ impl RedcodeDesktop {
         let model_picker_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Filter models by name or provider…")
         });
+        let catalog_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search by model or provider…"));
         let review_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter changed files…"));
         let pty_rename_input =
@@ -846,7 +860,7 @@ impl RedcodeDesktop {
         });
         let usage_queue_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .default_value("usage-events")
+                .default_value(crate::usage_reporting::DEFAULT_QUEUE)
                 .placeholder("Queue / table name")
         });
         let usage_secret_input = cx.new(|cx| {
@@ -859,17 +873,10 @@ impl RedcodeDesktop {
         let mcp_cmd_or_url_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Command (`npx -y ...`) or SSE/HTTP URL")
         });
-        let ext_provider_name_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Provider ID (e.g. ollama-local)")
-        });
-        let ext_provider_url_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Base URL (e.g. http://127.0.0.1:11434/v1)")
-        });
-        let ext_provider_key_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .masked(true)
-                .placeholder("API Key (optional for local)")
-        });
+        let provider_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search providers and accounts…"));
+        let evaluator_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search evaluator models…"));
         let cred_rename_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("New credential label…"));
         let project_rename_input =
@@ -889,8 +896,11 @@ impl RedcodeDesktop {
                     InputEvent::Change => {
                         let val = app.composer_input.read(cx).value().to_string();
                         app.record_composer_snapshot(&val);
+                        if matches!(app.page, Page::Threads | Page::NewSession) && !app.detached {
+                            app.persist_prefs();
+                        }
                         // Typing `!` alone in normal mode enters Shell mode and clears `!`.
-                        if app.composer_mode == ComposerMode::Normal && val == "!" {
+                        if app.queue_edit.is_none() && app.composer_mode == ComposerMode::Normal && val == "!" {
                             app.composer_mode = ComposerMode::Shell;
                             app.set_composer_text_and_focus(String::new(), window, cx);
                             app.popup_selected_index = 0;
@@ -930,7 +940,7 @@ impl RedcodeDesktop {
                                     .selected_session_id
                                     .as_deref()
                                     .is_some_and(|id| app.active_sessions.contains(id));
-                                let alternate = *secondary && app.send_on_enter && is_running;
+                                let alternate = *secondary && app.send_on_enter && (is_running || app.queue_edit.is_some());
                                 app.send_prompt_with_alternate(alternate, window, cx);
                             }
                         }
@@ -974,8 +984,25 @@ impl RedcodeDesktop {
                     cx.notify();
                 }
             }),
+            cx.subscribe_in(&evaluator_search, window, |app, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    app.evaluator_setup.page = 0;
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&provider_search, window, |app, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    app.provider_setup.page = 0;
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&catalog_search, window, |app,_,event:&InputEvent,_,cx|{
+                if matches!(event,InputEvent::Change){app.model_page_index=0;cx.notify();}
+            }),
             cx.subscribe_in(&model_picker_input, window, |app, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) && app.model_picker_open {
+                    app.model_cursor = 0;
+                    app.model_scroll.scroll_to_item(0);
                     cx.notify();
                 }
             }),
@@ -1185,8 +1212,16 @@ impl RedcodeDesktop {
             toast_queue: VecDeque::new(),
             next_toast_id: 1,
             context_menu: None,
+            model_focus_pending: false,
             model_picker_open: false,
             model_picker_input,
+            catalog_search,
+            model_page_index: 0,
+            model_cursor: 0,
+            model_scroll: ScrollHandle::new(),
+            cli_setup: None,
+            cli_login: None,
+            cli_poll: None,
             fork_dialog_open: false,
             last_voice_wav_b64: None,
             voice_enabled: prefs.voice_enabled,
@@ -1199,12 +1234,15 @@ impl RedcodeDesktop {
             goal_dialog_open: false,
             thread_search_open: false,
             thread_search_match_index: 0,
-            delivery_mode: PromptDelivery::Queue,
+            delivery_mode: if prefs.follow_up_queue {PromptDelivery::Queue} else {PromptDelivery::Steer},
             composer_mode: ComposerMode::Normal,
             composer_attachments: Vec::new(),
             attachment_meta: BTreeMap::new(),
+            attachment_previews: Default::default(),
             composer_comments: Vec::new(),
-            editing_queue_item_id: None,
+            composer_context: Default::default(),
+            queue_edit: None,
+            queue_pending: Default::default(),
             prompt_history: PromptHistory::default(),
             shell_history: PromptHistory::default(),
             agent_models: prefs.agent_models,
@@ -1216,7 +1254,7 @@ impl RedcodeDesktop {
             intelligence_status: None,
             intelligence_history: None,
             intelligence_dialog_open: false,
-            draft_directory: None,
+            draft_directory: prefs.new_draft.as_ref().and_then(|(dir,_)|dir.clone()),
             draft_workspace: DraftWorkspaceTarget::Local,
             draft_branch: None,
             draft_branches: Vec::new(),
@@ -1302,9 +1340,12 @@ impl RedcodeDesktop {
             projects: Vec::new(),
             lsp_status: None,
             saved_permissions: Vec::new(),
-            agent_tools_snapshot: None,
+            host_tools: Default::default(),
             credentials: Vec::new(),
             usage_reporter: None,
+            reporting_busy:false,
+            reporting_request:0,
+            reporting_message:None,
             server_config: None,
             system_info: None,
             websearch_result: None,
@@ -1372,6 +1413,7 @@ impl RedcodeDesktop {
                             comments: Vec::new(),
                             undo_stack: Vec::new(),
                             redo_stack: Vec::new(),
+                            ..Default::default()
                         },
                     )
                 })
@@ -1454,16 +1496,16 @@ impl RedcodeDesktop {
             mcp_name_input,
             mcp_cmd_or_url_input,
             mcp_transport: "local",
-            ext_provider_name_input,
-            ext_provider_url_input,
-            ext_provider_key_input,
+            provider_search,
+            provider_setup: Default::default(),
             cred_rename_input,
             renaming_cred_id: None,
             project_rename_input,
             renaming_project_id: None,
             relay_url_input,
             shortcuts_filter_input,
-            discovered_eval_models: Vec::new(),
+            evaluator_setup: Default::default(),
+            evaluator_search,
             active_auth_attempt: None,
             auth_attempt_meta: None,
             auth_poll_task: None,
@@ -1476,12 +1518,15 @@ impl RedcodeDesktop {
             upload_abort_handles: BTreeMap::new(),
             wsl_distros: Vec::new(),
             vault_secret_input,
-            provider_key_input,
             generation: 0,
             sse_task: None,
             elapsed_tick_task: None,
             persist_prefs_task: None,
         };
+        if let Some((_, text)) = prefs.new_draft {
+            app.tab_memory.untitled.text = text;
+        }
+        app.load_contexts(prefs.contexts);
         if let Some(id) = app.selected_session_id.clone() {
             app.restore_composer(Some(&id), window, cx);
         }
@@ -1539,6 +1584,7 @@ impl RedcodeDesktop {
             auto_approve: self.auto_approve,
             show_system_notices: self.show_system_notices,
             send_on_enter: self.send_on_enter,
+            follow_up_queue: self.delivery_mode == PromptDelivery::Queue,
             notifications_enabled: self.notifications_enabled,
             sound_enabled: self.sound_enabled,
             notify_agent: self.notify_agent,
@@ -1546,11 +1592,35 @@ impl RedcodeDesktop {
             notify_errors: self.notify_errors,
             conversation_width: self.conversation_width.clone(),
             ssh_targets: self.ssh_targets.clone(),
+            contexts: self.context_snapshots(),
+            new_draft: {
+                let text =
+                    if self.page == Page::NewSession && !self.composer_last_snapshot.is_empty() {
+                        self.composer_last_snapshot.clone()
+                    } else {
+                        self.tab_memory.untitled.persistent_text()
+                    };
+                (!text.is_empty()).then(|| (self.draft_directory.clone(), text))
+            },
             session_drafts: self
                 .session_drafts
                 .iter()
-                .filter(|(_, d)| !d.text.trim().is_empty())
-                .map(|(k, d)| (k.clone(), d.text.clone()))
+                .map(|(k, d)| (k.clone(), d.persistent_text()))
+                .chain(
+                    self.selected_session_id
+                        .iter()
+                        .filter(|_| self.page == Page::Threads)
+                        .map(|id| {
+                            (
+                                id.clone(),
+                                self.queue_edit.as_ref().map_or_else(
+                                    || self.composer_last_snapshot.clone(),
+                                    |(_, d)| d.text.clone(),
+                                ),
+                            )
+                        }),
+                )
+                .filter(|(_, text)| !text.is_empty())
                 .collect(),
             voice_enabled: self.voice_enabled,
             timeline_detail: self.timeline_detail.clone(),
@@ -2336,16 +2406,33 @@ impl RedcodeDesktop {
             endpoint.url.trim_end_matches('/'),
             &mut self.session_drafts,
         );
+        self.draft_directory = None;
+        self.draft_workspace = DraftWorkspaceTarget::Local;
+        self.draft_branch = None;
+        self.draft_model = None;
+        if let Some((directory, text)) = prefs.new_draft {
+            self.draft_directory = directory;
+            if self.tab_memory.untitled.text.is_empty() {
+                self.tab_memory.untitled.text = text;
+            }
+        }
         for (id, text) in prefs.session_drafts {
             self.session_drafts.entry(id).or_insert_with(|| SessionComposerDraft {
                 text,
                 ..Default::default()
             });
         }
+        self.load_contexts(prefs.contexts);
         self.closed_tabs.clear();
         self.nav_history.clear();
         self.nav_cursor = None;
         self.generation += 1;
+        self.host_tools.clear();
+        self.reset_reporting(window, cx);
+        self.queue_pending.clear();
+        self.preparing_worktree = false;
+        self.evaluator_setup = Default::default();
+        self.intelligence_status = None;
         self.usage_history = None;
         self.usage_page = 0;
         self.agent_ops=Default::default();
@@ -2400,6 +2487,23 @@ impl RedcodeDesktop {
         self.expanded_work.clear();
         self.workers = None;
         self.harnesses = None;
+        self.cli_setup = None;
+        self.cli_login = None;
+        self.cli_poll = None;
+        self.auth_poll_task = None;
+        self.auth_attempt_meta = None;
+        self.active_auth_attempt = None;
+        self.integrations = None;
+        self.credentials.clear();
+        self.provider_setup = Default::default();
+        self.renaming_cred_id = None;
+        self.catalog_search.update(cx,|field,cx|field.set_value("",window,cx));
+        self.oauth_code_input.update(cx,|field,cx|field.set_value("",window,cx));
+        self.evaluator_search.update(cx, |field, cx| field.set_value("", window, cx));
+        self.provider_search
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.harness_model_input
+            .update(cx, |field, cx| field.set_value("", window, cx));
         self.harness_inspected_run = None;
         self.harness_control = Default::default();
         self.browser_tabs = Default::default();
@@ -2806,15 +2910,17 @@ impl RedcodeDesktop {
         self.catalog_directory = Some(directory.clone());
         let client = self.client.clone();
         let generation = self.generation;
+        let revision = self.provider_setup.revision;
+        if self.provider_setup.auth_directory != directory { self.provider_setup.catalog_notice=None; }
         let dir = directory.clone();
         let task = self.runtime.spawn(async move {
             let agents = client.list_agents(&dir).await.unwrap_or_default();
-            let models = client.list_models(&dir).await.unwrap_or_default();
+            let models = client.list_models(&dir).await;
             let commands = client.list_commands(&dir).await.unwrap_or_default();
             let skills = client.list_skills(&dir).await.unwrap_or_default();
             let files = client.fs_find(&dir, "", 80).await.unwrap_or_default();
             let references = client.list_references(&dir).await.unwrap_or_default();
-            let providers = client.list_providers(&dir).await.unwrap_or_default();
+            let providers = client.list_providers(&dir).await;
             (agents, models, commands, skills, files, references, providers)
         });
         cx.spawn_in(window, async move |owner, cx| {
@@ -2825,12 +2931,14 @@ impl RedcodeDesktop {
                         return;
                     }
                     app.agents = agents;
-                    app.models = models;
+                    if app.provider_setup.revision == revision {
+                        if let Ok(models)=models {app.models=models; app.adopt_model_preferences();}
+                        if let Ok(providers)=providers {app.providers=providers;}
+                    }
                     app.commands = commands;
                     app.skills = skills;
                     app.project_files = files;
                     app.references = references;
-                    app.providers = providers;
                     cx.notify();
                 });
             }
@@ -2899,7 +3007,8 @@ impl RedcodeDesktop {
     }
 
     pub fn switch_model(&mut self, model: ModelRef, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(mid) = model.model_id.clone() {
+        if let (Some(provider),Some(id)) = (&model.provider_id,&model.model_id) {
+            let mid=crate::model_catalog_ui::model_key(provider,id);
             self.recent_models.retain(|m| m != &mid);
             self.recent_models.insert(0, mid);
             self.recent_models.truncate(12);
@@ -2914,48 +3023,36 @@ impl RedcodeDesktop {
             self.persist_prefs();
             return;
         };
-        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
-            if let Some(ag) = s.agent.clone() {
-                self.agent_models.insert(ag, model.clone());
-            }
-            s.model = Some(model.clone());
-        }
+        let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id) else {return};
+        let previous = session.model.replace(model.clone());
+        let agent = session.agent.clone();
+        let previous_agent = agent.as_ref().and_then(|ag| self.agent_models.insert(ag.clone(),model.clone()));
         self.persist_prefs();
         cx.notify();
         let client = self.client.clone();
         let generation = self.generation;
-        let task = self
-            .runtime
-            .spawn(async move { client.switch_model(&session_id, &model).await });
+        let (target,requested)=(session_id.clone(),model.clone());
+        let task = self.runtime.spawn(async move { client.switch_model(&target, &requested).await });
         cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Err(err)) = task.await {
-                let _ = owner.update_in(cx, |app, _, cx| {
-                    if app.generation == generation {
-                        app.status_banner = Some(format!("Could not switch model: {err}"));
-                        cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn switch_reasoning_variant(
-        &mut self,
-        variant: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(mut model) = self
-            .selected_session_id
-            .as_deref()
-            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
-            .and_then(|s| s.model.clone())
-        else {
-            return;
-        };
-        model.variant = variant;
-        self.switch_model(model, window, cx);
+            let error = match task.await {
+                Ok(Ok(_)) => return,
+                Ok(Err(err)) => err.to_string(),
+                Err(_) => "Request interrupted".to_string(),
+            };
+            let _ = owner.update_in(cx, |app, _, cx| {
+                if app.generation != generation {return}
+                let Some(session)=app.sessions.iter_mut().find(|s|s.id==session_id) else {return};
+                if session.model.as_ref()!=Some(&model){return}
+                session.model=previous;
+                if let Some(ag)=agent && app.agent_models.get(&ag)==Some(&model) {
+                    if let Some(old)=previous_agent {app.agent_models.insert(ag,old);}
+                    else {app.agent_models.remove(&ag);}
+                }
+                app.persist_prefs();
+                app.status_banner=Some(format!("Could not switch model: {error}"));
+                cx.notify();
+            });
+        }).detach();
     }
 
     pub fn begin_group_session(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -3214,6 +3311,10 @@ impl RedcodeDesktop {
     }
 
     pub fn active_directory(&self, cx: &App) -> String {
+        if self.page == Page::NewSession {
+            let directory=self.new_session_dir_input.read(cx).value();
+            if !directory.trim().is_empty() { return directory.trim().to_owned(); }
+        }
         self.selected_session_id
             .as_deref()
             .and_then(|id| self.sessions.iter().find(|s| s.id == id))
@@ -3310,8 +3411,13 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.uploading_attachments.iter().any(|item| item.error.is_none()) {
-            self.status_banner = Some("Wait for the attachment upload or cancel it before sending.".into());
+        if self
+            .uploading_attachments
+            .iter()
+            .any(|item| item.error.is_none())
+        {
+            self.status_banner =
+                Some("Wait for the attachment upload or cancel it before sending.".into());
             cx.notify();
             return;
         }
@@ -3330,14 +3436,28 @@ impl RedcodeDesktop {
             return;
         }
         let raw_text = self.composer_input.read(cx).value().trim().to_owned();
-        if (raw_text.is_empty()
-            && self.composer_comments.is_empty()
-            && self.composer_attachments.is_empty())
-            || self.active_session.sending
-        {
+        if self.active_session.sending || self.queue_pending.contains(&session_id) {
             return;
         }
-        self.session_drafts.remove(&session_id);
+        if raw_text.is_empty()
+            && self.composer_comments.is_empty()
+            && self.composer_attachments.is_empty()
+        {
+            if alternate
+                && self.composer_mode == ComposerMode::Normal
+                && self.uploading_attachments.is_empty()
+                && self.queue_edit.is_none()
+                && self.active_sessions.contains(&session_id)
+                && let Some(id) = self.first_queued_prompt()
+            {
+                self.promote_inbox_to_steer(id, window, cx);
+            }
+            return;
+        }
+        if let Some((id, _)) = &self.queue_edit {
+            self.submit_queue_edit(id.clone(), raw_text, alternate, window, cx);
+            return;
+        }
 
         // Shell mode (`!`): execute directly via POST /api/session/:id/shell (cannot be queued).
         if self.composer_mode == ComposerMode::Shell {
@@ -3505,7 +3625,9 @@ impl RedcodeDesktop {
                     let generation = self.generation;
                     let sid = session_id.clone();
                     let task = self.runtime.spawn(async move {
-                        client.run_command_in_session(&sid, &cmd_name, &cmd_args).await
+                        client
+                            .run_command_in_session(&sid, &cmd_name, &cmd_args)
+                            .await
                     });
                     cx.spawn_in(window, async move |owner, cx| {
                         let res = task.await;
@@ -3537,13 +3659,8 @@ impl RedcodeDesktop {
             }
         }
 
-        // If editing a queued item, cancel the previous queued entry before resubmitting.
-        if let Some(edit_id) = self.editing_queue_item_id.take() {
-            self.cancel_inbox_item(edit_id, window, cx);
-        }
-
-        let comments = std::mem::take(&mut self.composer_comments);
-        let final_text = serialize_prompt_with_comments(&text, &comments);
+        let submitted = self.composer_input.read(cx).value().to_string();
+        let comments = self.composer_comments.clone();
         let is_running = self.active_sessions.contains(&session_id);
         let delivery = if forced_queue {
             Some(PromptDelivery::Queue)
@@ -3561,30 +3678,21 @@ impl RedcodeDesktop {
         } else {
             None
         };
-        let attachments = self.clear_composer_attachments();
+        let submitted_files = self.composer_attachments.clone();
+        let mut body = self.composer_context.build(&text, &submitted_files, &comments, &self.active_directory(cx));
+        if let Some(delivery) = delivery {
+            body["delivery"] = serde_json::json!(delivery);
+        }
 
         self.active_session.sending = true;
-        self.set_composer_text_and_focus(String::new(), window, cx);
-        if !is_running {
-            self.active_session.messages.push(SessionMessage::User {
-                id: format!("local-{}", self.active_session.messages.len()),
-                text: final_text.clone(),
-                attachments: attachments.clone(),
-                files: Vec::new(),
-                comments: Vec::new(),
-            });
-            self.timeline_pinned_bottom = true;
-            self.scroll_timeline_to_end(cx);
-        }
+        self.queue_pending.insert(session_id.clone());
         cx.notify();
 
         let client = self.client.clone();
         let generation = self.generation;
         let sid = session_id.clone();
         let task = self.runtime.spawn(async move {
-            client
-                .send_prompt_with_options(&sid, &final_text, delivery, &attachments)
-                .await
+            client.admit_inbox(&sid, &body).await
         });
 
         cx.spawn_in(window, async move |owner, cx| {
@@ -3593,9 +3701,28 @@ impl RedcodeDesktop {
                 if app.generation != generation {
                     return;
                 }
+                app.queue_pending.remove(&session_id);
                 if app.selected_session_id.as_deref() != Some(&session_id) {
+                    if matches!(result, Ok(Ok(()))) {
+                        if let Some(draft) = app.session_drafts.get_mut(&session_id)
+                            && draft.text == submitted
+                            && draft.attachments == submitted_files
+                            && draft.comments == comments
+                            && draft.queue_edit.is_none()
+                        {
+                            draft.text.clear();
+                            draft.selection = None;
+                            draft.comments.clear();
+                            draft.attachments.clear();
+                            draft.context = Default::default();
+                            draft.metadata.clear();
+                        }
+                        app.persist_prefs();
+                        cx.notify();
+                    }
                     if !matches!(result, Ok(Ok(()))) {
-                        app.status_banner = Some(format!("Could not send the prompt in {session_id}."));
+                        app.status_banner =
+                            Some(format!("Could not send the prompt in {session_id}."));
                         cx.notify();
                     }
                     return;
@@ -3603,6 +3730,23 @@ impl RedcodeDesktop {
                 app.active_session.sending = false;
                 match result {
                     Ok(Ok(())) => {
+                        if app.composer_input.read(cx).value().as_str() == submitted
+                            && app.composer_comments == comments
+                            && app.composer_attachments == submitted_files
+                            && app.queue_edit.is_none()
+                        {
+                            app.clear_composer_attachments();
+                            app.composer_context = Default::default();
+                            app.composer_comments.clear();
+                            app.composer_last_snapshot.clear();
+                            app.composer_input
+                                .update(cx, |field, cx| field.set_value("", window, cx));
+                            app.notify_composer(cx);
+                        }
+                        if !is_running && !forced_queue {
+                            app.timeline_pinned_bottom = true;
+                            app.scroll_timeline_to_end(cx);
+                        }
                         app.status_banner = None;
                         if is_running || forced_queue {
                             app.reload_session_inbox(session_id.clone(), window, cx);
@@ -3637,7 +3781,7 @@ impl RedcodeDesktop {
         cx.spawn_in(window, async move |owner, cx| {
             let result = task.await;
             let _ = owner.update_in(cx, |app, window, cx| {
-                if app.generation != generation {
+                if app.generation != generation || app.selected_session_id.as_deref() != Some(&session_id) {
                     return;
                 }
                 match result {

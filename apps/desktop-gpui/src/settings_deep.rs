@@ -5,8 +5,10 @@
 use crate::app::{AbortOnDrop, RedcodeDesktop};
 use crate::composer::ReasoningMode;
 use crate::icons::RcIcon;
-use crate::state::{ConnectionState, InspectorTab, Page, SettingsSection, directory_basename};
-use redcode_app::composer::reasoning::options::{REASONING_CHOICES, reasoning_choice_key};
+use crate::state::{ConnectionState, InspectorTab, Page, SettingsSection};
+use redcode_app::composer::reasoning::options::REASONING_CHOICES;
+#[cfg(test)]
+use redcode_app::composer::reasoning::options::reasoning_choice_key;
 use redcode_app::gui_extensions::pairing::routes::{PairingRoute, RouteKind, pairing_routes};
 use redcode_app::gui_extensions::ssh::target::{ConnectionTargetInput, connection_target};
 use redcode_app::settings::providers::accounts::{
@@ -27,7 +29,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Redacts recognized secrets, tokens, and URL credentials from diagnostic/error strings.
-fn redact_diagnostic_text(text: &str) -> String {
+pub(crate) fn redact_diagnostic_text(text: &str) -> String {
     redact(text)
 }
 
@@ -42,9 +44,20 @@ fn redact_json_preview(value: &Value, max_chars: usize) -> (String, bool) {
     (truncated, had_secret)
 }
 
+#[cfg(test)]
+pub(crate) fn active_count(entries: &Value, id: &str) -> usize {
+    resolve_provider_account_rows(Some(entries), &[])
+        .iter()
+        .filter(|r| r.integration == id && r.active)
+        .count()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AccountDisplayRow {
     id: String,
+    integration: String,
+    shared: bool,
+    sign_in: bool,
     label: String,
     provider: String,
     method: String,
@@ -59,13 +72,22 @@ fn resolve_provider_account_rows(
 ) -> Vec<AccountDisplayRow> {
     if let Some(val) = integrations {
         let arr = val.get("data").unwrap_or(val);
-        if let Ok(parsed) = serde_json::from_value::<Vec<IntegrationInfo>>(arr.clone()) {
+        if let Some(entries) = arr.as_array() {
             let mut rows = Vec::new();
-            for integration in &parsed {
+            for entry in entries.iter().filter(|i| i["metadata"]["source"] != "mcp") {
+                let Ok(ref integration) = serde_json::from_value::<IntegrationInfo>(entry.clone()) else {continue};
                 let active_id = active_provider_account(Some(integration)).map(|a| a.id);
                 for account in provider_accounts(Some(integration)) {
                     let is_active = active_id.as_deref() == Some(account.id.as_str());
+                    let details = entry["connections"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|c| c["id"] == account.id);
                     rows.push(AccountDisplayRow {
+                        integration: integration.id.clone(),
+                        shared: details.is_some_and(|c| c["experimental"]["identity"].as_str().is_some_and(|v| !v.is_empty())),
+                        sign_in: details.is_some_and(|c| c["status"].is_object()),
                         id: account.id,
                         label: redact_diagnostic_text(&account.label),
                         provider: if integration.name.is_empty() {
@@ -78,9 +100,7 @@ fn resolve_provider_account_rows(
                     });
                 }
             }
-            if !rows.is_empty() {
-                return rows;
-            }
+            return rows;
         }
     }
 
@@ -127,6 +147,9 @@ fn resolve_provider_account_rows(
             let is_active =
                 explicit_active.unwrap_or_else(|| active_first_id.as_deref() == Some(account.id.as_str()));
             AccountDisplayRow {
+                integration: account.method.clone(),
+                shared: false,
+                sign_in: false,
                 id: account.id,
                 label: redact_diagnostic_text(&account.label),
                 provider: account.method,
@@ -338,6 +361,9 @@ pub fn auth_needs_manual_code(val: &Value) -> bool {
     if is_terminal_auth_status(&status) {
         return false;
     }
+    if first_non_empty_str(val, &["mode"]) == Some("auto") {
+        return false;
+    }
     if let Some(method) = first_non_empty_str(val, &["method", "mode", "kind"])
         && matches!(
             method.to_ascii_lowercase().as_str(),
@@ -361,83 +387,128 @@ pub fn auth_needs_manual_code(val: &Value) -> bool {
     has_url && status == "pending"
 }
 
+pub(crate) fn integrations(value: Option<&Value>) -> &[Value] {
+    value
+        .and_then(|v| v.get("data").unwrap_or(v).as_array())
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+
+fn auth_choices(value: Option<&Value>) -> Vec<(&str, &str, &str, &str, bool)> {
+    let mut choices = Vec::new();
+    for entry in integrations(value) {
+        if entry["metadata"]["source"] == "mcp" {continue}
+        let Some(id) = entry["id"].as_str() else {continue};
+        for method in entry["methods"].as_array().into_iter().flatten() {
+            let (Some(mid), Some(label)) = (method["id"].as_str(), method["label"].as_str()) else {continue};
+            let command = match method["type"].as_str() {
+                Some("command") => true,
+                Some("oauth") => false,
+                _ => continue,
+            };
+            if method["form"]
+                .as_array()
+                .is_some_and(|fields| !fields.is_empty())
+            {
+                continue;
+            }
+            choices.push((
+                id,
+                entry["name"].as_str().unwrap_or(id),
+                mid,
+                label,
+                command,
+            ));
+        }
+    }
+    choices.sort_by_key(|(id, ..)| provider_rank(id));
+    choices
+}
+
+pub(crate) fn check_message(provider: &str, response: &Value) -> String {
+    let report = response.get("data").unwrap_or(response);
+    let result = match report["ok"].as_bool() {
+        Some(true) => "Check passed",
+        Some(false) => "Check failed",
+        None => return format!("{provider} · The server returned no check result."),
+    };
+    let message = redact_diagnostic_text(report["message"].as_str().unwrap_or_default());
+    format!("{provider} · {result} · {message}")
+}
+
+fn auth_update(current: Option<&Value>, next: Value) -> Value {
+    let mut state = next.get("data").cloned().unwrap_or(next);
+    if !is_terminal_auth_status(&extract_auth_status(&state)) {
+        if let Some(previous) = current {
+            let previous = previous.get("data").unwrap_or(previous);
+            for key in ["mode", "url", "attemptID", "instructions", "userCode"] {
+                if state.get(key).is_none() && previous.get(key).is_some() && state.is_object() {
+                    state[key] = previous[key].clone();
+                }
+            }
+        }
+    }
+    state
+}
+
 impl RedcodeDesktop {
+    pub(crate) fn has_saved_provider_accounts(&self) -> bool {
+        !self.credentials.is_empty() || integrations(self.integrations.as_ref()).iter().any(|i| {
+            i["metadata"]["source"] != "mcp" && i["connections"].as_array().is_some_and(|items| {
+                items.iter().any(|c| c["type"] == "credential")
+            })
+        })
+    }
+
     // ---------- Wave 4: 5-Flow Provider Auth & Multi-Account Manager ----------
     pub fn render_provider_auth_deep(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let mut popular: Vec<(&str, &str)> = vec![
-            ("red-router", "RedRouter (Recommended)"),
-            ("anthropic", "Anthropic"),
-            ("openai", "OpenAI / ChatGPT"),
-            ("google", "Google Gemini"),
-            ("github-copilot", "GitHub Copilot"),
-            ("openrouter", "OpenRouter"),
-            ("openai-compatible", "OpenAI-Compatible Custom"),
-        ];
-        popular.sort_by_key(|&(id, _)| provider_rank(id));
-
-        let mut oauth_btns = div().flex().flex_wrap().gap(px(4.));
-        for &(id, label) in &popular {
+        let mut card = Card::new(a).child(Heading::new(a, "Provider sign-in").level(4));
+        let choices = auth_choices(self.integrations.as_ref());
+        let mut methods = div().flex().w_full().flex_wrap().gap(s.gap_sm());
+        for (id, provider, method, label, command) in choices.iter().copied() {
             let pid = id.to_owned();
-            oauth_btns = oauth_btns.child(
+            let mid = method.to_owned();
+            methods = methods.child(
                 Button::new(
                     a,
-                    SharedString::from(format!("auth-oauth-{id}")),
-                    format!("OAuth · {label}"),
+                    SharedString::from(format!("auth-{id}-{method}")),
+                    format!("{provider} · {label}"),
                 )
                 .variant(ButtonVariant::Secondary)
                 .size(ControlSize::Sm)
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    app.start_oauth_connect(pid.clone(), window, cx);
-                })),
-            );
-        }
-
-        let mut cli_btns = div().flex().flex_wrap().gap(px(4.));
-        for &(id, label) in &[
-            ("anthropic", "Claude CLI"),
-            ("openai", "Codex CLI"),
-            ("google", "Gemini CLI"),
-        ] {
-            let pid = id.to_owned();
-            cli_btns = cli_btns.child(
-                Button::new(
-                    a,
-                    SharedString::from(format!("auth-cli-{id}")),
-                    format!("CLI Login · {label}"),
+                .disabled(
+                    self.auth_poll_task.is_some()
+                        || self
+                            .active_auth_attempt
+                            .as_ref()
+                            .is_some_and(|v| !is_terminal_auth_status(&extract_auth_status(v))),
                 )
-                .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Sm)
                 .on_click(cx.listener(move |app, _, window, cx| {
-                    app.start_command_auth(pid.clone(), window, cx);
+                    app.start_provider_auth(
+                        pid.clone(),
+                        json!({"methodID":mid}),
+                        command,
+                        window,
+                        cx,
+                    );
                 })),
             );
         }
-
-        let mut card = Card::new(a)
-            .child(Heading::new(a, "OAuth / Device Flow & CLI Login").level(4))
-            .child(
+        if choices.is_empty() {
+            card = card.child(
                 Text::new(
                     a,
-                    "Connect via browser OAuth/Device code or server CLI login in addition to API keys.",
+                    "Choose a provider below to see all available sign-in methods.",
                 )
-                .role(TextRole::Caption)
                 .muted(true),
-            )
-            .child(Divider::new(a, "auth-methods-div"))
-            .child(
-                SettingsRow::new(a, "Browser OAuth / Device Flow")
-                    .description("Sign in through a provider browser session or device code.")
-                    .control(oauth_btns),
-            )
-            .child(
-                SettingsRow::new(a, "Server CLI Login")
-                    .description("Authenticate using an installed local CLI session on the daemon host.")
-                    .control(cli_btns),
             );
+        } else {
+            card = card.child(methods);
+        }
 
         if let Some(ref attempt) = self.active_auth_attempt {
-            let (pretty, had_secret) = redact_json_preview(attempt, 1500);
+            let (_, had_secret) = redact_json_preview(attempt, 1500);
             let status = extract_auth_status(attempt);
             let terminal = is_terminal_auth_status(&status);
             let succeeded = is_success_auth_status(&status);
@@ -449,7 +520,7 @@ impl RedcodeDesktop {
             let needs_manual_code = auth_needs_manual_code(attempt);
             let auth_output = extract_auth_output(attempt);
             let auth_url = first_non_empty_str(attempt, &["url", "authorizationUrl"])
-                .map(str::to_owned);
+                .filter(|url| url.starts_with("https://") || url.starts_with("http://localhost:") || url.starts_with("http://127.0.0.1:")).map(str::to_owned);
             let user_code = first_non_empty_str(attempt, &["userCode", "code"])
                 .map(str::to_owned);
 
@@ -500,13 +571,13 @@ impl RedcodeDesktop {
                                     Button::new(a, "btn-poll-auth-status", "Poll Status")
                                         .variant(ButtonVariant::Secondary)
                                         .size(ControlSize::Sm)
-                                        .disabled(self.auth_attempt_meta.is_none())
+                                    .disabled(terminal || self.auth_attempt_meta.is_none())
                                         .on_click(cx.listener(|app, _, window, cx| {
                                             app.poll_auth_attempt_once(window, cx);
                                         })),
                                 )
                                 .child(
-                                    Button::new(a, "btn-cancel-auth-attempt", "Cancel")
+                                Button::new(a, "btn-cancel-auth-attempt", if terminal { "Dismiss" } else { "Cancel" })
                                         .variant(ButtonVariant::Ghost)
                                         .size(ControlSize::Sm)
                                         .on_click(cx.listener(|app, _, window, cx| {
@@ -546,12 +617,12 @@ impl RedcodeDesktop {
                             }),
                     )
                 })
-                .when(!terminal && !is_command_flow, |c| {
-                    let hint = if needs_manual_code {
-                        "Paste the authorization code or callback token returned by the provider."
-                    } else {
-                        "If automatic browser callback does not finish, paste the authorization code below."
-                    };
+                .when_some(
+                    first_non_empty_str(attempt, &["instructions"]),
+                    |c, instructions| c.child(Text::new(a, redact_diagnostic_text(instructions))),
+                )
+                .when(needs_manual_code && !is_command_flow, |c| {
+                    let hint = "Paste the authorization code returned by the provider.";
                     c.child(Text::new(a, hint).role(TextRole::Caption).muted(true))
                         .child(
                             div()
@@ -576,8 +647,7 @@ impl RedcodeDesktop {
                 .when_some(auth_output, |c, output| {
                     c.child(Eyebrow::new(a, "Auth Output"))
                         .child(CodeBlock::new(a, "auth-attempt-output", output))
-                })
-                .child(CodeBlock::new(a, "auth-attempt-json", pretty));
+                });
         }
 
         // Multi-Account Credential Management via `redcode_app::settings::providers::accounts`
@@ -607,7 +677,14 @@ impl RedcodeDesktop {
                     .muted(true),
             );
         } else {
-            for (idx, row) in account_rows.into_iter().enumerate() {
+            for (idx, row) in account_rows.iter().enumerate() {
+                let last = account_rows
+                    .iter()
+                    .filter(|r| r.integration == row.integration)
+                    .count()
+                    == 1;
+                let integration = row.integration.clone();
+                let removing = self.provider_setup.remove.as_ref() == Some(&row.id);
                 let cid_act = row.id.clone();
                 let cid_rm = row.id.clone();
                 let cid_ren = row.id.clone();
@@ -615,11 +692,20 @@ impl RedcodeDesktop {
                 let is_active = row.active;
                 let renaming = self.renaming_cred_id.as_deref() == Some(row.id.as_str());
                 creds_card = creds_card.child(
-                    SettingsRow::new(a, row.label)
-                        .description(format!("{} · {}", row.provider, row.method))
-                        .control(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(s.gap_sm())
+                        .child(Text::new(a, row.label.clone()))
+                        .child(
+                            Text::new(a, format!("{} · {}", row.provider, row.method))
+                                .role(TextRole::Caption)
+                                .muted(true),
+                        )
+                        .child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
                                 .gap(px(6.))
                                 .when(is_active, |r| {
@@ -632,6 +718,29 @@ impl RedcodeDesktop {
                                         .tone(Tone::Success),
                                     )
                                 })
+                                .when(is_active, |r| {
+                                    let id = integration.clone();
+                                    r.child(
+                                        Button::new(
+                                            a,
+                                            SharedString::from(format!("cred-check-{idx}")),
+                                            "Check",
+                                        )
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ControlSize::Sm)
+                                        .disabled(self.provider_setup.busy)
+                                        .on_click(cx.listener(move|app,_,window,cx|app.provider_maintenance_action(id.clone(),"check",window,cx))))
+                                     .child(Button::new(a,SharedString::from(format!("cred-setup-{idx}")),if row.sign_in || row.shared {"Reconnect"} else {"Add account"})
+                                        .variant(ButtonVariant::Secondary).size(ControlSize::Sm)
+                                        .on_click(cx.listener(move|app,_,window,cx|{
+                                            app.provider_search.update(cx,|input,cx|{
+                                                input.set_value(integration.clone(),window,cx);
+                                                input.focus(window,cx);
+                                            });
+                                            app.provider_setup.page = 0;
+                                            cx.notify();
+                                        })))
+                                })
                                 .when(!is_active, |r| {
                                     r.child(
                                         Button::new(
@@ -641,23 +750,13 @@ impl RedcodeDesktop {
                                         )
                                         .variant(ButtonVariant::Secondary)
                                         .size(ControlSize::Sm)
+                                    .disabled(self.provider_setup.busy)
                                         .on_click(cx.listener(move |app, _, window, cx| {
-                                            let client = app.client.clone();
-                                            let id = cid_act.clone();
-                                            app.runtime.spawn(async move {
-                                                let _ = client.activate_credential(&id).await;
-                                            });
-                                            app.status_banner =
-                                                Some("Activated account credential.".into());
-                                            app.load_settings_section_data(
-                                                crate::state::SettingsSection::Providers,
-                                                window,
-                                                cx,
-                                            );
+                                        app.change_account(cid_act.clone(), true, window, cx);
                                         })),
                                     )
                                 })
-                                .child(
+                                .when(!row.shared, |r| r.child(
                                     Button::new(
                                         a,
                                         SharedString::from(format!("cred-rename-{idx}")),
@@ -666,6 +765,7 @@ impl RedcodeDesktop {
                                     .variant(ButtonVariant::Ghost)
                                     .size(ControlSize::Sm)
                                     .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.provider_setup.remove = None;
                                         if app.renaming_cred_id.as_deref() == Some(cid_ren.as_str())
                                         {
                                             app.renaming_cred_id = None;
@@ -678,7 +778,7 @@ impl RedcodeDesktop {
                                         }
                                         cx.notify();
                                     })),
-                                )
+                                ))
                                 .child(
                                     Button::new(
                                         a,
@@ -687,22 +787,30 @@ impl RedcodeDesktop {
                                     )
                                     .variant(ButtonVariant::Ghost)
                                     .size(ControlSize::Sm)
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        let client = app.client.clone();
-                                        let id = cid_rm.clone();
-                                        app.runtime.spawn(async move {
-                                            let _ = client.remove_credential(&id).await;
-                                        });
-                                        app.status_banner = Some("Removed credential.".into());
-                                        app.load_settings_section_data(
-                                            crate::state::SettingsSection::Providers,
-                                            window,
-                                            cx,
-                                        );
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.renaming_cred_id = None;
+                                    app.provider_setup.remove = Some(cid_rm.clone());
+                                    cx.notify();
                                     })),
                                 ),
                         ),
                 );
+                if removing {
+                    let id = row.id.clone();
+                    creds_card = creds_card.child(Text::new(a, if row.shared {
+                        "Removing this shared sign-in disconnects all providers that use it."
+                    } else if last {
+                        "Removing the last account disconnects this provider."
+                    } else if is_active { "Removing this account will change the active account." } else { "Remove this saved account?" }))
+                    .child(div().flex().gap(s.gap_sm()).child(
+                        Button::new(a,"confirm-account-remove","Confirm removal").variant(ButtonVariant::Secondary)
+                        .disabled(self.provider_setup.busy)
+                        .on_click(cx.listener(move |app,_,window,cx|app.change_account(id.clone(),false,window,cx))))
+                    .child(Button::new(a,"cancel-account-remove","Cancel").on_click(cx.listener(|app,_,_,cx|{
+                        app.provider_setup.remove = None;
+                        cx.notify();
+                    }))));
+                }
                 if renaming {
                     creds_card = creds_card.child(
                         div()
@@ -731,116 +839,121 @@ impl RedcodeDesktop {
             }
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(s.gap_md())
-            .child(card)
-            .child(creds_card)
-            .into_any_element()
+        let column = div().flex().flex_col().gap(s.gap_md());
+        if account_rows.is_empty() || self.active_auth_attempt.is_some() {
+            column.child(card).child(creds_card).into_any_element()
+        } else {
+            column.child(creds_card).child(card).into_any_element()
+        }
     }
 
-    pub fn start_oauth_connect(
+    fn change_account(
         &mut self,
-        integration_id: String,
+        id: String,
+        activate: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.auth_poll_task = None;
-        self.auth_attempt_meta = None;
-        let client = self.client.clone();
+        if self.provider_setup.busy {return}
+        self.provider_setup.busy = true;
+        self.provider_setup.remove = None;
+        let client = self
+            .client
+            .for_provider_directory(&self.active_directory(cx));
         let generation = self.generation;
-        let integration_id_for_poll = integration_id.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.oauth_connect(&integration_id, json!({})).await });
+        let task = self.runtime.spawn(async move {
+            if activate {
+                client.activate_credential(&id).await.map(|_| ())
+            } else {
+                client.remove_credential(&id).await
+            }
+        });
         cx.spawn_in(window, async move |owner, cx| {
-            let res = task.await;
+            let result = task.await;
             let _ = owner.update_in(cx, |app, window, cx| {
-                if app.generation != generation {
-                    return;
-                }
-                match res {
-                    Ok(Ok(val)) => {
-                        if let Some(url) = first_non_empty_str(&val, &["url", "authorizationUrl"]) {
-                            cx.open_url(url);
-                        }
-                        let attempt_id = extract_auth_attempt_id(&val);
-                        app.active_auth_attempt = Some(val);
-                        if let Some(aid) = attempt_id {
-                            app.auth_attempt_meta = Some((integration_id_for_poll, aid, false));
-                            app.status_banner = Some(
-                                "Started OAuth / Device flow. Polling for completion…".into(),
-                            );
-                            app.start_auth_attempt_polling(window, cx);
+                if app.generation != generation {return}
+                app.provider_setup.busy = false;
+                app.status_banner = Some(match result {
+                    Ok(Ok(())) => {
+                        app.load_settings_section_data(SettingsSection::Providers, window, cx);
+                        if activate {
+                            "Account activated.".into()
                         } else {
-                            app.status_banner = Some("Started OAuth / Device flow.".into());
+                            "Account removed.".into()
                         }
                     }
-                    Ok(Err(e)) => {
-                        app.status_banner = Some(format!(
-                            "OAuth failed: {}",
-                            redact_diagnostic_text(&e.to_string())
-                        ));
-                    }
-                    Err(e) => {
-                        app.status_banner = Some(format!(
-                            "OAuth task error: {}",
-                            redact_diagnostic_text(&e.to_string())
-                        ));
-                    }
-                }
+                    Ok(Err(err)) => redact_diagnostic_text(&format!("Account update failed: {err}")),
+                    Err(_) => "Account update stopped.".into(),
+                });
                 cx.notify();
             });
         })
         .detach();
     }
 
-    pub fn start_command_auth(
+    pub(crate) fn start_provider_auth(
         &mut self,
-        integration_id: String,
+        id: String,
+        payload: Value,
+        command: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.auth_poll_task = None;
-        self.auth_attempt_meta = None;
-        let client = self.client.clone();
         let generation = self.generation;
-        let integration_id_for_poll = integration_id.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.command_auth_connect(&integration_id, json!({})).await });
+        if self.auth_poll_task.is_some() || self.active_auth_attempt.as_ref().is_some_and(|v| !is_terminal_auth_status(&extract_auth_status(v))) {return}
+        self.provider_setup.auth_directory = self.active_directory(cx);
+        self.provider_setup.auth_revision += 1;
+        let revision = self.provider_setup.auth_revision;
+        let client = self
+            .client
+            .for_provider_directory(&self.provider_setup.auth_directory);
+        let integration = id.clone();
+        self.auth_poll_task = None;
+        self.oauth_code_input.update(cx,|s,cx|s.set_value("",window,cx));
+        let cancel_client=client.clone();
+        self.auth_attempt_meta = None;
+        self.active_auth_attempt = Some(json!({"status":"starting"}));
+        self.status_banner = Some("Starting provider sign-in…".into());
+        cx.notify();
+        let task = self.runtime.spawn(async move {
+            if command {
+                client.command_auth_connect(&id, payload).await
+            } else {
+                client.oauth_connect(&id, payload).await
+            }
+        });
         cx.spawn_in(window, async move |owner, cx| {
             let res = task.await;
             let _ = owner.update_in(cx, |app, window, cx| {
-                if app.generation != generation {
+                if app.generation != generation || revision != app.provider_setup.auth_revision {
+                    // A cancelled start can still return an attempt. Clean it up on its original server.
+                    if let Ok(Ok(v))=res && let Some(attempt)=extract_auth_attempt_id(&v) {
+                        app.runtime.spawn(async move {
+                            if command {let _=cancel_client.cancel_command_auth(&integration,&attempt).await;}
+                            else {let _=cancel_client.oauth_cancel(&integration,&attempt).await;}
+                        });
+                    }
                     return;
                 }
+                app.active_auth_attempt = None;
                 match res {
                     Ok(Ok(val)) => {
-                        let attempt_id = extract_auth_attempt_id(&val);
-                        app.active_auth_attempt = Some(val);
-                        if let Some(aid) = attempt_id {
-                            app.auth_attempt_meta = Some((integration_id_for_poll, aid, true));
-                            app.status_banner =
-                                Some("Started CLI login flow. Polling status…".into());
+                        if let Some(aid) = extract_auth_attempt_id(&val) {
+                            if let Some(url) = first_non_empty_str(&val, &["url"])
+                                .filter(|u| u.starts_with("https://"))
+                            {
+                                cx.open_url(url);
+                            }
+                            app.auth_attempt_meta = Some((integration, aid, command));
+                            app.active_auth_attempt = Some(val);
+                            app.status_banner = Some("Waiting for provider sign-in…".into());
                             app.start_auth_attempt_polling(window, cx);
                         } else {
-                            app.status_banner = Some("Started CLI login flow.".into());
+                            app.status_banner = Some("No sign-in attempt was returned.".into());
                         }
                     }
-                    Ok(Err(e)) => {
-                        app.status_banner = Some(format!(
-                            "CLI login failed: {}",
-                            redact_diagnostic_text(&e.to_string())
-                        ));
-                    }
-                    Err(e) => {
-                        app.status_banner = Some(format!(
-                            "CLI login error: {}",
-                            redact_diagnostic_text(&e.to_string())
-                        ));
-                    }
+                    Ok(Err(err)) => app.status_banner = Some(redact_diagnostic_text(&format!("Sign-in failed: {err}"))),
+                    Err(_) => app.status_banner = Some("Sign-in stopped.".into()),
                 }
                 cx.notify();
             });
@@ -854,8 +967,11 @@ impl RedcodeDesktop {
         else {
             return;
         };
-        let client = self.client.clone();
+        let client = self
+            .client
+            .for_provider_directory(&self.provider_setup.auth_directory);
         let generation = self.generation;
+        let revision=self.provider_setup.auth_revision;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<Value, String>>();
         let attempt_id_task = attempt_id.clone();
 
@@ -895,7 +1011,7 @@ impl RedcodeDesktop {
             let mut saw_terminal = false;
             while let Some(update) = rx.recv().await {
                 let keep_going = owner.update_in(cx, |app, window, cx| {
-                    if app.generation != generation {
+                    if app.generation != generation || app.provider_setup.auth_revision != revision {
                         return false;
                     }
                     if app
@@ -911,10 +1027,13 @@ impl RedcodeDesktop {
                             consecutive_errors = 0;
                             let status = extract_auth_status(&val);
                             let terminal = is_terminal_auth_status(&status);
-                            app.active_auth_attempt = Some(val);
+                            app.active_auth_attempt =
+                                Some(auth_update(app.active_auth_attempt.as_ref(), val));
                             if terminal {
                                 saw_terminal = true;
+                                app.provider_setup.auth_revision+=1;
                                 app.auth_poll_task = None;
+                                app.auth_attempt_meta = None;
                                 if is_success_auth_status(&status) {
                                     app.status_banner = Some(if is_command_flow {
                                         "CLI login succeeded!".into()
@@ -923,11 +1042,6 @@ impl RedcodeDesktop {
                                     });
                                     app.load_settings_section_data(
                                         SettingsSection::Providers,
-                                        window,
-                                        cx,
-                                    );
-                                    app.load_settings_section_data(
-                                        SettingsSection::AgentTools,
                                         window,
                                         cx,
                                     );
@@ -968,6 +1082,7 @@ impl RedcodeDesktop {
             if !saw_terminal && consecutive_errors < 3 {
                 let _ = owner.update_in(cx, |app, _, cx| {
                     if app.generation == generation
+                        && app.provider_setup.auth_revision==revision
                         && app.auth_poll_task.is_some()
                         && app
                             .auth_attempt_meta
@@ -994,7 +1109,10 @@ impl RedcodeDesktop {
             cx.notify();
             return;
         };
-        let client = self.client.clone();
+        let client = self
+            .client
+            .for_provider_directory(&self.provider_setup.auth_directory);
+        let revision = self.provider_setup.auth_revision;
         let generation = self.generation;
         let task = self.runtime.spawn(async move {
             if is_command_flow {
@@ -1008,15 +1126,18 @@ impl RedcodeDesktop {
         cx.spawn_in(window, async move |owner, cx| {
             let res = task.await;
             let _ = owner.update_in(cx, |app, window, cx| {
-                if app.generation != generation {
+                if app.generation != generation || revision != app.provider_setup.auth_revision {
                     return;
                 }
                 match res {
                     Ok(Ok(val)) => {
                         let status = extract_auth_status(&val);
-                        app.active_auth_attempt = Some(val);
+                        app.active_auth_attempt =
+                            Some(auth_update(app.active_auth_attempt.as_ref(), val));
                         if is_terminal_auth_status(&status) {
-                            app.auth_poll_task = None;
+                        app.provider_setup.auth_revision+=1;
+                        app.auth_poll_task = None;
+                        app.auth_attempt_meta = None;
                             if is_success_auth_status(&status) {
                                 app.status_banner = Some(if is_command_flow {
                                     "CLI login succeeded!".into()
@@ -1025,11 +1146,6 @@ impl RedcodeDesktop {
                                 });
                                 app.load_settings_section_data(
                                     SettingsSection::Providers,
-                                    window,
-                                    cx,
-                                );
-                                app.load_settings_section_data(
-                                    SettingsSection::AgentTools,
                                     window,
                                     cx,
                                 );
@@ -1081,11 +1197,15 @@ impl RedcodeDesktop {
 
         self.oauth_code_input
             .update(cx, |field, cx| field.set_value("", window, cx));
+        self.provider_setup.auth_revision+=1;
         self.auth_poll_task = None;
         self.status_banner = Some("Submitting OAuth authorization code…".into());
         cx.notify();
 
-        let client = self.client.clone();
+        let client = self
+            .client
+            .for_provider_directory(&self.provider_setup.auth_directory);
+        let revision = self.provider_setup.auth_revision;
         let generation = self.generation;
         let task = self.runtime.spawn(async move {
             client
@@ -1095,21 +1215,13 @@ impl RedcodeDesktop {
         cx.spawn_in(window, async move |owner, cx| {
             let res = task.await;
             let _ = owner.update_in(cx, |app, window, cx| {
-                if app.generation != generation {
+                if app.generation != generation || revision != app.provider_setup.auth_revision {
                     return;
                 }
                 match res {
-                    Ok(Ok(val)) => {
-                        let status = extract_auth_status(&val);
-                        app.active_auth_attempt = Some(val);
-                        app.auth_poll_task = None;
-                        if is_terminal_auth_status(&status) && !is_success_auth_status(&status) {
-                            app.status_banner = Some(format!("OAuth flow ended: {status}"));
-                        } else {
-                            app.status_banner = Some("Provider connected via OAuth!".into());
-                            app.load_settings_section_data(SettingsSection::Providers, window, cx);
-                            app.load_settings_section_data(SettingsSection::AgentTools, window, cx);
-                        }
+                    Ok(Ok(_)) => {
+                        app.status_banner = Some("Waiting for provider confirmation…".into());
+                        app.start_auth_attempt_polling(window, cx);
                     }
                     Ok(Err(e)) => {
                         app.status_banner = Some(format!(
@@ -1131,14 +1243,17 @@ impl RedcodeDesktop {
     }
 
     pub fn cancel_auth_attempt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.provider_setup.auth_revision += 1;
         self.auth_poll_task = None;
         let meta = self.auth_attempt_meta.take();
-        self.active_auth_attempt = None;
+        let finished=self.active_auth_attempt.take().is_some_and(|v|is_terminal_auth_status(&extract_auth_status(&v)));
         self.oauth_code_input
             .update(cx, |field, cx| field.set_value("", window, cx));
 
         if let Some((integration_id, attempt_id, is_cmd)) = meta {
-            let client = self.client.clone();
+            let client = self
+                .client
+                .for_provider_directory(&self.provider_setup.auth_directory);
             self.runtime.spawn(async move {
                 if is_cmd {
                     let _ = client.cancel_command_auth(&integration_id, &attempt_id).await;
@@ -1151,6 +1266,8 @@ impl RedcodeDesktop {
             } else {
                 "Cancelled OAuth sign-in attempt.".into()
             });
+        } else if finished {
+            self.status_banner=None;
         } else {
             self.status_banner = Some("Cancelled auth attempt.".into());
         }
@@ -1160,11 +1277,6 @@ impl RedcodeDesktop {
     // ---------- Wave 4: S1/S2 Dual-Reasoning Config & Probe in Settings -> Models ----------
     pub fn render_s1s2_models_config(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         let s = a.spatial();
-        let active_key = reasoning_choice_key(self.reasoning_mode.into_choice());
-        let intel_preview = self
-            .intelligence_status
-            .as_ref()
-            .map(|status| redact_json_preview(status, 1500));
 
         Card::new(a)
             .child(
@@ -1196,21 +1308,6 @@ impl RedcodeDesktop {
                                 app.status_banner = Some("Refreshed models.dev catalog.".into());
                                 app.refresh_all(window, cx);
                             })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        Badge::new(a, "s1s2-active-mode", self.reasoning_mode.short_label())
-                            .tone(Tone::Info),
-                    )
-                    .child(
-                        Text::new(a, format!("Canonical option: {active_key}"))
-                            .role(TextRole::Caption)
-                            .muted(true),
                     ),
             )
             .child(
@@ -1257,58 +1354,6 @@ impl RedcodeDesktop {
                     .flex_wrap()
                     .gap(s.gap_sm())
                     .child(
-                        Button::new(a, "btn-s1s2-save-probe", "Save & Verify (Probe)")
-                            .variant(ButtonVariant::Primary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                let mode = app.reasoning_mode.api_value().to_owned();
-                                let client = app.client.clone();
-                                let generation = app.generation;
-                                let task = app.runtime.spawn(async move {
-                                    let _ = client.save_intelligence(json!({ "mode": mode })).await;
-                                    client.probe_intelligence(json!({})).await
-                                });
-                                cx.spawn_in(window, async move |owner, cx| {
-                                    let res = task.await;
-                                    let _ = owner.update_in(cx, |app, _, cx| {
-                                        if app.generation == generation {
-                                            match res {
-                                                Ok(Ok(val)) => {
-                                                    app.intelligence_status = Some(val);
-                                                    app.status_banner = Some(
-                                                        "S1/S2 dual-reasoning verified & saved."
-                                                            .into(),
-                                                    );
-                                                }
-                                                Ok(Err(e)) => {
-                                                    app.status_banner = Some(format!(
-                                                        "S1/S2 probe warning: {}",
-                                                        redact_diagnostic_text(&e.to_string())
-                                                    ));
-                                                }
-                                                Err(e) => {
-                                                    app.status_banner = Some(format!(
-                                                        "Probe error: {}",
-                                                        redact_diagnostic_text(&e.to_string())
-                                                    ));
-                                                }
-                                            }
-                                            cx.notify();
-                                        }
-                                    });
-                                })
-                                .detach();
-                            })),
-                    )
-                    .child(
-                        Button::new(a, "btn-s1s2-discover", "Discover Evaluators")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ControlSize::Sm)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.discover_evaluator_models_action(window, cx);
-                            })),
-                    )
-                    .child(
                         Button::new(a, "btn-s1s2-inspect", "Open Evaluations Log")
                             .variant(ButtonVariant::Secondary)
                             .size(ControlSize::Sm)
@@ -1317,33 +1362,7 @@ impl RedcodeDesktop {
                             })),
                     ),
             )
-            .when(!self.discovered_eval_models.is_empty(), |card| {
-                let mut chips = div().flex().flex_wrap().gap(px(4.));
-                for (ei, mid) in self.discovered_eval_models.iter().take(16).enumerate() {
-                    chips = chips.child(
-                        Badge::new(a, SharedString::from(format!("eval-mod-{ei}")), mid.clone())
-                            .tone(Tone::Info),
-                    );
-                }
-                card.child(Eyebrow::new(a, "Discovered Evaluator Models"))
-                    .child(chips)
-            })
-            .when_some(intel_preview, |card, (pretty, had_secret)| {
-                card.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(Eyebrow::new(a, "Intelligence Probe Diagnostics"))
-                        .when(had_secret, |row| {
-                            row.child(
-                                Badge::new(a, "s1s2-probe-redacted", "Secrets redacted")
-                                    .tone(Tone::Warning),
-                            )
-                        }),
-                )
-                .child(CodeBlock::new(a, "s1s2-probe-json", pretty))
-            })
+            .child(self.evaluator_panel(a, cx))
             .into_any_element()
     }
 
@@ -1524,168 +1543,38 @@ impl RedcodeDesktop {
         card.into_any_element()
     }
 
-    // ---------- Wave 4: Agent Tools Install / Probe Actions ----------
     pub fn render_agent_tools_controls(&self, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
+        use crate::host_tools::Operation;
         let s = a.spatial();
-        let tools: &[(&str, &str)] = &[
-            ("browser-control", "Browser Control (Chrome Extension + CDP)"),
-            ("computer-use", "Computer Use (Desktop Automation)"),
-            ("rift", "Rift (Workspace Indexing & Isolation)"),
-        ];
+        let tools = &self.host_tools;
         let mut col = div().flex().flex_col().gap(s.gap_sm());
-        for &(id, label) in tools {
-            let id_inst = id.to_owned();
-            let id_probe = id.to_owned();
-            col = col.child(
-                Card::new(a).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(s.gap_sm())
-                        .child(Text::new(a, label).role(TextRole::Caption).medium(true))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(4.))
-                                .child({
-                                    let tid_en = id.to_owned();
-                                    Button::new(
-                                        a,
-                                        SharedString::from(format!("at-enable-{id}")),
-                                        "Enable",
-                                    )
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.toggle_agent_tool_enabled(
-                                            tid_en.clone(),
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                })
-                                .child({
-                                    let tid_dis = id.to_owned();
-                                    Button::new(
-                                        a,
-                                        SharedString::from(format!("at-disable-{id}")),
-                                        "Disable",
-                                    )
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.toggle_agent_tool_enabled(
-                                            tid_dis.clone(),
-                                            false,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                })
-                                .child(
-                                    Button::new(
-                                        a,
-                                        SharedString::from(format!("at-probe-{id}")),
-                                        "Probe",
-                                    )
-                                    .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        let client = app.client.clone();
-                                        let tid = id_probe.clone();
-                                        let tid_banner = id_probe.clone();
-                                        let generation = app.generation;
-                                        let task = app
-                                            .runtime
-                                            .spawn(async move { client.probe_agent_tool(&tid).await });
-                                        cx.spawn_in(window, async move |owner, cx| {
-                                            let res = task.await;
-                                            let _ = owner.update_in(cx, |app, window, cx| {
-                                                if app.generation != generation {
-                                                    return;
-                                                }
-                                                match res {
-                                                    Ok(Ok(val)) => {
-                                                        app.agent_tools_snapshot = Some(val);
-                                                        app.status_banner = Some(format!(
-                                                            "Probed agent tool `{tid_banner}`."
-                                                        ));
-                                                    }
-                                                    Ok(Err(e)) => {
-                                                        app.status_banner = Some(format!(
-                                                            "Probe `{tid_banner}` failed: {}",
-                                                            redact_diagnostic_text(&e.to_string())
-                                                        ));
-                                                    }
-                                                    Err(e) => {
-                                                        app.status_banner = Some(format!(
-                                                            "Probe task error: {}",
-                                                            redact_diagnostic_text(&e.to_string())
-                                                        ));
-                                                    }
-                                                }
-                                                app.load_settings_section_data(
-                                                    crate::state::SettingsSection::AgentTools,
-                                                    window,
-                                                    cx,
-                                                );
-                                                cx.notify();
-                                            });
-                                        })
-                                        .detach();
-                                    })),
-                                )
-                                .child(
-                                    Button::new(
-                                        a,
-                                        SharedString::from(format!("at-install-{id}")),
-                                        "Install / Update",
-                                    )
-                                    .variant(ButtonVariant::Primary)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        let client = app.client.clone();
-                                        let tid = id_inst.clone();
-                                        app.runtime.spawn(async move {
-                                            let _ = client.install_agent_tool(&tid).await;
-                                        });
-                                        app.status_banner =
-                                            Some(format!("Requested install for `{id_inst}`."));
-                                        app.load_settings_section_data(
-                                            crate::state::SettingsSection::AgentTools,
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                                ),
-                        ),
-                ),
-            );
+        if tools.busy {
+            return col.child(Text::new(a, "Loading tool status…").muted(true)).into_any_element();
         }
-
-        if let Some(ref snapshot) = self.agent_tools_snapshot {
-            let (pretty, had_secret) = redact_json_preview(snapshot, 2400);
-            col = col.child(
-                Card::new(a)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(Eyebrow::new(a, "Agent Tools Probe Output"))
-                            .when(had_secret, |row| {
-                                row.child(
-                                    Badge::new(a, "at-probe-redacted", "Secrets redacted")
-                                        .tone(Tone::Warning),
-                                )
-                            }),
-                    )
-                    .child(CodeBlock::new(a, "at-probe-json", pretty)),
-            );
+        if !tools.note.is_empty() {
+            col = col.child(Text::new(a, tools.note));
         }
-
+        col = col.child(Button::new(a, "host-tools-refresh", "Refresh tools")
+            .size(ControlSize::Sm).variant(ButtonVariant::Secondary)
+            .on_click(cx.listener(|app, _, w, cx| app.request_host_tools(Operation::Load, w, cx))));
+        if !tools.host.is_empty() {
+            col = col.child(Text::new(a, format!("Host · {}", tools.host)).medium(true));
+        }
+        for tool in &tools.items {
+            let mut actions = div().flex().flex_wrap().gap(s.gap_sm());
+            for (key, label, op) in tool.actions() {
+                actions = actions.child(
+                    Button::new(a, SharedString::from(format!("host-{}-{key}", tool.id)), label)
+                        .size(ControlSize::Sm)
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(cx.listener(move |app, _, w, cx| app.request_host_tools(op.clone(), w, cx))),
+                );
+            }
+            col = col.child(Card::new(a)
+                .child(Text::new(a, tool.title).medium(true))
+                .child(Text::new(a, tool.status()).muted(true))
+                .child(actions));
+        }
         col.into_any_element()
     }
 
@@ -1742,64 +1631,18 @@ impl RedcodeDesktop {
             servers = servers.child(Text::new(a, format!("{} connected · {} selected for the next ACP or Antigravity run",
                 self.harness_control.servers.len(), self.harness_control.selected.len())).role(TextRole::Caption)).child(list);
         }
-        for &(driver, label) in &[
-            ("antigravity", "Launch Antigravity Run"),
-            ("codex", "Launch Codex Run"),
-            ("claude", "Launch Claude Code Run"),
-            ("acp", "Launch ACP Run"),
-        ] {
-            let d = dir.clone();
-            let drv = driver.to_owned();
-            launch_btns = launch_btns.child(
-                Button::new(a, SharedString::from(format!("hrn-launch-{driver}")), label)
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        let client = app.client.clone();
-                        let model_override =
-                            app.harness_model_input.read(cx).value().trim().to_owned();
-                        let mut payload = json!({
-                            "driver": drv,
-                            "directory": d,
-                            "permissionMode": app.harness_perm_mode,
-                        });
-                        if !model_override.is_empty()
-                            && let Some(obj) = payload.as_object_mut()
-                        {
-                            obj.insert("model".into(), json!(model_override));
-                        }
-                        if matches!(driver, "acp" | "antigravity") && app.harness_control.workspace == d {
-                            payload["mcpServers"] = json!(&app.harness_control.selected);
-                        }
-                        let d = d.clone();
-                        let task = app.runtime.spawn(async move { client.open_harness_run(payload).await });
-                        app.status_banner = Some(format!("Starting {driver} in {}", directory_basename(&d)));
-                        cx.spawn_in(window, async move |owner, cx| {
-                            let result = task.await;
-                            let _ = owner.update_in(cx, |app, w, cx| {
-                                match result {
-                                    Ok(Ok(run)) => {
-                                        app.status_banner = None;
-                                        if matches!(driver, "acp" | "antigravity") && app.harness_control.workspace == d {
-                                            app.harness_control.selected.clear();
-                                        }
-                                        if let Some(id) = run["id"].as_str() {
-                                            app.inspect_harness_run_action(id.to_owned(), w, cx);
-                                        }
-                                    }
-                                    Ok(Err(e)) => app.status_banner = Some(e.to_string()),
-                                    Err(e) => app.status_banner = Some(e.to_string()),
-                                }
-                                app.load_agents_view_data(crate::state::AgentsView::Harness, w, cx);
-                                cx.notify();
-                            });
-                        }).detach();
-                    })),
-            );
+        for (idx, provider) in self.harnesses.iter().flat_map(|s| &s.providers).enumerate() {
+            let driver = provider.driver.as_str();
+            let id = provider.id.clone().unwrap_or_else(|| format!("{driver}-default"));
+            let label = format!("Start {driver} · {}", provider.label.as_deref().unwrap_or(&id));
+            launch_btns = launch_btns.child(Button::new(a, SharedString::from(format!("hrn-launch-{idx}")), label)
+                .variant(ButtonVariant::Secondary)
+                .size(ControlSize::Sm)
+                .on_click(cx.listener(move |app,_,window,cx| app.start_cli_run(driver, &id, true, window,cx))));
         }
 
         Card::new(a)
-            .child(Heading::new(a, "Start External Harness Session").level(4))
+            .child(Heading::new(a, "Advanced agent session").level(4))
             .child(
                 Text::new(a, format!("Target workspace: {safe_dir}"))
                     .role(TextRole::Caption)
@@ -2126,7 +1969,7 @@ mod tests {
             "data": [{
                 "id": "openai",
                 "name": "OpenAI",
-                "methods": ["oauth", "key"],
+                "methods": [{"type":"oauth","id":"chatgpt-token-sharing","label":"Sign in with ChatGPT"}, {"type":"key"}],
                 "connections": [
                     { "type": "env", "name": "OPENAI_API_KEY" },
                     { "type": "credential", "id": "cred_1", "label": "Work", "method": "oauth" },
@@ -2140,6 +1983,34 @@ mod tests {
         assert!(rows[0].active);
         assert_eq!(rows[1].id, "cred_2");
         assert!(!rows[1].active);
+        assert_eq!(
+            auth_choices(Some(&integrations)),
+            vec![(
+                "openai",
+                "OpenAI",
+                "chatgpt-token-sharing",
+                "Sign in with ChatGPT",
+                false
+            )]
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn sign_in_preserves_instructions_only_while_pending_and_surfaces_failed_checks() {
+        let first = json!({"data":{"mode":"auto","url":"https://example.org","instructions":"Continue in your browser"}});
+        let pending = auth_update(Some(&first), json!({"data":{"status":"pending"}}));
+        assert!(!auth_needs_manual_code(&pending));
+        assert_eq!(pending["instructions"], "Continue in your browser");
+        assert!(
+            auth_update(Some(&pending), json!({"status":"complete"}))
+                .get("url")
+                .is_none()
+        );
+        assert!(
+            check_message("openai", &json!({"ok":false, "message":"Rejected"}))
+                .contains("Check failed · Rejected")
+        );
+        assert!(!check_message("openai", &json!({})).contains("passed"));
     }
 
     #[::core::prelude::v1::test]

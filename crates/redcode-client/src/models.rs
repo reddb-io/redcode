@@ -449,6 +449,10 @@ pub struct HarnessProvider {
     #[serde(default)]
     pub label: Option<String>,
     pub executable: String,
+    #[serde(default)]
+    pub home: Option<String>,
+    #[serde(default)]
+    pub arguments: Vec<String>,
     pub installed: bool,
     #[serde(default)]
     pub version: Option<String>,
@@ -910,9 +914,9 @@ pub struct InboxItem {
 
 impl InboxItem {
     pub fn preview_text(&self) -> String {
-        self.payload
-            .get("text")
-            .and_then(Value::as_str)
+        self.payload["metadata"]["displayText"].as_str().filter(|s| !s.is_empty())
+            .or_else(|| self.payload.get("text")
+                .and_then(Value::as_str))
             .or_else(|| self.payload.get("summary").and_then(Value::as_str))
             .unwrap_or("(queued input)")
             .to_owned()
@@ -1202,6 +1206,8 @@ pub struct MemoryCaptureInfo {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInfo {
     pub id: String,
+    #[serde(default, rename = "integrationID")]
+    pub integration_id: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -1210,6 +1216,8 @@ pub struct ProviderInfo {
     pub status: Option<String>,
     #[serde(default)]
     pub source: Option<String>,
+    #[serde(default)]
+    pub catalog: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

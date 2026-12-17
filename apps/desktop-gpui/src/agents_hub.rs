@@ -1831,12 +1831,10 @@ impl RedcodeDesktop {
                     ),
             );
         }
-        root=root.child(self.render_harness_launch_card(a,cx));
+        root = root
+            .child(self.render_cli_agents(a, cx))
+            .child(self.render_harness_launch_card(a, cx));
         for (idx, prov) in snap.providers.iter().enumerate() {
-            let pid = prov
-                .id
-                .clone()
-                .unwrap_or_else(|| harness_driver_label(prov.driver).to_lowercase());
             let title = sanitize_text(prov.label.as_deref().unwrap_or(&prov.executable));
             let detail_line = format!(
                 "{} · {} · {}",
@@ -1844,23 +1842,8 @@ impl RedcodeDesktop {
                 sanitize_text(&prov.executable),
                 sanitize_text(prov.version.as_deref().unwrap_or("unprobed"))
             );
-            let auth_pill = prov.authenticated.map(|auth| {
-                if auth {
-                    ("Authenticated", Tone::Success)
-                } else {
-                    ("Auth required", Tone::Warning)
-                }
-            });
 
             let driver_str = prov.driver.as_str().to_owned();
-            let can_install = !prov.installed && prov.driver != redcode_client::HarnessDriver::Acp;
-            let can_login = prov.installed
-                && prov.authenticated != Some(true)
-                && !matches!(
-                    prov.driver,
-                    redcode_client::HarnessDriver::Acp | redcode_client::HarnessDriver::Claude
-                );
-
             let mut card = Card::new(a).child(
                     div()
                         .flex()
@@ -1890,84 +1873,7 @@ impl RedcodeDesktop {
                                     )
                                 }),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .when_some(auth_pill, |row, (label, tone)| {
-                                    row.child(Pill::new(a, label).tone(tone))
-                                })
-                                .child(
-                                    StatusIndicator::new(
-                                        a,
-                                        if prov.installed {
-                                            "Installed"
-                                        } else {
-                                            "Missing"
-                                        },
-                                    )
-                                    .tone(if prov.installed {
-                                        Tone::Success
-                                    } else {
-                                        Tone::Warning
-                                    }),
-                                )
-                                .child({
-                                    let pid_probe = pid.clone();
-                                    Button::new(
-                                        a,
-                                        SharedString::from(format!("btn-probe-h-{idx}")),
-                                        "Probe",
-                                    )
-                                    .variant(ButtonVariant::Secondary)
-                                    .size(ControlSize::Sm)
-                                    .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.probe_harness_provider(pid_probe.clone(), window, cx);
-                                    }))
-                                })
-                                .when(can_install, |row| {
-                                    let drv_inst = driver_str.clone();
-                                    row.child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("btn-inst-h-{idx}")),
-                                            "Install",
-                                        )
-                                        .variant(ButtonVariant::Primary)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.install_or_login_harness(
-                                                drv_inst.clone(),
-                                                true,
-                                                window,
-                                                cx,
-                                            );
-                                        })),
-                                    )
-                                })
-                                .when(can_login, |row| {
-                                    let pid_login = pid.clone();
-                                    row.child(
-                                        Button::new(
-                                            a,
-                                            SharedString::from(format!("btn-login-h-{idx}")),
-                                            "Login",
-                                        )
-                                        .variant(ButtonVariant::Primary)
-                                        .size(ControlSize::Sm)
-                                        .on_click(cx.listener(move |app, _, window, cx| {
-                                            app.install_or_login_harness(
-                                                pid_login.clone(),
-                                                false,
-                                                window,
-                                                cx,
-                                            );
-                                        })),
-                                    )
-                                }),
-                        ),
-                );
+        );
             for (lidx, limit) in prov.limits.iter().enumerate() {
                 card = card.child(self.render_limit_link(a, prov, limit, (idx, lidx), cx));
             }

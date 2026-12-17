@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 #[test]
 fn home_survives_session_refresh_and_repeated_navigation() {
-    let (mut app, handle, entity) = open_headless_desktop();
+    let (mut app, handle, entity) = open_headless_desktop_at(960., 680.);
     app.update_window(handle, |_, window, cx| {
         entity.update(cx, |desktop, cx| {
             desktop.detached = true;
@@ -59,7 +59,7 @@ fn home_survives_session_refresh_and_repeated_navigation() {
             assert_eq!(desktop.reconcile_session_tabs(), None);
             assert_eq!(desktop.page, Page::Home);
         });
-        window.resize(size(px(960.), px(680.)));
+        assert_eq!(window.viewport_size(), size(px(960.), px(680.)));
         window.render_frame(cx);
         window.click(("rail-destination", 1usize), cx);
         window.render_frame(cx);
@@ -74,6 +74,14 @@ fn home_survives_session_refresh_and_repeated_navigation() {
 }
 
 pub(crate) fn open_headless_desktop() -> (
+    HeadlessAppContext,
+    gpui::AnyWindowHandle,
+    gpui::Entity<RedcodeDesktop>,
+) {
+    open_headless_desktop_at(1320., 860.)
+}
+
+pub(crate) fn open_headless_desktop_at(width: f32, height: f32) -> (
     HeadlessAppContext,
     gpui::AnyWindowHandle,
     gpui::Entity<RedcodeDesktop>,
@@ -102,7 +110,7 @@ pub(crate) fn open_headless_desktop() -> (
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: point(px(0.), px(0.)),
-                        size: size(px(1320.), px(860.)),
+                        size: size(px(width), px(height)),
                     })),
                     show: false,
                     focus: false,
@@ -260,10 +268,204 @@ pub(crate) fn open_headless_desktop() -> (
 }
 
 #[test]
-fn session_menu_floats_on_the_edge_and_leaves_the_rail_in_place() {
-    let (mut app, handle, entity) = open_headless_desktop();
+fn model_search_reaches_every_page_from_draft_and_thread() {
+    let (mut app, handle, entity) = open_headless_desktop_at(1067., 735.);
     app.update_window(handle, |_, window, cx| {
-        window.resize(size(px(920.), px(640.)));
+        assert_eq!(window.viewport_size(), size(px(1067.), px(735.)));
+        entity.update(cx, |desktop, cx| {
+            desktop.detached = true;
+            desktop.goal_dialog_open = false;
+            desktop.thread_search_open = false;
+            desktop.active_session.permissions.clear();
+            desktop.active_session.forms.clear();
+            desktop.page = Page::NewSession;
+            desktop.models = (0..348).map(|idx| serde_json::from_value(serde_json::json!({
+                "id": format!("m-{idx:03}"), "name": format!("Model {idx:03}"),
+                "enabled": true, "providerID": "example", "reasoningVariantIDs":["low","high"]
+            })).unwrap()).collect();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("draft-model-dd", cx);
+        window.render_frame(cx);
+        assert!(entity.read(cx).model_picker_open);
+        assert!(window.find("mp-next").visible());
+        window.click("mp-next", cx);
+        assert_eq!(entity.read(cx).model_cursor, 24);
+    })
+    .unwrap();
+    app.update_window(handle, |_, window, cx| {
+        window.press("down", cx);
+        assert_eq!(entity.read(cx).model_cursor, 25);
+        window.input("m-347", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            entity
+                .read(cx)
+                .model_picker_input
+                .read(cx)
+                .value()
+                .to_string(),
+            "m-347"
+        );
+    })
+    .unwrap();
+    app.update_window(handle, |_, window, cx| {
+        assert_eq!(entity.read(cx).model_cursor, 0);
+        window.press("enter", cx);
+        assert_eq!(
+            entity.read(cx).draft_model,
+            Some(ModelRef::new("example", "m-347", None))
+        );
+        entity.update(cx, |desktop, cx| {
+            desktop.page = Page::Threads;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("composer-model-select", cx);
+        window.render_frame(cx);
+        assert!(entity.read(cx).model_picker_open);
+    })
+    .unwrap();
+    app.update_window(handle, |_, window, cx| {
+        window.input("example", cx);
+        assert_eq!(
+            entity
+                .read(cx)
+                .model_picker_input
+                .read(cx)
+                .value()
+                .to_string(),
+            "example"
+        );
+        window.press("escape", cx);
+        assert!(!entity.read(cx).model_picker_open);
+    })
+    .expect("exercise the model picker");
+}
+
+#[test]
+fn providers_offer_cli_setup_and_server_advertised_login_without_overlapping() {
+    let (mut app, handle, entity) = open_headless_desktop_at(1067., 735.);
+    app.update_window(handle, |_,window,cx|{
+        assert_eq!(window.viewport_size(), size(px(1067.), px(735.)));
+        entity.update(cx,|desktop,cx|{
+            desktop.detached=true;
+            desktop.goal_dialog_open=false;
+            desktop.settings_modal_open=true;
+            desktop.settings_section=SettingsSection::Providers;
+            desktop.integrations=Some(serde_json::json!({"data":[
+                {"id":"openai","name":"OpenAI","methods":[{"id":"chatgpt-token-sharing","type":"oauth","label":"Sign in with ChatGPT"}],"connections":[]},
+                {"id":"github","name":"GitHub","methods":[{"id":"device","type":"oauth","label":"Device sign-in"}],"connections":[]}
+            ]}));
+            desktop.harnesses=Some(serde_json::from_value(serde_json::json!({"runs":[],"providers":[
+                {"driver":"codex","id":"codex-work","label":"Work","executable":"codex","installed":true},
+                {"driver":"antigravity","id":"agy-dev","label":"Dev","executable":"agy","installed":true}
+            ]})).unwrap());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let first=window.find("auth-openai-chatgpt-token-sharing").bounds();
+        let second=window.find("auth-github-device").bounds();
+        assert!(!first.intersects(&second));
+        assert!(window.find("cli-0-Sign in").visible());
+        assert!(window.find("cli-1-Sign in").visible());
+        window.click("add-cli-acp",cx);
+        window.render_frame(cx);
+        assert!(entity.read(cx).cli_setup.is_some());
+        assert!(window.find("cli-save").visible());
+    }).expect("exercise provider setup");
+}
+
+pub(crate) fn provider_request_recorder(count:usize) -> (Endpoint,std::sync::mpsc::Receiver<(String,serde_json::Value)>) {
+    use std::{io::{BufRead, BufReader, Read, Write}, net::TcpListener, time::Duration};
+    use serde_json::Value;
+    // The fake server records only synthetic requests. Never start a browser or a CLI.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = Endpoint::new(format!("http://{}", listener.local_addr().unwrap()), None);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in 0..count {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap().to_owned();
+            let mut length = 0;
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut data = vec![0; length];
+            reader.read_exact(&mut data).unwrap();
+            tx.send((
+                path,
+                if data.is_empty() {
+                    Value::Null
+                } else {
+                    serde_json::from_slice::<Value>(&data).unwrap()
+                },
+            ))
+            .unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+        }
+    });
+    (endpoint, rx)
+}
+
+#[test]
+fn provider_buttons_send_the_selected_method_and_agent_instance() {
+    use std::time::Duration;
+    use serde_json::json;
+    let (endpoint,rx) = provider_request_recorder(2);
+    let (mut app, handle, entity) = open_headless_desktop();
+    app.update_window(handle, |_,window,cx|{
+        entity.update(cx,|desktop,cx|{
+            desktop.detached=true;
+            desktop.client=redcode_client::RedcodeClient::new(endpoint);
+            desktop.goal_dialog_open=false;
+            desktop.settings_modal_open=true;
+            desktop.settings_section=SettingsSection::Providers;
+            desktop.integrations=Some(json!({"data":[
+                {"id":"openai","name":"OpenAI","methods":[{"id":"chatgpt-token-sharing","type":"oauth","label":"Sign in with ChatGPT"}],"connections":[]}
+            ]}));
+            desktop.harnesses=Some(serde_json::from_value(json!({"runs":[],"providers":[
+                {"driver":"antigravity","id":"agy-dev","label":"Dev","executable":"agy","installed":true}
+            ]})).unwrap());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("auth-openai-chatgpt-token-sharing",cx);
+        let (path,payload)=rx.recv_timeout(Duration::from_secs(4)).unwrap();
+        assert_eq!(path.split('?').next(),Some("/api/integration/openai/connect/oauth"));
+        assert_eq!(payload,json!({"methodID":"chatgpt-token-sharing"}));
+        window.render_frame(cx);
+        window.click("cli-0-Start",cx);
+        let (path,payload)=rx.recv_timeout(Duration::from_secs(4)).unwrap();
+        assert_eq!(path,"/api/harness/runs");
+        assert_eq!(payload["providerInstanceID"],"agy-dev");
+        assert_eq!(payload["driver"],"antigravity");
+        assert_eq!(payload["permissionMode"],"default");
+    }).unwrap();
+}
+
+#[test]
+fn session_menu_floats_on_the_edge_and_leaves_the_rail_in_place() {
+    let (mut app, handle, entity) = open_headless_desktop_at(920., 640.);
+    app.update_window(handle, |_, window, cx| {
+        assert_eq!(window.viewport_size(), size(px(920.), px(640.)));
         for density in Density::ALL {
             entity.update(cx, |desktop, cx| {
                 // Exercising the real toggle must not write to the user's preferences.
@@ -272,6 +474,7 @@ fn session_menu_floats_on_the_edge_and_leaves_the_rail_in_place() {
                     .with_motion(reddb_design_system_gpui::MotionLevel::Calm);
                 desktop.page = Page::Threads;
                 desktop.sidebar_open = true;
+                desktop.inspector_open = false;
                 desktop.sidebar_width = px(304.);
                 cx.notify();
             });
@@ -279,6 +482,8 @@ fn session_menu_floats_on_the_edge_and_leaves_the_rail_in_place() {
             let rail = window.find("redcode-primary-rail").bounds();
             let sidebar = window.find("workspace-navigation").bounds();
             let edge = window.find("sidebar-edge").bounds();
+            assert_eq!(edge.size.width, edge.size.height);
+            assert!(edge.size.width <= px(32.));
             assert_eq!(rail.right(), sidebar.left());
             assert_eq!(edge.center().x, sidebar.right());
             assert_eq!(sidebar.size.width, px(304.));
@@ -292,6 +497,15 @@ fn session_menu_floats_on_the_edge_and_leaves_the_rail_in_place() {
             window.click("sidebar-edge", cx);
             window.render_frame(cx);
             assert_eq!(window.find("workspace-navigation").bounds(), sidebar);
+            entity.update(cx, |d, cx| { d.inspector_open = true; cx.notify(); });
+            window.render_frame(cx);
+            let narrow = window.find("workspace-navigation").bounds();
+            assert!(narrow.size.width < sidebar.size.width);
+            assert_eq!(window.find("sidebar-edge").bounds().center().x, narrow.right());
+            assert_eq!(entity.read(cx).sidebar_width, px(304.));
+            entity.update(cx, |d, cx| { d.inspector_open = false; cx.notify(); });
+            window.render_frame(cx);
+            assert_eq!(window.find("workspace-navigation").bounds(), sidebar);
         }
     })
     .expect("toggle the session panel without moving the rail");
@@ -299,7 +513,13 @@ fn session_menu_floats_on_the_edge_and_leaves_the_rail_in_place() {
 
 #[test]
 fn session_and_workbench_tools_expand_inside_their_columns() {
-    let (mut app, handle, entity) = open_headless_desktop();
+    for (width, height) in [(920., 640.), (1320., 860.)] {
+        check_workbench_tools(width, height);
+    }
+}
+
+fn check_workbench_tools(width: f32, height: f32) {
+    let (mut app, handle, entity) = open_headless_desktop_at(width, height);
     app.update_window(handle, |_, window, cx| {
         entity.update(cx, |desktop, cx| {
             desktop.skin = desktop.skin.with_motion(reddb_design_system_gpui::MotionLevel::Calm);
@@ -326,7 +546,8 @@ fn session_and_workbench_tools_expand_inside_their_columns() {
         assert!(window.find((thread.clone(), "tb-fork")).visible());
         window.click((layout.clone(), "trigger"), cx);
         window.render_frame(cx);
-        window.resize(size(px(920.), px(640.)));
+        assert_eq!(window.viewport_size(), size(px(width), px(height)));
+        let saved_width = entity.read(cx).sidebar_width;
         for density in Density::ALL {
             entity.update(cx, |desktop, cx| {
                 desktop.skin = desktop.skin.region(Some(density));
@@ -335,6 +556,8 @@ fn session_and_workbench_tools_expand_inside_their_columns() {
             window.render_frame(cx);
             let session_tools = window.find((thread.clone(), "commands")).bounds();
             let layout_tools = window.find((layout.clone(), "commands")).bounds();
+            assert_eq!(entity.read(cx).sidebar_width, saved_width);
+            assert!(session_tools.left() >= window.find("workspace-navigation").bounds().right());
             assert!(session_tools.right() < layout_tools.left());
             assert!(layout_tools.right() <= window.viewport_size().width);
             assert!(window.find((thread.clone(), "tb-fork")).visible());

@@ -19,6 +19,61 @@ fn name(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 
+pub const CLI_FIELDS: [&str; 5] = [
+    "Instance ID",
+    "Display name",
+    "Executable",
+    "Home directory (optional)",
+    "Arguments (JSON array, optional)",
+];
+
+pub fn cli_config(driver: &str, values: &[&str]) -> Result<Value, &'static str> {
+    let [id, label, executable, home, args] = values else {return Err("Incomplete provider settings.")};
+    let id = id.trim();
+    if !matches!(driver, "codex" | "antigravity" | "acp" | "claude")
+        || !name(id)
+        || matches!(id, "codex" | "antigravity" | "acp" | "claude")
+        || id.starts_with("codex-chatgpt-")
+    {
+        return Err("Use a unique instance ID with letters, digits, hyphens or underscores.");
+    }
+    if executable.trim().is_empty() || label.trim().is_empty() {
+        return Err("Enter a display name and an executable on the server.");
+    }
+    let arguments = if args.trim().is_empty() {
+        vec![]
+    } else {
+        serde_json::from_str::<Vec<String>>(args.trim())
+            .map_err(|_| "Arguments must be a JSON array of strings.")?
+    };
+    let mut body = json!({"driver":driver, "id":id, "label":label.trim(), "executable":executable.trim(), "arguments":arguments});
+    if !home.trim().is_empty() {
+        body["home"] = json!(home.trim());
+    }
+    Ok(body)
+}
+
+pub fn cli_run(driver: &str, id: &str, directory: &str, model: &str) -> Value {
+    let mut body = json!({"driver":driver, "providerInstanceID":id, "directory":directory, "permissionMode":"default"});
+    if !model.trim().is_empty() {
+        body["model"] = json!(model.trim());
+    }
+    body
+}
+
+pub fn cli_status(value: &Value) -> &'static str {
+    match (
+        value["installed"].as_bool(),
+        value["authenticated"].as_bool(),
+    ) {
+        (Some(false), _) => "Not installed",
+        (Some(true), Some(true)) => "Authenticated",
+        (Some(true), Some(false)) => "Sign-in required",
+        (Some(true), None) => "Installed · authentication unknown",
+        _ => "Not checked",
+    }
+}
+
 pub fn pending_batches(snapshot: &Value) -> impl Iterator<Item = &str> {
     snapshot["batches"]
         .as_array()
@@ -82,6 +137,30 @@ pub fn apply(task: &Value, request: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_keeps_the_selected_instance_and_literal_arguments() {
+        let body = cli_config(
+            "acp",
+            &[
+                "local-agent",
+                "Work",
+                r"C:\Program Files\Agent.exe",
+                "",
+                r#"["--name","my agent"]"#,
+            ],
+        )
+        .unwrap();
+        assert_eq!(body["arguments"][1], "my agent");
+        assert!(body.get("home").is_none());
+        assert!(cli_config("acp", &["acp", "Work", "agent", "", "[]"]).is_err());
+        assert!(cli_config("acp", &["test", "Work", "agent", "", "--flag"]).is_err());
+        let run = cli_run("acp", body["id"].as_str().unwrap(), "/repo", "");
+        assert_eq!(run["providerInstanceID"], "local-agent");
+        assert_eq!(run["permissionMode"], "default");
+        assert!(run.get("model").is_none());
+        assert_eq!(cli_status(&json!({"installed":false})), "Not installed");
+    }
 
     #[test]
     fn both_desktops_explain_official_provider_access() {

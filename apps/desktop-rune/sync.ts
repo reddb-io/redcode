@@ -14,6 +14,20 @@ const commands = path.join(import.meta.dir, "commands.patch")
 const home = path.join(import.meta.dir, "home.patch")
 const workspaceTabs = path.join(import.meta.dir, "workspace.patch")
 const navigation = path.join(import.meta.dir, "navigation.patch")
+const providers = path.join(import.meta.dir, "providers.patch")
+const sessions = path.join(import.meta.dir, "sessions.patch")
+const turns = path.join(import.meta.dir, "turns.patch")
+const contextPatch = path.join(import.meta.dir, "context.patch")
+const contextSource = path.join(root, "apps/shared/turn_context.rs")
+const recovery = path.join(import.meta.dir, "settings-recovery.patch")
+const catalogPatch = path.join(import.meta.dir, "provider-catalog.patch")
+const responsiveness = path.join(import.meta.dir, "responsiveness.patch")
+const accountModels = path.join(import.meta.dir, "account_models.rs")
+const catalogSource = path.join(root, "apps/shared/model_catalog.rs")
+const reporting = path.join(import.meta.dir, "reporting.rs")
+const hostTools = path.join(import.meta.dir, "host_tools.rs")
+const toolsContract = path.join(root, "apps/shared/host_tools.rs")
+const reportingContract = path.join(root, "apps/shared/usage_reporting.rs")
 const workbench = path.join(import.meta.dir, "workbench.rs")
 const modules = [
   path.join(root, "apps/shared/agents_view.rs"),
@@ -34,6 +48,8 @@ const modules = [
   path.join(import.meta.dir, "devices.rs"),
   path.join(root, "apps/shared/agent_batch.rs"),
   path.join(import.meta.dir, "operations.rs"),
+  path.join(root, "apps/shared/reasoning_setup.rs"),
+  path.join(import.meta.dir, "turn_settings.rs"),
   path.join(import.meta.dir, "rename.rs"),
 ]
 const retention = path.join(root, "apps/shared/retention.rs")
@@ -49,6 +65,20 @@ for (const file of [
   commands,
   workspaceTabs,
   navigation,
+  providers,
+  sessions,
+  turns,
+  contextPatch,
+  contextSource,
+  recovery,
+  catalogPatch,
+  responsiveness,
+  accountModels,
+  catalogSource,
+  reporting,
+  hostTools,
+  toolsContract,
+  reportingContract,
   ...navigationSources,
   home,
   "home.ts",
@@ -108,8 +138,27 @@ export function sync(source?: string, destination = workspace) {
     git(root, "apply", "--directory=" + relative, home)
     git(root, "apply", "--directory=" + relative, workspaceTabs)
     git(root, "apply", "--directory=" + relative, navigation)
+    git(root, "apply", "--directory=" + relative, providers)
+    git(root, "apply", "--directory=" + relative, sessions)
+    git(root, "apply", "--directory=" + relative, turns)
+    git(root, "apply", "--directory=" + relative, contextPatch)
+    git(root, "apply", "--directory=" + relative, recovery)
+    git(root, "apply", "--directory=" + relative, catalogPatch)
+    git(root, "apply", "--directory=" + relative, responsiveness)
+    writeFileSync(path.join(dir, "features/connect/src/account_models.rs"), readFileSync(accountModels))
+    writeFileSync(path.join(dir, "features/connect/src/model_catalog.rs"), readFileSync(catalogSource))
+    writeFileSync(path.join(dir, "features/inbox/src/queue/turn_context.rs"), readFileSync(contextSource))
     installHome(dir)
     installNavigation(dir)
+    const pages = path.join(dir, "features/settings/src/pages")
+    writeFileSync(path.join(pages, "agent_tools.rs"), readFileSync(hostTools))
+    writeFileSync(path.join(pages, "host_tools.rs"), readFileSync(toolsContract))
+    writeFileSync(path.join(pages, "reporting.rs"), readFileSync(reporting))
+    writeFileSync(path.join(pages, "usage_reporting.rs"), readFileSync(reportingContract))
+    writeFileSync(
+      path.join(pages, "reporting_tokens.rs"),
+      readFileSync(path.join(dir, "apps/desktop/src/shell/view/navigation_tokens.rs")),
+    )
     writeFileSync(path.join(dir, "apps/desktop/src/shell/commands/redcode.rs"), readFileSync(workbench))
     for (const file of modules)
       writeFileSync(path.join(dir, "apps/desktop/src/shell/commands", path.basename(file)), readFileSync(file))

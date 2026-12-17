@@ -1,0 +1,81 @@
+--- a/apps/desktop/src/plugin_host/runtime/sources.rs
++++ b/apps/desktop/src/plugin_host/runtime/sources.rs
+@@ -160,8 +160,8 @@
+ }
+ 
+ 
+-/// The built-ins: the copies built into the binary, after (in a debug build) the repository's
+-/// folders, so saving one reloads it. A release build reads no file here.
++/// Load build-time bytecode by default. Local plugin developers can still opt into
++/// disk overrides with `--plugin-hot` or build with disk_builtins.
+ pub fn builtins() -> Vec<Found> {
+     #[cfg(disk_builtins)]
+     {
+@@ -173,7 +173,11 @@
+             .iter()
+             .filter_map(|(_, files, psbc, catalogs)| opencode_plugin_runtime::sources::read_embedded(files, psbc, catalogs));
+         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+-        let repo = opencode_plugin_runtime::sources::scan(Tier::Bundled, Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins")));
++        let repo = if crate::flag("--plugin-hot") {
++            opencode_plugin_runtime::sources::scan(Tier::Bundled, Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins")))
++        } else {
++            Vec::new()
++        };
+         #[cfg(any(not(debug_assertions), target_arch = "wasm32"))]
+         let repo = Vec::new();
+         repo.into_iter().chain(embedded).collect()
+--- a/apps/desktop/src/session/composer/pickers/mod.rs
++++ b/apps/desktop/src/session/composer/pickers/mod.rs
+@@ -243,10 +243,8 @@
+             self.open_connect(None, false, tx);
+         }
+     }
+-    fn picker_open_unpaid(&mut self, tx: &mut Tx) -> bool {
+-        crate::connect::unpaid::open(self, tx);
+-        true
+-    }
++    // Use the searchable picker for every account, including free models. A cold
++    // catalog also looks empty until picker_model_opening requests its first page.
+     fn picker_projects(&self) -> Vec<Item> {
+         self.projects.iter().map(|p| Item::new(p.id.clone(), p.name.clone()))
+             .chain(std::iter::once(Item::new(ADD_PROJECT_KEY, opencode_i18n::t!("session.new.project.add"))))
+--- a/apps/desktop/src/plugin_host/runtime/boot.rs
++++ b/apps/desktop/src/plugin_host/runtime/boot.rs
+@@ -187,6 +187,12 @@
+ /// Starts the plugins waiting for their values: one read for all of them on the storage thread,
+ /// then one per turn ([`start_one_later`]).
+ fn start_later(app: &mut App) {
++    // Realtime harnesses can arrive here from both setup and the first-frame hook.
++    // Claim the queue before scheduling storage work, including when reads complete inline.
++    if app.plugins.deferred_started {
++        return;
++    }
++    app.plugins.deferred_started = true;
+     // Hydrate non-bundled plugins unconditionally (`plugin.schema.json:116`); for bundled plugins,
+     // skip store-less/lazy namespaces unless a restored session holds an open `terminal:*` tab.
+     let has_terminal_tab = app.kernel.slots.get(&crate::panels::SIDE).sessions.values().any(|st| {
+@@ -247,7 +253,12 @@
+         #[cfg(target_arch = "wasm32")]
+         schedule_page_later(app, page_later::PAGE_LATER_AFTER);
+         #[cfg(not(target_arch = "wasm32"))]
+-        start_one_later(app, tx);
++        if crate::headless() && !crate::realtime() {
++            start_one_later(app, tx);
++        } else if !app.plugins.boot.later().is_empty() {
++            // Let the window present restored UI and process input before the first cold VM.
++            app.later(Box::new(start_one_later));
++        }
+     });
+ }
+ 
+--- a/apps/desktop/src/plugin_host/mod.rs
++++ b/apps/desktop/src/plugin_host/mod.rs
+@@ -173,6 +173,8 @@
+     /// Where booting this window's plugins stands (unstarted, or started with folder scan,
+     /// deferred built-ins, and after-frame doze latch).
+     boot: runtime::boot::Boot,
++    /// The storage callback and deferred plugin queue are started once per window.
++    deferred_started: bool,
+     /// Single-flight `wasm32` pacing state for deferred post-first-frame plugin startup.
+     #[cfg(target_arch = "wasm32")]
+     pub(crate) page_later: runtime::boot::PageLater,

@@ -1,5 +1,7 @@
 # Redcode desktop functional parity · December 16, 2026
 
+> See the [December 17 regression audit](electron-rune-regression-audit-2026-12-17.md) for the four-tag inventory, Windows session tests and updated Rune sidebar findings. The observations below describe the December 16 build.
+
 The baseline is [Electron v0.94.3](https://github.com/reddb-io/redcode/releases/tag/v0.94.3) at `e76183b2e`. Native findings refer to this working tree with the persistent rail and the [pinned Rune source](../../apps/desktop-rune/upstream.json). The [visual audit](desktop-identity-2026-12-16.md) describes earlier binaries. This review reads source and existing test results. A route or API alone does not establish end-to-end parity.
 
 ## Workflows to bring across

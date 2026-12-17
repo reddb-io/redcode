@@ -1,0 +1,289 @@
+--- a/features/connect/src/lib.rs
++++ b/features/connect/src/lib.rs
+@@ -8,6 +8,8 @@
+ #![forbid(unsafe_code)]
+ 
+ pub mod catalog;
++pub mod account_models;
++mod model_catalog;
+ pub mod dialog;
+ pub mod form;
+ mod list_intern;
+--- a/features/connect/src/catalog.rs
++++ b/features/connect/src/catalog.rs
+@@ -29,6 +29,7 @@
+     pub name: String,
+     /// The integration that connects it, where that isn't its own id (Console's providers).
+     pub integration: Option<String>,
++    pub catalog: Option<Value>,
+ }
+ 
+ struct SlotEntry<T> {
+@@ -216,6 +217,7 @@
+ 
+ #[derive(Default)]
+ pub struct Catalogs {
++    pub(crate) refreshing: Option<crate::account_models::Target>,
+     integrations: FxHashMap<ServerKey, ServerSlots<Arc<Integration>>>,
+     providers: FxHashMap<ServerKey, ServerSlots<ProviderInfo>>,
+ }
+--- a/features/connect/src/catalog/decode.rs
++++ b/features/connect/src/catalog/decode.rs
+@@ -20,6 +20,7 @@
+             id: p["id"].as_str().unwrap_or_default().to_owned(),
+             name: p["name"].as_str().unwrap_or_default().to_owned(),
+             integration: p["integrationID"].as_str().map(str::to_owned),
++            catalog: p.get("catalog").filter(|c| c.is_object()).cloned(),
+         })
+         .collect()
+ }
+@@ -31,23 +32,26 @@
+     let mut arr = ArrWriter::start(&mut out);
+     sc.read_array(depth, |sc, d| {
+         let (mut id, mut name, mut integration) = (None, None, None);
++        let mut catalog = None;
+         sc.read_opt_object(d, |sc, k, fd| {
+             match k {
+                 "id" => id = sc.read_opt_string(fd)?,
+                 "name" => name = sc.read_opt_string(fd)?,
+                 "integrationID" => integration = sc.read_opt_string(fd)?,
++                "catalog" => catalog = sc.read_opt_non_null_value(fd)?,
+                 _ => sc.skip_value(fd)?,
+             }
+             Ok(())
+         })?;
+         if let Some(id_s) = id.as_deref() {
+-            write_slim_provider_item(&mut arr, id_s, name.as_deref(), integration.as_deref())
++            write_slim_provider_item(&mut arr, id_s, name.as_deref(), integration.as_deref(), catalog.as_ref())
+                 .map_err(|e| e.to_string())?;
+         }
+         infos.push(ProviderInfo {
+             id: id.map(Cow::into_owned).unwrap_or_default(),
+             name: name.map(Cow::into_owned).unwrap_or_default(),
+             integration: integration.map(Cow::into_owned),
++            catalog,
+         });
+         Ok(())
+     })?;
+--- a/features/connect/src/list_intern.rs
++++ b/features/connect/src/list_intern.rs
+@@ -415,17 +415,18 @@
+     Ok(())
+ }
+ 
+-pub(crate) fn write_slim_provider_item(arr: &mut ArrWriter<'_>, id: &str, name: Option<&str>, integration: Option<&str>) -> JsonResult {
++pub(crate) fn write_slim_provider_item(arr: &mut ArrWriter<'_>, id: &str, name: Option<&str>, integration: Option<&str>, catalog: Option<&Value>) -> JsonResult {
+     arr.item(|buf| {
+         write_obj(buf, |m| {
+             m.str("id", id)?;
+             m.opt_str("name", name.filter(|s| !s.is_empty()))?;
+-            m.opt_str("integrationID", integration.filter(|s| !s.is_empty()))
++            m.opt_str("integrationID", integration.filter(|s| !s.is_empty()))?;
++            m.opt_value("catalog", catalog)
+         })
+     })
+ }
+ 
+-/// Keeps only `id`, `name`, and `integrationID` in fixed key order
++/// Keeps provider identity and the account model discovery state in fixed key order
+ /// (mirrors `parse_providers_value` in `crates/session-view/src/pickers/parse_stream.rs`; `catalog::parse_providers`
+ /// always reads the raw unslimmed `&Value` before storage).
+ fn write_slim_providers(raw: &Value, out: &mut Vec<u8>) -> JsonResult {
+@@ -433,7 +434,7 @@
+     let mut arr = ArrWriter::start(out);
+     for p in items {
+         let Some(id) = p["id"].as_str() else { continue };
+-        write_slim_provider_item(&mut arr, id, non_empty(&p["name"]), non_empty(&p["integrationID"]))?;
++        write_slim_provider_item(&mut arr, id, non_empty(&p["name"]), non_empty(&p["integrationID"]), p.get("catalog").filter(|c| c.is_object()))?;
+     }
+     arr.finish();
+     Ok(())
+--- a/features/connect/src/run.rs
++++ b/features/connect/src/run.rs
+@@ -82,6 +82,7 @@
+ /// Off-thread server work executed by [`execute_request`].
+ #[derive(Clone, Debug)]
+ pub enum ConnectRequest {
++    Discover(Box<crate::account_models::Target>),
+     SyncCatalogs {
+         dir: Option<String>,
+         after: SyncAfter,
+@@ -158,6 +159,7 @@
+ #[allow(clippy::large_enum_variant)]
+ #[derive(Clone, Debug)]
+ pub enum ConnectReply {
++    Discovered(Box<crate::account_models::Target>, crate::account_models::Discovery),
+     CatalogsSynced {
+         dir: Option<String>,
+         read: CatalogRead,
+@@ -217,6 +219,10 @@
+ /// Executes a [`ConnectRequest`] off the UI thread against the live [`Server`].
+ pub fn execute_request(srv: &Server, request: ConnectRequest) -> ConnectReply {
+     match request {
++        ConnectRequest::Discover(target) => {
++            let result = crate::account_models::execute(srv, &target);
++            ConnectReply::Discovered(target, result)
++        }
+         ConnectRequest::SyncCatalogs { dir, after } => {
+             let read = catalog::fetch_read(srv, dir.as_deref());
+             ConnectReply::CatalogsSynced { dir, read, after }
+@@ -297,6 +303,7 @@
+ /// Applies a completed [`ConnectReply`] back onto `host` on the UI thread.
+ pub fn apply_reply(host: &mut dyn ConnectHost, reply: ConnectReply, tx: &mut Tx) {
+     match reply {
++        ConnectReply::Discovered(target, result) => crate::account_models::apply(host, *target, result, tx),
+         ConnectReply::CatalogsSynced { dir, read, after } => {
+             let ok = catalog::apply_read(host, dir.as_deref(), read, tx);
+             match after {
+@@ -554,8 +561,9 @@
+     ok: bool,
+     tx: &mut Tx,
+ ) {
+-    if provider == CONSOLE && !ok {
+-        let error = opencode_i18n::t!("provider.connect.console.refreshFailed").into();
++    if !ok {
++        let error = if provider == CONSOLE { opencode_i18n::t!("provider.connect.console.refreshFailed").into() }
++            else { "Could not reload this account and its models. Retry to refresh the list.".into() };
+         crate::connect_event(
+             host,
+             Event::Result { session, provider, event: Answer::RefreshFailed { attempt, error }, catalog: None },
+--- a/crates/session-view/src/pickers/host.rs
++++ b/crates/session-view/src/pickers/host.rs
+@@ -80,6 +80,7 @@
+     fn picker_prepare_prefs(&mut self) {}
+     /// Lets a live host refresh a partial list or notify plugins without delaying the dialog or its input.
+     fn picker_model_opening(&mut self, _tx: &mut Tx) {}
++    fn picker_catalog_bar(&self, _p: &Pal) -> Option<El> { None }
+     /// Lets a live host sync or retry the active workspace's agent catalog before listing agents.
+     fn picker_agent_opening(&mut self, _tx: &mut Tx) {}
+ 
+--- a/crates/session-view/src/pickers/dialog.rs
++++ b/crates/session-view/src/pickers/dialog.rs
+@@ -114,6 +114,7 @@
+                 .min_h(0.0)
+                 .clip_rounded(LIST.radius())
+                 .child(pop::search_row(p, "picker-search-row", field, trailing))
++            .children(s.picker_catalog_bar(p))
+                 .child(list(s, p)),
+         )
+ }
+--- a/crates/session-view/src/pickers/drawer.rs
++++ b/crates/session-view/src/pickers/drawer.rs
+@@ -81,6 +81,7 @@
+                 .shrink()
+                 .min_h(0.0)
+                 .child(col().w_full().pt(1.0).pb(12.0).child(search))
++        .children(s.picker_catalog_bar(p))
+                 // `settings-panel`: no bar, as Desktop hides it (`select-dialog.tsx:174-178`, `settings.css:593-607`).
+                 .child(crate::scroller::scroller("picker-drawer-scroll").hidden(col().w_full().shrink().min_h(0.0), groups)),
+         )
+--- a/apps/desktop/src/session/composer/pickers/mod.rs
++++ b/apps/desktop/src/session/composer/pickers/mod.rs
+@@ -229,6 +229,12 @@
+         self.now_minute_ms()
+     }
+ 
++    fn picker_catalog_bar(&self, p: &Pal) -> Option<El> {
++        let dir = crate::connect::ConnectHost::active_directory(self);
++        let model = self.selection().model;
++        let pid = self.pickers().provider_filter.as_deref().unwrap_or(&model.provider);
++        opencode_feature_connect::account_models::bar(self, p, (!dir.is_empty()).then_some(dir.as_str()), pid)
++    }
+     fn picker_model_actions(&self) -> Vec<ModelAction> {
+         vec![ModelAction::Connect, ModelAction::Manage]
+     }
+--- a/features/settings/src/host.rs
++++ b/features/settings/src/host.rs
+@@ -236,6 +236,7 @@
+     fn provider_rows(&self, _dir: Option<&str>) -> Vec<ProviderRow> {
+         Vec::new()
+     }
++    fn account_catalog_bar(&self, _p: &Pal, _id: &str) -> Option<El> { None }
+     fn open_cli_agents(&mut self, _tx: &mut Tx) {}
+     fn open_connect(&mut self, _provider: Option<&str>, _from_settings: bool, _tx: &mut Tx) {}
+     fn models(&self) -> &[Model] {
+--- a/apps/desktop/src/dialogs/settings/mod.rs
++++ b/apps/desktop/src/dialogs/settings/mod.rs
+@@ -282,6 +282,10 @@
+         App::sync_catalogs(self, dir.map(str::to_owned));
+     }
+ 
++    fn account_catalog_bar(&self, p: &Pal, id: &str) -> Option<El> {
++        let dir = crate::connect::ConnectHost::active_directory(self);
++        opencode_feature_connect::account_models::bar(self, p, (!dir.is_empty()).then_some(dir.as_str()), id)
++    }
+     fn provider_rows(&self, dir: Option<&str>) -> Vec<ProviderRow> {
+         self.provider_infos(dir)
+             .unwrap_or_default()
+--- a/features/settings/src/pages/providers.rs
++++ b/features/settings/src/pages/providers.rs
+@@ -453,7 +453,7 @@
+         None
+     };
+     let go_usage = (pi.id == "opencode-go").then(|| super::go_usage::trigger(s, p)).flatten();
+-    connected_row_frame(p, pi, integration, go_usage, trailing, env_connected)
++    col().w_full().child(connected_row_frame(p, pi, integration, go_usage, trailing, env_connected)).children(s.account_catalog_bar(p, &pi.id))
+ }
+ 
+ #[inline(never)]
+--- a/features/connect/src/steps/models.rs
++++ b/features/connect/src/steps/models.rs
+@@ -200,5 +200,6 @@
+         .shrink()
+         .min_h(0.0)
+         .child(pop::search_row(p, "connect-models-search-row", field, trailing))
++        .children(crate::account_models::bar(s, p, crate::connect_dir(s), id))
+         .child(results)
+ }
+--- a/apps/desktop/src/dialogs/model_picker/story.rs
++++ b/apps/desktop/src/dialogs/model_picker/story.rs
+@@ -163,10 +163,10 @@
+             Integration { id: "anthropic".into(), name: "Anthropic".into(), ..Default::default() },
+         ],
+         vec![
+-            ProviderInfo { id: "opencode-go".into(), name: "NVIDIA / OpenCode Go".into(), integration: Some("opencode".into()) },
+-            ProviderInfo { id: "opencode".into(), name: "NVIDIA / OpenCode".into(), integration: Some("opencode".into()) },
+-            ProviderInfo { id: "anthropic".into(), name: "Anthropic".into(), integration: Some("anthropic".into()) },
+-            ProviderInfo { id: "console-google".into(), name: "NVIDIA / Google".into(), integration: Some("opencode".into()) },
++            ProviderInfo { catalog: None, id: "opencode-go".into(), name: "NVIDIA / OpenCode Go".into(), integration: Some("opencode".into()) },
++            ProviderInfo { catalog: None, id: "opencode".into(), name: "NVIDIA / OpenCode".into(), integration: Some("opencode".into()) },
++            ProviderInfo { catalog: None, id: "anthropic".into(), name: "Anthropic".into(), integration: Some("anthropic".into()) },
++            ProviderInfo { catalog: None, id: "console-google".into(), name: "NVIDIA / Google".into(), integration: Some("opencode".into()) },
+         ],
+     );
+ }
+--- a/apps/desktop/src/dialogs/settings/stories.rs
++++ b/apps/desktop/src/dialogs/settings/stories.rs
+@@ -43,7 +43,7 @@
+     use opencode_kit::integration::{Connection, Integration};
+     let account = |id: &str, label: &str| Connection { credential: true, id: id.into(), label: label.into(), method: "oauth".into(), status: None, identity: None };
+     let integration = |id: &str, name: &str, connections| Integration { id: id.into(), name: name.into(), connections, ..Default::default() };
+-    let provider = |id: &str, name: &str, via: Option<&str>| ProviderInfo { id: id.into(), name: name.into(), integration: via.map(str::to_owned) };
++    let provider = |id: &str, name: &str, via: Option<&str>| ProviderInfo { catalog: None, id: id.into(), name: name.into(), integration: via.map(str::to_owned) };
+     s.seed_catalogs(
+         vec![
+             integration("opencode", "OpenCode", vec![account("cred-console", "Anomaly")]),
+--- a/apps/desktop/src/dialogs/connect.rs
++++ b/apps/desktop/src/dialogs/connect.rs
+@@ -471,8 +471,8 @@
+             s,
+             vec![Integration { id: "opencode".into(), name: "OpenCode".into(), ..Default::default() }],
+             vec![
+-                ProviderInfo { id: "ws-openai".into(), name: "Acme / OpenAI".into(), integration: Some("opencode".into()) },
+-                ProviderInfo { id: "ws-anthropic".into(), name: "Acme / Anthropic".into(), integration: Some("opencode".into()) },
++                ProviderInfo { catalog: None, id: "ws-openai".into(), name: "Acme / OpenAI".into(), integration: Some("opencode".into()) },
++                ProviderInfo { catalog: None, id: "ws-anthropic".into(), name: "Acme / Anthropic".into(), integration: Some("opencode".into()) },
+             ],
+         );
+         s.composer_ext.pickers.catalog.mutate_models(|models| {
+--- a/features/connect/src/steps/mod.rs
++++ b/features/connect/src/steps/mod.rs
+@@ -67,7 +67,7 @@
+         .cloned()
+         .collect();
+     if infos.is_empty() && models.iter().any(|m| m.provider() == id) {
+-        infos.push(ProviderInfo { id: id.to_owned(), name: crate::provider_name(host, id), integration: None });
++        infos.push(ProviderInfo { catalog: None, id: id.to_owned(), name: crate::provider_name(host, id), integration: None });
+     }
+     infos
+         .into_iter()

@@ -638,6 +638,8 @@ impl RedcodeDesktop {
         if self.selected_session_id.is_some() {
             self.leave_thread(window, cx);
             self.selected_session_id = None;
+        }
+        if self.page != Page::NewSession && self.composer_input.read(cx).value().is_empty() {
             self.restore_composer(None, window, cx);
         }
         self.page = Page::NewSession;
@@ -695,12 +697,21 @@ impl RedcodeDesktop {
 
     /// 3-phase New Session Draft pipeline (`worktree` -> `session.create` -> `reasoning.apply` -> `prompt`).
     pub fn submit_new_session_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.uploading_attachments.iter().any(|item| item.error.is_none()) {
-            self.status_banner = Some("Wait for the attachment upload or cancel it before sending.".into());
+        if self.preparing_worktree {
+            return;
+        }
+        if self
+            .uploading_attachments
+            .iter()
+            .any(|item| item.error.is_none())
+        {
+            self.status_banner =
+                Some("Wait for the attachment upload or cancel it before sending.".into());
             cx.notify();
             return;
         }
-        let prompt_text = self.composer_input.read(cx).value().trim().to_owned();
+        let submitted = self.composer_input.read(cx).value().to_string();
+        let comments = self.composer_comments.clone();
         let base_dir = self
             .draft_directory
             .clone()
@@ -718,11 +729,17 @@ impl RedcodeDesktop {
             .clone()
             .or_else(|| self.agent_models.get(&agent).cloned());
         let reasoning = self.reasoning_mode;
-        let attachments = self.clear_composer_attachments();
-        if target == DraftWorkspaceTarget::CreateWorktree {
-            self.preparing_worktree = true;
-        }
-        self.set_composer_text_and_focus(String::new(), window, cx);
+        let submitted_files = self.composer_attachments.clone();
+        let prompt_context = self.composer_context.clone();
+        let (submitted_for_wire,files,notes)=(submitted.clone(),submitted_files.clone(),comments.clone());
+        let draft_key = (
+            self.draft_directory.clone(),
+            target.clone(),
+            branch.clone(),
+            agent.clone(),
+            self.draft_model.clone(),
+        );
+        self.preparing_worktree = true;
         cx.notify();
 
         let client = self.client.clone();
@@ -737,37 +754,38 @@ impl RedcodeDesktop {
                         .as_deref()
                         .map(|b| format!("wt-{}", b.replace('/', "-")))
                         .unwrap_or_else(|| "wt-session".into());
-                    match client.create_worktree(&base_dir, Some(&wt_name)).await {
-                        Ok(wt) => wt
+                    let wt = client.create_worktree(&base_dir, Some(&wt_name)).await.map_err(|_| "Worktree creation failed. Check the branch and try again.")?;
+                    wt
                             .get("directory")
                             .or_else(|| wt.get("path"))
                             .or_else(|| wt.get("data").and_then(|d| d.get("directory").or_else(|| d.get("path"))))
                             .and_then(|v| v.as_str())
-                            .map(str::to_owned)
-                            .unwrap_or(base_dir),
-                        Err(_) => base_dir,
-                    }
+                        .filter(|v| !v.trim().is_empty() && *v != base_dir)
+                        .map(str::to_owned)
+                        .ok_or("Worktree creation did not return a new directory. Nothing was sent.")?
                 }
             };
             // Phase 2: create session
             let created = client
                 .create_session(&resolved_dir, None, Some(&agent))
-                .await?;
+                .await.map_err(|_| "Could not start the session. The draft was kept.")?;
             // Phase 3: apply model & non-default reasoning mode before admitting prompt
-            if let Some(m) = model.as_ref() {
-                let _ = client.switch_model(&created.id, m).await;
-            }
-            if reasoning != ReasoningMode::Default {
-                let _ = client
-                    .set_session_reasoning_mode(&created.id, reasoning.api_value())
-                    .await;
-            }
-            if !prompt_text.is_empty() {
-                let _ = client
-                    .send_prompt_with_options(&created.id, &prompt_text, None, &attachments)
-                    .await;
-            }
-            Ok::<_, redcode_client::ClientError>(created)
+            let admission = async {
+                if let Some(m) = model.as_ref() {
+                    client.switch_model(&created.id, m).await.map_err(|_| "Could not select the model. Nothing was sent.")?;
+                }
+                if reasoning != ReasoningMode::Default {
+                    client.set_session_reasoning_mode(&created.id, reasoning.api_value()).await
+                        .map_err(|_| "Could not apply reasoning. Check System One and System Two in Settings. Nothing was sent.")?;
+                }
+                if !submitted_for_wire.trim().is_empty() || !files.is_empty() || !notes.is_empty() {
+                    let body=prompt_context.build(submitted_for_wire.trim(),&files,&notes,&resolved_dir);
+                    client.admit_inbox(&created.id,&body)
+                        .await.map_err(|_| "Delivery was not confirmed. Check the session before retrying.")?;
+                }
+                Ok::<_, &'static str>(())
+            }.await;
+            Ok::<_, &'static str>((created, admission))
         });
 
         cx.spawn_in(window, async move |owner, cx| {
@@ -778,12 +796,43 @@ impl RedcodeDesktop {
                 }
                 app.preparing_worktree = false;
                 match res {
-                    Ok(Ok(created)) => {
+                    Ok(Ok((created, admission))) => {
                         let sid = created.id.clone();
                         app.sessions.insert(0, created);
-                        app.page = Page::Threads;
-                        app.status_banner = None;
-                        app.select_session(sid, window, cx);
+                        let same = app.page == Page::NewSession
+                            && app.composer_input.read(cx).value().as_str() == submitted
+                            && app.composer_attachments == submitted_files
+                            && app.composer_comments == comments
+                            && app.reasoning_mode == reasoning
+                            && draft_key
+                                == (
+                                    app.draft_directory.clone(),
+                                    app.draft_workspace.clone(),
+                                    app.draft_branch.clone(),
+                                    app.draft_agent.clone(),
+                                    app.draft_model.clone(),
+                                );
+                        if same && admission.is_ok() {
+                            app.clear_composer_attachments();
+                            app.composer_context = Default::default();
+                            app.composer_comments.clear();
+                            app.composer_last_snapshot.clear();
+                            app.composer_undo_stack.clear();
+                            app.composer_redo_stack.clear();
+                            app.set_composer_text_and_focus(String::new(), window, cx);
+                            app.reasoning_mode = ReasoningMode::Default;
+                            app.select_session(sid, window, cx);
+                            app.reasoning_mode = reasoning;
+                            app.page = Page::Threads;
+                            app.status_banner = None;
+                        } else {
+                            app.status_banner = Some(
+                                admission
+                                    .err()
+                                    .unwrap_or("Session started. The newer draft was kept.")
+                                    .into(),
+                            );
+                        }
                     }
                     Ok(Err(e)) => {
                         app.status_banner = Some(format!("Could not launch draft session: {e}"));
@@ -804,34 +853,49 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.reasoning_mode = mode;
-        cx.notify();
         let Some(sid) = self.selected_session_id.clone() else {
+            self.reasoning_mode = mode;
+            cx.notify();
             return;
         };
+        if !self.evaluator_setup.modes.insert(sid.clone()) {
+            return;
+        }
         let client = self.client.clone();
         let generation = self.generation;
-        let api_val = mode.api_value().to_owned();
+        let id = sid.clone();
         let task = self.runtime.spawn(async move {
-            let _ = client.set_session_reasoning_mode(&sid, &api_val).await;
-            client.intelligence_status(Some(&sid)).await
+            client
+                .set_session_reasoning_mode(&id, mode.api_value())
+                .await?;
+            client.intelligence_status(Some(&id)).await
         });
         cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(status)) = task.await {
-                let _ = owner.update_in(cx, |app, _, cx| {
-                    if app.generation == generation {
+            let result = task.await;
+            let _ = owner.update_in(cx, |app, _, cx| {
+                if app.generation != generation { return; }
+                app.evaluator_setup.modes.remove(&sid);
+                if app.selected_session_id.as_ref() == Some(&sid) {
+                    if let Ok(Ok(status)) = result {
+                        app.reasoning_mode = mode;
                         app.intelligence_status = Some(status);
-                        cx.notify();
+                    } else {
+                        app.status_banner = Some(if matches!(mode, ReasoningMode::Dual | ReasoningMode::Observe) {
+                            "Could not confirm reasoning. Check System One and System Two in Settings."
+                        } else { "Could not confirm session reasoning. Refresh to check." }.into());
                     }
-                });
-            }
-        })
-        .detach();
+                } else if let Ok(Ok(_)) = result {
+                    app.session_drafts.entry(sid).or_default().reasoning = Some(mode);
+                }
+                cx.notify();
+            });
+        }).detach();
     }
 
     pub fn open_intelligence_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.intelligence_dialog_open = true;
         let sid = self.selected_session_id.clone();
+        let owner_session = sid.clone();
         let client = self.client.clone();
         let generation = self.generation;
         let task = self.runtime.spawn(async move {
@@ -842,7 +906,7 @@ impl RedcodeDesktop {
         cx.spawn_in(window, async move |owner, cx| {
             if let Ok((status, history)) = task.await {
                 let _ = owner.update_in(cx, |app, _, cx| {
-                    if app.generation == generation {
+                    if app.generation == generation && app.selected_session_id == owner_session {
                         if let Some(s) = status {
                             app.intelligence_status = Some(s);
                         }
@@ -861,34 +925,98 @@ impl RedcodeDesktop {
     /// Stop active generation; if composer is empty and last user prompt is unanswered,
     /// performs Stop & Take-Back (stages `files: false` revert and restores prompt into composer).
     pub fn stop_or_take_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let draft_empty = self.composer_input.read(cx).value().trim().is_empty();
-        let unanswered_user = if draft_empty && self.active_session.inbox.is_empty() {
-            match self.active_session.messages.last() {
-                Some(SessionMessage::User { id, text, .. }) => Some((id.clone(), text.clone())),
-                _ => None,
-            }
-        } else {
-            None
+        let Some(sid) = self.selected_session_id.clone() else {
+            return;
         };
-        self.interrupt_active_session(window, cx);
-        if let Some((mid, text)) = unanswered_user
-            && let Some(sid) = self.selected_session_id.clone()
-        {
-            self.set_composer_text_and_focus(text, window, cx);
-            let client = self.client.clone();
-            self.runtime
-                .spawn(async move {
-                    let _ = client.stage_revert(&sid, &mid, false).await;
-                });
-            self.status_banner = Some("Stopped and restored unanswered prompt to composer.".into());
-            cx.notify();
+        let empty = self.composer_input.read(cx).value().is_empty()
+            && self.composer_attachments.is_empty()
+            && self.composer_comments.is_empty()
+            && self.queue_edit.is_none()
+            && self.uploading_attachments.is_empty()
+            && self.active_session.inbox.is_empty();
+        let Some(SessionMessage::User { id, .. }) =
+            self.active_session.messages.last().filter(|_| empty)
+        else {
+            self.interrupt_active_session(window, cx);
+            return;
+        };
+        if !self.queue_pending.insert(sid.clone()) {
+            return;
         }
+        let mid = id.clone();
+        let session = sid.clone();
+        let generation = self.generation;
+        let client = self.client.clone();
+        let task = self.runtime.spawn(async move {
+            if !client
+                .interrupt_session(&session)
+                .await
+                .map_err(|_| "Interrupt not confirmed.")?
+            {
+                return Err("The session is idle.");
+            }
+            let unchanged = "Stopped. Check the latest turn before using Undo.";
+            let Some(payload)=client.last_prompt_context(&session).await.map_err(|_|unchanged)? else{return Err(unchanged)};
+            if payload["id"]!=mid
+                || !client
+                    .list_inbox(&session)
+                    .await
+                    .is_ok_and(|rows| rows.is_empty())
+                || !client.can_rewrite_inbox(&session).await.unwrap_or(false)
+            {
+                return Err(unchanged);
+            }
+            client
+                .stage_revert(&session, &mid, false)
+                .await
+                .map_err(|_| unchanged)?;
+            Ok(payload)
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let result = task
+                .await
+                .unwrap_or(Err("Could not confirm the interruption."));
+            let _ = owner.update_in(cx, |app, window, cx| {
+                if app.generation != generation {
+                    return;
+                }
+                app.queue_pending.remove(&sid);
+                let active = app.selected_session_id.as_ref() == Some(&sid);
+                let note = match result {
+                    Err(note) => note,
+                    Ok(payload) => {
+                        if active {
+                            let mut draft=app.park_input(cx);
+                            draft.append_payload(&payload);
+                            app.apply_input(draft,window,cx);
+                        } else {
+                            let draft = app.session_drafts.entry(sid.clone()).or_default();
+                            draft.append_payload(&payload);
+                            app.persist_prefs();
+                        }
+                        "Stopped and restored the unanswered prompt."
+                    }
+                };
+                if active {
+                    app.status_banner = Some(note.into());
+                    app.reload_active_session(sid, window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn undo_last_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sid) = self.selected_session_id.clone() else {
             return;
         };
+        if let Some(item) = self.active_session.inbox.iter().rev().find(|item| {
+            item.kind.as_deref() == Some("user") && item.delivery.as_deref() == Some("steer")
+        }) {
+            self.undo_queue_item_to_draft(item.id.clone(), item.preview_text(), window, cx);
+            return;
+        }
         let last_user = self
             .active_session
             .messages
@@ -914,24 +1042,48 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let initial = self.composer_input.read(cx).value().to_string();
         let client = self.client.clone();
         let generation = self.generation;
         let sid = session_id.clone();
         let mid = message_id.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.stage_revert(&sid, &mid, true).await });
+        let initial_files=self.composer_attachments.clone();
+        let initial_comments=self.composer_comments.clone();
+        let task = self.runtime.spawn(async move {
+            let payload=client.prompt_context(&sid,&mid).await?;
+            client.stage_revert(&sid,&mid,true).await.map(|_|payload)
+        });
         cx.spawn_in(window, async move |owner, cx| {
             let res = task.await;
             let _ = owner.update_in(cx, |app, window, cx| {
-                if app.generation != generation {
+                if app.generation != generation
+                    || app.selected_session_id.as_ref() != Some(&session_id)
+                {
                     return;
                 }
                 match res {
-                    Ok(Ok(_)) => {
-                        app.set_composer_text_and_focus(restore_text, window, cx);
-                        app.status_banner =
-                            Some("Reverted turn — prompt restored to composer (/redo to restore).".into());
+                    Ok(Ok(payload)) => {
+                        if app.composer_input.read(cx).value().as_str() != initial
+                            || app.composer_attachments!=initial_files || app.composer_comments!=initial_comments
+                            || app.queue_edit.is_some()
+                        {
+                            app.status_banner = Some(
+                                "Turn reverted. Newer draft kept. Use /redo to restore the turn."
+                                    .into(),
+                            );
+                            app.reload_active_session(session_id, window, cx);
+                            cx.notify();
+                            return;
+                        }
+                        let mut draft=crate::app::SessionComposerDraft{reasoning:Some(app.reasoning_mode),..Default::default()};
+                        draft.append_payload(&payload);
+                        if payload.get("text").is_none() { draft.text=restore_text; }
+                        app.apply_input(draft,window,cx);
+                        app.composer_input.update(cx,|f,cx|f.focus(window,cx));
+                        app.status_banner = Some(
+                            "Reverted turn — prompt restored to composer (/redo to restore)."
+                                .into(),
+                        );
                         app.reload_active_session(session_id, window, cx);
                     }
                     Ok(Err(e)) => {
@@ -960,7 +1112,7 @@ impl RedcodeDesktop {
         cx.spawn_in(window, async move |owner, cx| {
             let res = task.await;
             let _ = owner.update_in(cx, |app, window, cx| {
-                if app.generation != generation {
+                if app.generation != generation || app.selected_session_id.as_ref() != Some(&sid) {
                     return;
                 }
                 match res {
@@ -977,49 +1129,16 @@ impl RedcodeDesktop {
         .detach();
     }
 
-    pub fn edit_queue_item_in_composer(
-        &mut self,
-        item_id: String,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.editing_queue_item_id = Some(item_id);
-        self.composer_mode = ComposerMode::Normal;
-        self.set_composer_text_and_focus(text, window, cx);
-        self.status_banner = Some("Editing queued prompt — Ctrl+Enter saves, Esc cancels.".into());
-        cx.notify();
-    }
-
-    pub fn undo_queue_item_to_draft(
-        &mut self,
-        item_id: String,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.composer_mode == ComposerMode::Shell {
-            self.status_banner = Some("Exit shell mode before returning queued prompt to draft.".into());
-            cx.notify();
-            return;
-        }
-        let existing = self.composer_input.read(cx).value().to_string();
-        let merged = if existing.trim().is_empty() {
-            text
-        } else {
-            format!("{existing}\n{text}")
-        };
-        self.set_composer_text_and_focus(merged, window, cx);
-        self.cancel_inbox_item(item_id, window, cx);
-    }
-
     pub fn add_composer_comment(&mut self, chip: ComposerCommentChip, cx: &mut Context<Self>) {
         self.composer_comments.push(chip);
+        self.persist_prefs();
         cx.notify();
     }
 
     pub fn remove_composer_comment(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.composer_context.remove_comment(id);
         self.composer_comments.retain(|c| c.id != id);
+        self.persist_prefs();
         cx.notify();
     }
 
@@ -1107,8 +1226,10 @@ impl RedcodeDesktop {
     }
 
     pub fn remove_composer_attachment(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.composer_context.remove_file(path);
         self.composer_attachments.retain(|a| a.path != path);
         self.attachment_meta.remove(path);
+        self.persist_prefs();
         self.notify_composer(cx);
     }
 
@@ -1140,56 +1261,6 @@ impl RedcodeDesktop {
                         app.active_session.inbox = items;
                         cx.notify();
                     }
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn cancel_inbox_item(
-        &mut self,
-        inbox_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(sid) = self.selected_session_id.clone() else {
-            return;
-        };
-        let client = self.client.clone();
-        let sid_req = sid.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.cancel_inbox_item(&sid_req, &inbox_id).await });
-        cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(())) = task.await {
-                let _ = owner.update_in(cx, |app, w, cx| {
-                    app.reload_session_inbox(sid, w, cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn promote_inbox_to_steer(
-        &mut self,
-        inbox_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(sid) = self.selected_session_id.clone() else {
-            return;
-        };
-        let client = self.client.clone();
-        let sid_req = sid.clone();
-        let task = self.runtime.spawn(async move {
-            client
-                .update_inbox_delivery(&sid_req, &inbox_id, PromptDelivery::Steer)
-                .await
-        });
-        cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(())) = task.await {
-                let _ = owner.update_in(cx, |app, w, cx| {
-                    app.reload_session_inbox(sid, w, cx);
                 });
             }
         })
@@ -2635,33 +2706,6 @@ impl RedcodeDesktop {
         .detach();
     }
 
-    pub fn probe_harness_provider(
-        &mut self,
-        provider_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let client = self.client.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.probe_harness(&provider_id).await });
-        cx.spawn_in(window, async move |owner, cx| {
-            let res = task.await;
-            let _ = owner.update_in(cx, |app, w, cx| {
-                match res {
-                    Ok(Ok(_)) => {
-                        app.status_banner = Some("Harness probe completed.".into());
-                        app.refresh_all(w, cx);
-                    }
-                    Ok(Err(e)) => app.status_banner = Some(format!("Probe failed: {e}")),
-                    Err(e) => app.status_banner = Some(format!("Probe interrupted: {e}")),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub fn interrupt_harness_run_action(
         &mut self,
         run_id: String,
@@ -2848,63 +2892,6 @@ impl RedcodeDesktop {
         .detach();
     }
 
-    pub fn flush_usage_reporter_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        let generation = self.generation;
-        let task = self
-            .runtime
-            .spawn(async move { client.flush_usage_reporter().await });
-        cx.spawn_in(window, async move |owner, cx| {
-            let res = task.await;
-            let _ = owner.update_in(cx, |app, w, cx| {
-                if app.generation != generation {
-                    return;
-                }
-                match res {
-                    Ok(Ok(())) => {
-                        app.status_banner = Some("Usage reporter flushed.".into());
-                        app.load_settings_section_data(SettingsSection::Reporting, w, cx);
-                    }
-                    Ok(Err(e)) => app.status_banner = Some(format!("Flush failed: {e}")),
-                    Err(e) => app.status_banner = Some(format!("Flush interrupted: {e}")),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn retry_usage_delivery_action(
-        &mut self,
-        delivery_id: String,
-        current_dest: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let client = self.client.clone();
-        let generation = self.generation;
-        let task = self
-            .runtime
-            .spawn(async move { client.retry_usage_delivery(&delivery_id, current_dest).await });
-        cx.spawn_in(window, async move |owner, cx| {
-            let res = task.await;
-            let _ = owner.update_in(cx, |app, w, cx| {
-                if app.generation != generation {
-                    return;
-                }
-                match res {
-                    Ok(Ok(_)) => {
-                        app.status_banner = Some("Usage delivery retry queued.".into());
-                        app.load_settings_section_data(SettingsSection::Reporting, w, cx);
-                    }
-                    Ok(Err(e)) => app.status_banner = Some(format!("Retry delivery failed: {e}")),
-                    Err(e) => app.status_banner = Some(format!("Retry delivery interrupted: {e}")),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
 
     pub fn mcp_remove_action(
         &mut self,
@@ -3028,6 +3015,9 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.settings_section == SettingsSection::Reporting && section != SettingsSection::Reporting {
+            self.reset_reporting(window, cx);
+        }
         self.settings_section = section;
         self.load_settings_section_data(section, window, cx);
         cx.notify();
@@ -3044,6 +3034,7 @@ impl RedcodeDesktop {
         let generation = self.generation;
 
         match section {
+            SettingsSection::Models => self.load_evaluators(window, cx),
             SettingsSection::Projects => {
                 let task = self.runtime.spawn(async move {
                     let projects = client.list_projects().await.unwrap_or_default();
@@ -3064,19 +3055,42 @@ impl RedcodeDesktop {
                 .detach();
             }
             SettingsSection::Providers => {
+                self.load_agents_view_data(AgentsView::Harness, window, cx);
+                self.provider_setup.revision += 1;
+                let revision = self.provider_setup.revision;
+                let client = client.for_provider_directory(&dir);
                 let task = self.runtime.spawn(async move {
-                    let providers = client.list_providers(&dir).await.unwrap_or_default();
-                    let integrations = client.list_integrations().await.ok();
-                    (providers, integrations)
+                    // Wait for this workspace's provider discovery on a cold start.
+                    let _ = client.default_model(&dir).await;
+                    let integrations = client.list_integrations().await;
+                    let providers = client.list_providers(&dir).await;
+                    let models = client.list_models(&dir).await;
+                    (dir, integrations, providers, models)
                 });
                 cx.spawn_in(window, async move |owner, cx| {
-                    if let Ok((providers, integrations)) = task.await {
+                    if let Ok((dir, integrations, providers, models)) = task.await {
                         let _ = owner.update_in(cx, |app, _, cx| {
-                            if app.generation == generation {
-                                app.providers = providers;
-                                app.integrations = integrations;
-                                cx.notify();
+                            if app.generation != generation || app.active_directory(cx) != dir || app.provider_setup.revision != revision {return}
+                            let mut errors = vec![];
+                            match integrations {
+                                Ok(data) => app.integrations = Some(data),
+                                Err(err) => errors.push(format!("Sign-in methods: {err}")),
                             }
+                            match providers {
+                                Ok(data) => app.providers = data,
+                                Err(err) => errors.push(format!("Providers: {err}")),
+                            }
+                            match models {
+                                    Ok(data) => { app.models = data; app.adopt_model_preferences(); },
+                                Err(err) => errors.push(format!("Models: {err}")),
+                            }
+                            if !errors.is_empty() {
+                                app.status_banner =
+                                    Some(crate::settings_deep::redact_diagnostic_text(
+                                        &errors.join(" · "),
+                                    ));
+                            }
+                            cx.notify();
                         });
                     }
                 })
@@ -3102,18 +3116,17 @@ impl RedcodeDesktop {
                 .detach();
             }
             SettingsSection::AgentTools => {
+                self.request_host_tools(crate::host_tools::Operation::Load, window, cx);
                 let task = self.runtime.spawn(async move {
                     let saved = client.list_saved_permissions().await.unwrap_or_default();
-                    let tools = client.list_agent_tools().await.ok();
                     let creds = client.list_credentials().await.unwrap_or_default();
-                    (saved, tools, creds)
+                    (saved, creds)
                 });
                 cx.spawn_in(window, async move |owner, cx| {
-                    if let Ok((saved, tools, creds)) = task.await {
+                    if let Ok((saved, creds)) = task.await {
                         let _ = owner.update_in(cx, |app, _, cx| {
                             if app.generation == generation {
                                 app.saved_permissions = saved;
-                                app.agent_tools_snapshot = tools;
                                 app.credentials = creds;
                                 cx.notify();
                             }
@@ -3122,22 +3135,7 @@ impl RedcodeDesktop {
                 })
                 .detach();
             }
-            SettingsSection::Reporting => {
-                let task = self
-                    .runtime
-                    .spawn(async move { client.usage_reporter_snapshot().await });
-                cx.spawn_in(window, async move |owner, cx| {
-                    if let Ok(Ok(val)) = task.await {
-                        let _ = owner.update_in(cx, |app, _, cx| {
-                            if app.generation == generation {
-                                app.usage_reporter = Some(val);
-                                cx.notify();
-                            }
-                        });
-                    }
-                })
-                .detach();
-            }
+            SettingsSection::Reporting => self.report_action(crate::reporting::Request::Load, window, cx),
             SettingsSection::Experimental => {
                 let task = self
                     .runtime
@@ -3289,41 +3287,6 @@ impl RedcodeDesktop {
                     app.load_settings_section_data(SettingsSection::AgentTools, w, cx);
                 });
             }
-        })
-        .detach();
-    }
-
-    pub fn connect_provider_key_action(
-        &mut self,
-        provider_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let key = self.provider_key_input.read(cx).value().trim().to_owned();
-        if key.is_empty() {
-            self.status_banner = Some("Enter an API key first.".into());
-            cx.notify();
-            return;
-        }
-        self.provider_key_input
-            .update(cx, |f, cx| f.set_value("", window, cx));
-        let client = self.client.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.connect_integration_key(&provider_id, &key).await });
-        cx.spawn_in(window, async move |owner, cx| {
-            let res = task.await;
-            let _ = owner.update_in(cx, |app, w, cx| {
-                match res {
-                    Ok(Ok(_)) => {
-                        app.status_banner = Some("Provider connected.".into());
-                        app.load_settings_section_data(SettingsSection::Providers, w, cx);
-                    }
-                    Ok(Err(e)) => app.status_banner = Some(format!("Provider connect failed: {e}")),
-                    Err(e) => app.status_banner = Some(format!("Connect task stopped: {e}")),
-                }
-                cx.notify();
-            });
         })
         .detach();
     }
@@ -3483,15 +3446,6 @@ impl RedcodeDesktop {
         cx.notify();
     }
 
-    pub fn move_queue_item(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        let len = self.active_session.inbox.len();
-        if from >= len || to >= len || from == to {
-            return;
-        }
-        let item = self.active_session.inbox.remove(from);
-        self.active_session.inbox.insert(to, item);
-        cx.notify();
-    }
 
     pub fn move_open_tab(&mut self, session_id: String, delta: isize, cx: &mut Context<Self>) {
         if delta == 0 {
@@ -4406,64 +4360,6 @@ impl RedcodeDesktop {
         .detach();
     }
 
-    pub fn install_or_login_harness(
-        &mut self,
-        provider_id: String,
-        install: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let client = self.client.clone();
-        let pid = provider_id.clone();
-        let task = self.runtime.spawn(async move {
-            if install {
-                client.install_harness(&pid).await
-            } else {
-                client.login_harness(&pid).await
-            }
-        });
-        cx.spawn_in(window, async move |owner, cx| {
-            let res = task.await;
-            let _ = owner.update_in(cx, |app, w, cx| {
-                match res {
-                    Ok(Ok(payload)) => {
-                        if install {
-                            app.status_banner = Some(format!("Installed harness `{provider_id}`."));
-                        } else {
-                            let auth_url = payload
-                                .get("url")
-                                .and_then(|v| v.as_str())
-                                .filter(|u| u.starts_with("https://") || u.starts_with("http://"));
-                            let device_code = payload.get("code").and_then(|v| v.as_str());
-                            if let Some(url) = auth_url {
-                                cx.open_url(url);
-                            }
-                            app.status_banner = Some(match (auth_url, device_code) {
-                                (Some(_), Some(code)) => format!(
-                                    "Opened sign-in for `{provider_id}` in browser · code: {code}"
-                                ),
-                                (Some(_), None) => format!(
-                                    "Opened sign-in for `{provider_id}` in browser. Complete authorization, then Probe."
-                                ),
-                                (None, Some(code)) => {
-                                    format!("Sign-in started for `{provider_id}` · code: {code}")
-                                }
-                                (None, None) => {
-                                    format!("Started login for harness `{provider_id}`.")
-                                }
-                            });
-                        }
-                        app.load_agents_view_data(AgentsView::Harness, w, cx);
-                    }
-                    Ok(Err(e)) => app.status_banner = Some(format!("Harness action failed: {e}")),
-                    Err(e) => app.status_banner = Some(format!("Harness task error: {e}")),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub fn todo_integration_action(
         &mut self,
         task_id: String,
@@ -4561,47 +4457,6 @@ impl RedcodeDesktop {
 
     // ---------- Wave 11: Deep Settings Actions ----------
 
-    pub fn save_usage_reporter_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let url = self.usage_url_input.read(cx).value().trim().to_owned();
-        let queue = self.usage_queue_input.read(cx).value().trim().to_owned();
-        let secret = self.usage_secret_input.read(cx).value().trim().to_owned();
-        let mut payload = serde_json::json!({
-            "enabled": self.usage_enabled_draft,
-            "transport": self.usage_transport,
-            "url": url,
-            "queue": queue,
-        });
-        if !secret.is_empty()
-            && let Some(obj) = payload.as_object_mut()
-        {
-            obj.insert("secret".into(), serde_json::json!(secret));
-        }
-        let client = self.client.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.configure_usage_reporter(payload).await });
-        cx.spawn_in(window, async move |owner, cx| {
-            let res = task.await;
-            let _ = owner.update_in(cx, |app, w, cx| {
-                match res {
-                    Ok(Ok(val)) => {
-                        app.usage_reporter = Some(val);
-                        app.status_banner = Some("Saved Usage Reporting configuration.".into());
-                        app.load_settings_section_data(
-                            crate::state::SettingsSection::Reporting,
-                            w,
-                            cx,
-                        );
-                    }
-                    Ok(Err(e)) => app.status_banner = Some(format!("Save usage config failed: {e}")),
-                    Err(e) => app.status_banner = Some(format!("Save usage config error: {e}")),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub fn add_mcp_server_from_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.mcp_name_input.read(cx).value().trim().to_owned();
         let target = self.mcp_cmd_or_url_input.read(cx).value().trim().to_owned();
@@ -4692,20 +4547,49 @@ impl RedcodeDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let client = self.client.clone();
+        if self.provider_setup.busy {return}
+        self.provider_setup.busy = true;
+        let dir = self.active_directory(cx);
+        let generation = self.generation;
+        self.status_banner = Some(format!("{provider_id} · Running {action}…"));
+        cx.notify();
+        let client = self.client.for_provider_directory(&dir);
         let pid = provider_id.clone();
+        let expected = crate::settings_deep::integrations(self.integrations.as_ref())
+            .iter()
+            .find(|item| item["id"] == provider_id)
+            .and_then(crate::provider_setup::active_id)
+            .map(str::to_owned);
         let task = self.runtime.spawn(async move {
             match action {
-                "refresh" => client.refresh_provider(&pid).await,
-                "check" => client.check_integration(&pid).await,
+                "check" => {
+                    if let Some(expected) = expected {
+                        let current = client.get_integration(&pid).await?;
+                        if crate::provider_setup::active_id(&current) != Some(expected.as_str()) {
+                            return Ok(serde_json::json!({
+                                "ok":false, "message":"The active account changed. Refresh providers and try again."
+                            }));
+                        }
+                    }
+                    client.check_integration(&pid).await
+                }
                 "remove" => client.remove_provider(&pid, false).await,
-                _ => Ok(serde_json::json!({})),
+                _ => unreachable!("unknown provider operation"),
             }
         });
         cx.spawn_in(window, async move |owner, cx| {
             let res = task.await;
             let _ = owner.update_in(cx, |app, w, cx| {
+                if app.generation != generation {return}
+                app.provider_setup.busy = false;
+                if app.active_directory(cx) != dir {
+                    return;
+                }
                 match res {
+                    Ok(Ok(report)) if action == "check" => {
+                        app.status_banner =
+                            Some(crate::settings_deep::check_message(&provider_id, &report));
+                    }
                     Ok(Ok(_)) => {
                         app.status_banner =
                             Some(format!("Provider `{provider_id}` {action} succeeded."));
@@ -4716,132 +4600,14 @@ impl RedcodeDesktop {
                         );
                     }
                     Ok(Err(e)) => {
-                        app.status_banner = Some(format!("Provider {action} failed: {e}"));
+                        app.status_banner = Some(crate::settings_deep::redact_diagnostic_text(
+                            &format!("Provider {action} failed: {e}"),
+                        ));
                     }
                     Err(e) => app.status_banner = Some(format!("Provider {action} error: {e}")),
                 }
                 cx.notify();
             });
-        })
-        .detach();
-    }
-
-    pub fn connect_external_provider_from_inputs(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let name = self.ext_provider_name_input.read(cx).value().trim().to_owned();
-        let url = self.ext_provider_url_input.read(cx).value().trim().to_owned();
-        let key = self.ext_provider_key_input.read(cx).value().trim().to_owned();
-        if name.is_empty() || url.is_empty() {
-            self.status_banner = Some("Enter provider ID and OpenAI-compatible base URL.".into());
-            cx.notify();
-            return;
-        }
-        let payload = serde_json::json!({
-            "id": name,
-            "name": name,
-            "baseURL": url,
-            "apiKey": if key.is_empty() { serde_json::Value::Null } else { serde_json::json!(key) },
-            "compatibility": "openai",
-        });
-        let client = self.client.clone();
-        let id_ext = name.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.connect_integration_external(&id_ext, payload).await });
-        cx.spawn_in(window, async move |owner, cx| {
-            let res = task.await;
-            let _ = owner.update_in(cx, |app, w, cx| {
-                match res {
-                    Ok(Ok(_)) => {
-                        app.ext_provider_name_input
-                            .update(cx, |st, cx| st.set_value("", w, cx));
-                        app.ext_provider_url_input
-                            .update(cx, |st, cx| st.set_value("", w, cx));
-                        app.ext_provider_key_input
-                            .update(cx, |st, cx| st.set_value("", w, cx));
-                        app.status_banner = Some("Connected OpenAI-compatible provider.".into());
-                        app.load_settings_section_data(
-                            crate::state::SettingsSection::Providers,
-                            w,
-                            cx,
-                        );
-                    }
-                    Ok(Err(e)) => app.status_banner = Some(format!("Connect provider failed: {e}")),
-                    Err(e) => app.status_banner = Some(format!("Connect provider error: {e}")),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn commit_rename_credential(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(cred_id) = self.renaming_cred_id.take() else {
-            return;
-        };
-        let label = self.cred_rename_input.read(cx).value().trim().to_owned();
-        if label.is_empty() {
-            cx.notify();
-            return;
-        }
-        let client = self.client.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.update_credential(&cred_id, &label).await });
-        cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(_)) = task.await {
-                let _ = owner.update_in(cx, |app, w, cx| {
-                    app.status_banner = Some("Renamed credential.".into());
-                    app.load_settings_section_data(
-                        crate::state::SettingsSection::Providers,
-                        w,
-                        cx,
-                    );
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn discover_evaluator_models_action(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let client = self.client.clone();
-        let task = self
-            .runtime
-            .spawn(async move { client.discover_intelligence_models(serde_json::json!({})).await });
-        cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(val)) = task.await {
-                let _ = owner.update_in(cx, |app, _, cx| {
-                    let list = val
-                        .get("data")
-                        .unwrap_or(&val)
-                        .as_array()
-                        .or_else(|| val.get("models").and_then(Value::as_array))
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|m| {
-                                    m.as_str()
-                                        .or_else(|| m.get("id").and_then(Value::as_str))
-                                        .or_else(|| m.get("name").and_then(Value::as_str))
-                                        .map(str::to_owned)
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default();
-                    app.discovered_eval_models = list;
-                    app.status_banner = Some(format!(
-                        "Discovered {} evaluator model(s).",
-                        app.discovered_eval_models.len()
-                    ));
-                    cx.notify();
-                });
-            }
         })
         .detach();
     }
@@ -4901,35 +4667,35 @@ impl RedcodeDesktop {
         .detach();
     }
 
-    pub fn toggle_agent_tool_enabled(
+    pub fn request_host_tools(
         &mut self,
-        tool_id: String,
-        enabled: bool,
+        op: crate::host_tools::Operation,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::host_tools::Operation;
+        let Some(seq) = self.host_tools.start() else { return };
         let client = self.client.clone();
-        let payload = serde_json::json!({ "id": tool_id, "enabled": enabled });
-        let task = self
-            .runtime
-            .spawn(async move { client.configure_agent_tool(payload).await });
-        cx.spawn_in(window, async move |owner, cx| {
-            if let Ok(Ok(_)) = task.await {
-                let _ = owner.update_in(cx, |app, w, cx| {
-                    app.status_banner = Some(if enabled {
-                        "Enabled agent tool.".into()
-                    } else {
-                        "Disabled agent tool.".into()
-                    });
-                    app.load_settings_section_data(
-                        crate::state::SettingsSection::AgentTools,
-                        w,
-                        cx,
-                    );
-                });
+        let generation = self.generation;
+        cx.notify();
+        let task = self.runtime.spawn(async move {
+            match op {
+                Operation::Load => (),
+                Operation::Configure(body) => { client.configure_agent_tool(body).await.ok()?; }
+                Operation::Probe(id) => { client.probe_agent_tool(id).await.ok()?; }
+                Operation::Install(id) => { client.install_agent_tool(id).await.ok()?; }
             }
-        })
-        .detach();
+            client.list_agent_tools().await.ok()
+        });
+        cx.spawn_in(window, async move |owner, cx| {
+            let value = task.await.ok().flatten();
+            let _ = owner.update_in(cx, |app, _, cx| {
+                if app.generation == generation {
+                    app.host_tools.finish(seq, value);
+                    cx.notify();
+                }
+            });
+        }).detach();
     }
 
     pub fn cancel_active_pairing_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {

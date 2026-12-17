@@ -110,6 +110,7 @@ await withDesktopFixture(
       }
       if (!collapsed) {
         assert.ok(at("redcode-session-header") && at("redcode-by-attention") && at("redcode-by-project"))
+        assert.ok(at("redcode-session-filter") && at("redcode-subagents") && at("redcode-select"))
         assert.ok(tree.some((e) => e.path.includes("/sidebar/") && e.text === "Desktop performance sample"))
       }
       if (test.name === "home" || test.name === "reopen") assert.ok(at("redcode-dashboard"))

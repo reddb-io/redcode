@@ -17,6 +17,10 @@ mod operations;
 mod rename;
 #[path = "workspace.rs"]
 pub(crate) mod workspace;
+#[path = "reasoning_setup.rs"]
+mod reasoning_setup;
+#[path = "turn_settings.rs"]
+mod turn_settings;
 use crate::App;
 use crate::pickers::PickerHost as _;
 use opencode_kernel::{AppOverlays, CommandEntry, KernelBuilder, OverlayRegistration, Slot};
@@ -37,6 +41,7 @@ static OPEN: Slot<Option<Dialog>> = Slot::new();
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
+    Turns,
     Queue,
     Rename,
     Drafts,
@@ -54,6 +59,7 @@ impl Mode {
     }
     fn title(self) -> &'static str {
         match self {
+            Self::Turns => "Composer settings · S1/S2 and follow-ups",
             Self::Agents => "Agent Command Center",
             Self::Queue => "Queue for multiple agents",
             Self::Rename => "Rename symbol across files",
@@ -67,6 +73,7 @@ impl Mode {
     }
     fn kind(self) -> &'static str {
         match self {
+            Self::Turns => "turns",
             Self::Agents => "agents",
             Self::Queue | Self::Rename | Self::Drafts => unreachable!(),
             Self::Files => "files",
@@ -83,6 +90,7 @@ impl Mode {
 
 #[derive(Clone)]
 enum Action {
+    Turn(turn_settings::Choice),
     Device(devices::Action),
     Tool(operations::Pick),
     File(String, u32),
@@ -140,7 +148,7 @@ fn edit(s: &mut App) -> Option<&mut Dialog> {
     s.kernel.slots.get_mut(&OPEN).as_mut()
 }
 
-fn same_server(srv: &Server, other: &Server) -> bool {
+pub(crate) fn same_server(srv: &Server, other: &Server) -> bool {
     srv.base == other.base
         && srv.project_scope() == other.project_scope()
         && srv.auth_header() == other.auth_header()
@@ -159,6 +167,7 @@ impl Dialog {
             && !self.devices
             && self.question.is_none()
             && self.run.is_none()
+            || self.mode == Mode::Turns
             || self.mode == Mode::Queue && operations::filters(self);
         let query = self.input.text.trim().to_lowercase();
         self.items
@@ -205,6 +214,7 @@ pub(super) fn register(b: &mut KernelBuilder<App>) {
     .after("launch.poll");
     b.register_slot(&operations::STORES);
     for (id, mode, order) in [
+        ("redcode.turns", Mode::Turns, 42),
         ("redcode.agents", Mode::Agents, 31),
         ("redcode.files", Mode::Files, 32),
         ("redcode.text", Mode::Text, 33),
@@ -217,6 +227,7 @@ pub(super) fn register(b: &mut KernelBuilder<App>) {
     ] {
         // Command callbacks are function pointers, so keep the binding explicit.
         let run: fn(&mut App, &mut Tx) = match mode {
+            Mode::Turns => composer_settings,
             Mode::Agents => |s, tx| open(s, Mode::Agents, tx),
             Mode::Queue => |s, tx| open(s, Mode::Queue, tx),
             Mode::Rename => |s, tx| open(s, Mode::Rename, tx),
@@ -232,7 +243,7 @@ pub(super) fn register(b: &mut KernelBuilder<App>) {
             Mode::Agents => cmd
                 .slash("agents-center")
                 .when(|s| s.live_server_ref().is_some()),
-            Mode::Queue => cmd.when(|s| s.live_server_ref().is_some()),
+            Mode::Queue | Mode::Turns => cmd.when(|s| s.live_server_ref().is_some()),
             Mode::Rename => cmd.keybind("f2").when(|s| {
                 s.live_server_ref().is_some()
                     && s.active_file_tab().is_some_and(|(_, p)| p.is_some())
@@ -250,6 +261,10 @@ pub(super) fn register(b: &mut KernelBuilder<App>) {
             .with_key(key)
             .with_dismiss(close),
     );
+}
+
+pub(crate) fn composer_settings(s:&mut App,tx:&mut Tx) {
+    open(s, Mode::Turns, tx)
 }
 
 pub(crate) fn agents(s: &mut App, tx: &mut Tx) {
@@ -499,6 +514,9 @@ fn load(s: &mut App, tx: &mut Tx) {
         return close(s, tx);
     }
     let mode = d.mode;
+    if mode == Mode::Turns {
+        return turn_settings::run(s,turn_settings::Choice::Back,tx);
+    }
     let run = d.run.clone();
     if d.devices {
         return devices::load_host(s, tx, None);
@@ -666,6 +684,7 @@ fn activate(s: &mut App, index: usize, tx: &mut Tx) {
     let d = edit(s).unwrap();
     tx.instant();
     match action {
+        Action::Turn(choice) => turn_settings::run(s,choice,tx),
         Action::Device(op) => devices::activate(s, op, tx),
         Action::Tool(pick) => operations::pick(s, pick, tx),
         Action::File(path, line) => {
@@ -851,7 +870,7 @@ fn render(s: &App, cx: &mut Cx<App>) -> Vec<El> {
                 );
         }
         top = top.child(
-            control(if d.mode == Mode::Agents {
+            control(if matches!(d.mode, Mode::Agents | Mode::Turns) {
                 "Refresh"
             } else {
                 "Search"
@@ -901,6 +920,8 @@ fn render(s: &App, cx: &mut Cx<App>) -> Vec<El> {
             tool_hint.unwrap()
         } else if d.question.is_some() {
             "Your answer"
+        } else if d.mode == Mode::Turns {
+            "Search composer settings and models"
         } else if d.mode == Mode::Agents {
             "Filter by agent, project, model or state"
         } else {
@@ -914,7 +935,7 @@ fn render(s: &App, cx: &mut Cx<App>) -> Vec<El> {
                     d.selected = 0;
                     if d.mode.tool() {
                         operations::changed(d);
-                    } else if d.mode != Mode::Agents {
+                    } else if !matches!(d.mode, Mode::Agents | Mode::Turns) {
                         d.request = Arc::new(());
                         d.replace(Vec::new(), "Press Enter to search.");
                         d.dirty = true;
@@ -1051,7 +1072,7 @@ fn render(s: &App, cx: &mut Cx<App>) -> Vec<El> {
         && (d.timeline.is_none() || !d.revision.is_empty())
         && indices.is_empty()
         && d.question.is_none()
-        && (d.mode == Mode::Agents || d.note.starts_with("Select a result"))
+        && (matches!(d.mode, Mode::Agents | Mode::Turns) || d.note.starts_with("Select a result"))
     {
         results = results.child(dlg::compact_empty_box(
             p,

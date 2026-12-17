@@ -618,7 +618,9 @@ const layer = Layer.effect(
     }) {
       const method = state.get().integrations.get(input.integrationID)?.implementations.get(input.methodID)
       if (!method) {
-        return yield* Effect.die(new Error(`OAuth method not found: ${input.integrationID}/${input.methodID}`))
+        return yield* new AuthorizationError({
+          cause: new Error("OAuth is unavailable. Refresh providers and choose an available sign-in method."),
+        })
       }
       const answer = input.answer ?? {}
       if (method.method.form) {
@@ -672,7 +674,9 @@ const layer = Layer.effect(
         .integrations.get(input.integrationID)
         ?.methods.find((method) => method.type === "command" && method.id === input.methodID)
       if (!method || method.type !== "command" || !method.command[0]) {
-        return yield* Effect.die(new Error(`Command method not found: ${input.integrationID}/${input.methodID}`))
+        return yield* new AuthorizationError({
+          cause: new Error("CLI sign-in is unavailable. Refresh providers and choose an available sign-in method."),
+        })
       }
 
       const attemptScope = yield* Scope.fork(scope)
@@ -775,7 +779,10 @@ const layer = Layer.effect(
         key: Effect.fn("Integration.connection.key")(function* (input) {
           const entry = state.get().integrations.get(input.integrationID)
           const method = entry?.methods.find((method) => method.type === "key")
-          if (!method) return yield* Effect.die(new Error(`Key method not found: ${input.integrationID}`))
+          if (!method)
+            return yield* new AuthorizationError({
+              cause: new Error("API key is unavailable. Refresh providers and choose an available sign-in method."),
+            })
           const answer = input.answer ?? {}
           if (method.form) {
             const invalid = Form.validateFields(method.form) ?? Form.validateAnswer(method.form, answer)

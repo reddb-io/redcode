@@ -30,6 +30,8 @@ impl DesktopPrefs {
             selected: self.selected_session_id.take(),
             pins: std::mem::take(&mut self.pinned_sessions),
             drafts: std::mem::take(&mut self.session_drafts),
+            contexts: std::mem::take(&mut self.contexts),
+            new_draft: self.new_draft.take(),
         };
         if saved != SavedTabs::default() {
             self.parked_tabs.insert(old, saved);
@@ -39,6 +41,8 @@ impl DesktopPrefs {
         self.selected_session_id = saved.selected;
         self.pinned_sessions = saved.pins;
         self.session_drafts = saved.drafts;
+        self.contexts = saved.contexts;
+        self.new_draft = saved.new_draft;
     }
 }
 
@@ -58,7 +62,7 @@ pub(crate) struct TabMemory {
     sidebar: RefCell<Option<(bool, String, Vec<u64>)>>,
     positions: BTreeMap<String, Position>,
     pending: RefCell<Option<(String, Position)>>,
-    untitled: SessionComposerDraft,
+    pub(super) untitled: SessionComposerDraft,
     hosts: BTreeMap<String, (BTreeMap<String, SessionComposerDraft>, SessionComposerDraft)>,
 }
 
@@ -324,19 +328,7 @@ impl RedcodeDesktop {
             self.open_tabs.retain(|sid| sid != &id);
         }
         self.tab_memory.load_epoch += 1;
-        let text = self.composer_input.read(cx).value().to_string();
-        self.record_composer_snapshot(&text);
-        let draft = SessionComposerDraft {
-            text,
-            mode: std::mem::take(&mut self.composer_mode),
-            selection: Some(self.composer_input.read(cx).selected_range()),
-            attachments: std::mem::take(&mut self.composer_attachments),
-            uploads: std::mem::take(&mut self.uploading_attachments),
-            metadata: std::mem::take(&mut self.attachment_meta),
-            comments: std::mem::take(&mut self.composer_comments),
-            undo_stack: std::mem::take(&mut self.composer_undo_stack),
-            redo_stack: std::mem::take(&mut self.composer_redo_stack),
-        };
+        let draft = self.park_input(cx);
         if let Some(id) = self.selected_session_id.clone() {
             self.remember_thread_position(&id);
             if draft.text.is_empty()
@@ -346,6 +338,7 @@ impl RedcodeDesktop {
                 && draft.undo_stack.is_empty()
                 && draft.redo_stack.is_empty()
                 && draft.mode == ComposerMode::Normal
+                && draft.queue_edit.is_none() && draft.reasoning.is_none()
             {
                 self.session_drafts.remove(&id);
             } else {
@@ -418,24 +411,10 @@ impl RedcodeDesktop {
         } else {
             std::mem::take(&mut self.tab_memory.untitled)
         };
-        self.composer_attachments = draft.attachments;
-        self.uploading_attachments = draft.uploads;
-        self.attachment_meta = draft.metadata;
-        self.composer_comments = draft.comments;
-        self.composer_mode = draft.mode;
-        self.composer_undo_stack = draft.undo_stack;
-        self.composer_redo_stack = draft.redo_stack;
-        self.composer_last_snapshot = draft.text.clone();
-        self.composer_input.update(cx, |field, cx| {
-            let selection = draft.selection.filter(|range| {
-                range.start <= range.end && draft.text.get(range.clone()).is_some()
-            });
-            field.set_value(draft.text, window, cx);
-            if let Some(range) = selection {
-                field.set_selected_range(range, cx);
-            }
-        });
-        self.notify_composer(cx);
+        self.apply_input(draft,window,cx);
+        self.intelligence_status = None;
+        self.intelligence_history = None;
+        self.intelligence_dialog_open = false;
     }
 
     fn remember_thread_position(&mut self, id: &str) {
@@ -654,8 +633,10 @@ mod tests {
                 socket.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").unwrap();
                 let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
                 assert_eq!(payload["text"], text);
-                assert_eq!(payload["files"][0]["filename"], "a.md");
-                assert_eq!(payload["files"][1]["filename"], "Cargo.toml");
+                // PromptInput.FileAttachment accepts a URI and an optional name.
+                assert_eq!(payload["files"][0], serde_json::json!({"uri": "file:///remote/a.md", "name":"a.md"}));
+                assert_eq!(payload["files"][1]["name"], "Cargo.toml");
+                assert!(payload["files"][1]["uri"].as_str().unwrap().ends_with("/Cargo.toml"));
                 assert!(payload.get("metadata").is_none());
                 desktop.open_new_session_draft(window, cx);
                 assert!(desktop.composer_input.read(cx).value().is_empty());
@@ -759,11 +740,13 @@ mod tests {
     #[test]
     fn serialized_tabs_and_pins_follow_their_host_even_after_restart() {
         let mut prefs = super::DesktopPrefs::default();
+        prefs.new_draft = Some((Some("example".into()), "new on one".into()));
         prefs.session_drafts.insert("s".into(), "one".into());
         prefs.pinned_sessions.push("s".into());
         prefs.selected_session_id = Some("s".into());
         prefs.select_tab_scope("https://example.test/one");
         prefs.select_tab_scope("https://example.test/two");
+        assert!(prefs.new_draft.is_none());
         assert!(prefs.pinned_sessions.is_empty() && prefs.session_drafts.is_empty());
         assert!(prefs.selected_session_id.is_none());
         prefs.session_drafts.insert("s".into(), "two".into());
@@ -771,6 +754,7 @@ mod tests {
         assert!(!json.contains("example.test"));
         let mut loaded: super::DesktopPrefs = serde_json::from_str(&json).unwrap();
         loaded.select_tab_scope("https://example.test/one/");
+        assert_eq!(loaded.new_draft.as_ref().unwrap().1,"new on one");
         assert_eq!(loaded.session_drafts["s"], "one");
         assert_eq!(loaded.pinned_sessions, ["s"]);
         assert_eq!(loaded.selected_session_id.as_deref(), Some("s"));

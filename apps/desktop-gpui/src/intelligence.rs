@@ -22,7 +22,8 @@ impl RedcodeDesktop {
     pub fn reasoning_footer_label(&self) -> String {
         if let Some(status) = self.intelligence_status.as_ref() {
             let eff = status
-                .get("effectiveMode")
+                .pointer("/effective/reasoning")
+                .or_else(|| status.get("effectiveMode"))
                 .or_else(|| status.get("mode"))
                 .and_then(Value::as_str)
                 .unwrap_or("single");
@@ -131,14 +132,14 @@ impl RedcodeDesktop {
         let status = self.intelligence_status.as_ref();
         let effective_mode = status
             .and_then(|v| {
-                v.get("effectiveMode")
+                v.pointer("/effective/reasoning").or_else(|| v.get("effectiveMode"))
                     .or_else(|| v.get("mode"))
                     .and_then(Value::as_str)
             })
             .unwrap_or(self.reasoning_mode.api_value())
             .to_owned();
         let source = status
-            .and_then(|v| v.get("source").and_then(Value::as_str))
+            .and_then(|v| v.pointer("/effective/source").or_else(|| v.get("source")).and_then(Value::as_str))
             .unwrap_or("session")
             .to_owned();
         let principal = status
@@ -158,7 +159,7 @@ impl RedcodeDesktop {
             .unwrap_or("Reuse principal")
             .to_owned();
         let evaluator = status
-            .and_then(|v| v.get("evaluator"))
+            .and_then(|v| v.pointer("/settings/evaluator").or_else(|| v.get("evaluator")))
             .and_then(|m| {
                 m.as_str()
                     .or_else(|| m.get("modelID").and_then(Value::as_str))

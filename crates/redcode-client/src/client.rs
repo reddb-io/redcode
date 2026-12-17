@@ -161,6 +161,7 @@ mod search_tests {
 pub struct RedcodeClient {
     http: Client,
     endpoint: Endpoint,
+    provider_directory: String,
 }
 
 impl RedcodeClient {
@@ -168,6 +169,7 @@ impl RedcodeClient {
         Self {
             http: Client::new(),
             endpoint,
+            provider_directory: String::new(),
         }
     }
 
@@ -182,13 +184,28 @@ impl RedcodeClient {
         })
     }
 
+    /// Keep provider sign-in, polling and catalog maintenance on the same project.
+    pub fn for_provider_directory(&self, directory: &str) -> Self {
+        Self {
+            provider_directory: directory.to_owned(),
+            ..self.clone()
+        }
+    }
+
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
         let url = format!("{}{}", self.endpoint.url, path);
         let mut req = self.http.request(method, url);
         if let Some(auth) = self.endpoint.authorization_header() {
             req = req.header("authorization", auth);
         }
-        req
+        if path.starts_with("/api/integration")
+            || path.starts_with("/api/provider/")
+            || path.starts_with("/api/experimental/provider/")
+        {
+            self.with_location(req, &self.provider_directory)
+        } else {
+            req
+        }
     }
 
     fn with_location(&self, req: RequestBuilder, directory: &str) -> RequestBuilder {
@@ -494,21 +511,60 @@ impl RedcodeClient {
             payload.insert("delivery".to_owned(), json!(d));
         }
         if !attachments.is_empty() {
-            let files: Vec<Value> = attachments
-                .iter()
-                .map(|a| {
-                    json!({
-                        "url": format!("file://{}", a.path.replace('\\', "/")),
-                        "filename": a.name,
-                        "mime": a.mime.clone().unwrap_or_else(|| "application/octet-stream".into()),
-                    })
-                })
-                .collect();
+            let files: Vec<Value> = attachments.iter().map(Self::prompt_file).collect();
             payload.insert("files".to_owned(), Value::Array(files));
         }
         self.send_empty(
             self.request(Method::POST, &path)
                 .json(&Value::Object(payload)),
+        )
+        .await
+    }
+
+    pub async fn prompt_context(&self, sid: &str, mid: &str) -> Result<Value,ClientError> {
+        let path=format!("/api/session/{sid}/message/{mid}");
+        let result:DataEnvelope<Value>=self.send_json(self.request(Method::GET,&path)).await?;
+        Ok(result.data)
+    }
+
+    pub async fn last_prompt_context(&self, sid:&str) -> Result<Option<Value>,ClientError>{
+        let result:DataEnvelope<Vec<Value>>=self.send_json(self.request(Method::GET,&format!("/api/session/{sid}/message?limit=1&order=desc"))).await?;
+        Ok(result.data.into_iter().next().filter(|v|v["type"]=="user"))
+    }
+
+    pub fn inline_image(uri: &str) -> Option<Vec<u8>> {
+        use base64::{Engine as _,engine::general_purpose::STANDARD};
+        let (kind,data)=uri.split_once(";base64,")?;
+        if !matches!(kind,"data:image/png"|"data:image/jpeg"|"data:image/webp"|"data:image/gif") || data.len()>16*1024*1024{return None}
+        STANDARD.decode(data).ok()
+    }
+
+    pub fn prompt_file(a: &PromptAttachment) -> Value {
+        let uri = if a.path.starts_with("data:")
+            || a.path.starts_with("file://")
+            || a.path.starts_with("media:")
+        {
+            a.path.clone()
+        } else {
+            reqwest::Url::from_file_path(&a.path)
+                .map(|u| u.to_string())
+                .unwrap_or_else(|_| format!("file://{}", a.path.replace('\\', "/")))
+        };
+        json!({"uri":uri,"name":a.name})
+    }
+
+    pub async fn can_rewrite_inbox(&self, session: &str) -> Result<bool, ClientError> {
+        let value: Value = self
+            .send_json(self.request(Method::GET, &format!("/api/session/{session}")))
+            .await?;
+        let info = value.get("data").unwrap_or(&value);
+        Ok(info["id"] == session && info["revert"].is_null() && info["time"]["archived"].is_null())
+    }
+
+    pub async fn admit_inbox(&self, session: &str, body: &Value) -> Result<(), ClientError> {
+        self.send_empty(
+            self.request(Method::POST, &format!("/api/session/{session}/prompt"))
+                .json(body),
         )
         .await
     }
@@ -1162,6 +1218,14 @@ impl RedcodeClient {
             .await
     }
 
+    pub async fn harness_login_status(
+        &self,
+        provider_instance_id: &str,
+    ) -> Result<Value, ClientError> {
+        let path = format!("/api/harness/{provider_instance_id}/login");
+        self.send_json(self.request(Method::GET, &path)).await
+    }
+
     pub async fn interrupt_harness_run(&self, run_id: &str) -> Result<(), ClientError> {
         let path = format!("/api/harness/runs/{run_id}/interrupt");
         self.send_empty(self.request(Method::POST, &path)).await
@@ -1487,7 +1551,7 @@ impl RedcodeClient {
             .send_json(self.with_location(self.request(Method::GET, "/api/provider"), directory))
             .await?;
         let arr = body.get("data").cloned().unwrap_or(body);
-        Ok(serde_json::from_value(arr).unwrap_or_default())
+        Ok(serde_json::from_value(arr)?)
     }
 
     pub async fn list_integrations(&self) -> Result<Value, ClientError> {
@@ -1500,12 +1564,18 @@ impl RedcodeClient {
         integration_id: &str,
         api_key: &str,
     ) -> Result<Value, ClientError> {
+        self.connect_key_with_answers(integration_id, json!({"key":api_key}))
+            .await
+    }
+
+    pub async fn connect_key_with_answers(
+        &self,
+        integration_id: &str,
+        payload: Value,
+    ) -> Result<Value, ClientError> {
         let path = format!("/api/integration/{integration_id}/connect/key");
-        self.send_json(
-            self.request(Method::POST, &path)
-                .json(&json!({ "key": api_key })),
-        )
-        .await
+        self.send_json_or_empty(self.request(Method::POST, &path).json(&payload))
+            .await
     }
 
     pub async fn list_mcp_servers(
@@ -1649,6 +1719,10 @@ impl RedcodeClient {
         self.send_empty(self.request(Method::POST, "/api/usage-reporter/flush"))
             .await
     }
+    pub async fn flush_usage_reporter_snapshot(&self) -> Result<Value, ClientError> {
+        self.send_json(self.request(Method::POST, "/api/usage-reporter/flush")).await
+    }
+
 
     pub async fn get_config(&self, directory: &str) -> Result<Value, ClientError> {
         self.send_json(self.with_location(self.request(Method::GET, "/api/config"), directory))
@@ -2012,7 +2086,7 @@ impl RedcodeClient {
         let path = format!("/api/experimental/intelligence/session/{session_id}");
         self.send_json(
             self.request(Method::PUT, &path)
-                .json(&json!({ "mode": mode })),
+                .json(&json!({ "reasoning": (mode != "default").then_some(mode) })),
         )
         .await
     }
@@ -2251,7 +2325,7 @@ impl RedcodeClient {
         code: &str,
     ) -> Result<Value, ClientError> {
         let path = format!("/api/integration/{integration_id}/connect/oauth/{attempt_id}/complete");
-        self.send_json(
+        self.send_json_or_empty(
             self.request(Method::POST, &path)
                 .json(&json!({ "code": code })),
         )
@@ -2304,7 +2378,7 @@ impl RedcodeClient {
         label: &str,
     ) -> Result<Value, ClientError> {
         let path = format!("/api/credential/{credential_id}");
-        self.send_json(
+        self.send_json_or_empty(
             self.request(Method::PATCH, &path)
                 .json(&json!({ "label": label })),
         )
@@ -2331,7 +2405,7 @@ impl RedcodeClient {
 
     pub async fn refresh_provider(&self, provider_id: &str) -> Result<Value, ClientError> {
         let path = format!("/api/provider/{provider_id}/refresh");
-        self.send_json(self.request(Method::POST, &path).json(&json!({})))
+        self.send_json_or_empty(self.request(Method::POST, &path).json(&json!({})))
             .await
     }
 
@@ -2372,6 +2446,13 @@ impl RedcodeClient {
         delivery_id: &str,
         current_destination: bool,
     ) -> Result<Value, ClientError> {
+        let delivery_id: String = delivery_id.bytes().map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'~') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        }).collect();
         let path = format!("/api/usage-reporter/deliveries/{delivery_id}/retry");
         let dest = if current_destination {
             "current"
@@ -2777,8 +2858,8 @@ impl RedcodeClient {
         self.send_json_or_empty(self.request(Method::POST,&path).json(&payload)).await
     }
 
-    pub async fn install_harness(&self, provider_instance_id: &str) -> Result<Value, ClientError> {
-        let path = format!("/api/harness/{provider_instance_id}/install");
+    pub async fn install_harness(&self, driver: &str) -> Result<Value, ClientError> {
+        let path = format!("/api/harness/{driver}/install");
         self.send_json_or_empty(self.request(Method::POST, &path).json(&json!({})))
             .await
     }
